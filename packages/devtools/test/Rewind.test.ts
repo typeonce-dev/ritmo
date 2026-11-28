@@ -31,11 +31,17 @@ const rollbackPeers = (hostClock: TestClock) => {
   return [0, 1].map((seat) => {
     const seats = Netcode.seats(PlayerInput, { count: 2, idle })
     if (!seats.ok) throw new Error(seats.error.reason)
-    const runtime = runtimeOf(seats.value.source, hostClock)
-    if (!runtime.tick(setup).ok) throw new Error("setup failed")
-    const session = Netcode.rollback(runtime, { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step })
+    let runtime: ReturnType<typeof runtimeOf> | undefined
+    const session = Netcode.rollback(
+      (source) => {
+        runtime = runtimeOf(source, hostClock)
+        if (!runtime.tick(setup).ok) throw new Error("setup failed")
+        return runtime
+      },
+      { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, hidden: "none" }
+    )
     if (!session.ok) throw new Error(session.error.reason)
-    return { runtime, session: session.value }
+    return { runtime: runtime!, session: session.value }
   })
 }
 

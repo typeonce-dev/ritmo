@@ -11,11 +11,11 @@
  *
  * @example
  * ```ts
- * // The test's own start: `Netcode.rollback(runtime, { ...options, hidden })` (see `Netcode`).
+ * // The test's own start: `Netcode.rollback(makeRuntime, { ...options, hidden })` (see `Netcode`).
  * declare const startMatch: (hidden: Netcode.HiddenOptions) => void
  * // ---cut---
  * const visibility = MemoryVisibility.make()
- * startMatch({ visibility, afterMS: 10_000, then: "stall" })
+ * startMatch({ visibility, afterMS: 10_000, policy: "stall" })
  * visibility.hide()
  * ```
  */

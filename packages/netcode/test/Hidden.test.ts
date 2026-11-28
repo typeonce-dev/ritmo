@@ -8,7 +8,7 @@ import { checksumOf, playOn, setUpMatch, settleOn, stepMS } from "./match.ts"
 interface HiddenMatchOptions {
   readonly mode?: "rollback" | "lockstep"
   readonly count?: number
-  readonly then: Netcode.HiddenPolicy
+  readonly policy: Netcode.HiddenPolicy
   readonly afterMS: number
   readonly timeoutMS?: number
   readonly loss?: number
@@ -32,9 +32,9 @@ const setUp = (options: HiddenMatchOptions) => {
       step,
       checksumEvery: 10,
       timeoutMS: options.timeoutMS ?? 1000,
-      hidden: { visibility, afterMS: options.afterMS, then: options.then }
+      hidden: { visibility, afterMS: options.afterMS, policy: options.policy }
     }
-    const session = options.mode === "lockstep" ? Netcode.lockstep(peer.runtime, shared) : Netcode.rollback(peer.runtime, shared)
+    const session = options.mode === "lockstep" ? Netcode.lockstep(peer.make, shared) : Netcode.rollback(peer.make, shared)
     if (!session.ok) throw new Error(session.error.reason)
     return { ...peer, visibility, session: session.value, results: [] as Array<Netcode.Advanced>, failure: undefined as Netcode.SessionError<unknown> | undefined }
   })
@@ -75,7 +75,7 @@ const settle = (match: Match): ReadonlyArray<string> => {
 
 describe("hidden: \"stall\"", () => {
   it("waits for a hidden seat past timeoutMS, shows it in status().hidden, and goes on when it returns", () => {
-    const match = setUp({ then: "stall", afterMS: 3000, timeoutMS: 1000 })
+    const match = setUp({ policy: "stall", afterMS: 3000, timeoutMS: 1000 })
     const [host, guest] = match.peers
     match.frames(60, (seat, at) => pressed(seat, at))
     guest!.visibility.hide()
@@ -99,7 +99,7 @@ describe("hidden: \"stall\"", () => {
   })
 
   it("ends with Disconnected when the hidden seat stays silent past afterMS + timeoutMS, and lets go of the page", () => {
-    const match = setUp({ then: "stall", afterMS: 2000, timeoutMS: 1000 })
+    const match = setUp({ policy: "stall", afterMS: 2000, timeoutMS: 1000 })
     const [host, guest] = match.peers
     match.frames(30)
     guest!.visibility.hide()
@@ -119,7 +119,7 @@ describe("hidden: \"stall\"", () => {
 
 describe("hidden: \"resync-on-return\"", () => {
   it("plays on without the hidden seat, and resyncs it on return so the worlds match", () => {
-    const match = setUp({ then: "resync-on-return", afterMS: 5000 })
+    const match = setUp({ policy: "resync-on-return", afterMS: 5000 })
     const [host, guest] = match.peers
     match.frames(60, (seat, at) => pressed(seat, at))
     guest!.visibility.hide()
@@ -147,7 +147,7 @@ describe("hidden: \"resync-on-return\"", () => {
   })
 
   it("keeps the other seats in agreement while one is away, over a lossy link", () => {
-    const match = setUp({ then: "resync-on-return", afterMS: 5000, count: 3, loss: 0.1 })
+    const match = setUp({ policy: "resync-on-return", afterMS: 5000, count: 3, loss: 0.1 })
     const [host, second, third] = match.peers
     // Seat 2 holds right as it hides: the others guessed that, and run again with idle input once they hear.
     const holding = (seat: number, at: number): PlayerInput => seat === 2 ? { dx: 1, fire: false } : pressed(seat, at)
@@ -169,7 +169,7 @@ describe("hidden: \"resync-on-return\"", () => {
   })
 
   it("plays on in lockstep too, with idle input for the hidden seat", () => {
-    const match = setUp({ mode: "lockstep", then: "resync-on-return", afterMS: 5000 })
+    const match = setUp({ mode: "lockstep", policy: "resync-on-return", afterMS: 5000 })
     const [host, guest] = match.peers
     match.frames(60, (seat, at) => pressed(seat, at))
     guest!.visibility.hide()
@@ -183,7 +183,7 @@ describe("hidden: \"resync-on-return\"", () => {
   })
 
   it("waits for seat 0 instead: every save comes from its world", () => {
-    const match = setUp({ then: "resync-on-return", afterMS: 5000 })
+    const match = setUp({ policy: "resync-on-return", afterMS: 5000 })
     const [host, guest] = match.peers
     match.frames(60)
     host!.visibility.hide()
@@ -206,14 +206,14 @@ describe("hidden options", () => {
     if (!links.ok) throw new Error(links.error.field)
     const make = (hidden: unknown) => {
       const peer = makePeer()
-      const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [links.value[0]!], hostClock, step, hidden: hidden as Netcode.HiddenOptions })
+      const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [links.value[0]!], hostClock, step, hidden: hidden as Netcode.HiddenOptions })
       return made.ok ? undefined : made.error.field
     }
     const visibility = MemoryVisibility.make()
-    expect(make({ visibility, afterMS: -1, then: "stall" })).toBe("hidden.afterMS")
-    expect(make({ visibility, afterMS: 0, then: "drop" })).toBe("hidden.then")
-    expect(make({ afterMS: 0, then: "stall" })).toBe("hidden.visibility")
-    expect(make({ visibility, afterMS: 0, then: "stall" })).toBeUndefined()
+    expect(make({ visibility, afterMS: -1, policy: "stall" })).toBe("hidden.afterMS")
+    expect(make({ visibility, afterMS: 0, policy: "drop" })).toBe("hidden.policy")
+    expect(make({ afterMS: 0, policy: "stall" })).toBe("hidden.visibility")
+    expect(make({ visibility, afterMS: 0, policy: "stall" })).toBeUndefined()
   })
 
   it("announces a page hidden from the start", () => {
@@ -224,9 +224,9 @@ describe("hidden options", () => {
     visibility.hide()
     const sessions = [0, 1].map((seat) => {
       const peer = makePeer({ setUp: seat === 0 })
-      const made = Netcode.rollback(peer.runtime, {
+      const made = Netcode.rollback(peer.make, {
         simulate, seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step,
-        hidden: { visibility: seat === 1 ? visibility : MemoryVisibility.make(), afterMS: 1000, then: "stall" }
+        hidden: { visibility: seat === 1 ? visibility : MemoryVisibility.make(), afterMS: 1000, policy: "stall" }
       })
       if (!made.ok) throw new Error(made.error.reason)
       return made.value
@@ -258,7 +258,7 @@ describe("hidden: over a slow, jittery link", () => {
   ] as const
   for (const { count, mode, seed } of lossy) {
     it(`a hide reaches every peer over a link that loses messages: ${count} seats (${mode})`, () => {
-      const match = setUpMatch({ mode, count, seed, latencyMS: 250, jitterMS: 200, loss: 0.1, checksumEvery: 10, hidden: { afterMS: 10_000, then: "resync-on-return" } })
+      const match = setUpMatch({ mode, count, seed, latencyMS: 250, jitterMS: 200, loss: 0.1, checksumEvery: 10, hidden: { afterMS: 10_000, policy: "resync-on-return" } })
       const away = count - 1
       playOn(match, 200)
       match.peers[away]!.visibility.hide()
@@ -275,7 +275,7 @@ describe("hidden: over a slow, jittery link", () => {
 
   it("agrees when a seat hides under a long input delay (rollback)", () => {
     // A message overtaken by a later one lowered the acknowledgements, so the hide announced fewer inputs than the others already ran with.
-    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, inputDelay: 30, maxRollback: 60, checkpoints: 60, checksumEvery: 10, hidden: { afterMS: 10_000, then: "resync-on-return" } })
+    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, inputDelay: 30, maxRollback: 60, checkpoints: 60, checksumEvery: 10, hidden: { afterMS: 10_000, policy: "resync-on-return" } })
     playOn(match, 200)
     match.peers[2]!.visibility.hide()
     playOn(match, 300)
@@ -287,7 +287,7 @@ describe("hidden: over a slow, jittery link", () => {
   })
 
   it("agrees when a seat hides after a resync (lockstep, adaptive delay)", () => {
-    const match = setUpMatch({ mode: "lockstep", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, adaptiveDelay: { min: 0, max: 30 }, checksumEvery: 10, hidden: { afterMS: 10_000, then: "resync-on-return" } })
+    const match = setUpMatch({ mode: "lockstep", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, adaptiveDelay: { min: 0, max: 30 }, checksumEvery: 10, hidden: { afterMS: 10_000, policy: "resync-on-return" } })
     playOn(match, 300)
     playOn(match, 100, { skip: (seat) => seat === 0 })
     match.peers[0]!.session.resync()

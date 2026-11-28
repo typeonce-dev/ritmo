@@ -92,12 +92,14 @@ const seats = Netcode.seats(codec(PlayerInput), {
 })
 if (!seats.ok) throw new Error(seats.error.reason)
 
-const runtime = Game.Runtime.make({
-  services: Game.Runtime.services(
-    Game.Runtime.service(Seats, seats.value.source) // [!code highlight]
-  ),
-  resources: { Inputs: [] }
-}).value
+// The session creates the runtime and hands it a private input source
+const makeRuntime = (source: Netcode.Source<PlayerInput>) =>
+  Game.Runtime.make({
+    services: Game.Runtime.services(
+      Game.Runtime.service(Seats, source) // [!code highlight]
+    ),
+    resources: { Inputs: [] }
+  }).value
 ```
 
 `InputCapture.system` copies the source into `Inputs` each tick, so systems
@@ -113,7 +115,7 @@ channel between peers, or your own `send`, `receive`, and `status`.
 
 ```ts twoslash title="session.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
-import { BrowserHostClock, InputCapture } from "@typeonce/ritmo-browser"
+import { BrowserHostClock, BrowserVisibility, InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode, WebSocketNetworkLink } from "@typeonce/ritmo-netcode"
 interface PlayerInput { readonly dx: number; readonly fire: boolean }
 const Seats = Descriptor.Service<Netcode.Source<PlayerInput>>()("Game/Seats")
@@ -123,19 +125,21 @@ const Game = Schema.bind(Schema.fragment({ resources: { Inputs } }), Root)
 const Capture = InputCapture.system(Game, { name: "Game/Capture", source: Seats, resource: Inputs })
 const simulate = Game.Schedule(Capture)
 declare const seats: Netcode.Seats<PlayerInput>
-const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, seats.source)), resources: { Inputs: [] } }).value
+const makeRuntime = (source: Netcode.Source<PlayerInput>) =>
+  Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, source)), resources: { Inputs: [] } }).value
 const step = Clock.hz(60)
 // ---cut---
 // A socket the game opened, to a relay between the peers
 const socket = new WebSocket("wss://relay.example.com/match/42")
 
-const session = Netcode.rollback(runtime, {
+const session = Netcode.rollback(makeRuntime, {
   simulate,
   seats,
   seat: 1, // seat 0 hosts: every peer starts from its world
   links: [WebSocketNetworkLink.make(socket)], // [!code highlight]
   hostClock: BrowserHostClock.make(window),
-  step
+  step,
+  hidden: { visibility: BrowserVisibility.make(document), afterMS: 30_000, policy: "resync-on-return" }
 })
 ```
 
@@ -198,8 +202,9 @@ const Game = Schema.bind(Schema.fragment({ resources: { Inputs } }), Root)
 const Capture = InputCapture.system(Game, { name: "Game/Capture", source: Seats, resource: Inputs })
 declare const seats: Netcode.Seats<PlayerInput>
 declare const link: NetworkLink.NetworkLink
-const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, seats.source)), resources: { Inputs: [] } }).value
-const options = { seats, seat: 0, links: [link], hostClock: HostClock.standard, step: Clock.hz(60) }
+const makeRuntime = (source: Netcode.Source<PlayerInput>) =>
+  Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, source)), resources: { Inputs: [] } }).value
+const options = { seats, seat: 0, links: [link], hostClock: HostClock.standard, step: Clock.hz(60), hidden: "none" as const }
 // ---cut---
 const Combo = Game.System(
   "Game/Combo",
@@ -210,7 +215,7 @@ const Combo = Game.System(
 )
 
 // @errors: 2375
-Netcode.rollback(runtime, {
+Netcode.rollback(makeRuntime, {
   ...options,
   simulate: Game.Schedule(Capture, Combo)
 })
@@ -268,10 +273,12 @@ each event in three streams: `predicted` while its tick may change,
 `withdrawn` for ticks a rollback undid, and `confirmed` once it cannot.
 
 ```ts twoslash title="sounds.ts"
-import { Descriptor } from "@typeonce/ritmo"
+import { Descriptor, Schema } from "@typeonce/ritmo"
 import type { Netcode } from "@typeonce/ritmo-netcode"
 const Hit = Descriptor.Event<{ readonly kind: "body" | "shield"; readonly x: number }>()("Game/Hit")
-declare const session: Netcode.Session<unknown, never, typeof Hit>
+const Root = Schema.defineRoot("Game")
+const Game = Schema.bind(Schema.fragment({ events: { Hit } }), Root)
+declare const session: Netcode.Session<unknown, never, typeof Game.schema>
 declare const sounds: { readonly play: (kind: "body" | "shield") => void }
 declare const particles: { readonly burst: (tick: number, x: number) => void; readonly cancel: (tick: number) => void }
 // ---cut---
@@ -308,12 +315,13 @@ const Game = Schema.bind(Schema.fragment({ resources: { Inputs } }), Root)
 const Capture = InputCapture.system(Game, { name: "Game/Capture", source: Seats, resource: Inputs })
 const simulate = Game.Schedule(Capture)
 declare const seats: Netcode.Seats<PlayerInput>
-const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, seats.source)), resources: { Inputs: [] } }).value
+const makeRuntime = (source: Netcode.Source<PlayerInput>) =>
+  Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, source)), resources: { Inputs: [] } }).value
 const step = Clock.hz(60)
 declare const socket: WebSocket
 declare const names: ReadonlyArray<string>
 // ---cut---
-const session = Netcode.rollback(runtime, {
+const session = Netcode.rollback(makeRuntime, {
   simulate,
   seats,
   seat: 1,
@@ -324,7 +332,7 @@ const session = Netcode.rollback(runtime, {
     visibility: BrowserVisibility.make(document), // [!code highlight]
     // A tab closed while hidden is out of the match 30 s + timeoutMS later
     afterMS: 30_000,
-    then: "resync-on-return" // [!code highlight]
+    policy: "resync-on-return" // [!code highlight]
   } // [!code highlight]
 })
 if (!session.ok) throw new Error(session.error.reason)

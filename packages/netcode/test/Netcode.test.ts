@@ -74,7 +74,7 @@ describe("Netcode.rollback", () => {
     expect(host!.session.status().epoch).toBe(1)
     expect(guest!.session.status().epoch).toBe(1)
     // Seat 1 never ran its setup: its world is seat 0's.
-    const saved = guest!.runtime.snapshot()
+    const saved = guest!.session.snapshot()
     expect(saved.ok ? saved.value.entities.length : 0).toBe(2)
   })
 
@@ -105,7 +105,7 @@ describe("Netcode.rollback", () => {
     for (let at = 0; at < 60; at++) frame(match, at, (seat) => pressed(seat, at))
     // Seat 1's world drifts outside the session.
     const [host, guest] = match.peers
-    expect(guest!.runtime.tick(drift).ok).toBe(true)
+    expect(guest!.session.render(drift).ok).toBe(true)
     let failure: Netcode.SessionError<unknown> | undefined
     for (let at = 60; at < 200 && failure === undefined; at++) {
       for (const peer of match.peers) {
@@ -159,8 +159,8 @@ describe("Netcode.rollback", () => {
     const hostClock = HostClock.test()
     const links = valueOf(MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 16 }))
     const peers = [makePeer({ drift: -0 }), makePeer({ setUp: false })]
-    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.runtime, {
-      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, checksumEvery: 5
+    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.make, {
+      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, checksumEvery: 5, hidden: "none"
     })))
     for (let at = 0; at < 60; at++) {
       for (const session of sessions) expect(errorOf(session.advance(idle))).toBeUndefined()
@@ -173,14 +173,14 @@ describe("Netcode.rollback", () => {
     const hostClock = HostClock.test()
     const links = valueOf(MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 16 }))
     const peers = [makePeer(), makePeer({ setUp: false })]
-    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.runtime, {
-      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, keepSnapshots: true, checksumEvery: 5
+    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.make, {
+      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, keepSnapshots: true, checksumEvery: 5, hidden: "none"
     })))
     for (let at = 0; at < 20; at++) {
       for (const session of sessions) session.advance(idle)
       hostClock.adjust(stepMS)
     }
-    peers[1]!.runtime.tick(drift)
+    sessions[1]!.render(drift)
     let failure: Netcode.SessionError<unknown> | undefined
     for (let at = 20; at < 60 && failure === undefined; at++) {
       for (const session of sessions) {
@@ -230,7 +230,7 @@ describe("Netcode.rollback", () => {
     const inbox: Array<string> = []
     const link: NetworkLink.NetworkLink = { send: () => {}, receive: () => inbox.splice(0), status: () => NetworkLink.open }
     const peer = makePeer()
-    const session = valueOf(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }))
+    const session = valueOf(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }))
     inbox.push("not json", JSON.stringify({ v: 7, from: 7, epoch: 0, m: [{ k: "hello", session: 1 }] }))
     expect(session.advance(idle).ok).toBe(true)
     expect(session.status().dropped).toBe(2)
@@ -256,21 +256,21 @@ describe("Netcode options", () => {
   const hostClock = HostClock.test()
   const link: NetworkLink.NetworkLink = { send: () => {}, receive: () => [], status: () => NetworkLink.open }
 
-  it("rejects a seat out of range, seats the runtime does not provide, and seats taken by another session", () => {
+  it("rejects a seat out of range and a runtime that does not provide the source handed to makeRuntime", () => {
     const peer = makePeer()
-    const other = makePeer()
-    expect(errorOf(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 2, links: [link], hostClock, step }))).toMatchObject({ field: "seat" })
-    expect(errorOf(Netcode.rollback(peer.runtime, { simulate, seats: other.seats, seat: 0, links: [link], hostClock, step }))).toMatchObject({ field: "seats" })
-    expect(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }).ok).toBe(true)
-    expect(errorOf(Netcode.lockstep(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }))).toMatchObject({
-      field: "seats",
-      reason: expect.stringContaining("already belong to a session")
-    })
+    expect(errorOf(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 2, links: [link], hostClock, step, hidden: "none" }))).toMatchObject({ field: "seat" })
+    expect(errorOf(Netcode.rollback(
+      () => peer.make({ snapshot: () => [idle, idle] }),
+      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
+    ))).toMatchObject({ field: "seats" })
+    expect(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }).ok).toBe(true)
+    // Pure seats config can be reused across sessions: each session gets its own private source.
+    expect(Netcode.lockstep(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }).ok).toBe(true)
   })
 
   it("rejects a maxRollback the runtime's checkpoints cannot cover", () => {
     const peer = makePeer({ checkpoints: 4 })
-    const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 8 })
+    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 8, hidden: "none" })
     expect(errorOf(made)).toMatchObject({ field: "maxRollback", reason: expect.stringContaining("checkpoints") })
   })
 
@@ -286,7 +286,7 @@ describe("session.update", () => {
   it("drives a FixedLoop, answers a halt with one report and a resync, and stops once the session ends", () => {
     const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
     const halts: Array<Netcode.Halted<unknown>> = []
-    const failures: Array<FixedLoop.Failure<Netcode.Ended>> = []
+    const failures: Array<FixedLoop.Failure<Netcode.Ended | Netcode.InvalidLocalInput>> = []
     const ticks: Array<(tick: FixedLoop.Tick) => void> = []
     for (const peer of match.peers) {
       const loop = FixedLoop.start({
@@ -311,7 +311,7 @@ describe("session.update", () => {
       }
     }
     run(60)
-    match.peers[1]!.runtime.tick(drift)
+    match.peers[1]!.session.render(drift)
     run(120)
     expect(halts.map((halt) => halt._tag)).toContain("Desynced")
     // Each halt is reported once, and the resync starts the peers again.

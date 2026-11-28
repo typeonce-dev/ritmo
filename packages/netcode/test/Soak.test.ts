@@ -25,7 +25,7 @@ const soak = (mode: "rollback" | "lockstep", count: number, seed: number) => {
     maxRollback: 60,
     checkpoints: 60,
     checksumEvery: 10,
-    hidden: { afterMS: 10_000, then }
+    hidden: { afterMS: 10_000, policy: then }
   })
   const script: Array<string> = [`${then}`]
   playOn(match, 120)

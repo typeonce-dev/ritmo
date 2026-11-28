@@ -76,7 +76,7 @@ describe("a page that loads again mid-match", () => {
     const inbox: Array<string> = []
     const link: NetworkLink.NetworkLink = { send: () => {}, receive: () => inbox.splice(0), status: () => NetworkLink.open }
     const peer = makePeer({ setUp: false })
-    const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 1, links: [link], hostClock, step, timeoutMS: 1000 })
+    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 1, links: [link], hostClock, step, timeoutMS: 1000, hidden: "none" })
     if (!made.ok) throw new Error(made.error.reason)
     const session = made.value
     let ended: Netcode.SessionError<unknown> | undefined
@@ -176,7 +176,7 @@ describe("a seat the others played on without", () => {
   }
 
   it("is seated again when its hidden page shows after it was counted out", () => {
-    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 20, timeoutMS: 500, checksumEvery: 10, hidden: { afterMS: 500, then: "resync-on-return" } })
+    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 20, timeoutMS: 500, checksumEvery: 10, hidden: { afterMS: 500, policy: "resync-on-return" } })
     playOn(match, 90)
     match.peers[2]!.visibility.hide()
     playOn(match, 150)

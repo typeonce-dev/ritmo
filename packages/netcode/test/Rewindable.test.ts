@@ -64,12 +64,15 @@ const makePeer = () => {
   const seats = Netcode.seats(PlayerInput, { count: 2, idle })
   if (!seats.ok) throw new Error(seats.error.reason)
   const physics = makeWorld()
-  const made = Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source), Game.Runtime.service(Physics, physics.world)),
-    resources: { Inputs: [idle, idle], Time: Clock.start(step), Position: 0 }
-  })
-  if (!made.ok) throw new Error("the starting resources did not validate")
-  return { runtime: made.value, seats: seats.value, physics }
+  const make = (source: Netcode.Source<PlayerInput>) => {
+    const made = Game.Runtime.make({
+      services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Physics, physics.world)),
+      resources: { Inputs: [idle, idle], Time: Clock.start(step), Position: 0 }
+    })
+    if (!made.ok) throw new Error("the starting resources did not validate")
+    return made.value
+  }
+  return { make, seats: seats.value, physics }
 }
 
 describe("Netcode.rollback with a rewindable service", () => {
@@ -79,7 +82,7 @@ describe("Netcode.rollback with a rewindable service", () => {
     if (!links.ok) throw new Error(links.error.field)
     const peers = [0, 1].map((seat) => {
       const peer = makePeer()
-      const session = Netcode.rollback(peer.runtime, { seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, simulate })
+      const session = Netcode.rollback(peer.make, { seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, simulate, hidden: "none" })
       if (!session.ok) throw new Error(session.error.reason)
       return { ...peer, session: session.value }
     })

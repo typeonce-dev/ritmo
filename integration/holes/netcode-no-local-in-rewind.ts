@@ -1,4 +1,4 @@
-// Rule (playbooks/netcode.md): "One schedule every peer ticks the same way, with no local state." (enforced check)
+// Rule (packages/netcode/src/Netcode.ts): "Every rollback/syncTest schedule must be rewindable (no local state)."
 import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
@@ -10,20 +10,18 @@ const Inputs = Descriptor.TransientResource<InputCapture.SnapshotOf<typeof Seats
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Inputs } }), Root)
 const Capture = InputCapture.system(Game, { name: "Game/Capture", source: Seats, resource: Inputs })
-const Stateful = Game.System("Game/Stateful", { local: () => ({ n: 0 }) }, ({ local }) => {
-  local.n += 1
-})
+const Stateful = Game.System("Game/Stateful", { local: () => ({ count: 0 }) }, ({ local }) => { local.count++ })
 const simulate = Game.Schedule(Capture, Stateful)
 
 const seats = Netcode.seats(Input, { count: 2, idle: { dx: 0 } })
 if (!seats.ok) throw new Error(seats.error.reason)
 const links = MemoryNetworkLink.make({ peers: 2, seed: 1, latencyMS: 0, hostClock: HostClock.test() })
 if (!links.ok) throw new Error(links.error.field)
-const runtime = Game.Runtime.make({
-  services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
-  resources: { Inputs: [] }
-}).value
 
-export const session = Netcode.rollback(runtime, {
-  simulate, seats: seats.value, seat: 0, links: [links.value[0]!], hostClock: HostClock.test(), step: Clock.hz(60)
-})
+export const session = Netcode.rollback(
+  (source) => Game.Runtime.make({
+    services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+    resources: { Inputs: [] }
+  }).value,
+  { simulate, seats: seats.value, seat: 0, links: [links.value[0]!], hostClock: HostClock.test(), step: Clock.hz(60), hidden: "none" }
+)

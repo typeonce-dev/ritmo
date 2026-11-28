@@ -73,7 +73,7 @@ export const traffic = (options: TrafficOptions) => {
       receive: inner.receive,
       status: inner.status
     }
-    const session = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat, links: [link], hostClock, step, maxRollback: 16 })
+    const session = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat, links: [link], hostClock, step, maxRollback: 16, hidden: "none" })
     if (!session.ok) throw new Error(session.error.reason)
     let frame = 0
     const update = session.value.update({ input: () => input(seat, frame), onHalted: (error) => halts.push(`seat ${seat}: ${error._tag}`) })
@@ -103,7 +103,7 @@ export const traffic = (options: TrafficOptions) => {
       onTick!({ deltaMS })
       mostInAFrame = Math.max(mostInAFrame, sends - before)
     }
-    return { session: session.value, runtime: peer.runtime, tick, sent: () => sends, last: 0, next: 0 }
+    return { session: session.value, tick, sent: () => sends, last: 0, next: 0 }
   })
   /** A page's frame time: most at 60 Hz, some long (two or three steps in one frame). */
   const frameMS = (): number => {

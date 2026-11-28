@@ -118,10 +118,10 @@ const expectLeaving = ({ match, script, seen }: ReturnType<typeof leaving>) => {
 
 const mixed = (mode: "rollback" | "lockstep", count: number, seed: number) => {
   const random = Random.make(seed * 104729 + count * 31 + (mode === "rollback" ? 0 : 1))
-  const then = random.next() < 0.5 ? "resync-on-return" as const : "stall" as const
+  const policy = random.next() < 0.5 ? "resync-on-return" as const : "stall" as const
   const connection = flaky()
-  const match = setUpMatch({ mode, count, seed, ...network(random), timeoutMS: random.integer(600, 1500), left, hidden: { afterMS: random.integer(0, 2000), then }, wrap: connection.wrap })
-  const script: Array<string> = [then]
+  const match = setUpMatch({ mode, count, seed, ...network(random), timeoutMS: random.integer(600, 1500), left, hidden: { afterMS: random.integer(0, 2000), policy }, wrap: connection.wrap })
+  const script: Array<string> = [policy]
   let frame = 0
   const hitched: Array<number> = Array.from({ length: count }, () => 0)
   const hidden: Array<number> = Array.from({ length: count }, () => 0)

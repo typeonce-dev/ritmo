@@ -6,7 +6,7 @@
 import { Clock, HostClock } from "@typeonce/ritmo"
 import { MemoryNetworkLink, MemoryVisibility, Netcode, type NetworkLink } from "@typeonce/ritmo-netcode"
 
-import { Fired, Game, idle, makePeer, pressed, Seats, simulate, step, type Peer, type PlayerInput } from "./game.ts"
+import { Fired, Game, idle, makePeer, makePeerRuntime, pressed, Root, Seats, simulate, step, type Peer, type PlayerInput } from "./game.ts"
 
 export interface MatchOptions {
   readonly mode: "rollback" | "lockstep"
@@ -29,7 +29,7 @@ export interface MatchOptions {
   readonly checksumEvery?: number
   readonly timeoutMS?: number
   /** The `hidden` option of every peer, on its own page (`peer.visibility`). */
-  readonly hidden?: { readonly afterMS: number; readonly then: Netcode.HiddenPolicy }
+  readonly hidden?: { readonly afterMS: number; readonly policy: Netcode.HiddenPolicy }
   /** What the simulation reads for a seat that left (`seats.left`): idle when omitted. */
   readonly left?: PlayerInput
   /** The link each seat's session is given, around its memory link (a connection that drops, for example). */
@@ -37,7 +37,7 @@ export interface MatchOptions {
 }
 
 export interface MatchPeer extends Peer {
-  readonly session: Netcode.Session<PlayerInput, unknown, typeof Fired>
+  readonly session: Netcode.Session<PlayerInput, unknown, typeof Game.schema, any, any, typeof Root, any>
   /** The input this seat's session recorded, by tick. */
   readonly recorded: Map<number, PlayerInput>
   readonly results: Array<Netcode.Advanced>
@@ -75,11 +75,11 @@ export const setUpMatch = (options: MatchOptions) => {
         : options.inputDelay === undefined ? {} : { inputDelay: options.inputDelay }),
       ...(options.checksumEvery === undefined ? {} : { checksumEvery: options.checksumEvery }),
       ...(options.timeoutMS === undefined ? {} : { timeoutMS: options.timeoutMS }),
-      ...(options.hidden === undefined ? {} : { hidden: { visibility, ...options.hidden } })
+      hidden: options.hidden === undefined ? ("none" as const) : { visibility, ...options.hidden }
     }
     const session = options.mode === "rollback"
-      ? Netcode.rollback(peer.runtime, { ...shared, simulate, ...(options.maxRollback === undefined ? {} : { maxRollback: options.maxRollback }) })
-      : Netcode.lockstep(peer.runtime, { ...shared, simulate })
+      ? Netcode.rollback(peer.make, { ...shared, simulate, ...(options.maxRollback === undefined ? {} : { maxRollback: options.maxRollback }) })
+      : Netcode.lockstep(peer.make, { ...shared, simulate })
     if (!session.ok) throw new Error(session.error.reason)
     return { ...peer, session: session.value, recorded: new Map(), results: [], visibility }
   }
@@ -183,7 +183,7 @@ export const playOn = (
       const advanced = peer.session.advance(local)
       if (!advanced.ok) {
         match.halts.push(`seat ${seat}: ${advanced.error._tag}`)
-        if (!Netcode.isHalted(advanced.error)) match.ended.set(seat, advanced.error)
+        if (!Netcode.isHalted(advanced.error) && advanced.error._tag !== "InvalidLocalInput") match.ended.set(seat, advanced.error)
       }
       else if (advanced.value._tag !== "Waiting" && advanced.value.input !== undefined) peer.recorded.set(advanced.value.input, local)
     }
@@ -236,9 +236,9 @@ export const reference = (
   })
   if (!made.ok) throw new Error("the reference runtime did not start")
   const runtime = made.value
-  const reference = makePeer({ count })
+  const referenceRuntime = makePeerRuntime({ snapshot: () => current }, { count })
   // The same start as the peers: seat 0's set-up world, saved and restored.
-  const saved = reference.runtime.snapshot()
+  const saved = referenceRuntime.snapshot()
   if (!saved.ok || !runtime.restore(JSON.parse(JSON.stringify(saved.value))).ok) throw new Error("the reference could not restore the start")
   const sums: Array<string> = []
   const fired: Array<{ readonly tick: number; readonly value: { readonly seat: number; readonly x: number } }> = []
@@ -262,8 +262,8 @@ export const reference = (
 /** The checksum at the start of each tick of the {@link reference} runtime. */
 export const truth = (peers: ReadonlyArray<MatchPeer>, ticks: number): ReadonlyArray<string> => reference(peers, ticks).sums
 
-export const checksumOf = (peer: Peer): string => {
-  const sum = peer.runtime.checksum()
+export const checksumOf = (peer: { readonly session: { readonly checksum: () => { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } } }): string => {
+  const sum = peer.session.checksum()
   if (!sum.ok) throw new Error("the peer did not checksum")
   return sum.value
 }

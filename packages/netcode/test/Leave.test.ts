@@ -119,7 +119,7 @@ describe("session.leave", () => {
   })
 
   it("is idempotent, and lets go of the visibility", () => {
-    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 20, jitterMS: 0, hidden: { afterMS: 1000, then: "stall" } })
+    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 20, jitterMS: 0, hidden: { afterMS: 1000, policy: "stall" } })
     playOn(match, 60)
     const peer = match.peers[1]!
     expect(peer.visibility.listeners()).toBe(1)
@@ -142,7 +142,7 @@ describe("session.leave", () => {
 
   it("stops the FixedLoop that update drives, with the ended error", () => {
     const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
-    const failures: Array<FixedLoop.Failure<Netcode.Ended>> = []
+    const failures: Array<FixedLoop.Failure<Netcode.Ended | Netcode.InvalidLocalInput>> = []
     const ticks: Array<(tick: FixedLoop.Tick) => void> = []
     let steps = 0
     for (const peer of match.peers) {

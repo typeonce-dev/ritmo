@@ -39,15 +39,23 @@ export const makeMatch = () => {
   const peers = ([0, 1] as const).map((seat) => {
     const seats = Netcode.seats(playerInput, { count: 2, idle })
     if (!seats.ok) throw new Error(seats.error.reason)
-    const { runtime, screen } = makeRuntime(seats.value.source)
-    if (seat === 0 && !runtime.tick(setup).ok) throw new Error("setup failed")
-    const session = Netcode.rollback(runtime, { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, maxRollback: 16 })
+    let screen: ReturnType<typeof makeRuntime>["screen"] | undefined
+    const session = Netcode.rollback(
+      (source) => {
+        const built = makeRuntime(source)
+        screen = built.screen
+        if (seat === 0 && !built.runtime.tick(setup).ok) throw new Error("setup failed")
+        return built.runtime
+      },
+      { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, maxRollback: 16, hidden: "none" }
+    )
     if (!session.ok) throw new Error(session.error.reason)
+    const owned = session.value
     const random = Random.make(11 + seat)
     let held: PlayerInput = idle
     /** A bot: wanders the arena and fires in bursts. */
     const input = (): PlayerInput => {
-      const players = runtime.inspect(ReadPlayers)
+      const players = owned.inspect(ReadPlayers)
       const me = players.find((player) => player.seat === seat)
       // Each frame, a small chance to change what it holds: a guess that
       // repeats the last input is right most of the time, as with people
@@ -60,7 +68,7 @@ export const makeMatch = () => {
       if ((me.y < 15 && held.dy < 0) || (me.y > 85 && held.dy > 0)) held = { ...held, dy: held.dy < 0 ? 1 : -1 }
       return held
     }
-    return { seat, runtime, screen, session: session.value, input, log: new Map<number, TickLog>(), halts: 0, waiting: false }
+    return { seat, screen: screen!, session: owned, input, log: new Map<number, TickLog>(), halts: 0, waiting: false }
   })
   let frame = 0
 
@@ -90,7 +98,7 @@ export const makeMatch = () => {
     frame++
   }
 
-  return { peers, advance, frame: () => frame, players: (seat: number) => peers[seat]!.runtime.inspect(ReadPlayers) }
+  return { peers, advance, frame: () => frame, players: (seat: number) => peers[seat]!.session.inspect(ReadPlayers) }
 }
 
 export type Match = ReturnType<typeof makeMatch>
@@ -114,5 +122,5 @@ if (typeof process !== "undefined" && process.argv[1]?.endsWith("sim.ts")) {
     })))
     before = after
   }
-  console.log("checksums", match.peers.map((peer) => peer.runtime.checksum()))
+  console.log("checksums", match.peers.map((peer) => peer.session.checksum()))
 }

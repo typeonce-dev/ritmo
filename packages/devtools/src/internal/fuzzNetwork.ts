@@ -77,46 +77,63 @@ export const play = (plan: NetworkPlan, timeline: ReadonlyArray<ReadonlyArray<un
   const hostClock = HostClock.test()
   const links = MemoryNetworkLink.make({ peers: plan.count, hostClock, seed: plan.seed, latencyMS: plan.latencyMS, jitterMS: plan.jitterMS, loss: plan.loss })
   if (!links.ok) return { kind: "invalid", message: `network.${links.error.field} is out of range: ${links.error.value}` }
-  const peers: Array<{ readonly runtime: Peer; readonly session: Netcode.Session<unknown, unknown> }> = []
+  const peers: Array<{ readonly session: Netcode.Session<unknown, unknown> }> = []
   for (let seat = 0; seat < plan.count; seat++) {
     const seats = Netcode.seats(plan.codec, { count: plan.count, idle: plan.idle, left: plan.left })
     if (!seats.ok) return { kind: "invalid", message: `the seats' ${seats.error.field} input: ${seats.error.reason}` }
-    const unknown: Array<string> = []
-    const playback: Replay.Playback = {
-      source: <const SourceName extends string, Value extends Source<unknown>>(descriptor: Descriptor.Descriptor<"service", SourceName, Value>): Source<Replay.SourceData<Value>> => {
-        if (descriptor.name !== plan.name) unknown.push(descriptor.name)
-        // `Fuzz.seats` checked that this service is a `Netcode.Source` of the seats' input.
-        return seats.value.source as unknown as Source<Replay.SourceData<Value>>
-      },
-      constant: () => undefined
-    }
-    const target = plan.make(playback)
-    if (unknown.length > 0) return { kind: "invalid", message: `make asked playback.source for ${unknown.join(", ")}: over a network the simulation reads its input from the seats alone` }
-    const runtime = target.runtime as Peer
-    const schedule = target.schedules[plan.schedule]
-    if (schedule === undefined) return { kind: "invalid", message: `make returned no schedule ${plan.schedule}` }
-    // Only seat 0 sets up: every peer starts from its save.
-    if (seat === 0 && plan.setup !== undefined) {
-      const setup = target.schedules[plan.setup]
-      if (setup === undefined) return { kind: "invalid", message: `make returned no schedule ${plan.setup}` }
-      const ticked = runtime.tryTick(setup)
-      if (!ticked.ok) return { kind: "invalid", message: `setup failed with every input neutral: ${JSON.stringify(ticked.error)}` }
-    }
+    let makeError: string | undefined
+    let schedule: unknown
     // `Fuzz.run`'s signature checked that the schedule rewinds and the runtime saves, as `Netcode.rollback` does.
-    const session = (Netcode.rollback as unknown as (runtime: unknown, options: unknown) => ReturnType<typeof Netcode.rollback>)(runtime, {
-      simulate: schedule,
+    const makeRuntime = (source: Netcode.Source<unknown>): Peer => {
+      const unknown: Array<string> = []
+      const playback: Replay.Playback = {
+        source: <const SourceName extends string, Value extends Source<unknown>>(descriptor: Descriptor.Descriptor<"service", SourceName, Value>): Source<Replay.SourceData<Value>> => {
+          if (descriptor.name !== plan.name) unknown.push(descriptor.name)
+          // `Fuzz.seats` checked that this service is a `Netcode.Source` of the seats' input.
+          return source as unknown as Source<Replay.SourceData<Value>>
+        },
+        constant: () => undefined
+      }
+      const target = plan.make(playback)
+      if (unknown.length > 0) makeError = `make asked playback.source for ${unknown.join(", ")}: over a network the simulation reads its input from the seats alone`
+      const runtime = target.runtime as Peer
+      schedule = target.schedules[plan.schedule]
+      if (schedule === undefined) makeError ??= `make returned no schedule ${plan.schedule}`
+      // Only seat 0 sets up: every peer starts from its save.
+      if (seat === 0 && plan.setup !== undefined) {
+        const setup = target.schedules[plan.setup]
+        if (setup === undefined) makeError ??= `make returned no schedule ${plan.setup}`
+        else {
+          const ticked = runtime.tryTick(setup)
+          if (!ticked.ok) makeError ??= `setup failed with every input neutral: ${JSON.stringify(ticked.error)}`
+        }
+      }
+      return runtime
+    }
+    // Peek schedule via first probe if needed; `makeRuntime` sets `schedule` before `rollback` checks it.
+    let probeSchedule: unknown
+    const wrappedMake = (source: Netcode.Source<unknown>): Peer => {
+      const rt = makeRuntime(source)
+      probeSchedule = schedule
+      return rt
+    }
+    const opts: Record<string, unknown> = {
+      get simulate() { return probeSchedule },
       seats: seats.value,
       seat,
       links: [links.value[seat]!],
       hostClock,
       step: plan.step,
       keepSnapshots: true,
+      hidden: "none",
       ...(plan.inputDelay === undefined ? {} : { inputDelay: plan.inputDelay }),
       ...(plan.maxRollback === undefined ? {} : { maxRollback: plan.maxRollback }),
       ...(plan.checksumEvery === undefined ? {} : { checksumEvery: plan.checksumEvery })
-    })
+    }
+    const session = (Netcode.rollback as unknown as (make: (source: Netcode.Source<unknown>) => unknown, options: unknown) => ReturnType<typeof Netcode.rollback>)(wrappedMake, opts)
+    if (makeError !== undefined) return { kind: "invalid", message: makeError }
     if (!session.ok) return { kind: "invalid", message: `network.${session.error.field}: ${session.error.reason}` }
-    peers.push({ runtime, session: session.value as Netcode.Session<unknown, unknown> })
+    peers.push({ session: session.value as Netcode.Session<unknown, unknown> })
   }
 
   const stepMS = plan.step.dt * 1000
@@ -143,13 +160,13 @@ export const play = (plan: NetworkPlan, timeline: ReadonlyArray<ReadonlyArray<un
       }
       if (!advanced.ok) return { kind: "violated", violation: { _tag: "SessionFailed", seat, error: advanced.error }, frame: frame + 1 }
     }
-    for (const [seat, { runtime }] of peers.entries()) {
+    for (const [seat, { session }] of peers.entries()) {
       // A page that is gone holds a world nobody plays.
       if (gone.has(seat)) continue
       for (const invariant of plan.invariants) {
         let message: unknown
         try {
-          message = runtime.inspect(invariant.inspector)
+          message = (session.inspect as (inspector: unknown) => unknown)(invariant.inspector)
         } catch (error) {
           return { kind: "violated", violation: { _tag: "Defect", invariant: invariant.name, error }, frame: frame + 1 }
         }

@@ -111,11 +111,12 @@ const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Inputs } }), Root)
 const Capture = InputCapture.system(Game, { name: "Game/Capture", source: Seats, resource: Inputs })
 declare const seats: Netcode.Seats<PlayerInput>
-const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, seats.source)), resources: { Inputs: [] } }).value!
+const makeRuntime = (source: Netcode.Source<PlayerInput>) =>
+  Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, source)), resources: { Inputs: [] } }).value!
 const simulate = Game.Schedule(Capture)
 declare const input: PlayerInput
 // ---cut---
-const test = Netcode.syncTest(runtime, { simulate, seats, rewind: 8 })
+const test = Netcode.syncTest(makeRuntime, { simulate, seats, rewind: 8 })
 
 if (test.ok) {
   const advanced = test.value.advance(input)

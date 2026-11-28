@@ -80,10 +80,13 @@ describe("WebSocketNetworkLink.shared", () => {
     expect(channel.status()).toEqual(NetworkLink.closed("room closed"))
   })
 
-  it("throws for a game text that would read as the session's", () => {
+  it("fails with ReservedPrefix for a dynamic game text that would read as the session's", () => {
     const { socket, sent } = fake(1)
     const { channel } = WebSocketNetworkLink.shared(socket)
-    expect(() => channel.send("\u0001{}")).toThrow("cannot start with")
+    const bad: string = "\u0001{}"
+    const res = channel.send(bad)
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toMatchObject({ _tag: "ReservedPrefix", text: "\u0001{}" })
     expect(sent).toEqual([])
   })
 
@@ -115,7 +118,7 @@ describe("WebSocketNetworkLink.shared", () => {
     const peers = sockets.map((one, seat) => {
       const { link, channel } = WebSocketNetworkLink.shared(one.socket)
       const peer = makePeer({ setUp: seat === 0 })
-      const session = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat, links: [link], hostClock, step, checksumEvery: 10 })
+      const session = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat, links: [link], hostClock, step, checksumEvery: 10, hidden: "none" })
       if (!session.ok) throw new Error(session.error.reason)
       return { ...peer, session: session.value, channel }
     })

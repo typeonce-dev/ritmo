@@ -119,40 +119,48 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /event-never-read/i
   },
 
-  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
+  // ── Closed holes (now enforced at compile time!) ────────────────────────
   {
     file: "netcode-no-manual-checkpoint-rewind.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "type",
     flag: "2-APIS",
-    fixPattern: /session|checkpoint|rewind/i
+    fixPattern: /Property 'checkpoint' does not exist|Property 'rewind' does not exist/i
   },
   {
     file: "netcode-no-runtime-send.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "type",
     flag: "2-APIS",
-    fixPattern: /session|send|seats/i
+    fixPattern: /Property 'send' does not exist/i
   },
   {
     file: "netcode-no-runtime-events.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "type",
     flag: "2-APIS",
-    fixPattern: /session\.events|events/i
+    fixPattern: /session\.events/i
   },
   {
     file: "netcode-drop-invalid-seat.ts",
-    status: "hole",
-    fixPattern: /seat|Result|invalid/i
+    status: "enforced",
+    layer: "type",
+    fixPattern: /seat must be a whole number 0 or more/i
   },
   {
     file: "netcode-shared-channel-reserved-prefix.ts",
-    status: "hole",
-    fixPattern: /u0001|prefix|Result/i
+    status: "enforced",
+    layer: "type",
+    fixPattern: /reserved for session framing/i
   },
   {
     file: "netcode-hidden-omitted.ts",
-    status: "hole",
-    fixPattern: /hidden/i
+    status: "enforced",
+    layer: "type",
+    fixPattern: /Property 'hidden' is missing/i
   },
+
+  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "save-shape-change-without-migration.ts",
     status: "hole",

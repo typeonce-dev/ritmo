@@ -38,16 +38,18 @@ const simulate = Game.Schedule(
 const makePeer = (codec: Descriptor.StandardSchema<PlayerInput, PlayerInput>) => {
   const seats = Netcode.seats(codec, { count: 2, idle })
   if (!seats.ok) throw new Error(seats.error.reason)
-  const made = Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
-    resources: { Inputs: [idle, idle], Time: Clock.start(step), Sum: 0 }
-  })
-  if (!made.ok) throw new Error("the starting resources did not validate")
-  return { runtime: made.value, seats: seats.value }
+  const make = (source: Netcode.Source<PlayerInput>) => {
+    const made = Game.Runtime.make({
+      services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+      resources: { Inputs: [idle, idle], Time: Clock.start(step), Sum: 0 }
+    })
+    if (!made.ok) throw new Error("the starting resources did not validate")
+    return made.value
+  }
+  return { make, seats: seats.value }
 }
 
 const ReadSum = Game.Inspector("NetSchema/ReadSum", { resources: { sum: Game.System.readResource(Sum) } }, ({ resources }) => resources.sum.get())
-const sumOf = (peer: ReturnType<typeof makePeer>): number => peer.runtime.inspect(ReadSum)
 
 describe("the local input", () => {
   for (const mode of ["rollback", "lockstep"] as const) {
@@ -58,8 +60,8 @@ describe("the local input", () => {
       let current: Array<PlayerInput> = [idle, idle]
       const peers = [0, 1].map((seat) => {
         const peer = makePeer(Clamped)
-        const options = { simulate, seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, checksumEvery: 10 }
-        const session = mode === "rollback" ? Netcode.rollback(peer.runtime, options) : Netcode.lockstep(peer.runtime, options)
+        const options = { simulate, seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, checksumEvery: 10, hidden: "none" as const }
+        const session = mode === "rollback" ? Netcode.rollback(peer.make, options) : Netcode.lockstep(peer.make, options)
         if (!session.ok) throw new Error(session.error.reason)
         const halts: Array<string> = []
         const update = session.value.update({ input: () => current[seat]!, onHalted: (error) => halts.push(`${error._tag}@${"tick" in error ? error.tick : "?"}`) })
@@ -76,29 +78,38 @@ describe("the local input", () => {
       expect(peers.flatMap((peer) => peer.halts)).toEqual([])
       expect(peers[0]!.session.status().verified).toBeGreaterThan(200)
       // The schema clamped seat 1's 5 to 1 on both peers.
-      expect(peers.map(sumOf)).toEqual([1, 1])
+      expect(peers.map((peer) => peer.session.inspect(ReadSum))).toEqual([1, 1])
     })
   }
 
-  it("throws when the input schema rejects it, instead of stalling the match", () => {
+  it("fails with InvalidLocalInput when the input schema rejects it, instead of throwing or stalling", () => {
     const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
     let at = 0
     for (; at < 30; at++) frame(match, at, () => ({ dx: 1, fire: false }))
     // 0.5 is a number, so it compiles; the schema wants a whole dx.
-    expect(() => frame(match, at++, (seat) => seat === 1 ? { dx: 0.5, fire: false } : idle)).toThrow(/does not decode with the input schema: Expected \{ dx, fire \}/)
+    const bad = match.peers[1]!.session.advance({ dx: 0.5, fire: false })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) {
+      expect(bad.error._tag).toBe("InvalidLocalInput")
+      if (bad.error._tag === "InvalidLocalInput") {
+        expect(bad.error.reason).toMatch(/does not decode with the input schema: Expected \{ dx, fire \}/)
+      }
+    }
   })
 
   it("goes through the input schema in a sync test too", () => {
     const peer = makePeer(Clamped)
-    const test = Netcode.syncTest(peer.runtime, { simulate, seats: peer.seats, rewind: 4 })
+    const test = Netcode.syncTest(peer.make, { simulate, seats: peer.seats, rewind: 4 })
     if (!test.ok) throw new Error(test.error.reason)
     const advanced = test.value.advance({ dx: 5, fire: false })
     expect(advanced.ok).toBe(true)
     // Seat 0's 5 clamped to 1, seat 1 idle.
-    expect(sumOf(peer)).toBe(1)
+    expect(test.value.inspect(ReadSum)).toBe(1)
     const rejecting = makePeer(PlayerInput)
-    const strict = Netcode.syncTest(rejecting.runtime, { simulate, seats: rejecting.seats, rewind: 4 })
+    const strict = Netcode.syncTest(rejecting.make, { simulate, seats: rejecting.seats, rewind: 4 })
     if (!strict.ok) throw new Error(strict.error.reason)
-    expect(() => strict.value.advance({ dx: 0.5, fire: false })).toThrow(/does not decode with the input schema/)
+    const bad = strict.value.advance({ dx: 0.5, fire: false })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.error).toMatchObject({ _tag: "InvalidLocalInput", reason: expect.stringContaining("does not decode with the input schema") })
   })
 })

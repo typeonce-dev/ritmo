@@ -1,21 +1,21 @@
 /**
  * The engine behind `Netcode.syncTest`.
  *
- * One peer, no links. Each `advance` runs the next tick with seat 0's input
- * and every other seat's predicted one, keeping the checksum of the world at
- * the start of every tick and a checkpoint. Then it rewinds `rewind` ticks
- * (fewer at the start of the match), runs them again with the same inputs,
- * and compares the checksum at the start of every tick it runs again, and at
- * the present, with the first run's. A rewind is exact, so a difference is
- * state the rewind did not put back: the simulation read something outside
- * the world.
+ * One peer, no links. Owns its runtime created by `makeRuntime(source)`. Each
+ * `advance` runs the next tick with seat 0's input and every other seat's
+ * predicted one, keeping the checksum of the world at the start of every tick
+ * and a checkpoint. Then it rewinds `rewind` ticks (fewer at the start of the
+ * match), runs them again with the same inputs, and compares the checksum at
+ * the start of every tick it runs again, and at the present, with the first
+ * run's. A rewind is exact, so a difference is state the rewind did not put
+ * back: the simulation read something outside the world.
  */
 import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import * as Result from "@typeonce/ritmo/Result"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"
 
-import type { Advanced, InvalidOptions, RewindDiffers, Seats, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
-import { send, stateOf } from "./seats.ts"
+import type { Advanced, InvalidOptions, RewindDiffers, Seats, Source, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
+import { createSource, send, stateOf } from "./seats.ts"
 import type { Driven } from "./session.ts"
 
 export interface SyncTestMakeOptions {
@@ -34,12 +34,16 @@ interface Sum {
   readonly snapshot: Snapshot.WorldSnapshot | undefined
 }
 
-export const make = (runtime: Driven, options: SyncTestMakeOptions): Result.Result<SyncTest<unknown, unknown>, InvalidOptions> => {
+export const make = (
+  makeRuntime: (source: Source<unknown>) => Driven,
+  options: SyncTestMakeOptions
+): Result.Result<SyncTest<unknown, unknown>, InvalidOptions> => {
   const seatsState = stateOf(options.seats)
   if (seatsState === undefined) return invalid("seats", options.seats, "make seats with Netcode.seats")
-  if (seatsState.owner !== undefined) return invalid("seats", options.seats, "these seats already belong to a session: make one Netcode.seats for each runtime")
-  if (!Object.values(runtime.services).includes(options.seats.source)) {
-    return invalid("seats", options.seats, "the runtime does not provide seats.source: give it to Game.Runtime.service(...) for the service the simulation captures")
+  const seatFeed = createSource(seatsState)
+  const runtime = makeRuntime(seatFeed.source)
+  if (!Object.values(runtime.services).includes(seatFeed.source)) {
+    return invalid("seats", options.seats, "the runtime does not provide the source handed to makeRuntime: give it to Game.Runtime.service(...) for the service the simulation captures")
   }
   const depth = options.rewind
   if (!Number.isSafeInteger(depth) || depth < 1) return invalid("rewind", depth, "a whole number of ticks, 1 or more")
@@ -49,7 +53,6 @@ export const make = (runtime: Driven, options: SyncTestMakeOptions): Result.Resu
   if (!runtime.rewind(probe[0]!).ok) {
     return invalid("rewind", depth, "the runtime keeps fewer checkpoints than rewind: give Game.Runtime.make a checkpoints option of at least rewind")
   }
-  seatsState.owner = {}
 
   const count = options.seats.count
   const predict = options.predict ?? ((previous: unknown) => previous)
@@ -96,7 +99,7 @@ export const make = (runtime: Driven, options: SyncTestMakeOptions): Result.Resu
   /** Ticks `tick` with its recorded inputs, after its checkpoint. */
   const runTick = (tick: number): boolean => {
     history.set(tick, runtime.checkpoint(options.simulate))
-    seatsState.current = inputs.get(tick)!
+    seatFeed.setCurrent(inputs.get(tick)!)
     const ticked = runtime.tick(options.simulate)
     if (ticked.ok) return true
     failed = { _tag: "TickFailed", tick, error: ticked.error }
@@ -107,7 +110,7 @@ export const make = (runtime: Driven, options: SyncTestMakeOptions): Result.Resu
     if (failed !== undefined) return Result.failure(failed)
     // As a session would simulate it: the input as it decodes from its message.
     const local = send(seatsState.codec, pressed)
-    if (!local.ok) throw new Error(`Netcode: the local input ${local.error}`)
+    if (!local.ok) return Result.failure({ _tag: "InvalidLocalInput", reason: local.error })
     const tick = next
     const current = last.map((previous, seat) => seat === 0 ? local.value.value : predict(previous))
     last = current
@@ -149,6 +152,11 @@ export const make = (runtime: Driven, options: SyncTestMakeOptions): Result.Resu
 
   return Result.success({
     advance,
-    status: (): SyncTestStatus => ({ tick: next, verified, again, rollbacks })
+    status: (): SyncTestStatus => ({ tick: next, verified, again, rollbacks }),
+    render: (schedule) => runtime.tick(schedule) as never,
+    inspect: (inspector) => runtime.inspect(inspector) as never,
+    snapshot: () => runtime.snapshot(),
+    checksum: () => runtime.checksum(),
+    ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })
   })
 }

@@ -35,9 +35,8 @@ const ReadPlayers = Game.Inspector("Rollback/ReadPlayers", {
 const axis = (value: number): -1 | 0 | 1 => value > 0.5 ? 1 : value < -0.5 ? -1 : 0
 
 interface Peer {
-  readonly runtime: ReturnType<typeof makeRuntime>["runtime"]
   readonly screen: Screen
-  readonly session: Netcode.Session<PlayerInput, unknown>
+  readonly session: Netcode.Session<PlayerInput, unknown, typeof Game.schema, any, any, any, any>
 }
 
 /** Two peers over links with `latencyMS`, seat 0 set up, both waiting for the first save. */
@@ -47,11 +46,18 @@ const makeMatch = (latencyMS: number, hostClock: HostClock.HostClock): readonly 
   const peer = (seat: 0 | 1): Peer => {
     const seats = Netcode.seats(playerInput, { count: 2, idle })
     if (!seats.ok) throw new Error(seats.error.reason)
-    const { runtime, screen } = makeRuntime(seats.value.source)
-    if (seat === 0 && !runtime.tick(setup).ok) throw new Error("setup failed")
-    const session = Netcode.rollback(runtime, { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, maxRollback: 16 })
+    let screen: Screen | undefined
+    const session = Netcode.rollback(
+      (source) => {
+        const built = makeRuntime(source)
+        screen = built.screen
+        if (seat === 0 && !built.runtime.tick(setup).ok) throw new Error("setup failed")
+        return built.runtime
+      },
+      { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, maxRollback: 16, hidden: "none" }
+    )
     if (!session.ok) throw new Error(session.error.reason)
-    return { runtime, screen, session: session.value }
+    return { screen: screen!, session: session.value }
   }
   return [peer(0), peer(1)]
 }
@@ -60,7 +66,7 @@ const makeMatch = (latencyMS: number, hostClock: HostClock.HostClock): readonly 
 const bot = (random: Random.Random, peer: Peer) => {
   let held: PlayerInput = idle
   return (): PlayerInput => {
-    const players = peer.runtime.inspect(ReadPlayers)
+    const players = peer.session.inspect(ReadPlayers)
     const me = players.find((player) => player.seat === 1)
     const you = players.find((player) => player.seat === 0)
     if (random.next() < 0.08) held = { dx: random.pick([-1, 0, 1] as const)!, dy: 0, fire: false }
@@ -115,7 +121,7 @@ export const mount = async (host: HTMLElement): Promise<() => void> => {
     context.fillRect(0, top, arena.width * SCALE, arena.height * SCALE)
     context.strokeStyle = palette.edge
     context.strokeRect(0.5, top + 0.5, arena.width * SCALE - 1, arena.height * SCALE - 1)
-    for (const player of peer.runtime.inspect(ReadPlayers)) {
+    for (const player of peer.session.inspect(ReadPlayers)) {
       context.fillStyle = palette.seats[player.seat]!
       context.fillRect(player.x * SCALE - 6, top + player.y * SCALE - 6, 12, 12)
     }
@@ -150,7 +156,7 @@ export const mount = async (host: HTMLElement): Promise<() => void> => {
       context.fillStyle = palette.background
       context.fillRect(0, 0, canvas.width, canvas.height)
       for (const [seat, peer] of match.peers.entries()) {
-        if (!peer.runtime.tick(draw).ok) halted = `seat ${seat}: the draw failed`
+        if (!peer.session.render(draw).ok) halted = `seat ${seat}: the draw failed`
         drawPeer(peer, seat, seat * (arena.height * SCALE + 20))
       }
       if (halted !== "") {

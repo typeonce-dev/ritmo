@@ -42,19 +42,24 @@ describe("two peers over a real WebSocket relay", () => {
     const peers = sockets.map((socket, seat) => {
       const seats = Netcode.seats(playerInput, { count: 2, idle })
       if (!seats.ok) throw new Error(seats.error.reason)
-      const { runtime } = makeRuntime(seats.value.source)
-      if (seat === 0 && !runtime.tick(setup).ok) throw new Error("setup failed")
-      const session = Netcode.rollback(runtime, {
-        simulate, seats: seats.value, seat, links: [WebSocketNetworkLink.make(socket)], hostClock, step, checksumEvery: 10
-      })
+      const session = Netcode.rollback(
+        (source) => {
+          const { runtime } = makeRuntime(source)
+          if (seat === 0 && !runtime.tick(setup).ok) throw new Error("setup failed")
+          return runtime
+        },
+        {
+          simulate, seats: seats.value, seat, links: [WebSocketNetworkLink.make(socket)], hostClock, step, checksumEvery: 10, hidden: "none"
+        }
+      )
       if (!session.ok) throw new Error(session.error.reason)
-      return { runtime, session: session.value }
+      return { session: session.value }
     })
     for (let frame = 0; frame < 400; frame++) {
-      for (const [seat, { runtime, session }] of peers.entries()) {
+      for (const [seat, { session }] of peers.entries()) {
         const advanced = session.advance({ dx: frame % 50 < 25 ? 1 : -1, dy: seat === 0 ? 1 : -1, fire: (frame + seat) % 9 === 0 })
         if (!advanced.ok) throw new Error(`seat ${seat}, frame ${frame}: ${JSON.stringify(advanced.error)}`)
-        expect(runtime.tick(draw).ok).toBe(true)
+        expect(session.render(draw).ok).toBe(true)
       }
       // Let the sockets deliver.
       await nextTurn()

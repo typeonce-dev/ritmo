@@ -6,22 +6,25 @@
  * session exchanges inputs with the other peers over `NetworkLink`s and
  * ticks the simulation schedule with the input of every seat:
  *
- * - `rollback(runtime, options)` ticks at once, guessing input that has not
+ * - `rollback(makeRuntime, options)` ticks at once, guessing input that has not
  *   arrived (`predict`), and when real input contradicts a guess, rewinds to
  *   the tick it was for and ticks again up to the present (with the
  *   runtime's checkpoints). For real-time games: input feels immediate.
- * - `lockstep(runtime, options)` ticks only once every seat's input for the
+ * - `lockstep(makeRuntime, options)` ticks only once every seat's input for the
  *   tick has arrived. For turn-based or slow-paced games: nothing is ever
  *   run again, so the schedule needs no checkpoints, but every tick waits on
  *   the slowest message.
- * - `syncTest(runtime, options)` runs one peer with no network and rewinds
+ * - `syncTest(makeRuntime, options)` runs one peer with no network and rewinds
  *   and runs again after every tick: run it in the game's tests to prove
  *   the simulation rewinds exactly before shipping a rollback game.
  *
- * The simulation reads input from one source: `seats(codec, { count, idle })`
- * makes it, the game provides `seats.source` as a service and captures it
- * (`InputCapture.system`), and the session fills it before each tick. Remote
- * input never goes through `runtime.send`.
+ * The session owns the runtime it creates via `makeRuntime(source)` and hands
+ * it a private input source (`Netcode.Source<Input>`) that only that session
+ * fills before each tick. The session exposes `render`, `inspect`, `snapshot`,
+ * `checksum`, and `events` — never `checkpoint`, `rewind`, `send`, `restore`,
+ * or raw `runtime.events`. Host schedules and inspectors run through
+ * `session.render` / `session.inspect` cannot read world events at compile
+ * time: read them through `session.events(descriptor)` instead.
  *
  * Seat 0 hosts: once every seat has said hello, it saves its world and
  * every peer, seat 0 too, restores that save at the same tick, so readers
@@ -60,8 +63,8 @@
  * state (held, aimed at) rather than one-frame edges.
  *
  * A hidden browser tab stops its frames and goes silent: pass `hidden` (a
- * `Visibility` and a {@link HiddenPolicy}) so it tells the others instead,
- * and draw `status().hidden`.
+ * `Visibility` and a {@link HiddenPolicy}, or `"none"` for headless peers) so
+ * it tells the others instead, and draw `status().hidden`.
  *
  * @module Netcode
  * @docGroup netcode
@@ -84,14 +87,18 @@
  *
  * const seats = Netcode.seats(PlayerInput, { count: 2, idle: { dx: 0, fire: false } })
  * if (!seats.ok) throw new Error(seats.error.reason)
- * const runtime = Game.Runtime.make({
- *   services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
- *   resources: { Inputs: [] }
- * }).value
  *
- * const session = Netcode.rollback(runtime, {
- *   simulate, seats: seats.value, seat: 0, links: [link], hostClock: BrowserHostClock.make(window), step
- * })
+ * const session = Netcode.rollback(
+ *   (source) => Game.Runtime.make({
+ *     services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+ *     resources: { Inputs: [] }
+ *   }).value,
+ *   {
+ *     simulate, seats: seats.value, seat: 0, links: [link],
+ *     hostClock: BrowserHostClock.make(window), step,
+ *     hidden: "none"
+ *   }
+ * )
  * if (!session.ok) throw new Error(session.error.reason)
  *
  * FixedLoop.start({
@@ -105,9 +112,12 @@
  */
 import type { Clock, FixedLoop, HostClock } from "@typeonce/ritmo"
 import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
+import type * as Debug from "@typeonce/ritmo/Debug"
 import type * as Descriptor from "@typeonce/ritmo/Descriptor"
+import type * as Inspector from "@typeonce/ritmo/Inspector"
 import * as Result from "@typeonce/ritmo/Result"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
+import type * as Schedule from "@typeonce/ritmo/Schedule"
 import type { ExecutableScheduleDefinition, FailureOf } from "@typeonce/ritmo/Schedule"
 import type { ReadonlyValue } from "@typeonce/ritmo/Query"
 import type { Schema } from "@typeonce/ritmo/Schema"
@@ -146,8 +156,6 @@ export interface Seats<Input> {
    * `idle` unless {@link seats} was given one.
    */
   readonly left: Input
-  /** The service the simulation reads input from. One session fills it. */
-  readonly source: Source<Input>
 }
 
 /** An option a constructor rejected, and why. */
@@ -327,14 +335,36 @@ export interface ProtocolMismatch {
   readonly version: unknown
 }
 
+/** The local input handed to `advance` did not pass the seats' input schema. The session stays running. */
+export interface InvalidLocalInput {
+  readonly _tag: "InvalidLocalInput"
+  readonly reason: string
+}
+
+/** `session.drop(seat)` was given a seat number that is not another seat of the match. */
+export interface InvalidSeat {
+  readonly _tag: "InvalidSeat"
+  readonly seat: number
+  readonly ownSeat: number
+  readonly count: number
+  readonly reason: string
+}
+
+/** Rejects negative or non-whole literal seat numbers at compile time. */
+export type ValidSeatNumber<N extends number> =
+  number extends N ? number
+  : `${N}` extends `-${string}` | `${string}.${string}` | `${string}e${string}`
+    ? "seat must be a whole number 0 or more"
+    : N
+
 /** Stops the session until `resync()`: every peer then starts again from the host's world. */
 export type Halted<TickError> = Desynced | CheckpointLost | TickFailed<TickError>
 
 /** Ends the session: every later `advance` fails with the same error. */
 export type Ended = SyncFailed | Disconnected | ProtocolMismatch
 
-/** Why `advance` ran nothing: the session {@link Halted} until `resync()`, or {@link Ended}. */
-export type SessionError<TickError> = Halted<TickError> | Ended
+/** Why `advance` ran nothing: the session {@link Halted} until `resync()`, {@link Ended}, or the local input was {@link InvalidLocalInput}. */
+export type SessionError<TickError> = Halted<TickError> | Ended | InvalidLocalInput
 
 /** Whether the session only stopped until `resync()`, rather than ended. */
 export const isHalted: <TickError>(error: SessionError<TickError>) => error is Halted<TickError> = HaltedInternal.isHalted
@@ -487,11 +517,51 @@ export interface EventStreams<Value> {
   readonly lost: () => EventsLost | undefined
 }
 
+type EventReadIssue<Sys> =
+  Sys extends System.SystemDefinition<infer Spec, any, any, infer Name, any>
+    ? 0 extends 1 & Spec ? never
+      : Spec extends { readonly events: infer Events }
+        ? {
+            [K in keyof Events]: Events[K] extends System.EventRead<infer D>
+              ? `${Name} reads event ${Descriptor.Descriptor.Name<D>}: under a netcode session, rollbacks run ticks again and withdraw predicted events, so read events through session.events(...) instead`
+              : never
+          }[keyof Events]
+        : never
+    : never
+
 /**
- * A networked session around one runtime. `Events` are the events of the
- * runtime's schema, which `events(...)` reads.
+ * Rejects a host schedule run under a netcode session when any of its systems
+ * reads world events (`Game.System.readEvent`). Rollbacks run ticks again and
+ * withdraw predicted ones, so host code must read events through
+ * `session.events(descriptor)` instead.
  */
-export interface Session<Input, TickError, Events extends Descriptor.Descriptor<"event", string, any> = never> {
+export type ValidateNoEventReads<Selected> =
+  [EventReadIssue<Schedule.SystemsIn<Selected>>] extends [never]
+    ? unknown
+    : { readonly __fixNetcodeEvents__: EventReadIssue<Schedule.SystemsIn<Selected>> }
+
+/** Rejects a host inspector under a netcode session when it reads world events. */
+export type ValidateNoEventReadsInspector<Selected> =
+  Selected extends Inspector.InspectorDefinition<any, any, any, any, any>
+    ? [EventReadIssue<Selected["system"]>] extends [never]
+      ? unknown
+      : { readonly __fixNetcodeEvents__: EventReadIssue<Selected["system"]> }
+    : unknown
+
+/**
+ * A networked session that owns its runtime. Exposes `render`, `inspect`,
+ * `snapshot`, `checksum`, and `events` — never `checkpoint`, `rewind`, `send`,
+ * `restore`, or raw `runtime.events`.
+ */
+export interface Session<
+  Input,
+  TickError,
+  S extends Schema.Any = Schema.Any,
+  Services extends Record<string, unknown> = Record<string, unknown>,
+  Resources extends object = object,
+  Root = unknown,
+  Machines extends Record<string, unknown> = Record<string, unknown>
+> {
   /**
    * Runs this frame: reads the links, rolls back if real input contradicts
    * a guess (rollback), records `local` as this seat's input for the tick
@@ -502,10 +572,8 @@ export interface Session<Input, TickError, Events extends Descriptor.Descriptor<
    *
    * `local` goes through the seats' input schema as it will on the other
    * peers (encoded, written as JSON, decoded), and this peer simulates the
-   * decoded value. An input the schema rejects throws: it is a defect in
-   * the game, since the other peers could never decode it. Make the input
-   * the schema's output type before `advance` (round an analog axis the
-   * schema wants whole, for example).
+   * decoded value. An input the schema rejects fails with
+   * {@link InvalidLocalInput} without ending the session.
    */
   readonly advance: (local: Input) => Result.Result<Advanced, SessionError<TickError>>
   /**
@@ -518,41 +586,14 @@ export interface Session<Input, TickError, Events extends Descriptor.Descriptor<
   /**
    * Tells this session that `seat` is gone, when the game's transport knows
    * before the session can: a relay saw its socket close, a server put a
-   * player out. The session stops waiting for the seat at once instead of
-   * after `timeoutMS`, and tells the others, so one peer that calls it is
-   * enough (a relay can tell every peer, a mesh only the one whose channel
-   * closed). The seat is then out of the match on every peer
-   * (`status().left`, `reason: "dropped"`), as after a timeout. A link that
-   * reads `Closed` does this by itself for the seats it carried: `drop` is
-   * for a transport whose link stays open (one link to a relay).
-   *
-   * The seat that decides is the lowest one playing, so a seat dropped by
-   * mistake while it still reaches the others is put out too, and seated
-   * again by a save a moment later; and a `drop` of that lowest seat counts
-   * only once no playing peer hears it. Does nothing before the match
-   * starts, once the seat is out, and once the session ended. Throws for a
-   * `seat` that is not another seat of the match: a defect in the game.
+   * player out. Fails with {@link InvalidSeat} when `seat` is not another
+   * seat of this match (and rejects negative or non-whole literals at compile
+   * time).
    */
-  readonly drop: (seat: number) => void
+  readonly drop: <const N extends number>(seat: ValidSeatNumber<N>) => Result.Result<void, InvalidSeat>
   /**
    * This seat leaves the match on purpose: the player quit the race, the
-   * page goes back to the lobby. The session tells the other peers at once
-   * (its last inputs, then that it leaves, several times against loss) and
-   * ends: every later `advance` fails with `Disconnected` (`who: "self"`,
-   * `reason: "left"`), so a `FixedLoop` driven by `update` stops with it,
-   * and the session unsubscribes from the `hidden` option's visibility.
-   * The others count the seat out as after a `drop`, with `reason: "left"`
-   * (`status().left`), without waiting `timeoutMS`, and play on; when it
-   * was the host, the next seat hosts. The last other seat in the match
-   * ends with `Disconnected` (`who: "others"`).
-   *
-   * Before the match starts, it ends this session too, and seat 0 forgets
-   * its hello: the match waits for a new session of the seat, which is the
-   * lobby's to start or call off. Does nothing once the session ended.
-   *
-   * It sends nothing after it returns and closes no link: the links are the
-   * game's (close a socket the lobby does not share). Use `drop` for
-   * another seat the transport saw go.
+   * page goes back to the lobby.
    *
    * @example
    * ```ts
@@ -578,24 +619,42 @@ export interface Session<Input, TickError, Events extends Descriptor.Descriptor<
    * The `update` of the `FixedLoop` that drives this session: each step
    * advances it with `input()`, and what the frame's steps say goes out as
    * one message per link after its last step (`FixedLoop.StepInFrame`). A
-   * halt is reported to `onHalted` once (a desync is a bug in the game's
-   * determinism: log it) and answered with `resync()`, and the loop keeps
-   * running; the loop stops with the error once the session ended.
-   *
-   * Pass it to `FixedLoop.start` as it is, or call it from the loop's own
-   * `update` with both of the loop's arguments: `(seconds, at) => tick(seconds, at)`.
+   * halt is reported to `onHalted` once and answered with `resync()`, and the
+   * loop keeps running; the loop stops with the error once the session ended
+   * or the local input failed validation.
    */
   readonly update: (options: {
     /** This seat's input for the step, read once per step. */
     readonly input: () => Input
     readonly onHalted: (error: Halted<TickError>) => void
-  }) => (stepSeconds: number, at: FixedLoop.StepInFrame) => Result.Result<void, Ended>
+  }) => (stepSeconds: number, at: FixedLoop.StepInFrame) => Result.Result<void, Ended | InvalidLocalInput>
   readonly status: () => Status
   /**
    * A new host reader of `descriptor`'s events, an event of the runtime's
    * schema: see {@link EventStreams}. It sees the ticks run from now on.
    */
-  readonly events: <D extends Events>(descriptor: D) => EventStreams<ReadonlyValue<Descriptor.Descriptor.Value<D>>>
+  readonly events: <D extends Schema.EventDescriptor<S>>(descriptor: D) => EventStreams<ReadonlyValue<Descriptor.Descriptor.Value<D>>>
+  /**
+   * Runs a host/render schedule against the owned world. Rejects any schedule
+   * whose systems read world events (`Game.System.readEvent`): read events
+   * through `session.events(...)` instead.
+   */
+  readonly render: <const Selected extends AnySchedule<S, Root>>(
+    schedule: Selected & ValidateNoEventReads<Selected> & Runtime.ValidateScheduleArray<readonly [Selected], Services, Resources, Machines>
+  ) => Result.Result<void, FailureOf<Selected>>
+  /**
+   * Evaluates one read-only inspector against the owned world. Rejects any
+   * inspector that reads world events: read them through `session.events(...)`.
+   */
+  readonly inspect: <const Selected extends Inspector.InspectorDefinition<any, any, Root, any, any>>(
+    inspector: Selected & ValidateNoEventReadsInspector<Selected> & Runtime.ValidateInspector<Selected, Services, Resources, Machines>
+  ) => Inspector.Inspector.Value<Selected>
+  /** Takes a snapshot of the owned world (between advances). */
+  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
+  /** Computes the checksum of the owned world (between advances). */
+  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
+  /** Debug handle of the owned runtime, if it was created with `debug`. */
+  readonly debug?: Debug.Handle<S, Root>
 }
 
 /**
@@ -615,7 +674,7 @@ export type HiddenPolicy = "stall" | "resync-on-return"
 
 /**
  * The `hidden` option: how this peer learns that its page hides, and what
- * the others do meanwhile. Every peer passes the same `afterMS` and `then`.
+ * the others do meanwhile. Every peer passes the same `afterMS` and `policy`.
  */
 export interface HiddenOptions {
   /** This peer's page: `BrowserVisibility.make(document)` in the browser, `MemoryVisibility.make()` in tests. */
@@ -627,7 +686,7 @@ export interface HiddenOptions {
    * timeoutMS` after it hid.
    */
   readonly afterMS: number
-  readonly then: HiddenPolicy
+  readonly policy: HiddenPolicy
 }
 
 /** Options both sessions take, with one of {@link Delay}'s. */
@@ -652,14 +711,11 @@ export interface Options<Input> {
   /** Keeps the save of each compared tick until the peers agree, so `Desynced` carries it. Costs a save per comparison. */
   readonly keepSnapshots?: boolean
   /**
-   * Announces to the other peers when this page hides, so they apply a
-   * policy (and show it in `status().hidden`) instead of timing out. The
-   * session unsubscribes from `visibility` once it ends (`leave()` ends it
-   * on purpose). Without it, a
-   * hidden peer is silent, and the others play on without it after
-   * `timeoutMS`.
+   * How this peer handles a hidden tab: pass `{ visibility: BrowserVisibility.make(document), afterMS, policy }`
+   * in a browser game, or `"none"` for a headless test/bot peer that never hides.
+   * Required so browser games cannot accidentally omit hidden-tab handling.
    */
-  readonly hidden?: HiddenOptions
+  readonly hidden: HiddenOptions | "none"
 }
 
 /**
@@ -714,55 +770,55 @@ export interface RollbackOptions<Input> extends Options<Input> {
 }
 
 type AnySchedule<S extends Schema.Any, Root> = ExecutableScheduleDefinition<S, any, Root, any, any>
+type AnyRuntime = Runtime.Runtime<any, any, any, any, any>
+type SchemaOf<R> = R extends Runtime.Runtime<infer S, any, any, any, any> ? S : never
+type ServicesOf<R> = R extends Runtime.Runtime<any, infer Services, any, any, any> ? Services : never
+type ResourcesOf<R> = R extends Runtime.Runtime<any, any, infer Resources, any, any> ? Resources : never
+type RootOf<R> = R extends Runtime.Runtime<any, any, any, infer Root, any> ? Root : never
+type MachinesOf<R> = R extends Runtime.Runtime<any, any, any, any, infer Machines> ? Machines : never
 
 /** Resolves to `unknown` when the runtime can save and restore, otherwise to the fix (as `snapshot` does). */
 type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
 
 /**
- * A rollback session: ticks at once with guesses for missing input, and
- * runs ticks again when real input contradicts them. `simulate` must be
- * rewindable (`runtime.checkpoint`'s rules), the runtime must save and
- * restore (every component and resource constructed or transient), and it
- * must provide `seats.source`.
+ * A rollback session: owns its runtime created by `makeRuntime(source)`, ticks
+ * at once with guesses for missing input, and runs ticks again when real input
+ * contradicts them. `simulate` must be rewindable (`runtime.checkpoint`'s
+ * rules), the runtime must save and restore (every component and resource
+ * constructed or transient), and it must provide the `source` handed to
+ * `makeRuntime`.
  */
 export const rollback = <
-  S extends Schema.Any,
-  Services extends Record<string, unknown>,
-  Resources extends object,
-  Root,
-  Machines extends Record<string, unknown>,
   Input,
-  const Simulate extends AnySchedule<S, Root>
+  R extends AnyRuntime,
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
 >(
-  runtime: Runtime.Runtime<S, Services, Resources, Root, Machines> & ValidateSaveable<S>,
-  options: RollbackOptions<Input> & Delay & {
+  makeRuntime: (source: Source<Input>) => R,
+  options: RollbackOptions<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule every peer ticks the same way. */
-    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], Services, Resources, Machines>
+    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<Session<Input, FailureOf<Simulate>, Schema.EventDescriptor<S>>, InvalidOptions> =>
-  Internal.make("rollback", runtime as unknown as Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, Schema.EventDescriptor<S>>, InvalidOptions>
+): Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
+  Internal.make("rollback", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>
 
 /**
- * A lockstep session: ticks only with every seat's real input, so nothing
- * runs twice. The runtime must save and restore (for the first save and
- * resyncs), and provide `seats.source`.
+ * A lockstep session: owns its runtime created by `makeRuntime(source)`, ticks
+ * only with every seat's real input, so nothing runs twice. The runtime must
+ * save and restore (for the first save and resyncs), and provide the `source`
+ * handed to `makeRuntime`.
  */
 export const lockstep = <
-  S extends Schema.Any,
-  Services extends Record<string, unknown>,
-  Resources extends object,
-  Root,
-  Machines extends Record<string, unknown>,
   Input,
-  const Simulate extends AnySchedule<S, Root>
+  R extends AnyRuntime,
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
 >(
-  runtime: Runtime.Runtime<S, Services, Resources, Root, Machines> & ValidateSaveable<S>,
-  options: Options<Input> & Delay & {
+  makeRuntime: (source: Source<Input>) => R,
+  options: Options<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule every peer ticks the same way. */
-    readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], Services, Resources, Machines>
+    readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<Session<Input, FailureOf<Simulate>, Schema.EventDescriptor<S>>, InvalidOptions> =>
-  Internal.make("lockstep", runtime as unknown as Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, Schema.EventDescriptor<S>>, InvalidOptions>
+): Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
+  Internal.make("lockstep", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>
 
 /** Options of {@link syncTest}: no links and no seat, since one peer plays every seat. */
 export interface SyncTestOptions<Input> {
@@ -799,9 +855,9 @@ export interface RewindDiffers {
 
 /**
  * Why a sync test's `advance` ran nothing. Every later `advance` fails with
- * the same error: a sync test has no resync, since the bug is in the game.
+ * the same error (except `InvalidLocalInput`, which rejects only that call).
  */
-export type SyncTestError<TickError> = RewindDiffers | CheckpointLost | TickFailed<TickError> | SyncFailed
+export type SyncTestError<TickError> = RewindDiffers | CheckpointLost | TickFailed<TickError> | SyncFailed | InvalidLocalInput
 
 /** Where a sync test stands, as `Status` for a session. */
 export interface SyncTestStatus {
@@ -815,44 +871,56 @@ export interface SyncTestStatus {
   readonly rollbacks: number
 }
 
-/** A sync test around one runtime, made by {@link syncTest}. */
-export interface SyncTest<Input, TickError> {
+/** A sync test owning its runtime, made by {@link syncTest}. */
+export interface SyncTest<
+  Input,
+  TickError,
+  S extends Schema.Any = Schema.Any,
+  Services extends Record<string, unknown> = Record<string, unknown>,
+  Resources extends object = object,
+  Root = unknown,
+  Machines extends Record<string, unknown> = Record<string, unknown>
+> {
   /**
    * Runs the next tick with `local` as seat 0's input and every other
    * seat's predicted one, then rewinds `rewind` ticks and runs them again,
    * comparing the world's checksum at the start of every tick with the
    * first run's. Call it once per frame of the test. `local` goes through
    * the input schema as in a session's `advance`, and one the schema
-   * rejects throws.
+   * rejects fails with {@link InvalidLocalInput}.
    */
   readonly advance: (local: Input) => Result.Result<Extract<Advanced, { readonly _tag: "Ran" }>, SyncTestError<TickError>>
   readonly status: () => SyncTestStatus
+  /** Runs a host/render schedule against the owned world (event reads rejected at compile time). */
+  readonly render: <const Selected extends AnySchedule<S, Root>>(
+    schedule: Selected & ValidateNoEventReads<Selected> & Runtime.ValidateScheduleArray<readonly [Selected], Services, Resources, Machines>
+  ) => Result.Result<void, FailureOf<Selected>>
+  /** Evaluates one read-only inspector against the owned world (event reads rejected at compile time). */
+  readonly inspect: <const Selected extends Inspector.InspectorDefinition<any, any, Root, any, any>>(
+    inspector: Selected & ValidateNoEventReadsInspector<Selected> & Runtime.ValidateInspector<Selected, Services, Resources, Machines>
+  ) => Inspector.Inspector.Value<Selected>
+  /** Takes a snapshot of the owned world. */
+  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
+  /** Computes the checksum of the owned world. */
+  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
+  /** Debug handle of the owned runtime, if it was created with `debug`. */
+  readonly debug?: Debug.Handle<S, Root>
 }
 
 /**
- * A sync test: one peer with no network that forces a rollback of `rewind`
- * ticks after every tick and checks the world comes out the same. Run it in
- * the game's tests before shipping a rollback game: state a rewind cannot
- * put back fails `advance` with `RewindDiffers` on the first tick it
- * matters, where two real peers would only desync later and far apart.
- * `simulate` and the runtime are typed as for {@link rollback}, so a
- * schedule that does not compile there does not compile here. To check two
- * peers over a faulty network, use `rollback` over `MemoryNetworkLink`
- * (or `Fuzz.run` with `network` in `@typeonce/ritmo-devtools`).
+ * A sync test: one peer with no network that owns its runtime via
+ * `makeRuntime(source)`, forces a rollback of `rewind` ticks after every tick,
+ * and checks the world comes out the same.
  */
 export const syncTest = <
-  S extends Schema.Any,
-  Services extends Record<string, unknown>,
-  Resources extends object,
-  Root,
-  Machines extends Record<string, unknown>,
   Input,
-  const Simulate extends AnySchedule<S, Root>
+  R extends AnyRuntime,
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
 >(
-  runtime: Runtime.Runtime<S, Services, Resources, Root, Machines> & ValidateSaveable<S>,
-  options: SyncTestOptions<Input> & {
+  makeRuntime: (source: Source<Input>) => R,
+  options: SyncTestOptions<Input> & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule the rollback game ticks. */
-    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], Services, Resources, Machines>
+    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<SyncTest<Input, FailureOf<Simulate>>, InvalidOptions> =>
-  SyncTestInternal.make(runtime as unknown as Internal.Driven, options as unknown as SyncTestInternal.SyncTestMakeOptions) as Result.Result<SyncTest<Input, FailureOf<Simulate>>, InvalidOptions>
+): Result.Result<SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
+  SyncTestInternal.make(makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as SyncTestInternal.SyncTestMakeOptions) as Result.Result<SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>

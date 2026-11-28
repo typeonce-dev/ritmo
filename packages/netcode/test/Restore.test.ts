@@ -53,14 +53,17 @@ const SetUp = Game.System("NetRestore/SetUp", { commands: Game.System.commands(G
 const makePeer = (host: boolean) => {
   const seats = Netcode.seats(PlayerInput, { count: 2, idle })
   if (!seats.ok) throw new Error(seats.error.reason)
-  const made = Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
-    resources: { Inputs: [idle, idle], Time: Clock.start(step), Broken: 0, Combo: 0, Streak: 0 }
-  })
-  if (!made.ok) throw new Error("the runtime did not validate")
-  // Only seat 0 sets its world up before the first save.
-  if (host && !made.value.tick(Game.Schedule(SetUp, Game.Schedule.applyDeferred())).ok) throw new Error("set up failed")
-  return { runtime: made.value, seats: seats.value }
+  const make = (source: Netcode.Source<PlayerInput>) => {
+    const made = Game.Runtime.make({
+      services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+      resources: { Inputs: [idle, idle], Time: Clock.start(step), Broken: 0, Combo: 0, Streak: 0 }
+    })
+    if (!made.ok) throw new Error("the runtime did not validate")
+    // Only seat 0 sets its world up before the first save.
+    if (host && !made.value.tick(Game.Schedule(SetUp, Game.Schedule.applyDeferred())).ok) throw new Error("set up failed")
+    return made.value
+  }
+  return { make, seats: seats.value }
 }
 
 /** Two peers over memory links on one test clock, every halt kept as `tag@tick`. */
@@ -70,10 +73,10 @@ const match = (simulate: "readingDespawns" | "carryingStreak") => {
   if (!links.ok) throw new Error(links.error.field)
   const peers = [0, 1].map((seat) => {
     const peer = makePeer(seat === 0)
-    const options = { seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, checksumEvery: 10 }
+    const options = { seats: peer.seats, seat, links: [links.value[seat]!], hostClock, step, checksumEvery: 10, hidden: "none" as const }
     const session = simulate === "readingDespawns"
-      ? Netcode.rollback(peer.runtime, { ...options, simulate: readingDespawns })
-      : Netcode.rollback(peer.runtime, { ...options, simulate: carryingStreak })
+      ? Netcode.rollback(peer.make, { ...options, simulate: readingDespawns })
+      : Netcode.rollback(peer.make, { ...options, simulate: carryingStreak })
     if (!session.ok) throw new Error(session.error.reason)
     const halts: Array<string> = []
     const update = session.value.update({ input: () => idle, onHalted: (error) => halts.push(`${error._tag}@${"tick" in error ? error.tick : "?"}`) })
