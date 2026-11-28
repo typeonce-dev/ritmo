@@ -99,6 +99,7 @@
     "**/dist/**",
     "**/node_modules/**",
     "coverage/**",
-    ".agents/**"
+    ".agents/**",
+    "integration/holes/*.ts"
   ]
 }
