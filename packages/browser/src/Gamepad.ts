@@ -782,9 +782,17 @@ export interface ScriptedPads<B extends Bindings> extends Pads<B> {
  * snapshot, with its id even while unplugged. Each pad connects at its
  * timeline's first entry, so a pad plugged in later is a timeline that
  * starts later, and an entry with `connected: false` unplugs it.
+ *
+ * Every pad has motors unless `options.motors` says otherwise, one entry
+ * per timeline: `{ motors: [true, false] }` makes the second pad report
+ * `no-motor`, to test a game's fallback for a pad that cannot rumble.
  */
-export const scriptedPads = <const B extends Bindings>(bindings: B, timelines: ReadonlyArray<Timeline>): ScriptedPads<B> => {
-  const each = timelines.map((timeline) => scripted(bindings, timeline))
+export const scriptedPads = <const B extends Bindings>(
+  bindings: B,
+  timelines: ReadonlyArray<Timeline>,
+  options: { readonly motors?: ReadonlyArray<boolean> } = {}
+): ScriptedPads<B> => {
+  const each = timelines.map((timeline, index) => scripted(bindings, timeline, { motors: options.motors?.[index] ?? true }))
   return {
     _tag: "Pads",
     max: each.length,
@@ -835,10 +843,22 @@ export interface Scripted<B extends Bindings> extends Actions<B> {
   readonly frames: () => number
   /**
    * The rumbles played, oldest first, for a test to assert on. A scripted
-   * pad has motors: `rumble(...)` succeeds while it is connected (and is
-   * recorded here, clamped) and fails with `no-pad` otherwise.
+   * pad has motors unless made with `{ motors: false }`: `rumble(...)`
+   * succeeds while it is connected (and is recorded here, clamped), fails
+   * with `no-pad` otherwise, and with `no-motor` (recording nothing) on a
+   * pad without motors.
    */
   readonly rumbles: () => ReadonlyArray<RumbleRequest>
+}
+
+/** Options for {@link scripted}. */
+export interface ScriptedOptions {
+  /**
+   * Whether the pad has motors. Defaults to `true`; `false` makes
+   * `rumble(...)` fail with `no-motor` while connected, as a pad or a
+   * browser that cannot rumble does, to test the game's fallback.
+   */
+  readonly motors?: boolean
 }
 
 /**
@@ -848,8 +868,18 @@ export interface Scripted<B extends Bindings> extends Actions<B> {
  * `connected: false`; `scripted(bindings, [])` is a pad that never connects.
  * Buttons stay held from their press until their release; pressing a held
  * button is not a new press.
+ *
+ * @example
+ * ```ts
+ * const bindings = { jump: ["south"] } as const
+ * // ---cut---
+ * const pad = Gamepad.scripted(bindings, [{ frame: 0 }], { motors: false })
+ * pad.snapshot()
+ * const sent = pad.rumble({ duration: 200, strong: 1, weak: 0.5 }) // fails with no-motor
+ * ```
  */
-export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeline): Scripted<B> => {
+export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeline, options: ScriptedOptions = {}): Scripted<B> => {
+  const motors = options.motors ?? true
   const state = tracker(bindings)
   const byFrame = new Map<number, Array<TimelineEntry>>()
   for (const entry of timeline) {
@@ -894,6 +924,7 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
     rebind: state.rebind,
     rumble(rumble) {
       if (!connected) return rumbleFailed("no-pad")
+      if (!motors) return rumbleFailed("no-motor")
       const played = clampRumble(rumble)
       rumbles.push({ frame, rumble: played })
       return Result.success(played)

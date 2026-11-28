@@ -138,6 +138,24 @@ describe("Gamepad rumble", () => {
     expect(pads.rumble(5, shake).ok).toBe(false)
   })
 
+  it("scripts a pad without motors, to test a game's no-motor branch", () => {
+    const pad = Gamepad.scripted(bindings, [{ frame: 0 }], { motors: false })
+    expect(pad.rumble(shake)).toMatchObject({ ok: false, error: { reason: "no-pad" } })
+    pad.snapshot()
+    expect(pad.rumble(shake)).toEqual({ ok: false, error: { _tag: "RumbleFailure", reason: "no-motor" } })
+    expect(pad.rumbles()).toEqual([])
+
+    const pads = Gamepad.scriptedPads(bindings, [[{ frame: 0 }], [{ frame: 0 }]], { motors: [true, false] })
+    pads.snapshot()
+    expect(pads.rumble(0, shake).ok).toBe(true)
+    expect(pads.rumble(1, shake)).toMatchObject({ ok: false, error: { reason: "no-motor" } })
+    expect(pads.rumbles(1)).toEqual([])
+    // Missing entries have motors.
+    const short = Gamepad.scriptedPads(bindings, [[{ frame: 0 }], [{ frame: 0 }]], { motors: [false] })
+    short.snapshot()
+    expect(short.rumble(1, shake).ok).toBe(true)
+  })
+
   it("passes rumbles through a recording", () => {
     const pad = makePad(0, "pad")
     const recorded = Gamepad.recording(Gamepad.actions(makeHost(pad).host, bindings))

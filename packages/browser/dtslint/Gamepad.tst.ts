@@ -154,3 +154,12 @@ describe("Gamepad rumble", () => {
     expect(Gamepad.actions).type.toBeCallableWith(window, { jump: ["south"] })
   })
 })
+
+describe("Gamepad scripted motors", () => {
+  it("takes whether a scripted pad has motors", () => {
+    expect(Gamepad.scripted).type.toBeCallableWith({ jump: ["south"] }, [], { motors: false })
+    expect(Gamepad.scripted).type.not.toBeCallableWith({ jump: ["south"] }, [], { motors: "no" })
+    expect(Gamepad.scriptedPads).type.toBeCallableWith({ jump: ["south"] }, [[], []], { motors: [true, false] })
+    expect(Gamepad.scriptedPads).type.not.toBeCallableWith({ jump: ["south"] }, [[]], { motors: false })
+  })
+})
