@@ -309,45 +309,51 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /frozen|snapshot/i
   },
 
-  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "upgrade-023-snapshot-queued-commands.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     runDevtools: true,
-    fixPattern: /applyDeferred/i
+    fixPattern: /queued-commands-unapplied|applyDeferred/i
   },
   {
     file: "upgrade-023-rendersync-written-renderable.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     runDevtools: true,
-    fixPattern: /renderable|immutable|redrawOn/i
+    fixPattern: /rendersync-written-renderable|renderable|immutable|redrawOn/i
   },
   {
     file: "upgrade-023-transient-read-before-write.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     runDevtools: true,
     fixPattern: /read-before-write|transient|restore/i
   },
   {
     file: "core-duplicate-machine-name.ts",
-    status: "hole",
-    fixPattern: /duplicate|machine/i
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-duplicate-name|duplicate|machine/i
   },
   {
     file: "core-duplicate-scope-name.ts",
-    status: "hole",
-    fixPattern: /duplicate|scope/i
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-duplicate-name|duplicate|scope/i
   },
   {
     file: "core-render-writes-saved-world.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     runDevtools: true,
-    fixPattern: /render|saved|write|Random/i
+    fixPattern: /render-writes-saved-world|render|saved|write|Random/i
   },
   {
     file: "core-mutate-world-value-in-place.ts",
-    status: "hole",
-    fixPattern: /mutate|readonly|set/i
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-mutate-after-write|mutate|set/i
   }
 ]
 

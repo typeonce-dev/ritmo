@@ -309,6 +309,8 @@ export interface DescribeInput {
   readonly streamLosses: ReadonlyArray<Debug.StreamLoss>
   readonly hasResource: (descriptor: Descriptor.Any) => boolean
   readonly schedules: ReadonlyArray<readonly [string, AnySchedule]>
+  /** Schedule names registered as describe-only (render/host schedules, not simulation). */
+  readonly describeOnlySchedules?: ReadonlySet<string>
   /** The literal schema fingerprint declared in `Game.Runtime.make({ saves })`, if any. */
   readonly declaredSaveSchema: string | undefined
 }
@@ -492,7 +494,92 @@ export const describe = (input: DescribeInput): Debug.Description => {
         message: `${name} is consumed by ${where.join(" and ")}: each run takes what arrived since the previous one, so each sees only what the others left (an input press reaches one of them)`
       })
     }
-    lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents))
+    const transientResources = new Set(
+      resourceDescriptors.filter((descriptor) => DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name)
+    )
+    const transientComponents = new Set(
+      componentDescriptors.filter((descriptor) => DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name)
+    )
+    const describeOnly = input.describeOnlySchedules ?? new Set<string>()
+
+    lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents, transientResources))
+
+    // Warn when a simulation schedule queues commands without a trailing applyDeferred() / applyStateTransitions().
+    for (const [name, schedule] of input.schedules) {
+      if (describeOnly.has(name)) continue
+      const pending: Array<string> = []
+      for (const step of schedule.steps) {
+        if (!Schedule.isSystemStep(step)) {
+          if (step.kind === "applyDeferred" || step.kind === "applyStateTransitions") pending.length = 0
+          continue
+        }
+        const sys = described.get(step as AnySystem)
+        if (sys === undefined) continue
+        const cmds = sys.commands
+        const queues = cmds.spawns.length > 0 || cmds.inserts.length > 0 || cmds.removes.length > 0 ||
+          cmds.despawns.length > 0 || cmds.despawnsScope.length > 0 || cmds.relates.length > 0
+        if (queues) pending.push(sys.name)
+      }
+      if (pending.length > 0) {
+        lints.push({
+          severity: "warning",
+          code: "queued-commands-unapplied",
+          subject: name,
+          message: `in ${name}, ${[...new Set(pending)].join(", ")} queue commands with no applyDeferred() or applyStateTransitions() after them: runtime.snapshot() and runtime.checksum() fail with QueuedCommands until commands are applied`
+        })
+      }
+    }
+
+    // Warn when a RenderSync system's renderable component is written by a Query.write slot (causes node recreation).
+    const renderSyncKey = Symbol.for("ritmo/renderSyncRenderable")
+    const renderables = new Map<string, Array<string>>()
+    for (const step of steps) {
+      const renderableName = (step as unknown as Record<PropertyKey, unknown>)[renderSyncKey]
+      if (typeof renderableName !== "string") continue
+      const list = renderables.get(renderableName)
+      if (list) list.push(step.name)
+      else renderables.set(renderableName, [step.name])
+    }
+    for (const [renderableName, renderSystems] of renderables) {
+      const writers = [...new Set(systems.flatMap((sys) =>
+        sys.queries.some((q) => q.writes.includes(renderableName)) ? [sys.name] : []
+      ))]
+      if (writers.length === 0) continue
+      lints.push({
+        severity: "warning",
+        code: "rendersync-written-renderable",
+        subject: renderableName,
+        message: `${renderableName} is the renderable of ${[...new Set(renderSystems)].join(", ")} and is written by ${writers.join(", ")}: RenderSync destroys and recreates the node whenever its renderable value changes`
+      })
+    }
+
+    // Warn when a describe-only (render) schedule writes saved (non-transient) world state.
+    if (describeOnly.size > 0) {
+      for (const [name, schedule] of input.schedules) {
+        if (!describeOnly.has(name)) continue
+        for (const step of schedule.steps) {
+          if (!Schedule.isSystemStep(step)) continue
+          const sys = described.get(step as AnySystem)
+          if (sys === undefined) continue
+          const savedComponents = [...new Set([
+            ...sys.queries.flatMap((q) => q.writes),
+            ...sys.commands.spawns,
+            ...sys.commands.inserts,
+            ...sys.commands.removes
+          ])].filter((c) => !transientComponents.has(c))
+          const savedResources = sys.resources.writes.filter((r) => !transientResources.has(r))
+          const savedMachines = [...new Set([...sys.machines.updates, ...sys.machines.next])]
+          for (const written of [...savedComponents, ...savedResources, ...savedMachines]) {
+            lints.push({
+              severity: "warning",
+              code: "render-writes-saved-world",
+              subject: written,
+              message: `render schedule ${name}'s system ${sys.name} writes saved world state ${written}: render schedules must never mutate saved simulation state (or draw from the world's Random resource)`
+            })
+          }
+        }
+      }
+    }
     // Each named schedule is checked as one tick; `tick` checks this at compile time.
     for (const [name, schedule] of input.schedules) {
       for (const issue of OrderInternal.tickOrderIssues(schedule.steps)) {
@@ -692,6 +779,12 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return "fine when a one-run lag is intended (input before movement); otherwise move the reader after the writer, or read with Game.System.thisTick to make it an error"
     case "save-schema-changed":
       return `add the next Snapshot.migration(...) step so older saves still load, and update the fingerprint in Snapshot.migrations("${subject}", ...)`
+    case "queued-commands-unapplied":
+      return `end ${subject} with Game.Schedule.applyDeferred() (or applyStateTransitions()) so queued commands commit before runtime.snapshot() or runtime.checksum()`
+    case "rendersync-written-renderable":
+      return `key RenderSync on an immutable renderable component instead of ${subject}, and move mutable fields into a component listed in redrawOn and read through select`
+    case "render-writes-saved-world":
+      return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
   }
 }
 
@@ -719,7 +812,8 @@ const accessesOf = (system: Debug.SystemDescription): Record<"component" | "reso
 const readBeforeWriteLints = (
   schedules: ReadonlyArray<readonly [string, AnySchedule]>,
   described: ReadonlyMap<AnySystem, Debug.SystemDescription>,
-  externallyWrittenEvents: ReadonlySet<string>
+  externallyWrittenEvents: ReadonlySet<string>,
+  transientResources: ReadonlySet<string>
 ): Array<Omit<Debug.Lint, "fix">> => {
   const lints: Array<Omit<Debug.Lint, "fix">> = []
   for (const [name, schedule] of schedules) {
@@ -737,9 +831,12 @@ const readBeforeWriteLints = (
           .map((step) => step.system.name))]
         if (readers.length === 0) continue
         const writer = steps[writerIndex]!.system.name
-        const sees = kind === "event" ? `${subject} events one run late` : `the ${subject} value from the previous run`
+        const isTransientResource = kind === "resource" && transientResources.has(subject)
+        const sees = kind === "event" ? `${subject} events one run late`
+          : isTransientResource ? `the starting value of transient resource ${subject} on the first step after runtime.restore(...)`
+          : `the ${subject} value from the previous run`
         lints.push({
-          severity: "info",
+          severity: isTransientResource ? "warning" : "info",
           code: "read-before-write",
           subject,
           message: `in ${name}, ${readers.join(", ")} ${readers.length === 1 ? "runs" : "run"} before ${writer} writes ${subject}, so ${readers.length === 1 ? "it sees" : "they see"} ${sees}`

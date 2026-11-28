@@ -4306,11 +4306,13 @@ const makeValidatedRuntime = <
     return Result.success(cursor)
   }
 
+  let describeOnlySchedules = new Set<string>()
   const handle: Debug.Handle<S, Root> = {
     beginFrame: beginFrame as Debug.Handle<S, Root>["beginFrame"],
-    nameSchedules(named) {
+    nameSchedules(named, opts) {
       scheduleNames.clear()
       for (const [name, schedule] of Object.entries(named)) scheduleNames.set(schedule, name)
+      describeOnlySchedules = new Set(opts?.describeOnly ?? [])
     },
     declareHostEvents(declared) {
       hostEvents = new Set(declared.map((descriptor) => descriptor.name))
@@ -4347,6 +4349,7 @@ const makeValidatedRuntime = <
       streamLosses: [...streamLosses.values()],
       hasResource: (descriptor) => hasResourceKey(descriptor.key),
       schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
+      describeOnlySchedules,
       declaredSaveSchema: options.saves?.schema
     }),
     dump,

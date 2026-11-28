@@ -115,3 +115,36 @@ tester.run("no-dom-replace-in-render", plugin.rules["no-dom-replace-in-render"]!
     }
   ]
 })
+
+tester.run("no-duplicate-name", plugin.rules["no-duplicate-name"]!, {
+  valid: [
+    `const A = Game.StateMachine("Game/Flow", { A: {} }); const B = Game.StateMachine("Game/Phase", { A: {} })`,
+    `const S1 = Game.EntityScope("Game/Level"); const S2 = Game.EntityScope("Game/Wave")`
+  ],
+  invalid: [
+    {
+      code: `const A = Game.StateMachine("Game/Flow", { A: {} }); const B = Game.StateMachine("Game/Flow", { B: {} })`,
+      errors: [{ messageId: "duplicate", data: { category: "state machine", name: "Game/Flow" } }]
+    },
+    {
+      code: `const S1 = Game.EntityScope("Game/Level"); const S2 = Game.EntityScope("Game/Level")`,
+      errors: [{ messageId: "duplicate", data: { category: "entity scope", name: "Game/Level" } }]
+    }
+  ]
+})
+
+tester.run("no-mutate-after-write", plugin.rules["no-mutate-after-write"]!, {
+  valid: [
+    `Game.System("Game/Move", { queries: { moved: Moved } }, ({ queries }) => { for (const e of queries.moved.each()) { const next = { x: 1, y: 2 }; next.x = 3; queries.moved.data.pos.set(e, next) } })`
+  ],
+  invalid: [
+    {
+      code: `Game.System("Game/Move", { queries: { moved: Moved } }, ({ queries }) => { for (const e of queries.moved.each()) { const next = { x: 1, y: 2 }; queries.moved.data.pos.set(e, next); next.x = 99 } })`,
+      errors: [{ messageId: "mutatedAfterWrite", data: { name: "next" } }]
+    },
+    {
+      code: `Game.System("Game/Emit", { events: { hit: Game.System.writeEvent(Hit) } }, ({ events }) => { const payload = { ids: [1] }; events.hit.emit(payload); payload.ids.push(2) })`,
+      errors: [{ messageId: "mutatedAfterWrite", data: { name: "payload" } }]
+    }
+  ]
+})

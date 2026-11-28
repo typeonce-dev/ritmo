@@ -12,13 +12,10 @@
 2. Give every saved value a schema from the game's one schema library: [`../references/schemas.md`](../references/schemas.md) (with [`zod.md`](../references/zod.md) or [`effect.md`](../references/effect.md) for those libraries).
 3. Pin the saved schema fingerprint in `Snapshot.migrations("<hash>", ...)` (shown in `ritmo-devtools lint`); `ritmo-devtools lint` fails with `save-schema-changed` when any saved shape changes without adding the next migration step and updating the fingerprint.
 4. To upgrade Ritmo, read each package's `CHANGELOG.md` from the installed version up, apply each breaking entry's fix, then fix the remaining compile errors as their messages say.
-   Compile errors and lints find most breaks. These still compile, so check each one the upgrade crosses:
+   Compile errors and lints find most breaks. These behavioral/external-format changes still compile, so check each one the upgrade crosses:
    - 0.13: saves of snapshot format 2 are rejected before migrations run; the `Snapshot.version` JSDoc says how to rewrite one.
    - 0.15: the devtools monitor and its "Save replay" button are gone: bind `recorder.save(reason)` to a key in the host.
-   - 0.23: `restore` leaves nothing of the world it replaced. A transient resource, and a resource or machine the save lacks, takes the value the runtime was made with instead of keeping its own: set again after `restore` what the game kept in one.
-   - 0.23: `runtime.snapshot()` and `runtime.checksum()` fail with `QueuedCommands` while a command waits for a marker: end the schedule the save follows with `Game.Schedule.applyDeferred()`.
-   - 0.23: `RenderSync` makes a node again whenever a system writes its renderable with a new value: count `create` calls, and key a sync whose renderable systems write on a component that never changes, reading the written one through a required `select` slot.
-   - 0.23: a transient resource filled late in a step and read early in the next reads its starting value in the first step after `restore`: fill it at the start of the schedule (`ritmo-devtools lint` notes it as `read-before-write`).
+   - 0.23: `restore` resets transient resources and absent resources/machines to the values `Game.Runtime.make` was given: set again after `restore` what the game kept in one.
    - 0.23: `Clock.duration` rounds a half step up: such a duration is one step longer, and replays recorded with it diverge.
    - 0.23: `FlowField` gives a way out of blocked cells, and `Collide2.moveCircle` / `pushOut` no longer pass through walls closing in: AI and balance numbers move. Find the change that moved a baseline before recording it again.
    - 0.23: a key pressed with Ctrl or Cmd presses no action unless the bindings hold `"Control"` or `"Meta"`; a gamepad without the standard mapping reads its buttons only (`standard: false`).

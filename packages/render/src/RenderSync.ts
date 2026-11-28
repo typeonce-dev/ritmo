@@ -447,7 +447,7 @@ export const system = <
     else options.apply(node, context)
   }
 
-  return System(options.name, {
+  const built = System(options.name, {
     queries,
     removed: removedReads,
     resources,
@@ -483,7 +483,9 @@ export const system = <
     for (const entity of queries["sync"].each()) sync(registry, sources, applies, entity, data, services, resources)
 
     if (hierarchy !== undefined) reattach(registry, queries["parented"], lookup, hierarchy)
-  }) as RenderSystem<S, Root, Registry | Services[keyof Services] | Resources[keyof Resources] | ConditionNeedsFromConditions<When>>
+  }) as Record<PropertyKey, unknown>
+  built[Symbol.for("ritmo/renderSyncRenderable")] = options.renderable.name
+  return built as unknown as RenderSystem<S, Root, Registry | Services[keyof Services] | Resources[keyof Resources] | ConditionNeedsFromConditions<When>>
 }
 
 // The lookups `reattach` uses, with the generic ids erased.

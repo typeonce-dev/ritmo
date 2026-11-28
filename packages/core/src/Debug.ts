@@ -89,7 +89,8 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * `onEnter(Game/Flow=Playing)`. Naming again replaces earlier names.
    */
   readonly nameSchedules: (
-    schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>
+    schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>,
+    options?: { readonly describeOnly?: ReadonlyArray<string> }
   ) => void
   /**
    * Declares the events the host publishes with `runtime.send`, so
@@ -405,6 +406,9 @@ export interface Lint {
     | "service-consumed-twice"
     | "service-lint"
     | "save-schema-changed"
+    | "queued-commands-unapplied"
+    | "rendersync-written-renderable"
+    | "render-writes-saved-world"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */

@@ -29,6 +29,7 @@
       "rules": {
         "ritmo/handle-runtime-result": "error",
         "ritmo/prefix-descriptor-and-system-names": "error",
+        "ritmo/no-duplicate-name": "error",
         "ritmo/no-state-spread": "error",
         "ritmo/no-kept-query-values": "error",
         "ritmo/no-runtime-call-in-system": "error",
@@ -52,6 +53,7 @@
         "ritmo/no-float-timers": "error",
         "ritmo/no-locale-in-simulation": "error",
         "ritmo/no-module-state-in-simulation": "error",
+        "ritmo/no-mutate-after-write": "error",
         "ritmo/no-rows-in-system": "error",
         "ritmo/check-stream-lagged": "error"
       }
@@ -98,6 +100,7 @@
         "ritmo/no-float-timers": "off",
         "ritmo/no-locale-in-simulation": "off",
         "ritmo/no-module-state-in-simulation": "off",
+        "ritmo/no-mutate-after-write": "off",
         "ritmo/no-rows-in-system": "off",
         "ritmo/check-stream-lagged": "off",
         // Review pages with their own shortcuts and DOM kits, not games.
