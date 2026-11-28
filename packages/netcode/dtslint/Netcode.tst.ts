@@ -43,7 +43,6 @@ const hostClock = HostClock.test()
 declare const link: NetworkLink.NetworkLink
 declare const theLinks: ReadonlyArray<MemoryNetworkLink.MemoryNetworkLink>
 const options = { seats: theSeats, seat: 0, links: [link], hostClock, step }
-declare const channelName: string
 
 describe("Netcode.seats", () => {
   it("infers the input type from the schema", () => {
@@ -224,13 +223,22 @@ describe("WebSocketNetworkLink and WebRtcNetworkLink", () => {
     expect(WebSocketNetworkLink.make(new WebSocket("wss://relay.example.com"))).type.toBe<NetworkLink.NetworkLink>()
   })
 
-  it("share a socket under a prefix the game's own messages never start with", () => {
-    expect(WebSocketNetworkLink.make(new WebSocket("wss://relay.example.com"), { prefix: "n" })).type.toBe<NetworkLink.NetworkLink>()
-    expect(WebSocketNetworkLink.make).type.toBeCallableWith(new WebSocket("wss://relay.example.com"), { prefix: channelName })
-    // @ts-expect-error prefix is a non-empty string that the game's own messages never start with
-    WebSocketNetworkLink.make(new WebSocket("wss://relay.example.com"), { prefix: "" })
-    expect(WebSocketNetworkLink.make).type.not.toBeCallableWith(new WebSocket("wss://relay.example.com"), { prefix: 1 })
-    expect(WebSocketNetworkLink.make).type.not.toBeCallableWith(new WebSocket("wss://relay.example.com"), {})
+  it("share one socket between a session and the game's own messages", () => {
+    const split = WebSocketNetworkLink.shared(new WebSocket("wss://relay.example.com"))
+    expect(split).type.toBe<WebSocketNetworkLink.Shared>()
+    expect(split.link).type.toBe<NetworkLink.NetworkLink>()
+    expect<WebSocketNetworkLink.GameChannel>().type.toBe<{
+      readonly send: (text: string) => void
+      readonly receive: () => ReadonlyArray<string>
+      readonly status: () => NetworkLink.Status
+    }>()
+    expect(WebSocketNetworkLink.shared).type.not.toBeCallableWith({ send: (_: string) => {} })
+    expect(split.channel.send).type.not.toBeCallableWith({ ready: true })
+  })
+
+  it("tell a relay which texts are the session's", () => {
+    expect(WebSocketNetworkLink.isSession("text")).type.toBe<boolean>()
+    expect(WebSocketNetworkLink.isSession).type.not.toBeCallableWith(new Uint8Array(1))
   })
 
   it("reject what is not a socket", () => {

@@ -42,51 +42,90 @@ describe("WebSocketNetworkLink.make", () => {
     expect(link.status()).toEqual(NetworkLink.closed("server restarted"))
   })
 
-  it("shares a socket with the game's own messages under a prefix", () => {
+})
+
+describe("WebSocketNetworkLink.shared", () => {
+  it("splits one socket: neither the session nor the game sees the other's messages", () => {
     const { socket, sent, emit } = fake(1)
-    const link = WebSocketNetworkLink.make(socket, { prefix: "n" })
-    // The game's own message on the same socket, as its lobby sends it.
-    socket.send(JSON.stringify({ lobby: "ready" }))
+    const { link, channel } = WebSocketNetworkLink.shared(socket)
+    channel.send("{\"lobby\":\"ready\"}")
     link.send("{\"v\":7}")
-    expect(sent).toEqual(["{\"lobby\":\"ready\"}", "n{\"v\":7}"])
-    // Lobby messages, a binary one, and the session's, mixed in one stream: the link reads only its own, without the prefix.
+    // The game's own text goes as it is; the session's carries the mark.
+    expect(sent).toEqual(["{\"lobby\":\"ready\"}", "\u0001{\"v\":7}"])
+    expect(sent.map(WebSocketNetworkLink.isSession)).toEqual([false, true])
     emit("message", { data: "{\"lobby\":\"start\"}" })
-    emit("message", { data: "n{\"from\":1}" })
-    emit("message", { data: new Uint8Array([110]) })
-    emit("message", { data: "{\"chat\":\"n\"}" })
-    emit("message", { data: "n" })
-    emit("message", { data: "n{\"from\":2}" })
-    expect(link.receive()).toEqual(["{\"from\":1}", "", "{\"from\":2}"])
+    emit("message", { data: "\u0001{\"from\":1}" })
+    emit("message", { data: new Uint8Array([1, 2]) })
+    emit("message", { data: "plain text" })
+    emit("message", { data: "" })
+    emit("message", { data: "\u0001{\"from\":2}" })
+    expect(link.receive()).toEqual(["{\"from\":1}", "{\"from\":2}"])
+    expect(channel.receive()).toEqual(["{\"lobby\":\"start\"}", "plain text", ""])
     expect(link.receive()).toEqual([])
+    expect(channel.receive()).toEqual([])
   })
 
-  it("rejects an empty prefix", () => {
-    const { socket } = fake(1)
-    // @ts-expect-error the game's own messages never start with
-    expect(() => WebSocketNetworkLink.make(socket, { prefix: "" })).toThrow("non-empty string")
+  it("drops what is sent while the socket is not open, and closes both with the socket", () => {
+    const { socket, sent, emit } = fake(0)
+    const { link, channel } = WebSocketNetworkLink.shared(socket)
+    link.send("too early")
+    channel.send("too early")
+    expect(sent).toEqual([])
+    socket.readyState = 1
+    expect(link.status()).toEqual(NetworkLink.open)
+    expect(channel.status()).toEqual(NetworkLink.open)
+    socket.readyState = 3
+    emit("close", { reason: "room closed" })
+    expect(link.status()).toEqual(NetworkLink.closed("room closed"))
+    expect(channel.status()).toEqual(NetworkLink.closed("room closed"))
   })
 
-  it("plays a match of two over sockets that also carry a lobby, through a relay that forwards both", () => {
+  it("throws for a game text that would read as the session's", () => {
+    const { socket, sent } = fake(1)
+    const { channel } = WebSocketNetworkLink.shared(socket)
+    expect(() => channel.send("\u0001{}")).toThrow("cannot start with")
+    expect(sent).toEqual([])
+  })
+
+  it("tells the relay which texts are the session's", () => {
+    expect(WebSocketNetworkLink.isSession("\u0001{\"v\":7}")).toBe(true)
+    expect(WebSocketNetworkLink.isSession(JSON.stringify({ k: "\u0001" }))).toBe(false)
+    expect(WebSocketNetworkLink.isSession(JSON.stringify("\u0001"))).toBe(false)
+    expect(WebSocketNetworkLink.isSession("")).toBe(false)
+    expect(WebSocketNetworkLink.isSession("x\u0001")).toBe(false)
+  })
+
+  it("plays a match of two through a relay that forwards the session's messages and answers the lobby's itself", () => {
     const hostClock = HostClock.test()
     const sockets = [fake(1), fake(1)]
-    // A room: every text message from one socket goes to the other, the lobby's and the match's alike.
+    // The room: a session message goes to the other page untouched; the lobby's are the room's to answer.
+    const room: Array<unknown> = []
     const relay = () => {
-      for (const [from, one] of sockets.entries()) for (const data of one.sent.splice(0)) sockets[1 - from]!.emit("message", { data })
+      for (const [from, one] of sockets.entries()) {
+        for (const text of one.sent.splice(0)) {
+          if (WebSocketNetworkLink.isSession(text)) sockets[1 - from]!.emit("message", { data: text })
+          else {
+            room.push(JSON.parse(text))
+            for (const each of sockets) each.emit("message", { data: JSON.stringify({ echo: JSON.parse(text) }) })
+          }
+        }
+      }
     }
     const lobby: Array<Array<unknown>> = [[], []]
     const peers = sockets.map((one, seat) => {
-      one.socket.addEventListener("message", (event) => {
-        if (typeof event.data === "string" && !event.data.startsWith("n")) lobby[seat]!.push(JSON.parse(event.data))
-      })
+      const { link, channel } = WebSocketNetworkLink.shared(one.socket)
       const peer = makePeer({ setUp: seat === 0 })
-      const session = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat, links: [WebSocketNetworkLink.make(one.socket, { prefix: "n" })], hostClock, step, checksumEvery: 10 })
+      const session = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat, links: [link], hostClock, step, checksumEvery: 10 })
       if (!session.ok) throw new Error(session.error.reason)
-      return { ...peer, session: session.value }
+      return { ...peer, session: session.value, channel }
     })
     for (let at = 0; at < 240; at++) {
       // The lobby keeps talking during the match.
-      if (at % 30 === 0) for (const [seat, one] of sockets.entries()) one.socket.send(JSON.stringify({ chat: at, from: seat }))
-      for (const [seat, peer] of peers.entries()) expect(peer.session.advance(pressed(seat, at)).ok).toBe(true)
+      if (at % 30 === 0) for (const [seat, peer] of peers.entries()) peer.channel.send(JSON.stringify({ chat: at, from: seat }))
+      for (const [seat, peer] of peers.entries()) {
+        expect(peer.session.advance(pressed(seat, at)).ok).toBe(true)
+        for (const text of peer.channel.receive()) lobby[seat]!.push(JSON.parse(text))
+      }
       relay()
       hostClock.adjust(step.dt * 1000)
     }
@@ -95,8 +134,9 @@ describe("WebSocketNetworkLink.make", () => {
       expect(status.dropped).toBe(0)
       expect(status.verified).toBeGreaterThan(150)
     }
-    expect(lobby[1]).toHaveLength(8)
-    expect(lobby[0]).toEqual(Array.from({ length: 8 }, (_, index) => ({ chat: index * 30, from: 1 })))
+    expect(room).toHaveLength(16)
+    // Every page saw every echo of the room, and nothing of the session.
+    for (const seen of lobby) expect(seen).toEqual(room.map((message) => ({ echo: message })))
   })
 })
 

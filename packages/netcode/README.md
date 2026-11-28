@@ -49,19 +49,24 @@ FixedLoop.start({
 
 ## One socket for the lobby and the match
 
-A page usually keeps one WebSocket to its room, for the lobby's messages and the match's. Give the link a `prefix`: it writes it before every message it sends, reads only the text messages that start with it, and leaves the rest to the game. The relay forwards both kinds as they are.
+A page usually keeps one WebSocket to its room, for the lobby's messages and the match's. `WebSocketNetworkLink.shared(socket)` splits it in two: `link` for the session, and `channel` for the game's own texts, which it sends and reads as they are. Neither sees the other's messages.
 
 ```ts
 const socket = new WebSocket("wss://relay.example.com/room/42")
-const link = WebSocketNetworkLink.make(socket, { prefix: "n" })
-socket.addEventListener("message", (event) => {
-  if (typeof event.data !== "string" || event.data.startsWith("n")) return // the session's
-  lobby.receive(JSON.parse(event.data))
-})
-lobby.send = (message) => socket.send(JSON.stringify(message)) // JSON never starts with "n"
+const { link, channel } = WebSocketNetworkLink.shared(socket)
+channel.send(JSON.stringify({ ready: true }))
+for (const text of channel.receive()) lobby.show(JSON.parse(text)) // each frame: never a session message
 ```
 
-The game's own messages must never start with the prefix (an empty one does not compile). The link costs one string join per message sent and one slice per message read. A WebRTC data channel needs no prefix: open a channel of its own for the match beside the lobby's.
+The session's messages start with a reserved character (`"\u0001"`) that a JSON text never starts with; `channel.send` throws for a text that does, a defect in the game. The relay is the game's own code (a Cloudflare Worker, a Node server), and needs one rule on such a socket:
+
+```ts
+// For each text message from a page:
+if (WebSocketNetworkLink.isSession(text)) for (const other of room.others(from)) other.send(text) // untouched
+else room.handle(from, text) // the lobby's
+```
+
+The framing is part of the session protocol, so the relay and every page run the same release, as for any protocol change. Both `link` and `channel` read closed once the socket closes. A WebRTC data channel needs none of this: open a channel of its own for the match beside the lobby's.
 
 ## Traffic
 
