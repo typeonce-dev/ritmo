@@ -1,9 +1,10 @@
 import { Descriptor, Result, Schema } from "@typeonce/ritmo"
-import { Controls, Pointer } from "@typeonce/ritmo-browser"
+import { Controls, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { describe, expect, it } from "tstyche"
 
 declare const canvas: Pointer.PointerTarget
 declare const blurHost: Pointer.BlurHost
+declare const keyHost: Keyboard.KeyboardHost
 
 const bindings = { fire: ["primary"], aim: ["secondary", "back"] } as const
 
@@ -92,5 +93,32 @@ describe("Pointer", () => {
     // @ts-expect-error Type 'string' is not assignable to type 'number'
     const named: Pointer.PointerEventLike = { clientX: 0, clientY: 0, button: 0, buttons: "primary", pointerId: 1, preventDefault() {} }
     void named
+  })
+})
+
+describe("Pointer.analog", () => {
+  it("types analog actions apart from buttons, on physical buttons only", () => {
+    const mouse = Pointer.actions(canvas, window, { gas: Pointer.analog(["primary"]), fire: ["secondary"] })
+    expect(mouse.snapshot().analogs).type.toBe<{ readonly gas: number }>()
+    expect(Pointer.analog(["back"])).type.toBe<Pointer.AnalogBinding>()
+    expect(mouse.rebind).type.toBeCallableWith({ gas: Pointer.analog(["middle"]), fire: ["primary"] })
+    expect(mouse.rebind).type.not.toBeCallableWith({ gas: ["middle"], fire: ["primary"] })
+    // @ts-expect-error Property 'gas' does not exist
+    mouse.snapshot().actions.gas
+    // @ts-expect-error Type '"wheelUp"' is not assignable to type
+    Pointer.analog(["wheelUp"])
+  })
+
+  it("merges a pointer analog only into an analog action", () => {
+    const Driving = Controls.actions({ buttons: ["fire"], analogs: ["gas"] })
+    const keys = Keyboard.actions(keyHost, { gas: Keyboard.analog(["w"]), fire: [" "] })
+    const mouse = Pointer.actions(canvas, window, { gas: Pointer.analog(["primary"]), fire: ["secondary"] })
+    expect(Driving.merge({ desktop: Driving.group({ keys, mouse }) }).snapshot().devices.mouse.analogs.gas).type.toBe<number>()
+    const gasAsButton = Pointer.actions(canvas, window, { gas: ["primary"], fire: ["secondary"] })
+    // @ts-expect-error mouse binds gas as a button, but it is an analog action: bind it with analog(...)
+    Driving.merge({ keys, mouse: gasAsButton })
+    const fireAsAnalog = Pointer.actions(canvas, window, { gas: Pointer.analog(["primary"]), fire: Pointer.analog(["secondary"]) })
+    // @ts-expect-error mouse binds fire as an analog, but it is a button action: bind it to keys or buttons
+    Driving.merge({ keys, mouse: fireAsAnalog })
   })
 })

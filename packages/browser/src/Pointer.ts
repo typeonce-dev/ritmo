@@ -18,7 +18,8 @@
  * Positions are in CSS pixels relative to the element's top-left corner.
  * Converting them into world coordinates (camera, zoom, projection) is game
  * code. `rebind(...)` swaps the buttons of the same actions, and
- * `parseRebinding(...)` validates saved ones.
+ * `parseRebinding(...)` validates saved ones. `analog(...)` binds a pedal
+ * (an analog action of `Controls`) to buttons: 1 while one is held.
  *
  * The wheel reports both ways games use it: `wheel` is how far it scrolled
  * (zoom), and the `wheelUp`/`wheelDown`/`wheelLeft`/`wheelRight` buttons
@@ -68,7 +69,8 @@ import * as Result from "@typeonce/ritmo/Result"
 
 import type { ActionState } from "./internal/state.ts"
 import * as ButtonsInternal from "./internal/buttons.ts"
-import { buttonTracker, idleActions, idleButtons } from "./internal/buttons.ts"
+import { buttonTracker, flattenButtons, idleActions, idleButtons } from "./internal/buttons.ts"
+import { idleAnalogs, isAnalogBinding } from "./internal/analogs.ts"
 import { anyUsed } from "./internal/used.ts"
 
 /** The physical buttons, in `PointerEvent.button` order 0 to 4. */
@@ -112,16 +114,50 @@ const buttonSet: ReadonlySet<string> = new Set(buttonNames)
 export const isButton = (name: unknown): name is Button => typeof name === "string" && buttonSet.has(name)
 
 /**
- * Action name to the buttons that trigger it. Every action needs at least
- * one button; `{}` tracks the position and raw buttons only.
+ * The buttons of an analog action (a pedal), built with {@link analog}:
+ * physical buttons only, since a wheel pulse is never held.
  */
-export type Bindings = Readonly<Record<string, readonly [Button, ...Array<Button>]>>
+export interface AnalogBinding {
+  readonly _tag: "Analog"
+  readonly buttons: readonly [PhysicalButton, ...Array<PhysicalButton>]
+}
 
 /**
- * New buttons for the same actions, for {@link Actions.rebind}. Load saved
- * ones with {@link parseRebinding}.
+ * Action name to the buttons that trigger it, or to an {@link analog}
+ * binding for a value from 0 to 1. Every action needs at least one button;
+ * `{}` tracks the position and raw buttons only.
  */
-export type Rebinding<B extends Bindings> = { readonly [Action in keyof B]: readonly [Button, ...Array<Button>] }
+export type Bindings = Readonly<Record<string, readonly [Button, ...Array<Button>] | AnalogBinding>>
+
+/** The bound button actions: the names bound to buttons. */
+export type ButtonNames<B> = { [K in keyof B]: B[K] extends AnalogBinding ? never : K }[keyof B] & string
+
+/** The bound analog actions: the names bound with {@link analog}. */
+export type AnalogNames<B> = { [K in keyof B]: B[K] extends AnalogBinding ? K : never }[keyof B] & string
+
+/**
+ * Binds an analog action (a pedal, a charge) to mouse or pen buttons. A
+ * button has no pull, so the snapshot's `analogs` reports 1 while one of
+ * them is held and 0 otherwise, as `Keyboard.analog` does for keys.
+ *
+ * @example
+ * ```ts
+ * declare const canvas: HTMLCanvasElement
+ * // ---cut---
+ * const mouse = Pointer.actions(canvas, window, { gas: Pointer.analog(["primary"]), brake: Pointer.analog(["secondary"]) })
+ * const throttle = mouse.snapshot().analogs.gas // 1 while the main button is held
+ * ```
+ */
+export const analog = (buttons: readonly [PhysicalButton, ...Array<PhysicalButton>]): AnalogBinding => ({ _tag: "Analog", buttons })
+
+/**
+ * New buttons for the same actions, for {@link Actions.rebind}: buttons for
+ * a button action, an {@link analog} for an analog action. Load saved ones
+ * with {@link parseRebinding}.
+ */
+export type Rebinding<B extends Bindings> = {
+  readonly [Action in keyof B]: B[Action] extends AnalogBinding ? AnalogBinding : readonly [Button, ...Array<Button>]
+}
 
 /**
  * Rejects actions a rebinding names that the bindings do not have, so
@@ -148,10 +184,12 @@ export interface Delta {
  * (`actions`, `vectors`, and `used`) so `Controls` can merge it.
  */
 export interface Snapshot<B extends Bindings> {
-  /** Every bound action's state. */
-  readonly actions: { readonly [Action in keyof B]: ActionState }
+  /** Every bound button action's state. */
+  readonly actions: { readonly [Action in ButtonNames<B>]: ActionState }
   /** None: a pointer binds no vector actions (read `position` and `movement`); there for the snapshot core every device shares. */
   readonly vectors: { readonly [Action in never]: Delta }
+  /** Each analog action's value: 1 while one of its buttons is held, otherwise 0 (see {@link analog}). */
+  readonly analogs: { readonly [Action in AnalogNames<B>]: number }
   /** Every button's state by name, whatever the bindings (capture the button to bind from here). */
   readonly buttons: { readonly [Name in Button]: ActionState }
   /** The last position the pointer was seen at, or where it was last left. */
@@ -315,6 +353,7 @@ export interface ActionsOptions {
 export const idle = <const B extends Bindings>(bindings: B, position: Position = { x: 0, y: 0 }): Snapshot<B> => ({
   actions: idleActions(bindings),
   vectors: {},
+  analogs: idleAnalogs(bindings) as Snapshot<B>["analogs"],
   buttons: idleButtons(buttonNames),
   position: { x: position.x, y: position.y },
   movement: { x: 0, y: 0 },
@@ -331,7 +370,9 @@ const pixelsPer = [1, 16, 800]
  * and scripted pointers.
  */
 const tracker = <B extends Bindings>(initial: B, start: Position) => {
-  const buttons = buttonTracker(buttonNames, initial)
+  // Analog actions read the held buttons directly; the tracker holds the button actions.
+  let bindings: Bindings = initial
+  const buttons = buttonTracker(buttonNames, flattenButtons<Button>(initial))
   let position = start
   let moved = false
   let movement = { x: 0, y: 0 }
@@ -353,6 +394,10 @@ const tracker = <B extends Bindings>(initial: B, start: Position) => {
   }
   return {
     buttons,
+    rebind(next: Rebinding<B>) {
+      bindings = next
+      buttons.rebind(flattenButtons<Button>(next))
+    },
     move(next: Position) {
       if (next.x === position.x && next.y === position.y) return
       position = next
@@ -369,7 +414,13 @@ const tracker = <B extends Bindings>(initial: B, start: Position) => {
     snapshot(over: boolean, locked: boolean): Snapshot<B> {
       const taken = buttons.take()
       const used = moved || movement.x !== 0 || movement.y !== 0 || wheel.x !== 0 || wheel.y !== 0 || anyUsed(taken.buttons)
-      const snapshot = { ...taken, vectors: {}, position: { x: position.x, y: position.y }, movement, wheel, over, locked, used }
+      const analogs: Record<string, number> = {}
+      for (const [name, entry] of Object.entries(initial)) {
+        if (!isAnalogBinding(entry)) continue
+        analogs[name] = (bindings[name] as AnalogBinding).buttons.some((button) => buttons.held.has(button)) ? 1 : 0
+      }
+      // The tracker's actions are exactly the button actions, and `analogs` the analog ones.
+      const snapshot = { ...taken, vectors: {}, analogs, position: { x: position.x, y: position.y }, movement, wheel, over, locked, used } as Snapshot<B>
       moved = false
       movement = { x: 0, y: 0 }
       wheel = { x: 0, y: 0 }
@@ -534,7 +585,7 @@ export const actions = <const B extends Bindings>(
       const locked = isLocked()
       return state.snapshot(over || locked, locked)
     },
-    rebind: state.buttons.rebind,
+    rebind: state.rebind,
     dispose() {
       target.removeEventListener("pointerdown", onDown)
       target.removeEventListener("pointerup", onUp)
@@ -613,7 +664,7 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
       frame += 1
       return state.snapshot(true, locked)
     },
-    rebind: state.buttons.rebind,
+    rebind: state.rebind,
     dispose() {},
     frames: () => frame
   }
@@ -751,4 +802,4 @@ export const parseRebinding = <const B extends Bindings>(
   data: unknown
 ): Result.Result<Rebinding<B>, InvalidRebinding> =>
   // The checked names and buttons are exactly `Rebinding<B>`.
-  ButtonsInternal.parseButtonRebinding(buttonNames, bindings, data) as Result.Result<Rebinding<B>, InvalidRebinding>
+  ButtonsInternal.parseButtonRebinding(buttonNames, bindings, data, [], physicalButtons) as Result.Result<Rebinding<B>, InvalidRebinding>
