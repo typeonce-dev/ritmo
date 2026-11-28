@@ -583,3 +583,39 @@ describe("Pointer timelines", () => {
     expect(Pointer.parseTimeline([{ frame: 1, locked: "yes" }])).toMatchObject({ ok: false, error: { path: "[0].locked" } })
   })
 })
+
+describe("Pointer.analog", () => {
+  const pedals = { gas: Pointer.analog(["primary"]), brake: Pointer.analog(["secondary", "back"]), fire: ["middle"] } as const
+
+  it("reads 1 while one of its buttons is held, apart from the button actions", () => {
+    const fake = makeTarget()
+    const pointer = Pointer.actions(fake.target, fake.blurHost, pedals)
+    const first = pointer.snapshot()
+    expect(first.analogs).toEqual({ gas: 0, brake: 0 })
+    expect(Object.keys(first.actions)).toEqual(["fire"])
+    fake.down(50, 50, 0)
+    expect(pointer.snapshot().analogs).toEqual({ gas: 1, brake: 0 })
+    fake.up(50, 50, 0)
+    expect(pointer.snapshot().analogs.gas).toBe(0)
+    expect(Pointer.idle(pedals).analogs).toEqual({ gas: 0, brake: 0 })
+  })
+
+  it("rebinds, validates saved analog buttons, and replays a recording", () => {
+    const fake = makeTarget()
+    const recorder = Pointer.recording(Pointer.actions(fake.target, fake.blurHost, pedals))
+    recorder.rebind({ ...pedals, gas: Pointer.analog(["forward"]) })
+    recorder.snapshot()
+    fake.down(50, 50, 4)
+    const live = [recorder.snapshot().analogs.gas]
+    fake.up(50, 50, 4)
+    live.push(recorder.snapshot().analogs.gas)
+    expect(live).toEqual([1, 0])
+    const replay = Pointer.scripted({ ...pedals, gas: Pointer.analog(["forward"]) }, recorder.timeline())
+    expect([0, 1, 2].map(() => replay.snapshot().analogs.gas)).toEqual([0, 1, 0])
+
+    const saved = Pointer.parseRebinding(pedals, JSON.parse(JSON.stringify({ ...pedals, gas: Pointer.analog(["middle"]) })))
+    expect(saved.ok && saved.value.gas).toEqual({ _tag: "Analog", buttons: ["middle"] })
+    expect(Pointer.parseRebinding(pedals, { ...pedals, gas: { buttons: ["wheelUp"] } })).toMatchObject({ ok: false, error: { path: "gas.buttons[0]" } })
+    expect(Pointer.parseRebinding(pedals, { ...pedals, gas: ["primary"] })).toMatchObject({ ok: false, error: { path: "gas", message: "expected { buttons } for an analog action" } })
+  })
+})
