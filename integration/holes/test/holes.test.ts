@@ -181,26 +181,69 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /literal|migration/i
   },
 
-  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "save-module-variable-state.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "oxlint",
     runDevtools: true,
-    fixPattern: /module|resource|local|state/i
+    fixPattern: /no-module-state-in-simulation|module|resource|local/i
+  },
+  {
+    file: "core-rewindable-keep-current.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-module-state-in-simulation|current|rewindable/i
   },
   {
     file: "setup-missing-oxlint-rule.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     flag: "2-PLACES",
     runDevtools: true,
     checkOxlintConfig: true,
-    fixPattern: /missing.*rule|ritmo\//i
+    fixPattern: /missing-oxlint-rule|ritmo\//i
   },
   {
     file: "upgrade-011-object-values-input-snapshot.ts",
-    status: "hole",
-    fixPattern: /snapshot\.actions|Object\.values/i
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-object-values-on-input-snapshot|snapshot\.actions|Object\.values/i
   },
+  {
+    file: "upgrade-023-restore-lagged-unchecked.ts",
+    status: "enforced",
+    layer: "oxlint",
+    runDevtools: true,
+    fixPattern: /check-stream-lagged|lagged/i
+  },
+  {
+    file: "core-runtime-call-during-tick.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-runtime-call-in-system|tick|schedule|between/i
+  },
+  {
+    file: "core-perf-rows-in-system.ts",
+    status: "enforced",
+    layer: "oxlint",
+    flag: "2-APIS",
+    runDevtools: true,
+    fixPattern: /no-rows-in-system|rows|each/i
+  },
+  {
+    file: "ui-dom-rewrite-focused-control.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-dom-replace-in-render|innerHTML|replaceChildren|focus/i
+  },
+  {
+    file: "lang-intl-inside-message.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /no-intl-in-function|Intl|formatter|once/i
+  },
+
+  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "upgrade-023-snapshot-queued-commands.ts",
     status: "hole",
@@ -218,17 +261,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     status: "hole",
     runDevtools: true,
     fixPattern: /read-before-write|transient|restore/i
-  },
-  {
-    file: "upgrade-023-restore-lagged-unchecked.ts",
-    status: "hole",
-    runDevtools: true,
-    fixPattern: /lagged/i
-  },
-  {
-    file: "core-runtime-call-during-tick.ts",
-    status: "hole",
-    fixPattern: /tick|schedule|between/i
   },
   {
     file: "core-duplicate-system-in-schedule.ts",
@@ -282,18 +314,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /mutate|readonly|set/i
   },
   {
-    file: "core-rewindable-keep-current.ts",
-    status: "hole",
-    fixPattern: /current|rewindable|local|module/i
-  },
-  {
-    file: "core-perf-rows-in-system.ts",
-    status: "hole",
-    flag: "2-APIS",
-    runDevtools: true,
-    fixPattern: /rows|each/i
-  },
-  {
     file: "core-runtime-services-any.ts",
     status: "hole",
     fixPattern: /RuntimeServices|any/i
@@ -317,16 +337,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     file: "devtools-replay-frozen-source.ts",
     status: "hole",
     fixPattern: /frozen|snapshot/i
-  },
-  {
-    file: "ui-dom-rewrite-focused-control.ts",
-    status: "hole",
-    fixPattern: /innerHTML|replaceChildren|focus/i
-  },
-  {
-    file: "lang-intl-inside-message.ts",
-    status: "hole",
-    fixPattern: /Intl|formatter|once/i
   }
 ]
 

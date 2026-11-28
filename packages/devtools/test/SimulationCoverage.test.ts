@@ -5,10 +5,15 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 
+import plugin from "@typeonce/oxlint-plugin-ritmo"
+
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const fixture = new URL("./fixtures/lint-entry.ts", import.meta.url).href
 
-const simulationRules = { "ritmo/keep-simulation-headless": "error", "ritmo/use-clock-for-time": "error" }
+const allPluginRules: Record<string, string> = Object.fromEntries(
+  Object.keys(plugin.rules).map((name) => [`ritmo/${name}`, "error"])
+)
+const simulationRules = { ...allPluginRules }
 const config = (overrides: ReadonlyArray<unknown>, extra: Record<string, unknown> = {}): string =>
   JSON.stringify({ jsPlugins: ["@typeonce/oxlint-plugin-ritmo"], overrides, ...extra })
 
@@ -136,11 +141,21 @@ describe("ritmo-devtools lint: simulation coverage", () => {
 
   it("prints that coverage was not checked when no override turns the simulation rules on", () => {
     const { status, output } = lintProject({
-      ".oxlintrc.json": config([{ files: ["src/**"], rules: { "ritmo/no-state-spread": "error" } }]),
+      ".oxlintrc.json": config([{ files: ["src/**"], rules: { ...allPluginRules, "ritmo/keep-simulation-headless": "off" } }]),
       "src/ui.ts": "export const label = 1\n"
     }, "import \"./src/ui.ts\"\n")
     expect(output).toContain("simulation coverage not checked: no rules in .oxlintrc.json turn on ritmo/keep-simulation-headless")
     expect(uncovered(output)).toEqual([])
     expect(status).toBe(0)
+  })
+
+  it("reports missing-oxlint-rule and exits 1 when installed ritmo/* rules are omitted from .oxlintrc.json", () => {
+    const { status, output } = lintProject({
+      ".oxlintrc.json": config([{ files: ["src/**"], rules: { "ritmo/keep-simulation-headless": "error" } }]),
+      "src/move.ts": "export const speed = 1\n"
+    }, "import \"./src/move.ts\"\n")
+    expect(status).toBe(1)
+    expect(output).toContain("missing-oxlint-rule  ritmo/handle-runtime-result")
+    expect(output).toContain("missing-oxlint-rule  ritmo/use-clock-for-time")
   })
 })

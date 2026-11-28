@@ -30,13 +30,20 @@
  */
 import { definePlugin } from "@oxlint/plugins"
 
+import checkStreamLagged from "./rules/check-stream-lagged.ts"
 import handleRuntimeResult from "./rules/handle-runtime-result.ts"
 import keepSimulationHeadless from "./rules/keep-simulation-headless.ts"
 import noBrandCast from "./rules/no-brand-cast.ts"
+import noDomReplaceInRender from "./rules/no-dom-replace-in-render.ts"
 import noFloatTimers from "./rules/no-float-timers.ts"
 import noInfinityInSimulationData from "./rules/no-infinity-in-simulation-data.ts"
+import noIntlInFunction from "./rules/no-intl-in-function.ts"
 import noKeptQueryValues from "./rules/no-kept-query-values.ts"
 import noLocaleInSimulation from "./rules/no-locale-in-simulation.ts"
+import noModuleStateInSimulation from "./rules/no-module-state-in-simulation.ts"
+import noObjectValuesOnInputSnapshot from "./rules/no-object-values-on-input-snapshot.ts"
+import noRowsInSystem from "./rules/no-rows-in-system.ts"
+import noRuntimeCallInSystem from "./rules/no-runtime-call-in-system.ts"
 import noStateSpread from "./rules/no-state-spread.ts"
 import prefixDescriptorAndSystemNames from "./rules/prefix-descriptor-and-system-names.ts"
 import useClockForTime from "./rules/use-clock-for-time.ts"
@@ -55,10 +62,17 @@ export default definePlugin({
     "no-float-timers": noFloatTimers,
     "no-brand-cast": noBrandCast,
     "no-locale-in-simulation": noLocaleInSimulation,
+    "no-module-state-in-simulation": noModuleStateInSimulation,
+    "no-rows-in-system": noRowsInSystem,
+    "check-stream-lagged": checkStreamLagged,
     "handle-runtime-result": handleRuntimeResult,
     "prefix-descriptor-and-system-names": prefixDescriptorAndSystemNames,
     "no-state-spread": noStateSpread,
     "no-kept-query-values": noKeptQueryValues,
+    "no-runtime-call-in-system": noRuntimeCallInSystem,
+    "no-object-values-on-input-snapshot": noObjectValuesOnInputSnapshot,
+    "no-intl-in-function": noIntlInFunction,
+    "no-dom-replace-in-render": noDomReplaceInRender,
     "use-keyboard-for-game-keys": useKeyboardForGameKeys
   }
 })

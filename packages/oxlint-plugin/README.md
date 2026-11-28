@@ -34,6 +34,10 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
     "ritmo/prefix-descriptor-and-system-names": "error",
     "ritmo/no-state-spread": "error",
     "ritmo/no-kept-query-values": "error",
+    "ritmo/no-runtime-call-in-system": "error",
+    "ritmo/no-object-values-on-input-snapshot": "error",
+    "ritmo/no-intl-in-function": "error",
+    "ritmo/no-dom-replace-in-render": "error",
     "ritmo/use-keyboard-for-game-keys": "error"
   },
   "overrides": [
@@ -48,7 +52,10 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
         "ritmo/no-infinity-in-simulation-data": "error",
         "ritmo/no-float-timers": "error",
         "ritmo/no-brand-cast": "error",
-        "ritmo/no-locale-in-simulation": "error"
+        "ritmo/no-locale-in-simulation": "error",
+        "ritmo/no-module-state-in-simulation": "error",
+        "ritmo/no-rows-in-system": "error",
+        "ritmo/check-stream-lagged": "error"
       }
     }
   ]
@@ -74,10 +81,17 @@ const started = performance.now()
 | [`no-float-timers`](#ritmono-float-timers) | simulation | `timer -= dt`, `cooldown = cooldown - time.dt` | `Clock.deadline` / `Clock.reached` |
 | [`no-brand-cast`](#ritmono-brand-cast) | simulation | `raw as UserId`, `1 as Random.State` | the schema or constructor that brands it |
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
+| [`no-module-state-in-simulation`](#ritmono-module-state-in-simulation) | simulation | mutating module-level or closed-over variables inside `Game.System` / `Game.Inspector` | components, resources, `local`, or reading `Checkpoint.rewindable`'s `.current` fresh each run |
+| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` and `queries.x.data`, or a `Game.Inspector` |
+| [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
 | [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick(...)` / `restore(...)` / `rewind(...)` / `snapshot()` / `checksum()` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `data.state.transition(entity, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.target = queries.x.each()[0]`, `local.slots = queries.x.data` | `entity.id` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
+| [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
+| [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
+| [`no-intl-in-function`](#ritmono-intl-in-function) | everywhere | `new Intl.NumberFormat(...)` inside a message or render function | create each `Intl` formatter once at module level |
+| [`no-dom-replace-in-render`](#ritmono-dom-replace-in-render) | everywhere | `.innerHTML =` / `.outerHTML =` / `.replaceChildren(...)` in render/UI update code | create controls once and update `textContent`, attributes, or classes |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
 
 ## Simulation rules

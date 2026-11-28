@@ -159,15 +159,16 @@ const lint = async (entry: string): Promise<number> => {
   }
   const report = Lint.run(target)
   console.log(report.text)
+  const knownRules = await SimulationCoverage.installedRules(process.cwd())
   const status = (() => {
     if (simulationModules === undefined) {
       console.log("simulation coverage not checked: needs Node 22.15 or later (module.registerHooks)")
       return report.data.ok ? 0 : 1
     }
-    const coverage = SimulationCoverage.check(process.cwd(), resolve(entry), simulationModules)
+    const coverage = SimulationCoverage.check(process.cwd(), resolve(entry), simulationModules, knownRules)
     const text = SimulationCoverage.format(coverage)
     if (text !== "") console.log(text)
-    return report.data.ok && (!coverage.checked || coverage.uncovered.length === 0) ? 0 : 1
+    return report.data.ok && (!coverage.checked || coverage.uncovered.length === 0) && coverage.missingRules.length === 0 ? 0 : 1
   })()
   const versions = PackageVersions.check(process.cwd())
   const mismatch = PackageVersions.format(versions)

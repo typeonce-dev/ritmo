@@ -21,8 +21,7 @@ Follow these steps once in a new project, and for any step an existing project i
    ln -s ../../node_modules/@typeonce/ritmo/skills/ritmo-music .agents/skills/ritmo-music
    ln -s ../../node_modules/@typeonce/ritmo/skills/ritmo-fx .agents/skills/ritmo-fx
    ```
-3. Install the lint, `pnpm add -D @typeonce/oxlint-plugin-ritmo oxlint`, then set up `.oxlintrc.json` from the `@typeonce/oxlint-plugin-ritmo` README and a `ritmo-devtools lint` entry from the `@typeonce/ritmo-devtools` README. One check script runs the type check, `oxlint`, `ritmo-devtools lint`, and the tests.
-   After every Ritmo upgrade, compare `.oxlintrc.json` with that README's config: a new rule is not on until the config lists it, so an existing project does not get it by upgrading.
+3. Install the lint, `pnpm add -D @typeonce/oxlint-plugin-ritmo oxlint`, then set up `.oxlintrc.json` from the `@typeonce/oxlint-plugin-ritmo` README and a `ritmo-devtools lint` entry from the `@typeonce/ritmo-devtools` README. One check script runs the type check, `oxlint`, `ritmo-devtools lint`, and the tests (`ritmo-devtools lint` fails on any installed `ritmo/*` rule missing from `.oxlintrc.json`).
 4. Name the schema's type where the game binds it, so type errors print `GameSchema` instead of every descriptor the game has:
    ```ts
    const Root = Schema.defineRoot("Game")

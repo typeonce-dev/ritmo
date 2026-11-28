@@ -31,6 +31,10 @@
         "ritmo/prefix-descriptor-and-system-names": "error",
         "ritmo/no-state-spread": "error",
         "ritmo/no-kept-query-values": "error",
+        "ritmo/no-runtime-call-in-system": "error",
+        "ritmo/no-object-values-on-input-snapshot": "error",
+        "ritmo/no-intl-in-function": "error",
+        "ritmo/no-dom-replace-in-render": "error",
         "ritmo/use-keyboard-for-game-keys": "error"
       }
     },
@@ -46,7 +50,10 @@
         "ritmo/keep-simulation-headless": "error",
         "ritmo/no-infinity-in-simulation-data": "error",
         "ritmo/no-float-timers": "error",
-        "ritmo/no-locale-in-simulation": "error"
+        "ritmo/no-locale-in-simulation": "error",
+        "ritmo/no-module-state-in-simulation": "error",
+        "ritmo/no-rows-in-system": "error",
+        "ritmo/check-stream-lagged": "error"
       }
     },
     {
@@ -90,8 +97,12 @@
         "ritmo/no-infinity-in-simulation-data": "off",
         "ritmo/no-float-timers": "off",
         "ritmo/no-locale-in-simulation": "off",
-        // Review pages with their own shortcuts, not games: they take no Ritmo input.
-        "ritmo/use-keyboard-for-game-keys": "off"
+        "ritmo/no-module-state-in-simulation": "off",
+        "ritmo/no-rows-in-system": "off",
+        "ritmo/check-stream-lagged": "off",
+        // Review pages with their own shortcuts and DOM kits, not games.
+        "ritmo/use-keyboard-for-game-keys": "off",
+        "ritmo/no-dom-replace-in-render": "off"
       }
     }
   ],
