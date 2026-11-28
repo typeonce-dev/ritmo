@@ -466,7 +466,7 @@ const analogTriggersOf = (bindings: Bindings): ReadonlyArray<number> => {
   const indices = new Set<number>()
   for (const entry of Object.values(bindings)) {
     if (!isAnalogBinding(entry)) continue
-    for (const button of (entry as AnalogBinding).buttons) {
+    for (const button of entry.buttons) {
       const index = buttonNames.indexOf(button)
       if (triggerIndices.has(index)) indices.add(index)
     }
