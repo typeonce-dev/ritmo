@@ -214,3 +214,50 @@ describe("Controls analogs", () => {
     expect(pool.snapshot().p2.joined).toBe(false)
   })
 })
+
+describe("Gamepad.analog with two pads", () => {
+  it("follows the pad whose analog trigger is lightly pulled", () => {
+    const pads = [0, 1].map((index) => {
+      const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+      return { buttons, pad: { id: `pad ${index}`, index, connected: true, mapping: "standard", buttons, axes: [0, 0, 0, 0] } }
+    })
+    const host: Gamepad.GamepadHost = {
+      navigator: { getGamepads: () => pads.map(({ pad }) => pad) },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {}
+    }
+    const input = Gamepad.actions(host, padBindings)
+    expect(input.snapshot().id).toBe("pad 0")
+    // A quarter pull on the second pad: below the button threshold, past the rest dead zone.
+    pads[1]!.buttons[7] = { pressed: true, value: 0.25 }
+    const quarter = input.snapshot()
+    expect(quarter.id).toBe("pad 1")
+    expect(quarter.analogs.gas).toBe(0.25)
+    expect(quarter.used).toBe(true)
+    expect(quarter.actions.boost.held).toBe(false)
+    // Resting noise below the dead zone neither switches back nor counts as use.
+    pads[1]!.buttons[7] = { pressed: false, value: 0 }
+    pads[0]!.buttons[7] = { pressed: false, value: 0.05 }
+    const resting = input.snapshot()
+    expect(resting.id).toBe("pad 1")
+    expect(resting.used).toBe(false)
+  })
+
+  it("does not switch pads on a light pull of a trigger bound only as a button", () => {
+    const pads = [0, 1].map((index) => {
+      const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+      return { buttons, pad: { id: `pad ${index}`, index, connected: true, mapping: "standard", buttons, axes: [0, 0, 0, 0] } }
+    })
+    const host: Gamepad.GamepadHost = {
+      navigator: { getGamepads: () => pads.map(({ pad }) => pad) },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {}
+    }
+    const input = Gamepad.actions(host, { boost: ["rightTrigger"] })
+    input.snapshot()
+    pads[1]!.buttons[7] = { pressed: true, value: 0.25 }
+    const light = input.snapshot()
+    expect(light.id).toBe("pad 0")
+    expect(light.used).toBe(false)
+  })
+})

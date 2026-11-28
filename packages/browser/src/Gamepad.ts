@@ -427,13 +427,20 @@ export interface Actions<B extends Bindings> extends System.Consumes<"snapshot">
 
 /** Options for {@link actions} and {@link pads}. */
 export interface ActionsOptions {
-  /** Fraction of a stick's tilt that reads as zero. Defaults to 0.15. */
+  /**
+   * Fraction of a stick's tilt that reads as zero. Defaults to 0.15. A
+   * trigger bound to an {@link analog} action counts as use (`used`, and
+   * the pad {@link actions} follows) once pulled past it, so a light pull
+   * on a second pad takes over; its value still reads from 0.
+   */
   readonly deadZone?: number
-  /** How far a trigger is pulled before it counts as held. Defaults to 0.5. */
+  /** How far a trigger is pulled before it counts as held, as a button. Defaults to 0.5. */
   readonly triggerThreshold?: number
 }
 
 const zero: Vector = { x: 0, y: 0 }
+
+const defaultDeadZone = 0.15
 
 
 /**
@@ -454,18 +461,39 @@ const stick = (x: number, y: number, deadZone: number): Vector => {
   return { x: (x / length) * scaled, y: (y / length) * scaled }
 }
 
-/** The button tracker with the pad's analog state, shared by live and scripted actions. */
-const tracker = <B extends Bindings>(initial: B) => {
+/** The triggers (by button index) bound to analog actions in `bindings`. */
+const analogTriggersOf = (bindings: Bindings): ReadonlyArray<number> => {
+  const indices = new Set<number>()
+  for (const entry of Object.values(bindings)) {
+    if (!isAnalogBinding(entry)) continue
+    for (const button of (entry as AnalogBinding).buttons) {
+      const index = buttonNames.indexOf(button)
+      if (triggerIndices.has(index)) indices.add(index)
+    }
+  }
+  return [...indices]
+}
+
+/**
+ * The button tracker with the pad's analog state, shared by live and
+ * scripted actions. An analog action past `rest` counts as use, so a light
+ * trigger pull is the player using the pad.
+ */
+const tracker = <B extends Bindings>(initial: B, rest: number = defaultDeadZone) => {
   // Vector actions are tracked as their four directions, next to the button actions.
   let bindings: Bindings = initial
+  let analogTriggers = analogTriggersOf(initial)
   const buttons = buttonTracker(buttonNames, flattenButtons<Button>(initial))
   return {
+    /** The triggers bound to analog actions now. */
+    analogTriggers: () => analogTriggers,
     held: buttons.held,
     down: buttons.down,
     up: buttons.up,
     upAll: buttons.upAll,
     rebind(next: Rebinding<B>) {
       bindings = next
+      analogTriggers = analogTriggersOf(next)
       buttons.rebind(flattenButtons<Button>(next))
     },
     snapshot(analog: Omit<Snapshot<B>, "actions" | "vectors" | "analogs" | "buttons" | "used">): Snapshot<B> {
@@ -484,7 +512,8 @@ const tracker = <B extends Bindings>(initial: B) => {
         const pad = digital(held(name, "up"), held(name, "down"), held(name, "left"), held(name, "right"))
         vectors[name] = binding.stick === undefined ? pad : longer(analog[binding.stick], pad)
       }
-      const used = anyUsed(taken.buttons) || !sameVector(analog.left, zero) || !sameVector(analog.right, zero)
+      const used = anyUsed(taken.buttons) || !sameVector(analog.left, zero) || !sameVector(analog.right, zero) ||
+        Object.values(analogs).some((value) => value > rest)
       return { actions, vectors, analogs, buttons: taken.buttons, ...analog, used } as Snapshot<B>
     }
   }
@@ -508,11 +537,17 @@ const analogValue = (bound: Buttons, held: ReadonlySet<Button>, pulls: { readonl
 /** Whether the pad's axes are the standard mapping's sticks; any other pad's axes are unknown. */
 const isStandard = (pad: PadReading): boolean => pad.mapping === "standard"
 
-/** Whether a pad is being touched: a button down, or a stick past the dead zone on a standard pad. */
-const inUse = (pad: PadReading, deadZone: number, triggerThreshold: number): boolean =>
+/**
+ * Whether a pad is being touched: a button down, a stick past the dead zone
+ * on a standard pad, or a trigger bound to an analog action pulled past the
+ * dead zone there (below `triggerThreshold`, a light pull of the gas pedal
+ * is still use).
+ */
+const inUse = (pad: PadReading, deadZone: number, triggerThreshold: number, analogTriggers: ReadonlyArray<number>): boolean =>
   pad.buttons.some((button, index) => isDown(button, index, triggerThreshold)) ||
   // Only the sticks' axes: some pads report their triggers as extra axes resting at -1.
-  (isStandard(pad) && pad.axes.slice(0, 4).some((axis) => Math.abs(axis) > deadZone))
+  (isStandard(pad) && pad.axes.slice(0, 4).some((axis) => Math.abs(axis) > deadZone)) ||
+  (isStandard(pad) && analogTriggers.some((index) => (pad.buttons[index]?.value ?? 0) > deadZone))
 
 const triggerIndices = new Set([6, 7])
 
@@ -539,9 +574,9 @@ const connectedPads = (host: GamepadHost): ReadonlyArray<PadReading> =>
  * everything it held. Use {@link pads} to give each pad its own player.
  */
 export const actions = <const B extends Bindings>(host: GamepadHost, bindings: B, options: ActionsOptions = {}): Actions<B> => {
-  const deadZone = options.deadZone ?? 0.15
+  const deadZone = options.deadZone ?? defaultDeadZone
   const triggerThreshold = options.triggerThreshold ?? 0.5
-  const state = tracker(bindings)
+  const state = tracker(bindings, deadZone)
   let followed: number | null = null
   let disposed = false
   let reading: PadReading | null = null
@@ -552,9 +587,10 @@ export const actions = <const B extends Bindings>(host: GamepadHost, bindings: B
     const pads = connectedPads(host)
     const current = pads.find((pad) => pad.index === followed)
     // Keep the followed pad while it is in use; otherwise switch to another one being used, or keep the first there is.
-    const used = current !== undefined && inUse(current, deadZone, triggerThreshold)
+    const triggers = state.analogTriggers()
+    const used = current !== undefined && inUse(current, deadZone, triggerThreshold, triggers)
       ? current
-      : pads.find((pad) => pad.index !== followed && inUse(pad, deadZone, triggerThreshold))
+      : pads.find((pad) => pad.index !== followed && inUse(pad, deadZone, triggerThreshold, triggers))
     const next = used ?? current ?? pads[0]
     if (next?.index !== followed) state.upAll()
     followed = next?.index ?? null
@@ -666,7 +702,7 @@ type PadCount<N extends number> = number extends N
  */
 export const pads = <const B extends Bindings, const N extends number>(host: GamepadHost, bindings: B, max: PadCount<N>, options: ActionsOptions = {}): Pads<B> => {
   const limit = max as number
-  const deadZone = options.deadZone ?? 0.15
+  const deadZone = options.deadZone ?? defaultDeadZone
   const triggerThreshold = options.triggerThreshold ?? 0.5
   const seen: Array<{ readonly index: number; readonly state: ReturnType<typeof tracker<B>>; id: string | null; reading: PadReading | null }> = []
   let disposed = false
@@ -677,7 +713,7 @@ export const pads = <const B extends Bindings, const N extends number>(host: Gam
     const connected = connectedPads(host)
     for (const pad of connected) {
       if (seen.length < limit && !seen.some((entry) => entry.index === pad.index)) {
-        seen.push({ index: pad.index, state: tracker(bindings), id: pad.id, reading: null })
+        seen.push({ index: pad.index, state: tracker(bindings, deadZone), id: pad.id, reading: null })
       }
     }
     for (const entry of seen) {
