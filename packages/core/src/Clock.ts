@@ -127,7 +127,7 @@ export type ClockResource<Name extends string, Hz extends number> =
  * runtime given validated resources.
  */
 export const resource = <const Name extends string, Hz extends number>(name: Name, step: Step<Hz>): DescriptorModule.Named<Name, ClockResource<Name, Hz>> =>
-  DescriptorModule.ConstructedResource(standard<unknown>((raw) => timeOf(step, raw)))(name) as never
+  DescriptorModule.ConstructedResource(standard<Time>((raw) => timeOf(step, raw)))(name) as never
 
 /** Seconds of simulation time since the start: `step / hz`, exact (no accumulated floats). */
 export const elapsed = (time: Time): number => time.step / time.hz

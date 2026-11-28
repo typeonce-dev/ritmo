@@ -160,29 +160,33 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /Property 'hidden' is missing/i
   },
 
-  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "save-shape-change-without-migration.ts",
-    status: "hole",
+    status: "enforced",
+    layer: "devtools",
     flag: "2-PLACES",
     runDevtools: true,
-    fixPattern: /migration|schema|fingerprint/i
+    fixPattern: /save-schema-changed|Snapshot\.migrations/i
   },
+  {
+    file: "save-zod-custom-instead-of-refine.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /unknown|refine|z\.custom/i
+  },
+  {
+    file: "save-migration-non-literal.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /literal|migration/i
+  },
+
+  // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "save-module-variable-state.ts",
     status: "hole",
     runDevtools: true,
     fixPattern: /module|resource|local|state/i
-  },
-  {
-    file: "save-zod-custom-instead-of-refine.ts",
-    status: "hole",
-    fixPattern: /unknown|refine|z\.custom/i
-  },
-  {
-    file: "save-migration-non-literal.ts",
-    status: "hole",
-    fixPattern: /literal|migration/i
   },
   {
     file: "setup-missing-oxlint-rule.ts",

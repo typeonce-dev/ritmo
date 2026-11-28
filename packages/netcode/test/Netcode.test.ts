@@ -277,7 +277,10 @@ describe("Netcode options", () => {
   it("rejects seats with fewer than two players, or an idle input the schema rejects", () => {
     const schema = makePeer().seats
     expect(schema.count).toBe(2)
-    const bad = Netcode.seats({ "~standard": { version: 1, vendor: "test", validate: () => ({ issues: [{ message: "no" }] }) } }, { count: 2, idle: 0 })
+    const bad = Netcode.seats(
+      { "~standard": { version: 1, vendor: "test", validate: (): { value: number } | { issues: ReadonlyArray<{ message: string }> } => ({ issues: [{ message: "no" }] }) } },
+      { count: 2, idle: 0 }
+    )
     expect(errorOf(bad)).toMatchObject({ field: "idle", reason: expect.stringContaining("no") })
   })
 })

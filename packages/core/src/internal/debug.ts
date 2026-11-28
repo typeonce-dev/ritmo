@@ -14,6 +14,7 @@ import type * as Relation from "../Relation.ts"
 import * as Schedule from "../Schedule.ts"
 import { metaOf } from "./meta.ts"
 import * as OrderInternal from "./order.ts"
+import * as SaveSchema from "./saveSchema.ts"
 import type { Schema } from "../Schema.ts"
 import type { SystemDefinition } from "../System.ts"
 
@@ -308,6 +309,8 @@ export interface DescribeInput {
   readonly streamLosses: ReadonlyArray<Debug.StreamLoss>
   readonly hasResource: (descriptor: Descriptor.Any) => boolean
   readonly schedules: ReadonlyArray<readonly [string, AnySchedule]>
+  /** The literal schema fingerprint declared in `Game.Runtime.make({ saves })`, if any. */
+  readonly declaredSaveSchema: string | undefined
 }
 
 export const describe = (input: DescribeInput): Debug.Description => {
@@ -581,8 +584,19 @@ export const describe = (input: DescribeInput): Debug.Description => {
     }
   }
 
+  const saveSchema = SaveSchema.fingerprint(input.schema, input.machines)
+  if (input.declaredSaveSchema !== undefined && input.declaredSaveSchema !== saveSchema) {
+    lints.push({
+      severity: "warning",
+      code: "save-schema-changed",
+      subject: saveSchema,
+      message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": a saved component, resource, relation, or machine shape changed without updating Snapshot.migrations`
+    })
+  }
+
   return {
     version: 1,
+    saveSchema,
     components: componentDescriptors.map((descriptor) => ({
       name: descriptor.name,
       storage: storageOf(descriptor),
@@ -676,6 +690,8 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return "follow the fix the service reports"
     case "read-before-write":
       return "fine when a one-run lag is intended (input before movement); otherwise move the reader after the writer, or read with Game.System.thisTick to make it an error"
+    case "save-schema-changed":
+      return `add the next Snapshot.migration(...) step so older saves still load, and update the fingerprint in Snapshot.migrations("${subject}", ...)`
   }
 }
 

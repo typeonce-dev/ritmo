@@ -4340,7 +4340,8 @@ const makeValidatedRuntime = <
       staleTargets: [...staleTargets.values()],
       streamLosses: [...streamLosses.values()],
       hasResource: (descriptor) => hasResourceKey(descriptor.key),
-      schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const)
+      schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
+      declaredSaveSchema: options.saves?.schema
     }),
     dump,
     observe(listener) {

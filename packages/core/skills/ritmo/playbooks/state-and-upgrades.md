@@ -10,7 +10,7 @@
    - host state: a service or host code.
    A value with a mode, or fields used by only one kind, is states, not a flat record.
 2. Give every saved value a schema from the game's one schema library: [`../references/schemas.md`](../references/schemas.md) (with [`zod.md`](../references/zod.md) or [`effect.md`](../references/effect.md) for those libraries).
-3. When the saved shape changes, add a step to `Snapshot.migrations(...)` so older saves still load.
+3. Pin the saved schema fingerprint in `Snapshot.migrations("<hash>", ...)` (shown in `ritmo-devtools lint`); `ritmo-devtools lint` fails with `save-schema-changed` when any saved shape changes without adding the next migration step and updating the fingerprint.
 4. To upgrade Ritmo, read each package's `CHANGELOG.md` from the installed version up, apply each breaking entry's fix, then fix the remaining compile errors as their messages say.
    Compile errors find most breaks. These still compile, so check each one the upgrade crosses:
    - 0.11: keyboard and pointer snapshots group their fields (`{ actions, vectors, used, ... }`). Code that walks a snapshot, like `Object.values(snapshot)`, now walks the groups: read `snapshot.actions`, or `snapshot.used` for "the player touched this device".

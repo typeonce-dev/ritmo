@@ -404,6 +404,7 @@ export interface Lint {
     | "scope-trigger-never-applied"
     | "service-consumed-twice"
     | "service-lint"
+    | "save-schema-changed"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */
@@ -442,6 +443,8 @@ export interface AccessIndexEntry {
 /** What `describe()` returns: the schema, the named schedules, their systems, who reads and writes what, and {@link Lint}s. */
 export interface Description {
   readonly version: typeof formatVersion
+  /** Deterministic 16-hex-digit fingerprint of the game's saved schema (constructed components/resources, relations, machines). */
+  readonly saveSchema: string
   readonly components: ReadonlyArray<ComponentDescription>
   readonly resources: ReadonlyArray<ResourceDescription>
   readonly events: ReadonlyArray<{ readonly name: string }>

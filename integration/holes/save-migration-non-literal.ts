@@ -3,4 +3,4 @@ import { Snapshot } from "@typeonce/ritmo"
 
 declare const version: number
 // Breaking the rule: non-literal version bypasses Consecutive<Steps> and throws at runtime!
-export const migs = Snapshot.migrations(Snapshot.migration(version, (s) => s))
+export const migs = Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(version, (s) => s))

@@ -316,39 +316,63 @@ export interface Migration<To extends number = number> {
 /** A game's save migrations, given to `Game.Runtime.make({ saves })`. Built with {@link migrations}. */
 export interface Migrations<Latest extends number = number> {
   readonly kind: "SnapshotMigrations"
+  /** The literal fingerprint of the saved schema when these migrations were written. Checked by `ritmo-devtools lint`. */
+  readonly schema: string
   /** The game version `snapshot()` writes. */
   readonly latest: Latest
   readonly steps: ReadonlyArray<Migration>
 }
 
+type ValidMigrationVersion<To extends number> =
+  number extends To ? "migration version must be a literal positive whole number (1, 2, 3, ...)"
+  : `${To}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}`
+    ? "migration version must be a literal positive whole number (1, 2, 3, ...)"
+    : To
+
 /**
  * Declares the step that upgrades saves to game version `to` (from `to - 1`).
+ * `to` must be a literal positive whole number (`1`, `2`, `3`, ...).
  *
  * @example
  * ```ts
  * Snapshot.migration(2, (save) => ({ ...save, resources: { ...save.resources, "Town/Gold": 0 } }))
  * ```
  */
-export const migration = <const To extends number>(to: To, migrate: (save: WorldSnapshot) => WorldSnapshot): Migration<To> => ({ to, migrate })
+export const migration = <const To extends number>(
+  to: ValidMigrationVersion<To>,
+  migrate: (save: WorldSnapshot) => WorldSnapshot
+): Migration<To> => ({ to: to as To, migrate })
 
-type Last<Steps> = Steps extends readonly [...Array<unknown>, infer L extends Migration] ? L["to"] : number
+type Last<Steps extends ReadonlyArray<Migration>> =
+  Steps extends readonly [] ? 0
+  : Steps extends readonly [...Array<unknown>, infer L extends Migration] ? L["to"]
+  : number
 
-/** `unknown` when the steps are numbered 1, 2, 3, ... in order; otherwise the message naming the misplaced one. */
+/** `unknown` when the steps are numbered 1, 2, 3, ... in order with literal numbers; otherwise the message naming what is wrong. */
 type Consecutive<Steps, Count extends Array<0> = []> =
   Steps extends readonly [infer Head extends Migration, ...infer Tail]
-    ? number extends Head["to"] ? unknown
+    ? number extends Head["to"]
+      ? { readonly __fixMigrations__: "migration numbers must be literal whole numbers (1, 2, 3, ...): write the version number directly" }
     : Head["to"] extends [...Count, 0]["length"] ? Consecutive<Tail, [...Count, 0]>
     : { readonly __fixMigrations__: `migration ${Head["to"]} is listed where migration ${[...Count, 0]["length"]} belongs: number migrations 1, 2, 3, ... in order` }
     : unknown
 
+type ValidFingerprint<F extends string> =
+  string extends F
+    ? "Snapshot.migrations needs the literal schema fingerprint string printed by ritmo-devtools lint (e.g. \"a1b2c3d4e5f60718\"), never a computed expression"
+    : F extends ""
+      ? "Snapshot.migrations needs a non-empty literal schema fingerprint string (run ritmo-devtools lint to see the current one)"
+      : F
+
 /**
- * A game's save migrations, numbered 1, 2, 3, ... in order (checked at
- * compile time for literal numbers, and at runtime). Pass them to
- * `Game.Runtime.make({ saves })`: `snapshot()` then writes the last number as
- * the save's `gameVersion`, and `restore(data)` runs every step after the
- * save's version, in order, before validating it as usual. A save newer than
- * the last step fails with `NewerGameVersion`. Use it instead of editing raw
- * save data before `restore`.
+ * A game's save migrations, pinned to the literal fingerprint of the current
+ * saved schema (`schema`, printed by `ritmo-devtools lint`) and numbered
+ * `1, 2, 3, ...` in order (checked at compile time and at runtime). Pass them
+ * to `Game.Runtime.make({ saves })`: `snapshot()` writes the last number as
+ * the save's `gameVersion`, `restore(data)` runs every step after the save's
+ * version in order before validating, and `ritmo-devtools lint` fails with
+ * `save-schema-changed` if any saved component, resource, relation, or state
+ * machine changes without updating the fingerprint and adding a migration step.
  *
  * @example
  * ```ts
@@ -358,6 +382,7 @@ type Consecutive<Steps, Count extends Array<0> = []> =
  * const runtime = Game.Runtime.make({
  *   services,
  *   saves: Snapshot.migrations(
+ *     "a1b2c3d4e5f60718",
  *     Snapshot.migration(1, (save) => ({ ...save, scopes: {} })),
  *     Snapshot.migration(2, renameGold)
  *   )
@@ -365,13 +390,21 @@ type Consecutive<Steps, Count extends Array<0> = []> =
  * runtime.restore(raw)
  * ```
  */
-export const migrations = <const Steps extends readonly [Migration, ...Array<Migration>]>(
+export const migrations = <
+  const SchemaHash extends string,
+  const Steps extends ReadonlyArray<Migration>
+>(
+  schema: ValidFingerprint<SchemaHash>,
   ...steps: Steps & Consecutive<Steps>
 ): Migrations<Last<Steps>> => {
+  const fingerprint = schema as string
+  if (fingerprint.length === 0) {
+    throw new Error("Snapshot.migrations needs a non-empty literal schema fingerprint string")
+  }
   steps.forEach((step, index) => {
     if (step.to !== index + 1) {
       throw new Error(`migration ${step.to} is listed where migration ${index + 1} belongs: number migrations 1, 2, 3, ... in order`)
     }
   })
-  return { kind: "SnapshotMigrations", latest: steps.length as Last<Steps>, steps }
+  return { kind: "SnapshotMigrations", schema: fingerprint, latest: steps.length as Last<Steps>, steps }
 }

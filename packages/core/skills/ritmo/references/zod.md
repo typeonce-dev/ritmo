@@ -28,6 +28,6 @@ const Born = Descriptor.ConstructedComponent(codec(z.codec(z.iso.datetime(), z.d
 })))("Game/Born")
 ```
 
-Ritmo's own types enter through their guards with `z.unknown().refine(guard)`, which narrows to the guard's type (see `Entity.isHandle` and `Clock.isDeadline`); `z.custom(guard)` types the value as `unknown`.
+Ritmo's own types enter through their guards with `z.unknown().refine(guard)`, which narrows to the guard's type (see `Entity.isHandle` and `Clock.isDeadline`).
 
 **Check:** a test saves and restores every value through `JSON.stringify` and `JSON.parse`.

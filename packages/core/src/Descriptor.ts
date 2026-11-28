@@ -189,15 +189,29 @@ type PlainEncoded<Encoded> = false extends PlainData<Encoded>
   ? "the saved form of this schema is not plain data: decode it from numbers, strings, booleans, null, arrays, and objects"
   : never
 
+type HasUnknown<T, Depth extends ReadonlyArray<0> = []> =
+  0 extends 1 & T ? false
+  : [unknown] extends [T] ? true
+  : Depth["length"] extends 6 ? false
+  : T extends ReadonlyArray<infer Item> ? HasUnknown<Item, [...Depth, 0]>
+  : T extends object ? { readonly [K in keyof T]: K extends symbol ? false : HasUnknown<T[K], [...Depth, 0]> }[keyof T]
+  : false
+
+type UnknownTypeRejection<Type> = true extends HasUnknown<Type>
+  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): narrow the value with z.unknown().refine(guard) or a typed schema"
+  : never
+
 /** The message naming what is wrong with schema `S`, or `never` when Ritmo can validate and save with it. */
 export type CodecRejection<S> = S extends StandardSchema<infer Encoded, infer Type>
-  ? S extends { readonly "~encode": StandardSchema<infer EncodeInput, infer EncodeOutput> }
-    ? [Type] extends [EncodeInput]
-      ? [EncodeOutput] extends [Encoded] ? PlainEncoded<Encoded>
-      : "its ~encode does not return the saved form the schema decodes: make ~encode the schema's inverse"
-    : "its ~encode does not take the value the schema decodes: make ~encode the schema's inverse"
-  : [Type] extends [Encoded] ? PlainEncoded<Encoded>
-  : "this schema changes its value when it decodes (an Option, a Map, a Date, a class): give it a ~encode schema back to the saved form (the skill's codec helper for Zod or Effect, or the reverse schema by hand)"
+  ? [UnknownTypeRejection<Type>] extends [never]
+    ? S extends { readonly "~encode": StandardSchema<infer EncodeInput, infer EncodeOutput> }
+      ? [Type] extends [EncodeInput]
+        ? [EncodeOutput] extends [Encoded] ? PlainEncoded<Encoded>
+        : "its ~encode does not return the saved form the schema decodes: make ~encode the schema's inverse"
+      : "its ~encode does not take the value the schema decodes: make ~encode the schema's inverse"
+    : [Type] extends [Encoded] ? PlainEncoded<Encoded>
+    : "this schema changes its value when it decodes (an Option, a Map, a Date, a class): give it a ~encode schema back to the saved form (the skill's codec helper for Zod or Effect, or the reverse schema by hand)"
+    : UnknownTypeRejection<Type>
   : never
 
 /** The schema argument of a constructed descriptor, or the message naming what is wrong with it. */
