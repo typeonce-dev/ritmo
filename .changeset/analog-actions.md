@@ -11,7 +11,7 @@ const keys = Keyboard.actions(window, { gas: Keyboard.analog(["w"]), brake: Keyb
 const throttle = Driving.merge({ keyboard: keys, gamepad: pad }).snapshot().analogs.gas // 0.5 on a half pull
 ```
 
-- `Gamepad.analog(buttons)`: a trigger gives how far it is pulled (1 while pressed on a pad without the standard mapping, or in a timeline that only presses it), any other button 1 while held. `triggerThreshold` still decides only a button action's `held`.
+- `Gamepad.analog(buttons)`: a trigger gives how far it is pulled (1 while pressed on a pad without the standard mapping, or in a timeline that only presses it), any other button 1 while held. `triggerThreshold` still decides only a button action's `held`. A trigger bound to an analog action counts as use once pulled past `deadZone` (0.15 by default), so with two pads connected a light pull on the second one makes it the followed pad.
 - `Keyboard.analog(keys)`: 1 while one of the keys is held. Keyboard timelines press and release an analog action by name.
 - `Pointer.analog(buttons)`: mouse or pen buttons (`primary`, `secondary`, ..., not the wheel, which never holds), 1 while one is held. `rebind` and `parseRebinding` take it as `{ buttons }`, and pointer timelines and recordings cover it through the buttons they already press.
 - `Touch.actions(target, window, layout, { analogs: ["gas"] })`: those layout buttons are pedals, 1 while a finger is on them, reported in `analogs` instead of `actions` (`Touch.idle` and `Touch.scripted` take the same `analogs` list).
