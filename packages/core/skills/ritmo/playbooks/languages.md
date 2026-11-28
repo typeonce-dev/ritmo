@@ -7,6 +7,11 @@
 1. Take the words out of the simulation first; no later step works until this one is done. What it reports is a tagged value ([`mechanic.md`](mechanic.md), step 4), and a content table holds ids and numbers, never a title. A sentence already saved needs a migration ([`state-and-upgrades.md`](state-and-upgrades.md), step 3) that keeps each old line under a tag of its own, as it was written. UI code that reads a meaning back out of a sentence (a pattern that finds a price to draw a coin) takes the value instead.
 2. A language is one plain object, the catalog: no i18n library and no string keys. The language the game was written in gives the shape, and every other language must satisfy it:
 
+   <!-- example-check:
+   type KindId = "mill" | "farm"
+   declare const kinds: Record<KindId, { readonly one: string; readonly many: string }>
+   declare const count: (n: number, noun: { readonly one: string; readonly many: string }) => string
+   -->
    ```ts
    export const en = {
      locale: "en", // a BCP 47 tag, for `<html lang>` and this language's `Intl`
@@ -17,7 +22,12 @@
    export type Catalog = typeof en
 
    // A missing message, or one that takes the wrong ids, does not compile.
-   export const it = { locale: "it", /* ... */ } satisfies Catalog
+   export const it = {
+     locale: "it",
+     panel: { pause: "Metti in pausa" },
+     clock: (paused: boolean): string => (paused ? "Riprendi" : "Pausa"),
+     built: (kind: KindId, n: number) => `Costruito ${count(n, kinds[kind])}`
+   } satisfies Catalog
    ```
 
    A message is a string, or a function of numbers and of ids from the game's closed sets. Annotate `: string` on a message that returns one of several literals: its inferred type is those very sentences, which no other language can return.

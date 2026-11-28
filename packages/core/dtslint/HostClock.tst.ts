@@ -2,8 +2,9 @@ import { HostClock, Result } from "@typeonce/ritmo"
 import { describe, expect, it } from "tstyche"
 
 describe("HostClock", () => {
-  it("types the standard clock as a plain host clock", () => {
-    expect(HostClock.standard).type.toBe<HostClock.HostClock>()
+  it("types the standard clock as a wall clock assignable to HostClock", () => {
+    expect(HostClock.standard).type.toBe<HostClock.WallClock>()
+    expect(HostClock.standard).type.toBeAssignableTo<HostClock.HostClock>()
     expect(HostClock.standard.now()).type.toBe<number>()
   })
 
@@ -22,7 +23,7 @@ describe("HostClock", () => {
   })
 
   it("has no adjust on the standard clock", () => {
-    // @ts-expect-error Property 'adjust' does not exist on type 'HostClock'.
+    // @ts-expect-error Property 'adjust' does not exist on type 'WallClock'.
     HostClock.standard.adjust(1)
   })
 })

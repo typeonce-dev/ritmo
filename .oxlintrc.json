@@ -114,6 +114,7 @@
     "**/node_modules/**",
     "coverage/**",
     ".agents/**",
-    "integration/holes/*.ts"
+    "integration/holes/*.ts",
+    ".changeset/breaking/**"
   ]
 }

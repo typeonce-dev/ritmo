@@ -1,8 +1,11 @@
 /**
- * Type-checks every `@example` in `packages/*\/src`, the way a game would
- * compile it: against the workspace packages by name, resolved through their
- * `exports`, with the repo's game compiler options (`tsconfig.json`). An example that cites an export that
- * does not exist, or calls one with the wrong arguments, fails.
+ * Type-checks every `@example` in `packages/*\/src` and every `ts` block in
+ * package `README.md`s (excluding `packages/tools`), `packages/core/SETUP.md`,
+ * and `packages/core/skills/ritmo/**\/*.md`, the way a game would compile it:
+ * against the workspace packages by name, resolved through their `exports`,
+ * with the repo's game compiler options (`tsconfig.json`). An example that
+ * cites an export that does not exist, or calls one with the wrong arguments,
+ * fails.
  *
  *   node --import tsx scripts/check-examples.ts
  *
@@ -20,11 +23,14 @@
  *   them. Read the prelude before writing an example; a block that needs
  *   something else declares it.
  * - Context the example assumes goes at the top of the block, above a
- *   `// ---cut---` line, usually as `declare const`: the reader sees what the
- *   example takes as given, and the checker compiles it.
- * - A block that cannot compile (it shows a file layout, or code for a
- *   library the repo does not install) starts with
- *   `// example-check: skip <reason>`. The reason is required and printed.
+ *   `// ---cut---` line (or in a Markdown HTML comment immediately before the
+ *   fence: `<!-- example-check:\n...\n-->`), usually as `declare const`: the
+ *   reader sees what the example takes as given, and the checker compiles it.
+ * - A block that cannot compile (it shows a file layout, an intentional
+ *   lint before/after illustration, or code for a library the repo does not
+ *   install) starts with `// example-check: skip <reason>` (or has
+ *   `<!-- example-check: skip <reason> -->` immediately before a Markdown
+ *   fence). The reason is required and printed.
  */
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -142,17 +148,25 @@ const usedNames = (source: ts.SourceFile): Set<string> => {
 // ── Extraction ─────────────────────────────────────────────────────────
 
 const sourceFiles: Array<string> = []
-const walk = (directory: string): void => {
+const markdownFiles: Array<string> = []
+const walk = (directory: string, out: Array<string>, suffix: string): void => {
   for (const name of readdirSync(directory)) {
     const path = join(directory, name)
-    if (statSync(path).isDirectory()) walk(path)
-    else if (name.endsWith(".ts")) sourceFiles.push(path)
+    if (statSync(path).isDirectory()) walk(path, out, suffix)
+    else if (name.endsWith(suffix)) out.push(path)
   }
 }
 for (const name of readdirSync(packagesDir)) {
   const src = join(packagesDir, name, "src")
-  if (statSync(src, { throwIfNoEntry: false })?.isDirectory()) walk(src)
+  if (statSync(src, { throwIfNoEntry: false })?.isDirectory()) walk(src, sourceFiles, ".ts")
+  if (name === "tools") continue
+  const readme = join(packagesDir, name, "README.md")
+  if (statSync(readme, { throwIfNoEntry: false })?.isFile()) markdownFiles.push(readme)
 }
+const setupDoc = join(packagesDir, "core", "SETUP.md")
+if (statSync(setupDoc, { throwIfNoEntry: false })?.isFile()) markdownFiles.push(setupDoc)
+const ritmoSkillsDir = join(packagesDir, "core", "skills", "ritmo")
+if (statSync(ritmoSkillsDir, { throwIfNoEntry: false })?.isDirectory()) walk(ritmoSkillsDir, markdownFiles, ".md")
 
 const blocks: Array<Block> = []
 for (const path of sourceFiles.sort()) {
@@ -192,6 +206,58 @@ for (const path of sourceFiles.sort()) {
         blocks.push({ file, lines: code })
       }
       if (found === 0) problems.push(`${file}:${exampleLine}: @example has no \`\`\`ts block`)
+    }
+  }
+}
+
+for (const path of markdownFiles.sort()) {
+  const file = relative(root, path)
+  const rawLines = readFileSync(path, "utf8").split("\n")
+  let index = 0
+  while (index < rawLines.length) {
+    const fence = /^(\s*)(`{3,})(\S*)/.exec(rawLines[index]!)
+    if (fence === null) {
+      index++
+      continue
+    }
+    const fenceStart = index
+    const indent = fence[1]!
+    const ticks = fence[2]!
+    const language = fence[3]!
+    const closePattern = new RegExp(`^\\s*${ticks}\\s*$`)
+    const code: Array<{ text: string; line: number }> = []
+    index++
+    while (index < rawLines.length && !closePattern.test(rawLines[index]!)) {
+      const raw = rawLines[index]!
+      const text = indent.length > 0 && raw.startsWith(indent) ? raw.slice(indent.length) : raw
+      code.push({ text, line: index + 1 })
+      index++
+    }
+    index++
+    if (language === "ts" || language === "typescript") {
+      // Optional HTML directive immediately before the fence:
+      //   <!-- example-check: skip <reason> -->
+      //   <!-- example-check:\n<prelude>\n-->
+      let prev = fenceStart - 1
+      while (prev >= 0 && rawLines[prev]!.trim() === "") prev--
+      const prefix: Array<{ text: string; line: number }> = []
+      if (prev >= 0 && rawLines[prev]!.trim().endsWith("-->")) {
+        let start = prev
+        while (start >= 0 && !rawLines[start]!.trim().startsWith("<!--")) start--
+        if (start >= 0) {
+          const singleSkip = /^\s*<!--\s*example-check:\s*skip\b\s*(.*?)\s*-->\s*$/.exec(rawLines[start]!)
+          if (singleSkip !== null && start === prev) {
+            prefix.push({ text: `// example-check: skip ${singleSkip[1]!.trim()}`, line: start + 1 })
+          } else if (/^\s*<!--\s*example-check:\s*$/.test(rawLines[start]!)) {
+            for (let k = start + 1; k < prev; k++) {
+              const raw = rawLines[k]!
+              const text = indent.length > 0 && raw.startsWith(indent) ? raw.slice(indent.length) : raw
+              prefix.push({ text, line: k + 1 })
+            }
+          }
+        }
+      }
+      blocks.push({ file, lines: [...prefix, ...code] })
     }
   }
 }

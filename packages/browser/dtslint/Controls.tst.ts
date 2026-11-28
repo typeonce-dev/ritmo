@@ -82,6 +82,15 @@ describe("Controls", () => {
     Actions.merge({ keyboard: Actions.lacking(keysWithoutPause, ["pause"]), touch: Actions.lacking(touch, ["pause"]) })
   })
 
+  it("rejects an empty group and a lacking entry still missing an action", () => {
+    // @ts-expect-error a group needs at least two devices
+    Actions.group({})
+    const Three = Controls.actions({ buttons: ["jump", "pause", "dash"] })
+    const full = Keyboard.actions(host, { jump: [" "], pause: ["Escape"], dash: ["Shift"] })
+    // @ts-expect-error touch has no action dash: bind it on touch, or list it in its lacking(...)
+    Three.merge({ keyboard: full, touch: Actions.lacking(touch, ["pause"]) })
+  })
+
   it("captures into a resource declared from the service, initialized with idle", () => {
     const makeControls = (devices: {
       readonly keyboard: Keyboard.Actions<typeof keyBindings>

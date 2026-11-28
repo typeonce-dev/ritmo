@@ -4,7 +4,7 @@ A Zod schema of plain data passes to Ritmo as it is. A value whose saved form di
 
 ```ts
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
-import type { z } from "zod"
+import { z } from "zod"
 
 /** A Zod schema as a Ritmo codec: decodes saved JSON, and encodes values back to it with Zod's own encode. */
 export const codec = <Z extends z.ZodType>(schema: Z) => {

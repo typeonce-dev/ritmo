@@ -70,7 +70,13 @@ describe("InputCapture", () => {
   })
 
   it("rejects sources without snapshot()", () => {
-    expect(InputCapture.system).type.not.toBeCallableWith(Game, { name: "CaptureTypes/NoSnapshot", source: Clock, resource: Input })
+    InputCapture.system(Game, {
+      name: "CaptureTypes/NoSnapshot",
+      // @ts-expect-error The source service must provide snapshot()
+      source: Clock,
+      // @ts-expect-error must be exactly the source's snapshot type
+      resource: Input
+    })
     expect(InputCapture.system).type.toBeCallableWith(Game, { name: "CaptureTypes/Snapshot", source: KeyboardInput, resource: Input })
   })
 

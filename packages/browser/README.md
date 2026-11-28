@@ -8,6 +8,11 @@ Browser integrations for ritmo:
 - `Controls`: the game's actions declared once, as buttons, vectors (movement with length at most 1, from keys, d-pad, stick, or touch stick), and analogs (a value from 0 to 1 for a pedal or a charge: `Gamepad.analog` reads a trigger's pull, `Keyboard.analog` a key and `Pointer.analog` a mouse or pen button as 0 or 1, a `Touch` button listed in its `analogs` option likewise), and the devices merged into one input source (an analog is the highest value any device reports); devices used together (keyboard and mouse) are grouped as one. It also holds the types every device shares: `Controls.ActionState` (a button's `held` / `pressed` / `released`) and `Controls.Vector`. `Controls.players` and `Gamepad.pads`: local multiplayer, where players join a slot by pressing a button on any pooled device, every pad on its own; `pool.rumble(slot, ...)` shakes that player's own pad, so two pads of one model each get their own motors (and a merge's `rumble.gamepad(...)` the followed pad). Call rumble from the host, reading the game's events, so the simulation stays replayable; scripted pads record what they were asked to play (`rumbles()`) for tests.
 - `InputCapture`: the system that drains an input source once per update into a resource. Systems read that resource; a system that calls `snapshot()` itself declares the source with `Game.System.consumeService`. Declare the source service as `InputCapture.SourceOf<typeof device>` (the device's, merge's, or pool's `snapshot()` only), so one descriptor is provided by the live devices in the page, scripted ones in tests, and the recorded or fuzzed input of [`@typeonce/ritmo-devtools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/devtools/README.md) (`Replay`, `Fuzz`); the page keeps the device to rebind and dispose it.
 
+<!-- example-check:
+const Actions = Controls.actions({ buttons: ["jump"], vectors: ["move"] })
+const keys = { jump: [" "], move: Keyboard.vector({ up: ["w"], down: ["s"], left: ["a"], right: ["d"] }) } as const
+const pad = { jump: ["south"], move: Gamepad.vector({ stick: "left" }) } as const
+-->
 ```ts
 const makeControls = (devices: { readonly keyboard: Keyboard.Actions<typeof keys>; readonly gamepad: Gamepad.Actions<typeof pad> }) =>
   Actions.merge(devices)

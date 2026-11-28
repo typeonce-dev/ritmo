@@ -19,6 +19,10 @@ export const codec = <S extends Schema.Top & { readonly DecodingServices: never;
 - Ritmo's own types enter through their guards with `Schema.declare` (see `Entity.isHandle` and `Clock.isDeadline`).
 - Saving to text is host code, with the same library. `restore` validates the whole save, so the text needs no schema of its own:
 
+  <!-- example-check:
+  import { Schema } from "effect"
+  declare const storage: { setItem: (key: string, value: string) => void; getItem: (key: string) => string | null }
+  -->
   ```ts
   const SaveText = Schema.fromJsonString(Schema.Unknown)
   const saved = runtime.snapshot()

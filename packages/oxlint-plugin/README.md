@@ -106,6 +106,7 @@ The five rules that read globals (`use-clock-for-time`, `use-random-for-randomne
 
 The wall clock differs on every run, so a simulation that reads it cannot replay, and a timer fires between ticks at a moment no replay can reproduce.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 if (Date.now() - started > 3000) open()        // reported
 setTimeout(() => spawnWave(), 500)              // reported
@@ -123,6 +124,7 @@ Catches `Date.now()`, `performance.now()`, `performance.timeOrigin`, `performanc
 
 `Math.random()` and `crypto` cannot be seeded or saved, so the run cannot replay. The world's `Random` resource is seeded, saved with the world, and rolled back with a failed system.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const crit = Math.random() < 0.1                                       // reported
 
@@ -138,6 +140,7 @@ Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, 
 
 The spec lets engines approximate `Math.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `cbrt`, `pow`, `hypot`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, and `a ** b`, and they do: Chrome, Safari, macOS, and Linux disagree in the last bit, and a simulation grows that bit into a different run. [`Ops`](https://github.com/typeonce-dev/ritmo/blob/main/packages/core/README.md) from `@typeonce/ritmo` has each of them as a port that returns the same bits everywhere.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const turn = Math.atan2(Math.sin(b - a), Math.cos(b - a))     // reported
 const beauty = base * repeat ** n                              // reported
@@ -177,6 +180,7 @@ Options: `{ "packages": ["@my-game/canvas"] }` adds the game's own renderer or U
 
 `JSON.stringify` turns `Infinity` and `NaN` into `null`, and a number schema rejects `null`, so a world holding them saves but no longer loads (devtools also warns `non-finite-value`).
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 dash: { remaining: 0, since: Infinity }                          // reported
 { remaining: Infinity, duration: Infinity, permanent: true }     // reported
@@ -194,6 +198,7 @@ Local scratch is not reported: a search seed in a `let`, a literal one too (`let
 
 A timer counted down by `dt` adds a rounded float every tick, so it ends a step early or late, and the float it saves means nothing once the fixed step changes. A deadline is the step the timer ends on: written once, exact, and valid after a restore or a rollback, since the clock it is measured against is saved and rewound with it.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 cooldown.remaining -= dt                                               // reported
 data.buff.set(entity, { ...buff, left: buff.left - time.dt })          // reported
@@ -211,6 +216,7 @@ const bar = ready === null ? 0 : Clock.remaining(time, ready) / Clock.steps(cool
 
 A timer that must stop while the world clock keeps running (gameplay frozen in hit-stop, a menu over the level) is measured against a second clock that holds, instead of against the world clock:
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const GameplayTime = Clock.resource("Game/GameplayTime", step)
 const gameplayClock = Clock.system(Game, { name: "Game/GameplayClock", resource: GameplayTime, hold: [inHitStop] })
@@ -234,6 +240,7 @@ Not reported: a rate scaled by `dt` (`position.x += velocity.x * dt`, integratio
 
 A branded type (`UserId`, `Random.State`, `Clock.Deadline<60>`) stands for a check the value passed. A cast claims the brand without running the check, so an invalid value travels as a valid one: a save holding it fails to load, or the simulation computes with it.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const UserId = z.string().uuid().brand("UserId")
 type UserId = z.infer<typeof UserId>
@@ -258,6 +265,7 @@ Make the value through its check: decode at the boundary with the game's schema,
 
 How a language orders, cases, and writes a value comes from two things a replay does not share: the machine's language settings, and the language data its engine ships, which differs between browsers and Node versions. The simulation holds ids and numbers, and view code puts them into words.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const order = heroes.sort((a, b) => a.name.localeCompare(b.name))   // reported: "Ärla, Zara" on an English machine, "Zara, Ärla" on a Swedish one
 const kind = kinds[label.toLocaleLowerCase()]                       // reported: "FIRE" is "fıre" on a Turkish machine, and the lookup misses
@@ -284,6 +292,7 @@ View, UI, and host files are outside the simulation override, so these calls are
 
 `runtime.tick(...)` returns a `Result`: a system that fails stops the tick, and the failure comes back here. `runtime.restore(...)` returns one too: an invalid save leaves the previous world in place. So does `runtime.rewind(...)`: a checkpoint the runtime let go of changes nothing, and the ticks meant to run again run on top of the present. `runtime.snapshot()` and `runtime.checksum()` return one because a schema's `encode` may reject a value, and a save cannot hold commands still queued. Dropping any of them hides the failure, and so does passing one on where any value is accepted: a save function that takes `unknown` stores the `{ ok, value }` wrapper, not the world.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 runtime.tick(update)                                             // reported
 runtime.restore(save)                                            // reported
@@ -312,6 +321,7 @@ Catches these calls on a runtime used as a statement, as the value an arrow retu
 
 Ritmo registers names given to descriptors, systems, state machines, scopes, and plugin systems, and they must be unique across everything bound with `Schema.bind`; a clash throws there. A `Game/` prefix keeps a game's names apart from its packages' and fragments'.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const Position = Descriptor.Component<Vec2>()("Position")       // reported
 const Move = Game.System("Move", ...)                             // reported
@@ -327,6 +337,7 @@ Checks the names given to `Descriptor.*`, `*.System`, `*.StateMachine`, `*.Entit
 
 A tagged value, such as the value of a `Descriptor.EntityState` component or of a `Game.StateMachine`, changes state with the new state's own fields. Setting `_tag` over a spread of the previous state keeps every field of that state at runtime, while the new state's type hides them: they come back when the value is saved, compared, or spread again.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const pop = (contact: Contact): Contact =>
   contact._tag === "ground" ? { ...contact, _tag: "air", vy: 2, coyote: 0 } : contact   // reported: `platform` survives in the air
@@ -346,6 +357,7 @@ Not reported: a value nothing in the file shows to be a state, such as a plain v
 
 An entity from `queries.x.each()` and a query's `data` live for one run. Kept past it, the data throws in the next run, and the entity is not checked against its query again: a runtime without `debug` keeps reading it after it left the query (gained a `without` component, lost a `with` one), and a debug runtime throws. The rule reports an entity or `data` stored in `local` state (directly, in a field or element of a literal, pushed or set into a collection there, merged in with `Object.assign(local, ...)`, or captured by a closure stored there) or in a variable declared outside the system's function: the callback of `Game.System` or `Game.Inspector`, or a function of the same file passed to one by name (`Game.System(name, spec, run)`). It follows entities copied (`Array.from(queries.x.each())`, `const [first] = queries.x.each()`) or returned by a `map` or `reduce` callback, and a context destructured or renamed (`({ queries: q })`, `({ queries: { x } })`, `({ local: kept })`, `ctx.queries.x`).
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 local.target ??= queries.targets.each()[0]       // reported
 local.slots = queries.targets.data               // reported
@@ -363,6 +375,7 @@ Ids (`entity.id`, `.map((entity) => entity.id)`), values read from `data`, and r
 
 A `keydown` listener on the whole page runs for every key, whatever has focus, so one that calls `preventDefault()` for Enter, Space, or the arrows also stops them on a focused button, link, tab, or open dialog: a player who reaches a menu by keyboard cannot press it, and Escape does not close a modal `<dialog>`. Games then hide it with `tabIndex = -1` on every button or `blur()` after each click. [`Keyboard.actions`](https://github.com/typeonce-dev/ritmo/blob/main/packages/browser/README.md) leaves keys the page is using to the page (a form field, a control reached by keyboard, an open modal dialog, a key a widget already handled) and keeps them when a control only kept focus after a click.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 window.addEventListener("keydown", (event) => {    // reported
   if (event.key === "Escape") togglePause()
