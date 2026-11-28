@@ -9,6 +9,12 @@
  * is open, so it is the simplest transport; under packet loss its in-order
  * delivery holds up later messages, where `WebRtcNetworkLink` does not.
  *
+ * - `make(socket)`: a socket that carries the match alone.
+ * - `shared(socket)`: one socket for the game's own messages (a lobby) and
+ *   the match. The session's messages are framed, so the page and the relay
+ *   tell them apart: the relay forwards every text for which `isSession`
+ *   holds to the other peers as it is, and handles the rest itself.
+ *
  * @module WebSocketNetworkLink
  * @docGroup netcode
  *
@@ -33,15 +39,34 @@ export interface Socket {
 
 const OPEN = 1
 
-/** A link that sends and receives over `socket`. Messages that are not text are ignored. */
-export const make = (socket: Socket): NetworkLink.NetworkLink => {
-  let inbox: Array<string> = []
+/**
+ * The first character of every session message on a shared socket. A JSON
+ * text never starts with it, and neither may any text of the game's own.
+ */
+const mark = "\u0001"
+
+/** Whether the socket closed, and why: the link and the game's channel of one socket close together. */
+const watchClose = (socket: Socket): (() => NetworkLink.Status) => {
   let closedReason: string | undefined
-  socket.addEventListener("message", (event) => {
-    if (typeof event.data === "string") inbox.push(event.data)
-  })
   socket.addEventListener("close", (event) => {
     closedReason ??= event.reason === undefined || event.reason === "" ? "the WebSocket closed" : event.reason
+  })
+  return () => {
+    if (closedReason !== undefined) return NetworkLink.closed(closedReason)
+    return socket.readyState > OPEN ? NetworkLink.closed("the WebSocket closed") : NetworkLink.open
+  }
+}
+
+/**
+ * A link that sends and receives over `socket`, which carries the match
+ * alone: it reads every text message. Messages that are not text are
+ * ignored. For a socket that also carries the game's own messages, use
+ * {@link shared}.
+ */
+export const make = (socket: Socket): NetworkLink.NetworkLink => {
+  let inbox: Array<string> = []
+  socket.addEventListener("message", (event) => {
+    if (typeof event.data === "string") inbox.push(event.data)
   })
   return {
     send: (message) => {
@@ -52,9 +77,115 @@ export const make = (socket: Socket): NetworkLink.NetworkLink => {
       inbox = []
       return arrived
     },
-    status: () => {
-      if (closedReason !== undefined) return NetworkLink.closed(closedReason)
-      return socket.readyState > OPEN ? NetworkLink.closed("the WebSocket closed") : NetworkLink.open
+    status: watchClose(socket)
+  }
+}
+
+/**
+ * The game's own messages on a socket {@link shared} with a session: a
+ * lobby's, a chat's, the room's. Polled like a link, so it never sees a
+ * session message, and the link never sees one of these.
+ */
+export interface GameChannel {
+  /**
+   * Sends `text` as it is, while the socket is open (dropped otherwise, as a
+   * link's message is). A text that starts with `"\u0001"` would read as a
+   * session message: it throws, a defect in the game (JSON never starts
+   * with it).
+   */
+  readonly send: (text: string) => void
+  /** Every text of the game's own that arrived since the previous call, in arrival order. Read it each frame, or they pile up. */
+  readonly receive: () => ReadonlyArray<string>
+  /** Whether the socket is still open: the same status as the link's. */
+  readonly status: () => NetworkLink.Status
+}
+
+/** One socket split in two by {@link shared}: the session's link and the game's own channel. */
+export interface Shared {
+  readonly link: NetworkLink.NetworkLink
+  readonly channel: GameChannel
+}
+
+/**
+ * One socket for the game's own messages and a match: `link` goes to the
+ * session, `channel` to the game (a lobby on the same room). The link
+ * frames every message it sends with a reserved first character, and reads
+ * only the texts that carry it, without it; the channel sends and reads
+ * every other text as it is. Messages that are not text are ignored. Both
+ * read closed once the socket closes.
+ *
+ * The relay forwards every text for which {@link isSession} holds to the
+ * other peers of the match untouched, and handles the rest itself. The
+ * framing is part of the session protocol: pages and relay run the same
+ * release, as for any protocol change.
+ *
+ * @example
+ * ```ts
+ * declare const startMatch: (links: ReadonlyArray<NetworkLink.NetworkLink>) => void
+ * declare const lobby: { show(message: unknown): void }
+ * // ---cut---
+ * const socket = new WebSocket("wss://relay.example.com/room/42")
+ * const { link, channel } = WebSocketNetworkLink.shared(socket)
+ * startMatch([link])
+ * channel.send(JSON.stringify({ ready: true }))
+ * // Each frame, or on a timer while no match runs: the lobby's messages, never the session's.
+ * for (const text of channel.receive()) lobby.show(JSON.parse(text))
+ * ```
+ */
+export const shared = (socket: Socket): Shared => {
+  let session: Array<string> = []
+  let game: Array<string> = []
+  socket.addEventListener("message", (event) => {
+    const data = event.data
+    if (typeof data !== "string") return
+    if (isSession(data)) session.push(data.slice(1))
+    else game.push(data)
+  })
+  const status = watchClose(socket)
+  return {
+    link: {
+      send: (message) => {
+        if (socket.readyState === OPEN) socket.send(mark + message)
+      },
+      receive: () => {
+        const arrived = session
+        session = []
+        return arrived
+      },
+      status
+    },
+    channel: {
+      send: (text) => {
+        if (isSession(text)) {
+          throw new Error("WebSocketNetworkLink: a text the game sends on a shared socket cannot start with \"\\u0001\", which marks the session's messages: send JSON, or start it with any other character")
+        }
+        if (socket.readyState === OPEN) socket.send(text)
+      },
+      receive: () => {
+        const arrived = game
+        game = []
+        return arrived
+      },
+      status
     }
   }
 }
+
+/**
+ * Whether `text`, a text message on a socket {@link shared} with a session,
+ * is the session's. The one rule a relay (game code: a Cloudflare Worker, a
+ * Node server) uses on such a socket: forward a session message to the
+ * other peers of the match as it is, and handle every other text itself.
+ *
+ * @example
+ * ```ts
+ * declare const room: { readonly others: (from: WebSocket) => ReadonlyArray<WebSocket>; readonly handle: (from: WebSocket, text: string) => void }
+ * declare const from: WebSocket
+ * declare const text: string
+ * // ---cut---
+ * // In the relay, for each text message from a page:
+ * if (WebSocketNetworkLink.isSession(text)) for (const other of room.others(from)) other.send(text)
+ * else room.handle(from, text) // the lobby's: JSON.parse(text), ...
+ * ```
+ */
+export const isSession = (text: string): boolean => text.charCodeAt(0) === 1

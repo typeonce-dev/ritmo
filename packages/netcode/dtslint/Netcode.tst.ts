@@ -223,6 +223,24 @@ describe("WebSocketNetworkLink and WebRtcNetworkLink", () => {
     expect(WebSocketNetworkLink.make(new WebSocket("wss://relay.example.com"))).type.toBe<NetworkLink.NetworkLink>()
   })
 
+  it("share one socket between a session and the game's own messages", () => {
+    const split = WebSocketNetworkLink.shared(new WebSocket("wss://relay.example.com"))
+    expect(split).type.toBe<WebSocketNetworkLink.Shared>()
+    expect(split.link).type.toBe<NetworkLink.NetworkLink>()
+    expect<WebSocketNetworkLink.GameChannel>().type.toBe<{
+      readonly send: (text: string) => void
+      readonly receive: () => ReadonlyArray<string>
+      readonly status: () => NetworkLink.Status
+    }>()
+    expect(WebSocketNetworkLink.shared).type.not.toBeCallableWith({ send: (_: string) => {} })
+    expect(split.channel.send).type.not.toBeCallableWith({ ready: true })
+  })
+
+  it("tell a relay which texts are the session's", () => {
+    expect(WebSocketNetworkLink.isSession("text")).type.toBe<boolean>()
+    expect(WebSocketNetworkLink.isSession).type.not.toBeCallableWith(new Uint8Array(1))
+  })
+
   it("reject what is not a socket", () => {
     expect(WebSocketNetworkLink.make).type.not.toBeCallableWith({ send: (_: string) => {} })
     expect(WebRtcNetworkLink.make).type.not.toBeCallableWith(new WebSocket("wss://relay.example.com"))
@@ -369,13 +387,22 @@ describe("a seat that leaves", () => {
     expect(session.value.drop).type.not.toBeCallableWith("1")
   })
 
+  it("leaves on purpose, with nothing to pass and nothing back, in both sessions", () => {
+    const rolling = Netcode.rollback(runtime, { ...options, simulate })
+    const stepping = Netcode.lockstep(runtime, { ...options, simulate })
+    if (!rolling.ok || !stepping.ok) return
+    expect(rolling.value.leave()).type.toBe<void>()
+    expect(stepping.value.leave).type.toBe<() => void>()
+    expect(rolling.value.leave).type.not.toBeCallableWith(1)
+  })
+
   it("is named in status().left with why and when, or not at all", () => {
     const session = Netcode.lockstep(runtime, { ...options, simulate })
     if (!session.ok) return
     const left = session.value.status().left
     expect(left).type.toBe<ReadonlyArray<Netcode.Left | undefined>>()
     expect<Netcode.Left>().type.toBe<{ readonly reason: Netcode.LeftReason; readonly lastInput: number; readonly tick: number }>()
-    expect<Netcode.LeftReason>().type.toBe<"timeout" | "closed" | "dropped" | "restarted">()
+    expect<Netcode.LeftReason>().type.toBe<"timeout" | "closed" | "dropped" | "restarted" | "left">()
     // @ts-expect-error Object is possibly 'undefined'
     left[1].tick.toFixed()
   })
