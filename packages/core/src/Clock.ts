@@ -73,15 +73,32 @@ export type ValidHz<N extends number> =
   : AtLeast<Trimmed<Reversed<`${N}`>>, Reversed<"9007199254740992">> extends true ? HzMessage
   : N
 
+/** Why a dynamic rate given to {@link hzRaw} is not a valid fixed step. */
+export interface InvalidHz {
+  readonly _tag: "InvalidHz"
+  readonly hz: number
+}
+
 /**
  * The step of `hz` steps per second. `hz` must be a positive whole literal
  * (`Clock.hz(60)`); anything else is a compile error, and the same check
- * runs at runtime (it throws, which only a cast can reach).
+ * runs at runtime (it throws, which only a cast can reach). For a dynamic
+ * rate loaded from config or a replay, use {@link hzRaw}.
  */
 export const hz = <const N extends number>(hz: ValidHz<N>): Step<N> => {
   const value = hz as number
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Clock.hz needs a positive whole number of steps per second, got ${value}`)
   return { kind: "ClockStep", hz: value as N, dt: 1 / value } as Step<N>
+}
+
+/**
+ * Validates a dynamic step rate at runtime, returning a `Result` instead of
+ * requiring a literal type or throwing. Use {@link hz} for compile-time
+ * constant rates (`Clock.hz(60)`).
+ */
+export const hzRaw = (value: number): Result.Result<Step, InvalidHz> => {
+  if (!Number.isSafeInteger(value) || value <= 0) return Result.failure({ _tag: "InvalidHz", hz: value })
+  return Result.success({ kind: "ClockStep", hz: value, dt: 1 / value } as Step)
 }
 
 // ── The time value and its resource ─────────────────────────────────────

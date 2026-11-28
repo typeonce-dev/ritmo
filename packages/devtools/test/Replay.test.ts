@@ -227,6 +227,29 @@ describe("Replay", () => {
     expect(runtime.services["Replay/Input"]).toBe(frozenSource)
   })
 
+  it("exposes typed runtime, typed playback.constant, and Replay.sent without casts", () => {
+    const runtime = live([1, 2])
+    const sink = Replay.memorySink()
+    const recorder = Replay.recorder(runtime, { schedule: update, name: "update", keep: 10, step: Clock.hz(1), sink, hostClock })
+    runtime.send(Bump, 7)
+    runtime.tick(update)
+    const file = recorder.save("typed")
+    expect(Replay.sent(file.ticks[0]!, Bump)).toEqual([7])
+
+    let constantSeen: { readonly scale: number } | undefined
+    const opened = Replay.session((playback) => {
+      constantSeen = playback.constant(Config)
+      return make(playback)
+    }, file)
+    expect(opened.ok).toBe(true)
+    expect(constantSeen).toEqual({ scale: 2 })
+    if (opened.ok) {
+      opened.value.play()
+      const stepsInspector = Game.Inspector("Replay/StepsRead", { resources: { steps: Game.System.readResource(Steps) } }, ({ resources }) => resources.steps.get())
+      expect(opened.value.runtime.inspect(stepsInspector)).toBe(1)
+    }
+  })
+
   it("writes the package's version into replays", () => {
     const pkg: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     expect(typeof pkg === "object" && pkg !== null && "version" in pkg ? pkg.version : undefined).toBe(Replay.version)

@@ -80,7 +80,8 @@
  * }
  * ```
  */
-import type { Descriptor, SchemaIssues, TransientDescriptor } from "./Descriptor.ts"
+import type { ConstructedDescriptor, Descriptor, SchemaIssues, TransientDescriptor } from "./Descriptor.ts"
+import { constructionOf } from "./internal/schema.ts"
 import * as Result from "./Result.ts"
 import type { Schema } from "./Schema.ts"
 
@@ -407,4 +408,61 @@ export const migrations = <
     }
   })
   return { kind: "SnapshotMigrations", schema: fingerprint, latest: steps.length as Last<Steps>, steps }
+}
+
+/**
+ * Decodes one constructed resource from a {@link WorldSnapshot} through its
+ * descriptor's schema, returning `undefined` when the snapshot does not hold
+ * it. Use this instead of casting `snapshot.resources[name]`.
+ */
+export const resource = <D extends ConstructedDescriptor<"resource", string, any, any, any>>(
+  snapshot: WorldSnapshot,
+  descriptor: D
+): Result.Result<Descriptor.Value<D> | undefined, SchemaIssues> => {
+  if (!Object.prototype.hasOwnProperty.call(snapshot.resources, descriptor.name)) {
+    return Result.success(undefined)
+  }
+  const constructed = constructionOf(descriptor)
+  if (constructed === undefined) return Result.success(snapshot.resources[descriptor.name] as Descriptor.Value<D>)
+  const decoded = constructed.decode(snapshot.resources[descriptor.name])
+  return decoded.ok
+    ? Result.success(decoded.value as Descriptor.Value<D>)
+    : Result.failure(decoded.error)
+}
+
+/** One entity's decoded component value from {@link components}. */
+export interface SnapshotComponentEntry<Value> {
+  readonly id: number
+  readonly value: Value
+}
+
+/** Why decoding one entity's component in {@link components} failed. */
+export interface SnapshotComponentError {
+  readonly entityId: number
+  readonly error: SchemaIssues
+}
+
+/**
+ * Decodes every entity's value for one constructed component from a
+ * {@link WorldSnapshot} through its descriptor's schema. Use this instead of
+ * casting `snapshot.entities[i].components[name]`.
+ */
+export const components = <D extends ConstructedDescriptor<"component", string, any, any, any>>(
+  snapshot: WorldSnapshot,
+  descriptor: D
+): Result.Result<ReadonlyArray<SnapshotComponentEntry<Descriptor.Value<D>>>, SnapshotComponentError> => {
+  const constructed = constructionOf(descriptor)
+  const out: Array<SnapshotComponentEntry<Descriptor.Value<D>>> = []
+  for (const entity of snapshot.entities) {
+    if (!Object.prototype.hasOwnProperty.call(entity.components, descriptor.name)) continue
+    const raw = entity.components[descriptor.name]
+    if (constructed === undefined) {
+      out.push({ id: entity.id, value: raw as Descriptor.Value<D> })
+      continue
+    }
+    const decoded = constructed.decode(raw)
+    if (!decoded.ok) return Result.failure({ entityId: entity.id, error: decoded.error })
+    out.push({ id: entity.id, value: decoded.value as Descriptor.Value<D> })
+  }
+  return Result.success(out)
 }

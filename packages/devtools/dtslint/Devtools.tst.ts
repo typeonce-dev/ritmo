@@ -307,6 +307,19 @@ describe("Session.step", () => {
   })
 })
 
+describe("Replay typed helpers", () => {
+  it("types playback.constant, Replay.sent, and ReplaySession.runtime without casts", () => {
+    const Rules = Descriptor.Service<{ readonly speed: number }>()("DevtoolsTypes/TypedRules")
+    const Ping = Descriptor.Event<{ readonly amount: number }>()("DevtoolsTypes/TypedPing")
+    const playback = {} as Replay.Playback
+    const record = {} as Replay.TickRecord
+    expect(playback.constant(Rules)).type.toBe<{ readonly speed: number } | undefined>()
+    expect(Replay.sent(record, Ping)).type.toBe<ReadonlyArray<{ readonly amount: number }>>()
+    // @ts-expect-error Type '"service"' is not assignable to type '"event"'
+    Replay.sent(record, Rules)
+  })
+})
+
 describe("Format.fieldMeta", () => {
   it("prints the field metadata describe() lists", () => {
     expect(Format.fieldMeta("hp", { unit: "points", range: [0, 100] })).type.toBe<string>()
