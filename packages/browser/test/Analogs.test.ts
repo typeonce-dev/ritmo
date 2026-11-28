@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Controls, Gamepad, Keyboard } from "@typeonce/ritmo-browser"
+import { Controls, Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
 /** A standard pad whose buttons the test sets, read by index. */
@@ -173,6 +173,18 @@ describe("Controls analogs", () => {
     })
     expect(controls.snapshot().analogs).toEqual({ gas: 0.5, brake: 0.2 })
     expect(controls.snapshot().analogs).toEqual({ gas: 1, brake: 0.2 })
+  })
+
+  it("merges a pointer pedal grouped with the keyboard", () => {
+    const Clicking = Controls.actions({ buttons: ["boost"], analogs: ["gas"] })
+    const controls = Clicking.merge({
+      desktop: Clicking.group({
+        keyboard: Keyboard.scripted({ boost: [" "], gas: Keyboard.analog(["w"]) }, []),
+        mouse: Pointer.scripted({ gas: Pointer.analog(["primary"]) }, [{ frame: 0, press: ["primary"] }, { frame: 1, release: ["primary"] }])
+      })
+    })
+    expect(controls.snapshot()).toMatchObject({ analogs: { gas: 1 }, lastUsed: "desktop" })
+    expect(controls.snapshot().analogs.gas).toBe(0)
   })
 
   it("reports an analog a device lacks as unavailable while that device is in use", () => {

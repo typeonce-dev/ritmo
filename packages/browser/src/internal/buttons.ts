@@ -173,14 +173,15 @@ export interface InvalidRebinding {
 /**
  * Validates `data` as new buttons for exactly the actions of `bindings`:
  * an object with the same action names, each a non-empty array of button
- * names (`{ buttons }` for an analog action, a vector object for a vector
- * action).
+ * names (`{ buttons }` for an analog action, from `analogButtons`, a vector
+ * object for a vector action).
  */
 export const parseButtonRebinding = <Button extends string>(
   buttonNames: ReadonlyArray<Button>,
   bindings: object,
   data: unknown,
-  sticks: ReadonlyArray<string> = []
+  sticks: ReadonlyArray<string> = [],
+  analogButtons: ReadonlyArray<Button> = buttonNames
 ): Result.Result<Readonly<Record<string, unknown>>, InvalidRebinding> => {
   const invalid = (path: string, message: string) => Result.failure<InvalidRebinding>({ _tag: "InvalidRebinding", path, message })
   if (typeof data !== "object" || data === null || Array.isArray(data)) return invalid("", "expected an object of action names")
@@ -189,11 +190,10 @@ export const parseButtonRebinding = <Button extends string>(
   for (const name of Object.keys(fields)) {
     if (!names.includes(name)) return invalid(name, `unknown action, expected one of ${names.join(", ")}`)
   }
-  const known: ReadonlySet<string> = new Set(buttonNames)
-  const buttonsAt = (value: unknown, path: string): Result.Result<ReadonlyArray<Button>, InvalidRebinding> => {
+  const buttonsAt = (value: unknown, path: string, allowed: ReadonlyArray<Button> = buttonNames): Result.Result<ReadonlyArray<Button>, InvalidRebinding> => {
     if (!Array.isArray(value) || value.length === 0) return invalid(path, "expected a non-empty array of button names")
     for (let offset = 0; offset < value.length; offset++) {
-      if (!known.has(value[offset])) return invalid(`${path}[${offset}]`, `expected one of ${buttonNames.join(", ")}`)
+      if (!allowed.includes(value[offset])) return invalid(`${path}[${offset}]`, `expected one of ${allowed.join(", ")}`)
     }
     return Result.success([...value])
   }
@@ -223,7 +223,7 @@ export const parseButtonRebinding = <Button extends string>(
     }
     if (isAnalogBinding((bindings as Readonly<Record<string, unknown>>)[name])) {
       if (typeof value !== "object" || value === null || Array.isArray(value)) return invalid(name, "expected { buttons } for an analog action")
-      const buttons = buttonsAt((value as Readonly<Record<string, unknown>>)["buttons"], `${name}.buttons`)
+      const buttons = buttonsAt((value as Readonly<Record<string, unknown>>)["buttons"], `${name}.buttons`, analogButtons)
       if (!buttons.ok) return buttons
       rebinding[name] = { _tag: "Analog", buttons: buttons.value }
       continue

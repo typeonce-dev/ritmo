@@ -484,9 +484,9 @@ type DistinctKinds<A extends string, V extends string, N extends string> = [A & 
  * value from 0 to 1: gas and brake pedals, how hard a charge is pressed),
  * each bound on every device. Bind an analog action with `Gamepad.analog`
  * (a trigger gives its pull), `Keyboard.analog` (a key gives 1 while held),
- * or a `Touch` button listed in its `analogs` option (1 while touched); a
- * pointer has none, so group it with the keyboard. Build the merged source
- * with the returned set's `merge`.
+ * `Pointer.analog` (a mouse or pen button, 1 while held), or a `Touch`
+ * button listed in its `analogs` option (1 while touched). Build the merged
+ * source with the returned set's `merge`.
  *
  * @example
  * ```ts
