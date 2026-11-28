@@ -111,6 +111,13 @@ type MatchingResource<Resource extends ResourceDescriptor, Service extends Servi
     ? Resource
     : "The resource's value type must be exactly the source's snapshot type: declare it with InputCapture.SnapshotOf<typeof Source>"
 
+type CheckedSource<Service extends ServiceDescriptor> =
+  Descriptor.Value<Service> extends Source<any>
+    ? [Exclude<keyof Descriptor.Value<Service> & string, "snapshot">] extends [never]
+      ? Service
+      : "declare the source service with InputCapture.SourceOf<typeof device> (only snapshot()), not the whole device (which exposes rebind/dispose)"
+    : "The source service must provide snapshot()"
+
 /** Options for {@link system}. */
 export interface Options<
   S extends Schema.Any,
@@ -121,8 +128,8 @@ export interface Options<
 > {
   /** The system name. */
   readonly name: Name
-  /** The service to read snapshots from; its value must have `snapshot()`. */
-  readonly source: Descriptor.Value<Service> extends Source<any> ? Service : "The source service must provide snapshot()"
+  /** The service to read snapshots from; its value must be a snapshot-only Source (`InputCapture.SourceOf<typeof device>`). */
+  readonly source: CheckedSource<Service>
   /** The resource to write each snapshot into; its value type must be exactly the snapshot type. */
   readonly resource: MatchingResource<Resource, Service>
   /**

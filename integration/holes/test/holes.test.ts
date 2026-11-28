@@ -29,7 +29,7 @@ interface FixtureCheck {
 
 interface CaseSpec {
   readonly file: string
-  readonly status: "enforced" | "hole"
+  readonly status: "enforced" | "eliminated" | "hole"
   readonly layer?: "type" | "oxlint" | "devtools"
   readonly flag?: "2-APIS" | "2-PLACES"
   readonly runDevtools?: boolean
@@ -243,6 +243,72 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /no-intl-in-function|Intl|formatter|once/i
   },
 
+  {
+    file: "core-duplicate-system-in-schedule.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /duplicate|twice|once/i
+  },
+  {
+    file: "core-transition-nested-apply-state-transitions.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /applyStateTransitions/i
+  },
+  {
+    file: "core-runtime-checkpoints-invalid.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /checkpoints|positive/i
+  },
+  {
+    file: "core-random-invalid-bounds.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /min|max|range|integer|bound/i
+  },
+  {
+    file: "core-meta-invalid-range-or-empty.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /range|unit|hint|non-empty/i
+  },
+  {
+    file: "core-inspector-returns-query-match.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /plain|query|match|data/i
+  },
+  {
+    file: "core-runtime-services-any.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /RuntimeServices|any/i
+  },
+  {
+    file: "render-attach-one-param.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /HierarchicalNodeRegistry|attachChild|hierarchy/i
+  },
+  {
+    file: "browser-whole-device-as-service.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /SourceOf|snapshot|rebind|dispose/i
+  },
+  {
+    file: "devtools-replay-hostclock-page-relative.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /WallClock|wallClockBrand|HostClock/i
+  },
+  {
+    file: "devtools-replay-frozen-source.ts",
+    status: "eliminated",
+    fixPattern: /frozen|snapshot/i
+  },
+
   // ── Holes (currently pass tsc + oxlint + ritmo-devtools lint) ───────────
   {
     file: "upgrade-023-snapshot-queued-commands.ts",
@@ -263,31 +329,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /read-before-write|transient|restore/i
   },
   {
-    file: "core-duplicate-system-in-schedule.ts",
-    status: "hole",
-    fixPattern: /duplicate|twice|once/i
-  },
-  {
-    file: "core-transition-nested-apply-state-transitions.ts",
-    status: "hole",
-    fixPattern: /applyStateTransitions/i
-  },
-  {
-    file: "core-runtime-checkpoints-invalid.ts",
-    status: "hole",
-    fixPattern: /checkpoints|positive/i
-  },
-  {
-    file: "core-random-invalid-bounds.ts",
-    status: "hole",
-    fixPattern: /min|max|range|integer|bound/i
-  },
-  {
-    file: "core-meta-invalid-range-or-empty.ts",
-    status: "hole",
-    fixPattern: /range|unit|hint|non-empty/i
-  },
-  {
     file: "core-duplicate-machine-name.ts",
     status: "hole",
     fixPattern: /duplicate|machine/i
@@ -296,11 +337,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     file: "core-duplicate-scope-name.ts",
     status: "hole",
     fixPattern: /duplicate|scope/i
-  },
-  {
-    file: "core-inspector-returns-query-match.ts",
-    status: "hole",
-    fixPattern: /plain|query|match|data/i
   },
   {
     file: "core-render-writes-saved-world.ts",
@@ -312,31 +348,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     file: "core-mutate-world-value-in-place.ts",
     status: "hole",
     fixPattern: /mutate|readonly|set/i
-  },
-  {
-    file: "core-runtime-services-any.ts",
-    status: "hole",
-    fixPattern: /RuntimeServices|any/i
-  },
-  {
-    file: "render-attach-one-param.ts",
-    status: "hole",
-    fixPattern: /parent|attach|hierarchy/i
-  },
-  {
-    file: "browser-whole-device-as-service.ts",
-    status: "hole",
-    fixPattern: /SourceOf|snapshot|rebind|dispose/i
-  },
-  {
-    file: "devtools-replay-hostclock-page-relative.ts",
-    status: "hole",
-    fixPattern: /wall|standard|BrowserHostClock|HostClock/i
-  },
-  {
-    file: "devtools-replay-frozen-source.ts",
-    status: "hole",
-    fixPattern: /frozen|snapshot/i
   }
 ]
 
@@ -471,6 +482,13 @@ describe("Stage 1A prose-rule guardrails and holes", () => {
           : result.devtools
         expect(messages.length, `expected ${spec.layer} diagnostic for ${spec.file}`).toBeGreaterThan(0)
         expect(messages.join("\n")).toMatch(spec.fixPattern)
+      })
+    } else if (spec.status === "eliminated") {
+      it(`eliminated (restriction removed; now valid & works): ${spec.file}`, async () => {
+        const result = await run()
+        expect([...result.tsc, ...result.oxlint, ...result.devtools]).toEqual([])
+        // Import and verify the fixture runs cleanly without throwing.
+        await expect(import(pathToFileURL(absFile).href)).resolves.toBeDefined()
       })
     } else {
       it(`clean hole fixture (no unintended diagnostics): ${spec.file}`, async () => {

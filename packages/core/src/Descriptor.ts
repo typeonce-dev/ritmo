@@ -335,9 +335,19 @@ export type MetaField<Value> = [Value] extends [ReadonlyArray<unknown>] ? never
   : never
 
 // Rejections are objects: a message string would intersect with the given literal to `never`.
+type CheckedRange<Given> =
+  Given extends readonly [infer Min extends number, infer Max extends number]
+    ? CompareNum<Min, Max> extends "1"
+      ? { readonly __fixMeta__: "`range` must be [min, max] with min <= max" }
+      : readonly [min: number, max: number]
+    : readonly [min: number, max: number]
+
 type CheckedFieldMeta<Field, Given> = {
-  readonly [Key in keyof Given]: Key extends "unit" | "hint" ? Given[Key] extends string ? string : { readonly __fixMeta__: "`unit` and `hint` are strings" }
-    : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? readonly [min: number, max: number]
+  readonly [Key in keyof Given]: Key extends "unit" | "hint"
+    ? Given[Key] extends ""
+      ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty strings" }
+      : Given[Key] extends string ? string : { readonly __fixMeta__: "`unit` and `hint` are strings" }
+    : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? CheckedRange<Given[Key]>
       : { readonly __fixMeta__: "`range` is only for number fields: describe this field with `unit` or `hint`" }
     : { readonly __fixMeta__: "a field's meta has only `unit`, `range`, and `hint`" }
 }
@@ -1119,6 +1129,7 @@ export const Relation = <const Name extends string, const RelatedName extends st
   name: Name,
   relatedName: RelatedName
 ): Named<Name | RelatedName, RelationPair<Name, RelatedName, "relation">> => makePair("relation", name, relatedName) as never
+import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./Relation.ts"
 import { attachNumericRecordLayout, construction, constructionKey, standard } from "./internal/schema.ts"

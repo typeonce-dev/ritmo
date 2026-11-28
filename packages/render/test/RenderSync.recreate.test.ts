@@ -46,7 +46,7 @@ const Body = Descriptor.ConstructedComponent(Label)("RecreateRender/Body")
 const Curtain = Descriptor.ConstructedComponent(Label)("RecreateRender/Curtain")
 const { relation: Attached } = Descriptor.Hierarchy("RecreateRender/Attached", "RecreateRender/Attachments")
 const Plans = Descriptor.Service<Schedule.Source<Plan>>()("RecreateRender/Plans")
-const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("RecreateRender/Nodes")
+const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("RecreateRender/Nodes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body, Curtain }, relations: { Attached } }), Root)
 type Id = Entity.EntityId<typeof Game.schema, typeof Root>
 
@@ -92,9 +92,13 @@ type Variant = "transform" | "bare" | "tree"
 const setup = (variant: Variant = "transform") => {
   const log: Array<string> = []
   const registry = NodeRegistry.make<FakeNode>({
-    attach: (node, parent) => {
-      node.parent = parent ?? "root"
-      log.push(`attach ${node.label}>${parent?.label ?? "root"}`)
+    attach: (node) => {
+      node.parent = "root"
+      log.push(`attach ${node.label}>root`)
+    },
+    attachChild: (node, parent) => {
+      node.parent = parent
+      log.push(`attach ${node.label}>${parent.label}`)
     },
     detach: (node) => {
       node.parent = undefined

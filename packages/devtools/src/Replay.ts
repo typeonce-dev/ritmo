@@ -183,10 +183,10 @@ export interface RecorderOptions<S extends Schema.Any, Root, Recorded extends An
   readonly sink: Sink
   /**
    * Wall time, for `savedAt` (milliseconds since the epoch): sinks name
-   * files from it, so use `HostClock.standard`, not a page-relative clock
-   * like `BrowserHostClock` (`HostClock.test()` in tests).
+   * files from it, so use `HostClock.standard` (`HostClock.test()` in tests),
+   * never a page-relative clock like `BrowserHostClock`.
    */
-  readonly hostClock: HostClock.HostClock
+  readonly hostClock: HostClock.WallClock
   /** Saves by itself: when a tick fails or throws, and when an invariant breaks (once until it holds again). */
   readonly saveOn?: {
     readonly failure?: boolean
@@ -241,9 +241,9 @@ const serviceNames = (schedule: { readonly requirements: ReadonlyArray<unknown> 
     isRecord(requirement) && requirement["kind"] === "service" && typeof requirement["name"] === "string" ? [requirement["name"]] : [])
 
 /**
- * Starts recording a runtime made with `debug: { hostClock }`. The schedule's source
- * services have their `snapshot` wrapped to record what the systems got; the
- * services must not be frozen.
+ * Starts recording a runtime made with `debug: { hostClock }`. The schedule's
+ * source services are wrapped on the runtime's service map (without mutating
+ * the service objects themselves, so frozen sources work).
  */
 export const recorder = <S extends Schema.Any, Root, const Recorded extends AnySchedule<S, Root>>(
   runtime: Recordable<S, Root>,
@@ -254,14 +254,15 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
   const constants: Record<string, unknown> = {}
   const restores: Array<() => void> = []
   let current: Map<string, Array<unknown>> | undefined
+  const servicesMap = runtime.services as Record<string, unknown>
   for (const name of serviceNames(options.schedule)) {
-    const service = runtime.services[name]
+    const service = servicesMap[name]
     if (!isSource(service)) {
       constants[name] = service
       continue
     }
     const own = service.snapshot
-    Reflect.set(service, "snapshot", () => {
+    const wrappedSnapshot = () => {
       const value = own.call(service)
       if (current !== undefined) {
         const calls = current.get(name)
@@ -269,8 +270,21 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
         else calls.push(value)
       }
       return value
+    }
+    const wrappedService = new Proxy({}, {
+      get(_target, prop) {
+        if (prop === "snapshot") return wrappedSnapshot
+        const value = Reflect.get(service, prop, service)
+        return typeof value === "function" ? (value as (...args: ReadonlyArray<unknown>) => unknown).bind(service) : value
+      },
+      has(_target, prop) {
+        return prop in service
+      }
     })
-    restores.push(() => Reflect.set(service, "snapshot", own))
+    servicesMap[name] = wrappedService
+    restores.push(() => {
+      servicesMap[name] = service
+    })
   }
 
   let tick = 0

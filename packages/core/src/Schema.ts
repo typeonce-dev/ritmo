@@ -55,6 +55,7 @@ import type * as Entity from "./Entity.ts"
 import type * as EntityScope from "./EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
+import type { ValidPositiveWhole } from "./internal/numbers.ts"
 import type * as Condition from "./Condition.ts"
 import type * as Inspector from "./Inspector.ts"
 import type * as Machine from "./Machine.ts"
@@ -477,8 +478,10 @@ export function bind(...args: ReadonlyArray<unknown>) {
   return makeGame(buildSchema(args.slice(0, -1) as Array<Schema.Any>), root)
 }
 
-type RuntimeServicesOf<Provided extends Runtime.RuntimeServices<any>> =
-  [Provided] extends [Runtime.RuntimeServices<infer Services>] ? Services : never
+type RuntimeServicesOf<Provided extends Runtime.RuntimeServices<Record<string, unknown>>> =
+  Provided extends { readonly "~ritmo/RuntimeServices": { readonly _Services: (_: never) => infer Services extends Record<string, unknown> } }
+    ? Services
+    : never
 
 type RuntimeMachinesOf<Provided extends Runtime.RuntimeMachines<any>> =
   [Provided] extends [Runtime.RuntimeMachines<infer Machines>] ? Machines : {}
@@ -543,14 +546,23 @@ type BoundTransitionEntry<S extends Schema.Any, Root> =
   Exclude<BoundScheduleEntry<S, Root>, Schedule.ApplyStateTransitionsStep<any, Root>>
 
 /**
- * Rejects `applyDeferred()` in an exit phase (`onExit`, `onTransition`): the
- * phase rolls back as one when a system in it fails, which applied commands
- * could not. Nested schedules are checked when the schedule is built.
+ * Rejects `applyDeferred()` in an exit phase (`onExit`, `onTransition`),
+ * including inside nested schedules: the phase rolls back as one when a system
+ * in it fails, which applied commands could not.
  */
 type NoApplyDeferredInExit<Entries extends ReadonlyArray<unknown>> =
-  [Extract<Entries[number], Schedule.ApplyDeferredStep>] extends [never]
+  [Extract<Schedule.EntriesIn<Entries[number]>, Schedule.ApplyDeferredStep>] extends [never]
     ? unknown
     : { readonly __fixTransition__: typeof exitApplyDeferredMessage }
+
+/**
+ * Rejects `applyStateTransitions()` inside transition schedules (`onEnter`,
+ * `onExit`, `onTransition`), including inside nested schedules.
+ */
+type NoApplyStateTransitionsInTransition<Entries extends ReadonlyArray<unknown>> =
+  [Extract<Schedule.EntriesIn<Entries[number]>, Schedule.ApplyStateTransitionsStep<any, any>>] extends [never]
+    ? unknown
+    : { readonly __fixTransition__: "transition schedules cannot contain applyStateTransitions() (including inside a nested schedule)" }
 
 type BoundTransitionScheduleResult<
   S extends Schema.Any,
@@ -745,7 +757,7 @@ export namespace Schema {
     >(
       name: Name,
       spec: Inspector.ExactInspectorAccess<Access>,
-      read: (context: Inspector.InspectorContext<System.SystemSpec<S, Access, Root>>) => Value
+      read: (context: Inspector.InspectorContext<System.SystemSpec<S, Access, Root>>) => Value & Inspector.CheckedInspectorReturn<Value>
     ) => BoundInspector<S, Root, System.SystemSpec<S, Access, Root>, Value, Name, System.SystemAccessNeeds<Access>>
     readonly Entity: {
       /**
@@ -1075,7 +1087,7 @@ export namespace Schema {
        * Nested schedules are flattened in place.
        */
       <const Entries extends ReadonlyArray<BoundScheduleEntry<S, Root>>>(
-        ...entries: Entries
+        ...entries: Entries & Schedule.ValidateUniqueScheduleSystems<Entries>
       ): Schedule.AnonymousScheduleBuildFor<S, Entries, Root>
       /**
        * Groups `onEnter` / `onExit` / `onTransition` schedules (and other
@@ -1097,7 +1109,7 @@ export namespace Schema {
       onEnter: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
         machine: M,
         state: Machine.StateMachine.State<M>,
-        plan: readonly [...Entries]
+        plan: readonly [...Entries] & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => BoundTransitionScheduleResult<S, Root, M, Entries>
       /**
        * Systems run when `machine` leaves `state`. The exit phase of one
@@ -1111,13 +1123,13 @@ export namespace Schema {
       onExit: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
         machine: M,
         state: Machine.StateMachine.State<M>,
-        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries>
+        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => BoundTransitionScheduleResult<S, Root, M, Entries>
       /** Systems run on one `[from, to]` transition, last in its exit phase (see `onExit`). */
       onTransition: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
         machine: M,
         transition: readonly [Machine.StateMachine.State<M>, Machine.StateMachine.State<M>],
-        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries>
+        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => BoundTransitionScheduleResult<S, Root, M, Entries>
       /**
        * Builds a schedule whose systems run only while every condition
@@ -1132,7 +1144,7 @@ export namespace Schema {
         const Entries extends ReadonlyArray<BoundScheduleEntry<S, Root>>
       >(
         conditions: Conditions,
-        ...entries: Entries
+        ...entries: Entries & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => Schedule.ConditionalScheduleBuildFor<S, Conditions, Entries, Root>
       /**
        * Builds a schedule whose systems are paused while any condition
@@ -1148,7 +1160,7 @@ export namespace Schema {
         const Entries extends ReadonlyArray<BoundScheduleEntry<S, Root>>
       >(
         conditions: Conditions,
-        ...entries: Entries
+        ...entries: Entries & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => Schedule.ConditionalScheduleBuildFor<S, Conditions, Entries, Root>
       applyDeferred: typeof Schedule.applyDeferred
       /**
@@ -1168,10 +1180,11 @@ export namespace Schema {
        * when a provided resource goes through a constructed descriptor.
        */
       make: <
-        const ProvidedServices extends Runtime.RuntimeServices<any>,
+        const ProvidedServices extends Runtime.RuntimeServices<Record<string, unknown>>,
         const Resources extends Runtime.RuntimeResources<S> = {},
         const ProvidedMachines extends Runtime.RuntimeMachines<any> = Runtime.RuntimeMachines,
-        const Enabled extends Debug.Option | undefined = undefined
+        const Enabled extends Debug.Option | undefined = undefined,
+        const Checkpoints extends number = number
       >(options: {
         readonly services: ProvidedServices
         readonly resources?: Resources & Runtime.ExactResources<S, Resources>
@@ -1181,7 +1194,7 @@ export namespace Schema {
         /** The game's save migrations (`Snapshot.migrations`): `restore` upgrades older saves with them. */
         readonly saves?: Snapshot.Migrations
         /** How many checkpoints `runtime.checkpoint` keeps, a positive whole number (`Checkpoint.defaultWindow` by default); see the `Checkpoint` module. */
-        readonly checkpoints?: number
+        readonly checkpoints?: ValidPositiveWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
       }) => Runtime.MakeRuntimeResult<S, RuntimeServicesOf<ProvidedServices>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled>
       service: typeof Runtime.service
       services: typeof Runtime.services

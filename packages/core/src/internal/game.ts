@@ -193,7 +193,7 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
     ),
     Runtime: {
       make: (options: {
-        readonly services: Runtime.RuntimeServices<any>
+        readonly services: Runtime.RuntimeServices<Record<string, unknown>>
         readonly resources?: object
         readonly machines?: Runtime.RuntimeMachines<any>
         readonly debug?: Debug.Option

@@ -33,7 +33,7 @@ const render = Game.Schedule(Draw)
 
 export const lintTarget = () => ({
   runtime: Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(Nodes, NodeRegistry.make({ attach: (_n, _p) => {}, detach: () => {} }))),
+    services: Game.Runtime.services(Game.Runtime.service(Nodes, NodeRegistry.make({ attach: () => {}, detach: () => {} }))),
     debug: { hostClock: HostClock.test() }
   }).value,
   schedules: { update },

@@ -27,7 +27,7 @@ const Root = Schema.defineRoot("RestoreRender")
 const Position = Descriptor.ConstructedComponent(Point)("RestoreRender/Position")
 const Body = Descriptor.ConstructedComponent(Label)("RestoreRender/Body")
 const { relation: Attached } = Descriptor.Hierarchy("RestoreRender/Attached", "RestoreRender/Attachments")
-const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("RestoreRender/Nodes")
+const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("RestoreRender/Nodes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
 type Id = Entity.EntityId<typeof Game.schema, typeof Root>
 
@@ -39,8 +39,11 @@ interface Spawned {
 
 const setup = () => {
   const registry = NodeRegistry.make<FakeNode>({
-    attach: (node, parent) => {
-      node.parent = parent ?? "root"
+    attach: (node) => {
+      node.parent = "root"
+    },
+    attachChild: (node, parent) => {
+      node.parent = parent
     },
     detach: (node) => {
       node.parent = undefined

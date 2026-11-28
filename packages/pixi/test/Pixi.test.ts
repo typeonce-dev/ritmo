@@ -79,7 +79,7 @@ describe("@typeonce/ritmo-pixi", () => {
     const Position = Descriptor.Component<{ x: number; y: number }>()("PixiTest/Position")
     const Body = Descriptor.Component<{}>()("PixiTest/Body")
     const { relation: Attached } = Descriptor.Hierarchy("PixiTest/Attached", "PixiTest/Attachments")
-    const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Container>>()("PixiTest/Nodes")
+    const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiTest/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
     type Id = Entity.EntityId<typeof Game.schema, typeof Root>
 
@@ -118,7 +118,7 @@ describe("@typeonce/ritmo-pixi", () => {
     const Position = Descriptor.Component<{ x: number; y: number }>()("PixiRemade/Position")
     const Body = Descriptor.Component<{ kind: string }>()("PixiRemade/Body")
     const { relation: Attached } = Descriptor.Hierarchy("PixiRemade/Attached", "PixiRemade/Attachments")
-    const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Container>>()("PixiRemade/Nodes")
+    const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiRemade/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
     type Id = Entity.EntityId<typeof Game.schema, typeof Root>
 

@@ -26,14 +26,15 @@ const Render = RenderSync.system(Game, {
 const runtime = Game.Runtime.make({
   services: Game.Runtime.services(
     Game.Runtime.service(Meshes, NodeRegistry.make<Mesh>({
-      attach: (mesh, parent) => (parent ?? scene).add(mesh),
+      attach: (mesh) => scene.add(mesh),
+      attachChild: (mesh, parent) => parent.add(mesh),
       detach: (mesh) => mesh.removeFromParent()
     }))
   )
 }).value
 ```
 
-`attach` receives the node to add and the node to add it under (`undefined` for the root). It is also called to move an attached node to another parent, so it must take the node out of the parent it is in, as Three.js's `add` and Pixi's `addChild` do. Declare both parameters: a one-parameter `attach` still compiles but puts every node on the root.
+`attach(node)` adds a node to the scene root. Pass `attachChild(node, parent)` as well to build a `HierarchicalNodeRegistry<Node>` that nests child entities under their parent's node (`RenderSync.system` requires a `HierarchicalNodeRegistry` whenever `hierarchy` is set). Both must take a node out of any parent it is already in, as Three.js's `add` and Pixi's `addChild` do.
 
 ## What goes in the renderable
 

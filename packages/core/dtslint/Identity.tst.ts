@@ -44,11 +44,13 @@ describe("descriptor identity", () => {
     expect(Game.Query.read(Health).descriptor).type.toBe<typeof Health>()
   })
 
-  it("allows distinct systems that share a display name", () => {
+  it("rejects duplicate systems in one schedule and allows distinct systems with distinct names", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
-    const First = Game.System("Identity/Same", {}, () => {})
-    const Second = Game.System("Identity/Same", {}, () => {})
+    const First = Game.System("Identity/First", {}, () => {})
+    const Second = Game.System("Identity/Second", {}, () => {})
     expect(Game.Schedule(First, Second).kind).type.toBe<"schedule">()
+    // @ts-expect-error duplicate system step: Identity/First is listed twice in this schedule
+    Game.Schedule(First, First)
   })
 })
 

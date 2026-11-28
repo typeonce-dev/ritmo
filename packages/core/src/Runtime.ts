@@ -76,6 +76,7 @@ import { sameValue } from "./internal/equal.ts"
 import { construction, constructionOf } from "./internal/schema.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { ExtraFields } from "./internal/exact.ts"
+import type { ValidPositiveWhole } from "./internal/numbers.ts"
 import { emptyStates, stateCodec } from "./internal/states.ts"
 import * as DebugInternal from "./internal/debug.ts"
 import { makeQueryEngine } from "./internal/queries.ts"
@@ -350,16 +351,21 @@ type ServiceEntriesToRecord<
  * makeRuntime(Game.Runtime.services(Game.Runtime.service(Input, Keyboard.scripted(bindings, []))))
  * ```
  */
-export type RuntimeServices<Services extends Record<string, unknown> = {}> = Readonly<Services> & {
-  readonly [runtimeServicesTypeId]: {
-    /** What a hand-written object in its place lacks: the message names the fix. Type-level only. */
-    readonly __fixServices__: "services are built with Game.Runtime.services(Game.Runtime.service(Descriptor, implementation)), or Game.Runtime.services() when there are none"
-    readonly _Services: (_: never) => Services
-  }
-}
+export type RuntimeServices<Services extends Record<string, unknown> = {}> =
+  0 extends 1 & Services
+    ? { readonly __fixRuntimeServices__: "bound the parameter by RuntimeServices (with no <any>), never RuntimeServices<any>: `<const Services extends RuntimeServices>(services: Services) => ...` keeps every missing-service check" }
+    : Readonly<Services> & {
+        readonly [runtimeServicesTypeId]: {
+          /** What a hand-written object in its place lacks: the message names the fix. Type-level only. */
+          readonly __fixServices__: "services are built with Game.Runtime.services(Game.Runtime.service(Descriptor, implementation)), or Game.Runtime.services() when there are none"
+          readonly _Services: (_: never) => Services
+        }
+      }
 
-type RuntimeServicesOf<Provided extends RuntimeServices<any>> =
-  [Provided] extends [RuntimeServices<infer Services>] ? Services : never
+type RuntimeServicesOf<Provided extends RuntimeServices<Record<string, unknown>>> =
+  Provided extends { readonly [runtimeServicesTypeId]: { readonly _Services: (_: never) => infer Services extends Record<string, unknown> } }
+    ? Services
+    : never
 
 type RuntimeMachinesOf<Provided extends RuntimeMachines<any>> =
   [Provided] extends [RuntimeMachines<infer Machines>] ? Machines : {}
@@ -942,7 +948,7 @@ const makeValidatedRuntime = <
   Machines extends Record<string, unknown>
 >(options: {
   readonly schema: S
-  readonly services: RuntimeServices<any>
+  readonly services: RuntimeServices<Record<string, unknown>>
   readonly resources: Partial<Record<string, unknown>>
   readonly machines: RuntimeMachines<any> | undefined
   readonly machineDefinitions: ReadonlyArray<Machine.StateMachine.Any>
@@ -1132,7 +1138,7 @@ const makeValidatedRuntime = <
     if (commandEffects !== undefined) commandEffects.push(effect)
   }
 
-  const providedServices = options.services as unknown as Services
+  const providedServices = { ...(options.services as unknown as Record<string, unknown>) } as unknown as Services
   const providedMachines = (options.machines ?? machines()) as unknown as Machines
   const machineDefinitionOrder = new Map(
     options.machineDefinitions.map((machine, index) => [machine.key, index] as const)
@@ -4401,11 +4407,12 @@ const makeValidatedRuntime = <
  */
 export const make = <
   S extends Schema.Any,
-  const ProvidedServices extends RuntimeServices<any>,
+  const ProvidedServices extends RuntimeServices<Record<string, unknown>>,
   const Resources extends RuntimeResources<S> = {},
   Root = unknown,
   const ProvidedMachines extends RuntimeMachines<any> = RuntimeMachines,
-  const Enabled extends Debug.Option | undefined = undefined
+  const Enabled extends Debug.Option | undefined = undefined,
+  const Checkpoints extends number = number
 >(options: {
   readonly schema: S
   readonly services: ProvidedServices
@@ -4419,13 +4426,13 @@ export const make = <
   /** The game's save migrations (`Snapshot.migrations`), applied by `restore`. */
   readonly saves?: Snapshot.Migrations
   /** How many checkpoints `runtime.checkpoint` keeps, a positive whole number ({@link Checkpoint.defaultWindow} by default). */
-  readonly checkpoints?: number
+  readonly checkpoints?: ValidPositiveWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
 }): MakeRuntimeResult<S, Simplify<RuntimeServicesOf<ProvidedServices>>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled> => {
   const validated = collectConstructedRegistryValues(options.schema.resources, options.resources)
   if (!validated.ok) {
     return Result.failure({ resources: validated.error }) as never
   }
-  const checkpoints = options.checkpoints ?? Checkpoint.defaultWindow
+  const checkpoints = (options.checkpoints as number | undefined) ?? Checkpoint.defaultWindow
   if (!Number.isSafeInteger(checkpoints) || checkpoints < 1) {
     throw new Error(`Game.Runtime.make: checkpoints must be a positive whole number, got ${checkpoints}`)
   }

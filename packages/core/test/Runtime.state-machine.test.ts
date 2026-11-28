@@ -1134,7 +1134,7 @@ describe("Runtime state machine", () => {
         Game.Schedule.applyStateTransitions()
       )
 
-    const invalidEnter = Game.Schedule.onEnter(AppState, "Playing", [invalidFragment])
+    const invalidEnter = (Game.Schedule.onEnter as (...args: ReadonlyArray<unknown>) => never)(AppState, "Playing", [invalidFragment])
 
     const runtime = makeRuntime()
     const runInvalidSchedule = runtime.tick as (schedule: unknown) => void

@@ -217,6 +217,13 @@ describe("Replay.recorder", () => {
     expect(Replay.recorder).type.not.toBeCallableWith(unsaved, { ...base, schedule: update })
   })
 
+  it("requires a wall clock (HostClock.standard or HostClock.test()), rejecting page-relative clocks", () => {
+    const update = Saved.Schedule(Saved.System("DevtoolsTypes/WallClockCheck", {}, () => {}))
+    const pageClock: HostClock.HostClock = { now: () => 0 }
+    // @ts-expect-error WallClock
+    Replay.recorder(runtime, { ...base, schedule: update, hostClock: pageClock })
+  })
+
   it("tells plain data from the rest", () => {
     expect<Schedule.IsPlain<{ readonly a: ReadonlyArray<{ readonly b: string | null }> }>>().type.toBe<true>()
     expect<Schedule.IsPlain<{ readonly f: () => void }>>().type.toBe<false>()

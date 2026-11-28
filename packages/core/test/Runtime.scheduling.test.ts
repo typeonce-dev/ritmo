@@ -269,7 +269,7 @@ describe("Runtime scheduling", () => {
     const phase = Schedule.Schedule(duplicate)
 
     expect(() =>
-      Schedule.Schedule(duplicate, phase)
+      (Schedule.Schedule as (...args: ReadonlyArray<unknown>) => unknown)(duplicate, phase)
     ).toThrow("Duplicate system step in schedule")
   })
 

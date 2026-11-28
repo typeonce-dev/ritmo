@@ -5,7 +5,8 @@ import { describe, expect, it } from "tstyche"
 const bindings = { jump: [" "] } as const
 type Snapshot = Keyboard.Snapshot<typeof bindings>
 
-const KeyboardInput = Descriptor.Service<Keyboard.Actions<typeof bindings>>()("CaptureTypes/Keyboard")
+const KeyboardInput = Descriptor.Service<InputCapture.SourceOf<Keyboard.Actions<typeof bindings>>>()("CaptureTypes/Keyboard")
+const WholeKeyboard = Descriptor.Service<Keyboard.Actions<typeof bindings>>()("CaptureTypes/WholeKeyboard")
 const Input = Descriptor.TransientResource<Snapshot>()("CaptureTypes/Input")
 const Wrong = Descriptor.Resource<{ readonly jump: boolean }>()("CaptureTypes/Wrong")
 const Fewer = Descriptor.TransientResource<Keyboard.Snapshot<{ readonly jump: readonly [" "]; readonly left: readonly ["a"] }>>()("CaptureTypes/Fewer")
@@ -92,6 +93,8 @@ describe("InputCapture", () => {
     const Sourced = Descriptor.Service<InputCapture.SourceOf<Keyboard.Actions<typeof bindings>>>()("CaptureTypes/Sourced")
     expect<InputCapture.SnapshotOf<typeof Sourced>>().type.toBe<Snapshot>()
     expect(InputCapture.system).type.toBeCallableWith(Game, { name: "CaptureTypes/FromSourced", source: Sourced, resource: Input })
+    // @ts-expect-error declare the source service with InputCapture.SourceOf
+    InputCapture.system(Game, { name: "CaptureTypes/Whole", source: WholeKeyboard, resource: Input })
     // @ts-expect-error does not satisfy the constraint 'Source<unknown>'
     type NotASource = InputCapture.SourceOf<{ readonly now: () => number }>
   })

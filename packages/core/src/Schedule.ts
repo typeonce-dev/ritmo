@@ -196,6 +196,51 @@ export type SystemsIn<Entry> =
     ? [Order] extends [never] ? never : SystemsIn<Order["entries"][number]>
     : never
 
+/** Every step entry inside `Entry`, walking recursively into nested schedules (not into transition bundles). */
+export type EntriesIn<Entry> =
+  Entry extends ScheduleDefinition<any, any, any, any, any, infer Order>
+    ? Order extends AnyScheduleOrder ? Entry | EntriesIn<Order["entries"][number]> : Entry
+    : Entry
+
+type IsConcreteName<S extends string> =
+  string extends S ? false
+  : S extends "" ? true
+  : S extends `${infer First}${infer Rest}`
+    ? string extends First ? false : IsConcreteName<Rest>
+    : false
+
+type DuplicateInSeen<Candidate extends AnySystem, Seen> =
+  Seen extends AnySystem
+    ? Candidate["name"] extends Seen["name"]
+      ? SameSystem<Candidate, Seen> extends true ? Candidate["name"] : never
+      : never
+    : never
+
+/** Tail-recursive duplicate-system check across entries (including one level of nested schedules). */
+type DuplicateSystemIn<
+  Entries extends ReadonlyArray<unknown>,
+  Seen = never,
+  Found extends string = never
+> = Entries extends readonly [infer Head, ...infer Tail]
+  ? Head extends AnySystem
+    ? IsConcreteName<Head["name"]> extends true
+      ? DuplicateSystemIn<Tail, Seen | Head, Found | DuplicateInSeen<Head, Seen>>
+      : DuplicateSystemIn<Tail, Seen, Found>
+    : Head extends ScheduleDefinition<any, any, any, any, any, infer Order>
+      ? Order extends AnyScheduleOrder
+        ? number extends Order["entries"]["length"]
+          ? DuplicateSystemIn<Tail, Seen, Found>
+          : DuplicateSystemIn<[...Order["entries"], ...Tail], Seen, Found>
+        : DuplicateSystemIn<Tail, Seen, Found>
+      : DuplicateSystemIn<Tail, Seen, Found>
+  : Found
+
+/** Rejects schedules that list the same system twice (including across nested schedules). */
+export type ValidateUniqueScheduleSystems<Entries extends ReadonlyArray<unknown>> =
+  number extends Entries["length"] ? unknown
+  : [DuplicateSystemIn<Entries>] extends [never] ? unknown
+  : { readonly __fixSchedule__: `duplicate system step: ${DuplicateSystemIn<Entries>} is listed twice in this schedule; keep each system once` }
+
 type QueryReadOf<Slot, Q, Reader, ReaderSystem> =
   Q extends { readonly selection: infer Selection; readonly with: infer With extends ReadonlyArray<unknown>; readonly without: infer Without extends ReadonlyArray<unknown>; readonly filters: infer Filters extends ReadonlyArray<unknown> }
     ? QueryRead<
@@ -712,7 +757,7 @@ export const applyStateTransitions = <
  * instead, so marker-only schedules are valid there.
  */
 export function Schedule<const Entries extends ReadonlyArray<ScheduleEntry>>(
-  ...entries: Entries
+  ...entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): AnonymousScheduleBuildFor<EntrySchema<Entries[number]>, Entries> {
   validateEntries(entries)
   return make(findPlanSchema(entries), entries)
@@ -723,7 +768,7 @@ export function Schedule<const Entries extends ReadonlyArray<ScheduleEntry>>(
  */
 export const make = <S extends Schema.Any, const Entries extends ReadonlyArray<ScheduleEntry>>(
   schema: S,
-  entries: Entries
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): AnonymousScheduleBuildFor<S, Entries> => {
   const steps = normalizeEntries(entries)
   validateUniqueSystemSteps(steps, "schedule")
@@ -764,7 +809,7 @@ export const when = <
 >(
   schema: S,
   conditions: Conditions,
-  entries: Entries
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): ConditionalScheduleBuildFor<S, Conditions, Entries> => {
   const steps = normalizeEntries(entries).map((step) => isSystemStep(step) ? gate(step, conditions, []) : step)
   validateUniqueSystemSteps(steps, "schedule")
@@ -814,7 +859,7 @@ export const pauseWhile = <
 >(
   schema: S,
   conditions: Conditions,
-  entries: Entries
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): ConditionalScheduleBuildFor<S, Conditions, Entries> => {
   const steps = normalizeEntries(entries).map((step) => isSystemStep(step) ? gate(step, [], conditions) : step)
   validateUniqueSystemSteps(steps, "schedule")

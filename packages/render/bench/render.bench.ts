@@ -25,6 +25,9 @@ const layer = () => {
     attach: () => {
       attached++
     },
+    attachChild: () => {
+      attached++
+    },
     detach: (node) => {
       attached--
       node.attached = false
@@ -36,7 +39,7 @@ const Position = Descriptor.Component<{ x: number; y: number }>()("RenderBench/P
 const Previous = Descriptor.Component<{ x: number; y: number }>()("RenderBench/Previous")
 const Frame = Descriptor.Component<number>()("RenderBench/Frame")
 const Sprite = Descriptor.Component<{ texture: string }>()("RenderBench/Sprite")
-const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Node>>()("RenderBench/Nodes")
+const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()("RenderBench/Nodes")
 const Clock = Descriptor.Service<{ alpha: number }>()("RenderBench/Clock")
 
 const { relation: Attached } = Descriptor.Hierarchy("RenderBench/Attached", "RenderBench/Attachments")
@@ -57,7 +60,7 @@ const Sync = RenderSync.system(Game, {
   }
 })
 
-const Nested = Descriptor.Service<NodeRegistry.NodeRegistry<Node>>()("RenderBench/Nested")
+const Nested = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()("RenderBench/Nested")
 
 const SyncTree = RenderSync.system(Game, {
   name: "RenderBench/SyncTree",

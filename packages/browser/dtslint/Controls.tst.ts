@@ -87,7 +87,7 @@ describe("Controls", () => {
       readonly keyboard: Keyboard.Actions<typeof keyBindings>
       readonly gamepad: Gamepad.Actions<typeof padBindings>
     }) => Actions.merge(devices)
-    const ControlsInput = Descriptor.Service<ReturnType<typeof makeControls>>()("ControlsTypes/Controls")
+    const ControlsInput = Descriptor.Service<InputCapture.SourceOf<ReturnType<typeof makeControls>>>()("ControlsTypes/Controls")
     const Input = Descriptor.TransientResource<InputCapture.SnapshotOf<typeof ControlsInput>>()("ControlsTypes/Input")
     const Game = Schema.bind(Schema.fragment({ resources: { Input } }), Root)
     const Capture = InputCapture.system(Game, { name: "ControlsTypes/Capture", source: ControlsInput, resource: Input })

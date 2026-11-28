@@ -22,7 +22,7 @@ const Position = Descriptor.Component<{ x: number }>()("Hierarchy/Position")
 const Body = Descriptor.Component<{ label: string }>()("Hierarchy/Body")
 const Heavy = Descriptor.Component<{}>()("Hierarchy/Heavy")
 const { relation: Attached } = Descriptor.Hierarchy("Hierarchy/Attached", "Hierarchy/Attachments")
-const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("Hierarchy/Nodes")
+const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("Hierarchy/Nodes")
 
 const Root = Schema.defineRoot("Hierarchy")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body, Heavy }, relations: { Attached } }), Root)
@@ -44,9 +44,13 @@ const setup = () => {
   const attaches: Array<string> = []
   const detaches: Array<string> = []
   const registry = NodeRegistry.make<FakeNode>({
-    attach: (node, parent) => {
-      node.parent = parent ?? "root"
-      attaches.push(`${node.label}>${parent?.label ?? "root"}`)
+    attach: (node) => {
+      node.parent = "root"
+      attaches.push(`${node.label}>root`)
+    },
+    attachChild: (node, parent) => {
+      node.parent = parent
+      attaches.push(`${node.label}>${parent.label}`)
     },
     detach: (node) => {
       node.parent = undefined
@@ -245,9 +249,13 @@ describe("NodeRegistry tree", () => {
   const make = () => {
     const log: Array<string> = []
     const registry = NodeRegistry.make<FakeNode>({
-      attach: (node, parent) => {
-        node.parent = parent ?? "root"
-        log.push(`attach ${node.label}>${parent?.label ?? "root"}`)
+      attach: (node) => {
+        node.parent = "root"
+        log.push(`attach ${node.label}>root`)
+      },
+      attachChild: (node, parent) => {
+        node.parent = parent
+        log.push(`attach ${node.label}>${parent.label}`)
       },
       detach: (node) => {
         node.destroyed = true

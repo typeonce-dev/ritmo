@@ -22,10 +22,10 @@ describe("@typeonce/ritmo-pixi", () => {
 
   it("infers the generic registry contract from the container's children", () => {
     const layer = { addChild(_child: Node) {}, removeChild(_child: Node) {} }
-    expect(PixiNodeRegistry.make(layer)).type.toBe<NodeRegistry.NodeRegistry<Node>>()
+    expect(PixiNodeRegistry.make(layer)).type.toBe<NodeRegistry.HierarchicalNodeRegistry<Node>>()
     expect(PixiNodeRegistry.make).type.not.toBeCallableWith({ addChild(_child: { x: number }) {}, removeChild(_child: { x: number }) {} })
-    expect(PixiNodeRegistry.make(new Container<Graphics>())).type.toBe<NodeRegistry.NodeRegistry<Graphics>>()
-    expect(PixiNodeRegistry.make(new Container())).type.toBe<NodeRegistry.NodeRegistry<Container>>()
+    expect(PixiNodeRegistry.make(new Container<Graphics>())).type.toBe<NodeRegistry.HierarchicalNodeRegistry<Graphics>>()
+    expect(PixiNodeRegistry.make(new Container())).type.toBe<NodeRegistry.HierarchicalNodeRegistry<Container>>()
   })
 
   it("rejects nodes that cannot hold their child entities' nodes", () => {

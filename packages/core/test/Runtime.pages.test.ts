@@ -252,7 +252,10 @@ describe("data and entities from an earlier run", () => {
     runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
     const Leak = Game.Inspector("Pages/Leak", {
       queries: { all: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
-    }, ({ queries }) => ({ entity: queries.all.each()[0]!, data: queries.all.data }))
+    }, ({ queries }) => ({ entity: queries.all.each()[0]!, data: queries.all.data }) as unknown as {
+      readonly entity: { readonly id: number }
+      readonly data: { readonly health: { readonly get: (e: { readonly id: number }) => number } }
+    })
     const leaked = runtime.inspect(Leak)
     expect(leaked.entity.id).toBeTypeOf("number")
     expect(() => leaked.data.health.get(leaked.entity)).toThrow("The data of Pages/Health was used after the run")

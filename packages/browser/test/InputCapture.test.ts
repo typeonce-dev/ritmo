@@ -35,7 +35,7 @@ describe("InputCapture", () => {
   })
 
   it("skips capture while its run conditions fail, keeping presses in the device", () => {
-    const Source = Descriptor.Service<Keyboard.Actions<typeof bindings>>()("CaptureTest/Keys")
+    const Source = Descriptor.Service<InputCapture.SourceOf<Keyboard.Actions<typeof bindings>>>()("CaptureTest/Keys")
     const Input = Descriptor.TransientResource<Keyboard.Snapshot<typeof bindings>>()("CaptureTest/Held")
     const Game = Schema.bind(Schema.fragment({ resources: { Input } }), Root)
     const Pace = Game.StateMachine("CaptureTest/Pace", { Running: {}, Frozen: {} })

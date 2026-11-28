@@ -64,12 +64,15 @@ export type HoldsChildren<Node> =
  * Pixi `Container`s, since Pixi warns when a leaf (a `Sprite`, a `Graphics`)
  * holds children.
  */
-export const make = <Node extends Destroyable>(container: HoldsChildren<Node>): NodeRegistry.NodeRegistry<Node> => {
+export const make = <Node extends Destroyable>(container: HoldsChildren<Node>): NodeRegistry.HierarchicalNodeRegistry<Node> => {
   // `HoldsChildren` proved that the container and every node hold nodes.
   const root = container as ContainerLike<Node>
   return NodeRegistry.make<Node>({
-    attach: (node, parent) => {
-      ((parent ?? root) as ContainerLike<Node>).addChild(node)
+    attach: (node) => {
+      root.addChild(node)
+    },
+    attachChild: (node, parent) => {
+      (parent as unknown as ContainerLike<Node>).addChild(node)
     },
     detach: (node) => {
       root.removeChild(node)

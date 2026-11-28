@@ -274,39 +274,47 @@ describe("@typeonce/ritmo-render", () => {
     })
   })
 
-  it("types the registry's tree: attach receives the parent node, ensure and reparent take parent keys", () => {
+  it("types the registry's tree: attachChild receives the parent node, ensure and reparent take parent keys", () => {
     const registry = NodeRegistry.make<Node>({
-      attach: (node, parent) => {
+      attach: (node) => {
         expect(node).type.toBe<Node>()
-        expect(parent).type.toBe<Node | undefined>()
+      },
+      attachChild: (node, parent) => {
+        expect(node).type.toBe<Node>()
+        expect(parent).type.toBe<Node>()
       },
       detach() {}
     })
+    expect(registry).type.toBe<NodeRegistry.HierarchicalNodeRegistry<Node>>()
     expect(registry.ensure(2, () => ({ destroy() {}, x: 0 }), 1)).type.toBe<Node>()
     expect(registry.reparent(2, undefined)).type.toBe<boolean>()
     expect(registry.parents).type.toBe<ReadonlyMap<number, number>>()
-    expect(NodeRegistry.make<Node>).type.not.toBeCallableWith({ attach: (_node: Node, _parent: Node) => {}, detach() {} })
+    const flat = NodeRegistry.make<Node>({ attach() {}, detach() {} })
+    expect(flat).type.toBe<NodeRegistry.NodeRegistry<Node>>()
   })
 
-  it("accepts a hierarchy of the bound schema and rejects plain relations and foreign hierarchies", () => {
+  it("accepts a hierarchy of the bound schema with a HierarchicalNodeRegistry and rejects flat registries, plain relations, and foreign hierarchies", () => {
     const { relation: Attached } = Descriptor.Hierarchy("RenderTypes/Attached", "RenderTypes/Attachments")
     const { relation: Targeting } = Descriptor.Relation("RenderTypes/Targeting", "RenderTypes/TargetedBy")
     const { relation: Foreign } = Descriptor.Hierarchy("RenderTypes/Foreign", "RenderTypes/ForeignChildren")
+    const TreeNodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()("RenderTypes/TreeNodes")
     const Tree = Schema.bind(Schema.fragment({ components: { Position, Sprite }, relations: { Attached, Targeting } }), Root)
     const base = {
       name: "RenderTypes/Tree",
       renderable: Sprite,
       transform: Position,
-      registry: Nodes,
+      registry: TreeNodes,
       create: () => ({ destroy() {}, x: 0 }),
       apply: () => {}
     }
     const render = RenderSync.system(Tree, { ...base, hierarchy: Attached })
     const runtime = Tree.Runtime.make({
-      services: Tree.Runtime.services(Tree.Runtime.service(Nodes, NodeRegistry.make<Node>({ attach() {}, detach() {} })))
+      services: Tree.Runtime.services(Tree.Runtime.service(TreeNodes, NodeRegistry.make<Node>({ attach() {}, attachChild() {}, detach() {} })))
     }).value
     expect(runtime.tick(Tree.Schedule(render))).type.toBe<Result.Result<void, never>>()
 
+    // @ts-expect-error RenderSync with a hierarchy requires a HierarchicalNodeRegistry
+    RenderSync.system(Tree, { ...base, registry: Nodes, hierarchy: Attached })
     // @ts-expect-error "hierarchy must be a Descriptor.Hierarchy relation: a Descriptor.Relation does not make a parent's node hold its children"
     RenderSync.system(Tree, { ...base, hierarchy: Targeting })
     // @ts-expect-error "hierarchy must be a relation of the game's schema: add it to Schema.fragment({ relations })"
