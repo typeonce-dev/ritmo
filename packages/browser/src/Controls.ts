@@ -789,8 +789,10 @@ type NoAnyAction<A extends string> = [A & "any"] extends [never] ? unknown : "an
  * Declares the players of a local multiplayer game over `actions`: the
  * `slots` (the most players at once, in join order), the button action
  * that joins (`"any"` for any button action but `leave`, any vector
- * moved, or any analog pushed past half way), and the optional one that leaves while joining is open. Build the
- * input source with the returned set's `pool`. For one player on several
+ * moved, or any analog action above 0.5, so a trigger resting or pulled
+ * lightly by a hand on the pad does not seat its player), and the optional
+ * one that leaves while joining is open. Build the input source with the
+ * returned set's `pool`. For one player on several
  * devices, use the action set's `merge` instead.
  *
  * Pressing join on a device nobody holds gives it the first free slot; that
@@ -896,6 +898,7 @@ export const players = <
         if (join !== "any") return pressed(join)
         return buttons.some((name) => name !== leaveAction && pressed(name)) ||
           Object.values(snapshot.vectors as Readonly<Record<string, Vector>>).some((vector) => vector.x !== 0 || vector.y !== 0) ||
+          // Past half way, not just past rest: a light pull from a hand resting on the pad is not a join.
           Object.values(snapshot.analogs as Readonly<Record<string, number>>).some((value) => value > 0.5)
       }
       const rebind: Record<string, (bindings: never) => void> = {}
