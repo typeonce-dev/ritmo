@@ -675,10 +675,15 @@ export const describe = (input: DescribeInput): Debug.Description => {
 
   const hasSaved = SaveSchema.hasSavedState(input.schema, input.machines)
   const fingerprinted = SaveSchema.fingerprint(input.schema, input.machines)
+  // Code that does not compile still runs under the lint: migrations written the
+  // older way put a step where the fingerprint goes, which pins nothing.
+  const declaredSaveSchema = typeof input.declaredSaveSchema === "string" && /^[0-9a-f]{16}$/.test(input.declaredSaveSchema)
+    ? input.declaredSaveSchema
+    : undefined
   let saveSchema: string | undefined
   if (!fingerprinted.ok) {
     saveSchema = undefined
-    if (hasSaved || input.declaredSaveSchema !== undefined) {
+    if (hasSaved || declaredSaveSchema !== undefined) {
       for (const bad of fingerprinted.error) {
         lints.push({
           severity: "warning",
@@ -690,20 +695,20 @@ export const describe = (input: DescribeInput): Debug.Description => {
     }
   } else {
     saveSchema = fingerprinted.value
-    if (input.declaredSaveSchema !== undefined && input.declaredSaveSchema !== saveSchema) {
+    if (declaredSaveSchema !== undefined && declaredSaveSchema !== saveSchema) {
       const nextStep = (input.declaredSaveVersion ?? 0) + 1
       lints.push({
         severity: "warning",
         code: "save-schema-changed",
         subject: `${nextStep}:${saveSchema}`,
-        message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, (save) => ...) and pin "${saveSchema}" in Snapshot.migrations("${saveSchema}", ...)`
+        message: `saved schema fingerprint changed from "${declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, (save) => ...) and pin "${saveSchema}" in Snapshot.migrations("${saveSchema}", ...)`
       })
-    } else if (hasSaved && input.declaredSaveSchema === undefined) {
+    } else if (hasSaved && declaredSaveSchema === undefined) {
       lints.push({
         severity: "warning",
         code: "save-schema-unpinned",
         subject: saveSchema,
-        message: `game has saved state (fingerprint "${saveSchema}") without pinned Snapshot.migrations: shape changes will break existing saves silently`
+        message: `game has saved state (fingerprint "${saveSchema}") and no fingerprint pinned in Snapshot.migrations("${saveSchema}", ...steps): shape changes will break existing saves silently`
       })
     }
   }
@@ -822,7 +827,7 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `add Snapshot.migration(${nextStep ?? "1"}, (save) => ...) and pin "${pinned}" as the first argument to Snapshot.migrations("${pinned}", ...)`
     }
     case "save-schema-unpinned":
-      return `pass saves: Snapshot.migrations("${subject}") to Game.Runtime.make(...) so future saved-shape changes fail lint unless migrated`
+      return `pass saves: Snapshot.migrations("${subject}", ...the migration steps the game already has) to Game.Runtime.make(...), with the fingerprint first, so future saved-shape changes fail lint unless migrated`
     case "save-schema-undescribable":
       return `expose Standard JSON Schema v1 (~standard.jsonSchema.input) on ${subject} (with Effect Schema 4, wrap with Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(json)) as in references/effect.md; with Zod 4 / Valibot, pass the schema without stripping ~standard.jsonSchema; or attach ~standard.jsonSchema.input on custom codecs), or mark runtime-only data Descriptor.Transient*`
     case "queued-commands-unapplied":

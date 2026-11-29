@@ -98,6 +98,12 @@ describe("save migrations", () => {
       subject: fp1
     })
 
+    // Migrations written the way 0.27 took them do not compile, but the lint still runs them:
+    // a step where the fingerprint goes pins nothing, so the lint asks for the fingerprint, not for another step.
+    const olderForm = (Snapshot.migrations as unknown as (...steps: ReadonlyArray<Snapshot.Migration>) => Snapshot.Migrations)(Snapshot.migration(1, (save) => save))
+    const upgrading = GameV1.Runtime.make({ services: GameV1.Runtime.services(), saves: olderForm, debug: { hostClock: HostClock.test() } }).value
+    expect(upgrading.debug.describe().lints.filter((l) => l.code.startsWith("save-schema-")).map((l) => [l.code, l.subject])).toEqual([["save-schema-unpinned", fp1]])
+
     // Pinning v1 with its own fingerprint clears save-schema-unpinned and save-schema-changed.
     const pinnedV1 = GameV1.Runtime.make({
       services: GameV1.Runtime.services(),
