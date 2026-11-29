@@ -143,7 +143,19 @@ export type ClockResource<Name extends string, Hz extends number> =
  * runtime given validated resources.
  */
 export const resource = <const Name extends string, Hz extends number>(name: Name, step: Step<Hz>): DescriptorModule.Named<Name, ClockResource<Name, Hz>> =>
-  DescriptorModule.ConstructedResource(standard<Time>((raw) => timeOf(step, raw)))(name) as never
+  DescriptorModule.ConstructedResource(
+    standard<Time>((raw) => timeOf(step, raw), {
+      type: "object",
+      properties: {
+        step: { type: "integer", minimum: 0 },
+        hz: { const: step.hz },
+        dt: { enum: [0, step.dt] }
+      },
+      required: ["step", "hz", "dt"],
+      additionalProperties: false,
+      description: "ritmo/Clock.Time"
+    })
+  )(name) as never
 
 /** Seconds of simulation time since the start: `step / hz`, exact (no accumulated floats). */
 export const elapsed = (time: Time): number => time.step / time.hz
@@ -475,15 +487,22 @@ export const remaining = <Hz extends number>(time: Time<Hz>, deadline: Deadline<
  *
  * @example
  * ```ts
- * // Zod
- * const Weapon = Descriptor.ConstructedComponent(z.object({ ready: z.unknown().refine(Clock.isDeadline(step)).nullable() }))("Game/Weapon")
+ * // Zod (narrow from z.int().min(0) so JSON Schema describes an integer, not `{}`)
+ * const Weapon = Descriptor.ConstructedComponent(z.object({
+ *   ready: z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" }).nullable()
+ * }))("Game/Weapon")
  * ```
  *
  * ```ts
  * // Effect, through the playbook's `codec`
  * import { Schema } from "effect"
  *
- * const Weapon = Descriptor.ConstructedComponent(codec(Schema.Struct({ ready: Schema.NullOr(Schema.declare(Clock.isDeadline(step))) })))("Game/Weapon")
+ * const Deadline = Schema.Int.pipe(
+ *   Schema.check(Schema.isGreaterThanOrEqualTo(0)),
+ *   Schema.annotate({ description: "ritmo/Clock.Deadline" }),
+ *   Schema.refine(Clock.isDeadline(step))
+ * )
+ * const Weapon = Descriptor.ConstructedComponent(codec(Schema.Struct({ ready: Schema.NullOr(Deadline) })))("Game/Weapon")
  * ```
  */
 export const isDeadline = <Hz extends number>(_step: Step<Hz>): (raw: unknown) => raw is Deadline<Hz> =>

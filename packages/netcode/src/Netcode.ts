@@ -768,16 +768,16 @@ export interface AdaptiveDelay {
  */
 export type Delay =
   | {
-    /** Ticks between pressing and the tick the input is for (2 by default). */
-    readonly inputDelay?: number
-    /** Not with `inputDelay`. */
-    readonly adaptiveDelay?: "inputDelay fixes the delay: give inputDelay or adaptiveDelay, not both"
-  }
-  | {
     /** Moves the delay within these bounds from the measured round trip. */
     readonly adaptiveDelay: AdaptiveDelay
     /** Not with `adaptiveDelay`. */
     readonly inputDelay?: "adaptiveDelay moves the delay: give inputDelay or adaptiveDelay, not both"
+  }
+  | {
+    /** Ticks between pressing and the tick the input is for (2 by default). */
+    readonly inputDelay?: number
+    /** Not with `inputDelay`. */
+    readonly adaptiveDelay?: "inputDelay fixes the delay: give inputDelay or adaptiveDelay, not both"
   }
 
 /** Options of {@link rollback}. */
@@ -794,6 +794,12 @@ export interface RollbackOptions<Input> extends Options<Input> {
 
 type AnySchedule<S extends Schema.Any, Root> = ExecutableScheduleDefinition<S, any, Root, any, any>
 type AnyRuntime = Runtime.Runtime<any, any, any, any, any>
+type RuntimeOf<T> = [Extract<T, Result.Success<AnyRuntime>>] extends [never]
+  ? Extract<T, AnyRuntime>
+  : Extract<T, Result.Success<AnyRuntime>> extends Result.Success<infer R> ? R : never
+type MakeErrorOf<T> = [Extract<T, Result.Failure<any>>] extends [never]
+  ? never
+  : Extract<T, Result.Failure<any>> extends Result.Failure<infer E> ? E : never
 type MakeSessionError<MakeError> =
   [MakeError] extends [never]
     ? InvalidOptions
@@ -805,7 +811,13 @@ type RootOf<R> = R extends Runtime.Runtime<any, any, any, infer Root, any> ? Roo
 type MachinesOf<R> = R extends Runtime.Runtime<any, any, any, any, infer Machines> ? Machines : never
 
 /** Resolves to `unknown` when the runtime can save and restore, otherwise to the fix (as `snapshot` does). */
-type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
+type ValidateSaveable<S extends Schema.Any> = 0 extends 1 & S ? unknown : Snapshot.Gate<S, unknown>
+
+/** Reports a missing `hidden` option by name without breaking `Input` or `makeRuntime` inference. */
+type ValidateHidden<H> =
+  [H] extends [never]
+    ? { readonly "hidden is required": "pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests/bots" }
+    : unknown
 
 /**
  * A rollback session: owns its runtime created by `makeRuntime(source)` (which
@@ -818,22 +830,23 @@ type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
  */
 export const rollback = <
   Input,
-  R extends AnyRuntime,
-  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>,
-  MakeError = never
+  Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
+  const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
+  const Hidden extends HiddenOptions | "none" = never
 >(
-  makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
-  options: RollbackOptions<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
+  makeRuntime: (source: Source<Input>) => Made,
+  options: Omit<RollbackOptions<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {
+    readonly hidden?: Hidden
     /** The schedule every peer ticks the same way. */
-    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
-  }
+    readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], NoInfer<ServicesOf<RuntimeOf<Made>>>, NoInfer<ResourcesOf<RuntimeOf<Made>>>, NoInfer<MachinesOf<RuntimeOf<Made>>>>
+  } & ValidateHidden<NoInfer<Hidden>>
 ): Result.Result<
-  Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
-  MakeSessionError<MakeError>
+  Session<Input, FailureOf<Simulate>, SchemaOf<RuntimeOf<Made>>, ServicesOf<RuntimeOf<Made>>, ResourcesOf<RuntimeOf<Made>>, RootOf<RuntimeOf<Made>>, MachinesOf<RuntimeOf<Made>>>,
+  MakeSessionError<MakeErrorOf<Made>>
 > =>
   Internal.make("rollback", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven | Result.Result<Internal.Driven, unknown>, options as unknown as Internal.MakeOptions) as Result.Result<
-    Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
-    MakeSessionError<MakeError>
+    Session<Input, FailureOf<Simulate>, SchemaOf<RuntimeOf<Made>>, ServicesOf<RuntimeOf<Made>>, ResourcesOf<RuntimeOf<Made>>, RootOf<RuntimeOf<Made>>, MachinesOf<RuntimeOf<Made>>>,
+    MakeSessionError<MakeErrorOf<Made>>
   >
 
 /**
@@ -845,22 +858,23 @@ export const rollback = <
  */
 export const lockstep = <
   Input,
-  R extends AnyRuntime,
-  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>,
-  MakeError = never
+  Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
+  const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
+  const Hidden extends HiddenOptions | "none" = never
 >(
-  makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
-  options: Options<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
+  makeRuntime: (source: Source<Input>) => Made,
+  options: Omit<Options<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {
+    readonly hidden?: Hidden
     /** The schedule every peer ticks the same way. */
-    readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
-  }
+    readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], NoInfer<ServicesOf<RuntimeOf<Made>>>, NoInfer<ResourcesOf<RuntimeOf<Made>>>, NoInfer<MachinesOf<RuntimeOf<Made>>>>
+  } & ValidateHidden<NoInfer<Hidden>>
 ): Result.Result<
-  Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
-  MakeSessionError<MakeError>
+  Session<Input, FailureOf<Simulate>, SchemaOf<RuntimeOf<Made>>, ServicesOf<RuntimeOf<Made>>, ResourcesOf<RuntimeOf<Made>>, RootOf<RuntimeOf<Made>>, MachinesOf<RuntimeOf<Made>>>,
+  MakeSessionError<MakeErrorOf<Made>>
 > =>
   Internal.make("lockstep", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven | Result.Result<Internal.Driven, unknown>, options as unknown as Internal.MakeOptions) as Result.Result<
-    Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
-    MakeSessionError<MakeError>
+    Session<Input, FailureOf<Simulate>, SchemaOf<RuntimeOf<Made>>, ServicesOf<RuntimeOf<Made>>, ResourcesOf<RuntimeOf<Made>>, RootOf<RuntimeOf<Made>>, MachinesOf<RuntimeOf<Made>>>,
+    MakeSessionError<MakeErrorOf<Made>>
   >
 
 /** Options of {@link syncTest}: no links and no seat, since one peer plays every seat. */

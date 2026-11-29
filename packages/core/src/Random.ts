@@ -234,7 +234,9 @@ export const result = (raw: number): Result.Result<State, InvalidState> =>
 
 /**
  * Whether any value is a generator state: a guard, also for building a
- * state field in your own schema (`Schema.declare(Random.is)`).
+ * state field in your own schema (narrow from an integer schema such as
+ * `z.int().min(0).max(0xffffffff).refine(Random.is)` or
+ * `Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })), Schema.refine(Random.is))`).
  *
  * @category Resource
  */
@@ -248,7 +250,13 @@ export const is = (raw: unknown): raw is State => isState(raw)
  * @category Resource
  */
 export const codec: StandardSchema<number, State> = standard<State>(
-  (raw) => isState(raw) ? Result.success(raw) : Result.failure("Expected a generator state: an unsigned 32-bit integer")
+  (raw) => isState(raw) ? Result.success(raw) : Result.failure("Expected a generator state: an unsigned 32-bit integer"),
+  {
+    type: "integer",
+    minimum: 0,
+    maximum: 0xffffffff,
+    description: "ritmo/Random.State"
+  }
 )
 
 /**

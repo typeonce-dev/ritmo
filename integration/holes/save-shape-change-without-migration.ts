@@ -14,7 +14,7 @@ const update = Game.Schedule(Tick)
 export const lintTarget = () => ({
   runtime: Game.Runtime.make({
     services: Game.Runtime.services(),
-    saves: Snapshot.migrations("0000000000000000", Snapshot.migration(1, "1111111111111111", (s) => s)),
+    saves: Snapshot.migrations("1111111111111111", Snapshot.migration(1, (s) => s)),
     debug: { hostClock: HostClock.test() }
   }).value,
   schedules: { update }

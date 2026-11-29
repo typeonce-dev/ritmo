@@ -28,6 +28,10 @@ const Born = Descriptor.ConstructedComponent(codec(z.codec(z.iso.datetime(), z.d
 })))("Game/Born")
 ```
 
-Ritmo's own types enter through their guards with `z.unknown().refine(guard)`, which narrows to the guard's type (see `Entity.isHandle` and `Clock.isDeadline`).
+Ritmo's own types enter by refining their underlying integer wire schema (not `z.unknown().refine(guard)`, which emits `{}` in JSON Schema and hides field changes from the save-schema fingerprint):
+
+- Deadline: `z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" })`
+- Handle: `z.int().min(1).refine(Entity.isHandle(Root)).meta({ description: "ritmo/Entity.Handle" })`
+- Random state (field inside a struct): `z.int().min(0).max(0xffffffff).refine(Random.is).meta({ description: "ritmo/Random.State" })` (a standalone random resource uses `Random.codec` directly).
 
 **Check:** a test saves and restores every value through `JSON.stringify` and `JSON.parse`.

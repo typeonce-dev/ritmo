@@ -696,7 +696,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
         severity: "warning",
         code: "save-schema-changed",
         subject: `${nextStep}:${saveSchema}`,
-        message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, "${saveSchema}", ...) while keeping earlier steps' fingerprints`
+        message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, (save) => ...) and pin "${saveSchema}" in Snapshot.migrations("${saveSchema}", ...)`
       })
     } else if (hasSaved && input.declaredSaveSchema === undefined) {
       lints.push({
@@ -818,12 +818,13 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return "fine when a one-run lag is intended (input before movement); otherwise move the reader after the writer, or read with Game.System.thisTick to make it an error"
     case "save-schema-changed": {
       const [nextStep, hash] = subject.split(":")
-      return `keep existing steps' fingerprints intact and append Snapshot.migration(${nextStep ?? "1"}, "${hash ?? subject}", (save) => ...) to Snapshot.migrations(...)`
+      const pinned = hash ?? subject
+      return `add Snapshot.migration(${nextStep ?? "1"}, (save) => ...) and pin "${pinned}" as the first argument to Snapshot.migrations("${pinned}", ...)`
     }
     case "save-schema-unpinned":
       return `pass saves: Snapshot.migrations("${subject}") to Game.Runtime.make(...) so future saved-shape changes fail lint unless migrated`
     case "save-schema-undescribable":
-      return `use a schema library implementing Standard JSON Schema v1 (~standard.jsonSchema.input, e.g. Zod 4, Effect Schema 4, Valibot) for ${subject}, or mark runtime-only data Descriptor.Transient*`
+      return `expose Standard JSON Schema v1 (~standard.jsonSchema.input) on ${subject} (with Effect Schema 4, wrap with Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(json)) as in references/effect.md; with Zod 4 / Valibot, pass the schema without stripping ~standard.jsonSchema; or attach ~standard.jsonSchema.input on custom codecs), or mark runtime-only data Descriptor.Transient*`
     case "queued-commands-unapplied":
       return `end ${subject} with Game.Schedule.applyDeferred() (or applyStateTransitions()) so queued commands commit before runtime.snapshot() or runtime.checksum()`
     case "rendersync-written-renderable":

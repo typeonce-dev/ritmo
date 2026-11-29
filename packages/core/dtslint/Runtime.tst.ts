@@ -435,40 +435,32 @@ describe("Runtime.services and Runtime.machines", () => {
 })
 
 describe("Snapshot.migrations", () => {
-  it("carries the last game version and ties a distinct literal schema fingerprint to each step", () => {
+  it("carries the last game version and pins one literal schema fingerprint for the current shape", () => {
     expect(Snapshot.migrations("a1b2c3d4e5f60718")).type.toBe<Snapshot.Migrations<0>>()
     expect(Snapshot.migrations(
-      "a1b2c3d4e5f60718",
-      Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save),
-      Snapshot.migration(2, "c3d4e5f60718293a", (save) => save)
+      "c3d4e5f60718293a",
+      Snapshot.migration(1, (save) => save),
+      Snapshot.migration(2, (save) => save)
     )).type.toBe<Snapshot.Migrations<2>>()
-    expect(Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save)).type.toBe<Snapshot.Migration<1, "b2c3d4e5f6071829">>()
+    expect(Snapshot.migration(1, (save) => save)).type.toBe<Snapshot.Migration<1>>()
   })
 
-  it("rejects steps out of order, duplicate fingerprints, non-literal versions, and non-literal schema fingerprints", () => {
+  it("rejects steps out of order, non-literal versions, and non-literal schema fingerprints", () => {
     // @ts-expect-error migration 3 is listed where migration 2 belongs: number migrations 1, 2, 3, ... in order
-    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save), Snapshot.migration(3, "c3d4e5f60718293a", (save) => save))
+    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(1, (save) => save), Snapshot.migration(3, (save) => save))
     // @ts-expect-error migration 2 is listed where migration 1 belongs
-    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(2, "b2c3d4e5f6071829", (save) => save))
-    // @ts-expect-error migration 1 reuses schema fingerprint
-    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(1, "a1b2c3d4e5f60718", (save) => save))
-    // @ts-expect-error migration 2 reuses schema fingerprint
-    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save), Snapshot.migration(2, "b2c3d4e5f6071829", (save) => save))
+    Snapshot.migrations("a1b2c3d4e5f60718", Snapshot.migration(2, (save) => save))
     const dynamicVersion: number = 1
     // @ts-expect-error migration version must be a literal positive whole number
-    Snapshot.migration(dynamicVersion, "b2c3d4e5f6071829", (save) => save)
+    Snapshot.migration(dynamicVersion, (save) => save)
     // @ts-expect-error migration version must be a literal positive whole number
-    Snapshot.migration(0, "b2c3d4e5f6071829", (save) => save)
+    Snapshot.migration(0, (save) => save)
     // @ts-expect-error migration version must be a literal positive whole number
-    Snapshot.migration(1.5, "b2c3d4e5f6071829", (save) => save)
+    Snapshot.migration(1.5, (save) => save)
     const dynamicHash: string = "a1b2c3d4e5f60718"
     // @ts-expect-error Snapshot.migrations needs the literal schema fingerprint string
-    Snapshot.migrations(dynamicHash, Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save))
+    Snapshot.migrations(dynamicHash, Snapshot.migration(1, (save) => save))
     // @ts-expect-error Snapshot.migrations needs a non-empty literal schema fingerprint string
-    Snapshot.migrations("", Snapshot.migration(1, "b2c3d4e5f6071829", (save) => save))
-    // @ts-expect-error Snapshot.migrations needs the literal schema fingerprint string
-    Snapshot.migration(1, dynamicHash, (save) => save)
-    // @ts-expect-error Snapshot.migrations needs a non-empty literal schema fingerprint string
-    Snapshot.migration(1, "", (save) => save)
+    Snapshot.migrations("", Snapshot.migration(1, (save) => save))
   })
 })

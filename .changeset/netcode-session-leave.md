@@ -14,6 +14,6 @@ session.leave()
 - The others count the seat out about one round trip later, as after a `drop`, with the new `LeftReason` `"left"` in `status().left`, and play on; when the host leaves, the next seat hosts. A peer that missed the message hears it from the others. The last other seat in the match ends with `Disconnected` (`who: "others"`, `reason: "left"`).
 - Before the match starts it ends the session too, and seat 0 forgets its hello: the match waits for a new session of that seat.
 
-**Breaking: every page of a match must run this version.** The session protocol changed (version 7): a peer on an older release ends with `ProtocolMismatch`. `LeftReason` (and `Disconnected["reason"]`) gained `"left"`: a `switch` over it that must be exhaustive gets a case for it, for example `case "left": return "left the race"`.
+**Breaking: every page of a match must run this version.** The session protocol changed (version 8): a peer on an older release ends with `ProtocolMismatch`. `LeftReason` (and `Disconnected["reason"]`) gained `"left"`: a `switch` over it that must be exhaustive gets a case for it, for example `case "left": return "left the race"`.
 
 `Fuzz.run` with `network.leave` in `@typeonce/ritmo-devtools` now makes about half the seats it draws quit with `session.leave()`, and the others close their link as before; `Found.left` names how each left (`how: "leave" | "close"`).

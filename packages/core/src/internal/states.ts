@@ -50,6 +50,29 @@ export const stateCodec = (states: States): Codec<StateValue, StateValue> => {
     if (!value.ok) return value
     return Result.success({ _tag: tag, ...(value.value as object) })
   }
+  const buildJsonSchema = (options: { readonly target: string }): unknown => ({
+    anyOf: names.map((name) => {
+      const def = states[name]
+      if (!isStandardSchema(def)) {
+        return { type: "object", properties: { _tag: { const: name } }, required: ["_tag"], additionalProperties: false }
+      }
+      const std = def["~standard"] as { readonly jsonSchema?: { readonly input?: (opts: { readonly target: string }) => unknown } }
+      const toJson = std.jsonSchema?.input
+      if (typeof toJson !== "function") {
+        throw new Error(`state "${name}" schema does not implement Standard JSON Schema v1 (~standard.jsonSchema.input)`)
+      }
+      const dataSchema = toJson(options)
+      const dataObj = isObject(dataSchema) ? dataSchema : {}
+      const dataProps = isObject(dataObj["properties"]) ? dataObj["properties"] : {}
+      const dataReq = Array.isArray(dataObj["required"]) ? dataObj["required"] as ReadonlyArray<string> : []
+      return {
+        ...dataObj,
+        type: "object",
+        properties: { _tag: { const: name }, ...dataProps },
+        required: ["_tag", ...dataReq.filter((k) => k !== "_tag")]
+      }
+    })
+  })
   const toStandard = (side: "decode" | "encode"): StandardSchema<StateValue, StateValue> => ({
     "~standard": {
       version: 1,
@@ -57,8 +80,9 @@ export const stateCodec = (states: States): Codec<StateValue, StateValue> => {
       validate: (raw) => {
         const value = run(raw, side)
         return value.ok ? { value: value.value } : { issues: value.error.issues }
-      }
-    }
+      },
+      jsonSchema: { input: buildJsonSchema }
+    } as StandardSchema<StateValue, StateValue>["~standard"]
   })
   return { ...toStandard("decode"), "~encode": toStandard("encode") }
 }

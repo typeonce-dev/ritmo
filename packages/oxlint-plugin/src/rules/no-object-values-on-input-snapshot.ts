@@ -1,10 +1,11 @@
 import { defineRule } from "@oxlint/plugins"
 import type { ESTree } from "@oxlint/plugins"
 
-import { calledMethod, docsUrl, globalPath } from "../internal/ast.ts"
+import { calledMethod, docsUrl, globalPath, receiverName } from "../internal/ast.ts"
 import { isRuntimeReceiver, unwrap } from "../internal/system.ts"
 
 const objectWalkers = new Set(["Object.values", "Object.keys", "Object.entries"])
+const sessionNamePattern = /(?:session|syncTest)$/i
 
 /**
  * Keyboard, pointer, and controls snapshots group their fields (`{ actions,
@@ -34,7 +35,10 @@ export default defineRule({
       const node = unwrap(expr)
       if (node.type !== "CallExpression" || calledMethod(node) !== "snapshot" || node.arguments.length !== 0) return false
       if (node.callee.type !== "MemberExpression") return false
-      return !isRuntimeReceiver(context, node.callee.object)
+      if (isRuntimeReceiver(context, node.callee.object)) return false
+      const name = receiverName(node.callee.object)
+      if (name !== undefined && sessionNamePattern.test(name)) return false
+      return true
     }
 
     const isInputSnapshotExpr = (expr: ESTree.Node): boolean => {

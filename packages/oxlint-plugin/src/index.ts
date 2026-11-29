@@ -34,7 +34,6 @@ import checkStreamLagged from "./rules/check-stream-lagged.ts"
 import handleRuntimeResult from "./rules/handle-runtime-result.ts"
 import keepSimulationHeadless from "./rules/keep-simulation-headless.ts"
 import noBrandCast from "./rules/no-brand-cast.ts"
-import noDomReplaceInRender from "./rules/no-dom-replace-in-render.ts"
 import noDuplicateName from "./rules/no-duplicate-name.ts"
 import noFloatTimers from "./rules/no-float-timers.ts"
 import noInfinityInSimulationData from "./rules/no-infinity-in-simulation-data.ts"
@@ -76,7 +75,6 @@ export default definePlugin({
     "no-runtime-call-in-system": noRuntimeCallInSystem,
     "no-object-values-on-input-snapshot": noObjectValuesOnInputSnapshot,
     "no-intl-in-function": noIntlInFunction,
-    "no-dom-replace-in-render": noDomReplaceInRender,
     "use-keyboard-for-game-keys": useKeyboardForGameKeys
   }
 })

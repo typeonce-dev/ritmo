@@ -618,8 +618,9 @@ export const Tag = <const Name extends string>(
 ): Named<Name, ConstructedDescriptor<"component", Name, {}, {}, SchemaIssues>> =>
   makeConstructedDescriptor("component", name, tagSchema) as never
 
-const tagSchema = standard<{}>((raw) =>
-  typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object")
+const tagSchema = standard<{}>(
+  (raw) => typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object"),
+  { type: "object", properties: {}, additionalProperties: false, description: "ritmo/Tag" }
 )
 
 /**

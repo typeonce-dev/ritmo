@@ -154,7 +154,13 @@ export const play = (plan: NetworkPlan, timeline: ReadonlyArray<ReadonlyArray<un
         else links.value[leave.seat]!.close("the seat left")
         gone.add(leave.seat)
       }
-      if (leave.how === "close" && leave.frame + tellAfter === frame) for (const [seat, { session }] of peers.entries()) if (!gone.has(seat)) session.drop(leave.seat)
+      if (leave.how === "close" && leave.frame + tellAfter === frame) {
+        for (const [seat, { session }] of peers.entries()) {
+          if (gone.has(seat)) continue
+          const dropped = session.drop(leave.seat)
+          if (!dropped.ok) throw new Error(dropped.error.reason)
+        }
+      }
     }
     const values = timeline[frame]?.[0] as ReadonlyArray<unknown> | undefined
     for (const [seat, { session }] of peers.entries()) {

@@ -157,7 +157,7 @@ const CASES: ReadonlyArray<CaseSpec> = [
     file: "netcode-hidden-omitted.ts",
     status: "enforced",
     layer: "type",
-    fixPattern: /Property 'hidden' is missing/i
+    fixPattern: /hidden is required|Property 'hidden' is missing/i
   },
 
   {
@@ -169,10 +169,10 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /save-schema-changed|Snapshot\.migrations/i
   },
   {
-    file: "save-shape-duplicate-fingerprint.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /reuses schema fingerprint/i
+    file: "save-ritmo-owned-schemas.ts",
+    status: "eliminated",
+    runDevtools: true,
+    fixPattern: /save-schema-undescribable/i
   },
   {
     file: "save-shape-unpinned.ts",
@@ -249,12 +249,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     flag: "2-APIS",
     runDevtools: true,
     fixPattern: /no-rows-in-system|rows|each/i
-  },
-  {
-    file: "ui-dom-rewrite-focused-control.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-dom-replace-in-render|innerHTML|replaceChildren|focus/i
   },
   {
     file: "lang-intl-inside-message.ts",

@@ -397,9 +397,25 @@ describe("hidden", () => {
     expect<Netcode.HiddenPolicy>().type.toBe<"stall" | "resync-on-return">()
   })
 
-  it("requires an explicit hidden choice", () => {
-    // @ts-expect-error Property 'hidden' is missing
+  it("requires an explicit hidden choice, naming hidden even with an inline Result-returning runtime factory", () => {
+    // @ts-expect-error hidden is required
     Netcode.rollback(makeRuntime, { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate })
+    Netcode.rollback(
+      (source) => Game.Runtime.make({
+        services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Sound, { play: () => {} })),
+        resources: { Inputs: [], Score: 0 }
+      }),
+      // @ts-expect-error hidden is required
+      { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate }
+    )
+    Netcode.lockstep(
+      (source) => Game.Runtime.make({
+        services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Sound, { play: () => {} })),
+        resources: { Inputs: [], Score: 0 }
+      }),
+      // @ts-expect-error hidden is required
+      { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate }
+    )
   })
 
   it("rejects a policy it does not know", () => {

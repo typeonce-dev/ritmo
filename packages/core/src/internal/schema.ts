@@ -51,10 +51,10 @@ export const construction = (codec: Codec<unknown, unknown>): Construction => {
   }
 }
 
-/** A Standard Schema from a plain check, for Ritmo's own descriptors. */
+/** A Standard Schema (with Standard JSON Schema v1) from a plain check, for Ritmo's own descriptors. */
 export const standard = <Value>(
   check: (raw: unknown) => Result.Result<Value, string>,
-  jsonSchema?: unknown
+  jsonSchema: Readonly<Record<string, unknown>>
 ): StandardSchema<Value, Value> => ({
   "~standard": {
     version: 1,
@@ -63,8 +63,8 @@ export const standard = <Value>(
       const checked = check(raw)
       return checked.ok ? { value: checked.value } : { issues: [{ message: checked.error }] }
     },
-    ...(jsonSchema === undefined ? {} : { jsonSchema: { input: () => jsonSchema } })
-  }
+    jsonSchema: { input: () => jsonSchema }
+  } as StandardSchema<Value, Value>["~standard"]
 })
 
 /** Specialized layout kind for flat numeric record components (`Descriptor.NumericRecord`). */

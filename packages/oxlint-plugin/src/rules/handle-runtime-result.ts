@@ -5,10 +5,11 @@ import { calledMethod, constValue, docsUrl, globalPath, propertyKey, propertyNam
 
 interface Options {
   readonly runtimePattern?: string
+  readonly sessionPattern?: string
 }
 
 /** The runtime methods that return a `Result`, and whether they take arguments. */
-const methods = new Map<string, "arguments" | "none">([
+const runtimeMethods = new Map<string, "arguments" | "none">([
   ["tick", "arguments"],
   ["tryTick", "arguments"],
   ["restore", "arguments"],
@@ -16,6 +17,17 @@ const methods = new Map<string, "arguments" | "none">([
   ["snapshot", "none"],
   ["checksum", "none"]
 ])
+
+/** The netcode session / syncTest methods that return a `Result`, and whether they take arguments. */
+const sessionMethods = new Map<string, "arguments" | "none">([
+  ["advance", "arguments"],
+  ["drop", "arguments"],
+  ["render", "arguments"],
+  ["snapshot", "none"],
+  ["checksum", "none"]
+])
+
+const sessionFactories = new Set(["rollback", "lockstep", "syncTest"])
 
 /**
  * Wrappers a result passes through on its way to where it is used: the
@@ -69,7 +81,7 @@ export default defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: "Check the Result of runtime.tick, tryTick, restore, rewind, snapshot, and checksum instead of dropping it or passing it on unchecked.",
+      description: "Check the Result of runtime (tick, tryTick, restore, rewind, snapshot, checksum) and netcode session (advance, drop, render, snapshot, checksum) methods instead of dropping it or passing it on unchecked.",
       url: docsUrl("handle-runtime-result")
     },
     messages: {
@@ -79,6 +91,12 @@ export default defineRule({
         "The result of `{{call}}(...)` is dropped. A save that fails to load leaves the previous world in place, unnoticed. Check it: `const restored = {{call}}(data); if (!restored.ok) ...` (`restored.error` says what was invalid). Write `void {{call}}(...)` to ignore it on purpose.",
       rewind:
         "The result of `{{call}}(...)` is dropped. A checkpoint the runtime let go of (older than its window, or taken before a rewind to an older one or a restore) changes nothing, so the ticks run next are run on top of the present instead of again, unnoticed. Check it: `const rewound = {{call}}(checkpoint); if (!rewound.ok) ...` (`rewound.error` says why), and resynchronize, for example by loading a peer's save. Write `void {{call}}(...)` to ignore it on purpose.",
+      advance:
+        "The result of `{{call}}(...)` is dropped. A netcode session or syncTest that halts (`Desynced`, `CheckpointLost`, `TickFailed`, `RewindDiffers`), ends (`Disconnected`, `SyncFailed`, `ProtocolMismatch`, `OptionsMismatch`), or rejects invalid local input (`InvalidLocalInput`) returns the failure here. Check it: `const step = {{call}}(input); if (!step.ok) ...`. Write `void {{call}}(...)` to ignore it on purpose.",
+      drop:
+        "The result of `{{call}}(...)` is dropped. Passing an invalid or own seat number fails with `InvalidSeat` without dropping anyone. Check it: `const dropped = {{call}}(seat); if (!dropped.ok) ...`. Write `void {{call}}(...)` to ignore it on purpose.",
+      render:
+        "The result of `{{call}}(...)` is dropped. A render system that fails returns the failure here. Check it: `const drawn = {{call}}(schedule); if (!drawn.ok) ...`. Write `void {{call}}(...)` to ignore it on purpose.",
       dropped:
         "The result of `{{call}}()` is dropped, so the call does nothing. Read it: `const saved = {{call}}(); if (saved.ok) ...`.",
       truthy:
@@ -93,6 +111,10 @@ export default defineRule({
           runtimePattern: {
             type: "string",
             description: "A regular expression (case-insensitive) the receiver's name must match to be treated as a Ritmo runtime. Defaults to `runtime$`."
+          },
+          sessionPattern: {
+            type: "string",
+            description: "A regular expression (case-insensitive) the receiver's name must match to be treated as a Ritmo netcode session or syncTest. Defaults to `(?:session|syncTest)$`."
           }
         },
         additionalProperties: false
@@ -102,6 +124,7 @@ export default defineRule({
   create(context) {
     const options = (context.options[0] ?? {}) as Options
     const runtime = new RegExp(options.runtimePattern ?? "runtime$", "i")
+    const session = new RegExp(options.sessionPattern ?? "(?:session|syncTest)$", "i")
 
     /** Whether `node` is a `Game.Runtime.make(...)` call (`Runtime.make(...)` too), or a `const` that holds one. */
     const isMake = (raw: ESTree.Node): boolean => {
@@ -109,6 +132,16 @@ export default defineRule({
       const value = constValue(context, node)
       if (value !== undefined) return isMake(value)
       return node.type === "CallExpression" && calledMethod(node) === "make" && node.callee.type === "MemberExpression" && receiverName(node.callee.object) === "Runtime"
+    }
+
+    /** Whether `node` is a `Netcode.rollback/lockstep/syncTest(...)` call, or a `const` that holds one. */
+    const isSessionMake = (raw: ESTree.Node): boolean => {
+      const node = unwrap(raw)
+      const value = constValue(context, node)
+      if (value !== undefined) return isSessionMake(value)
+      if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression") return false
+      const method = calledMethod(node)
+      return method !== undefined && sessionFactories.has(method) && receiverName(node.callee.object) === "Netcode"
     }
 
     /** Whether `node` is a runtime: named like one, or the `.value` of a `Game.Runtime.make(...)` in the file, also through a `const`. */
@@ -121,9 +154,25 @@ export default defineRule({
       return node.type === "MemberExpression" && propertyName(node) === "value" && isMake(node.object)
     }
 
-    /** The runtime method a call invokes: `runtime.tick(...)`, or `tick(...)` after `const { tick } = runtime`. */
-    const methodOf = (call: ESTree.CallExpression): string | undefined => {
-      if (call.callee.type === "MemberExpression") return isRuntime(call.callee.object) ? calledMethod(call) : undefined
+    /** Whether `node` is a netcode session or syncTest: named like one, or the `.value` of `Netcode.rollback/lockstep/syncTest(...)` in the file. */
+    const isSession = (raw: ESTree.Node): boolean => {
+      const node = unwrap(raw)
+      const name = receiverName(node)
+      if (name !== undefined && session.test(name)) return true
+      const value = constValue(context, node)
+      if (value !== undefined) return isSession(value)
+      return node.type === "MemberExpression" && propertyName(node) === "value" && isSessionMake(node.object)
+    }
+
+    /** The runtime or session method a call invokes, and its kind. */
+    const callInfo = (call: ESTree.CallExpression): { readonly kind: "runtime" | "session"; readonly method: string } | undefined => {
+      if (call.callee.type === "MemberExpression") {
+        const method = calledMethod(call)
+        if (method === undefined) return undefined
+        if (isRuntime(call.callee.object)) return { kind: "runtime", method }
+        if (isSession(call.callee.object)) return { kind: "session", method }
+        return undefined
+      }
       if (call.callee.type !== "Identifier") return undefined
       const variable = context.sourceCode.getScope(call.callee).references.find((reference) => reference.identifier === call.callee)?.resolved
       const definition = variable?.defs.length === 1 ? variable.defs[0] : undefined
@@ -132,8 +181,12 @@ export default defineRule({
       const property = binding?.type === "AssignmentPattern" ? binding.parent : binding
       if (property?.type !== "Property" || property.parent.type !== "ObjectPattern") return undefined
       const declarator = property.parent.parent
-      if (declarator.type !== "VariableDeclarator" || declarator.init === null || !isRuntime(declarator.init)) return undefined
-      return propertyKey(property)
+      if (declarator.type !== "VariableDeclarator" || declarator.init === null) return undefined
+      const method = propertyKey(property)
+      if (method === undefined) return undefined
+      if (isRuntime(declarator.init)) return { kind: "runtime", method }
+      if (isSession(declarator.init)) return { kind: "session", method }
+      return undefined
     }
 
     /** Whether a function's caller drops what it returns: `forEach`, a timer, an event listener. */
@@ -148,15 +201,24 @@ export default defineRule({
 
     return {
       CallExpression(call) {
-        const method = methodOf(call)
-        const takes = method === undefined ? undefined : methods.get(method)
+        const info = callInfo(call)
+        if (info === undefined) return
+        const table = info.kind === "runtime" ? runtimeMethods : sessionMethods
+        const takes = table.get(info.method)
         if (takes === undefined) return
         // `run.tick()` and `replay.rewind()` without arguments are other libraries' methods.
         if (takes === "arguments" && call.arguments.length === 0) return
         if (takes === "none" && call.arguments.length > 0) return
         const data = { call: context.sourceCode.getText(call.callee) }
+        const messageIdForDrop = (): "tick" | "restore" | "rewind" | "advance" | "drop" | "render" | "dropped" => {
+          if (takes === "none") return "dropped"
+          if (info.method === "restore" || info.method === "rewind" || info.method === "advance" || info.method === "drop" || info.method === "render") {
+            return info.method
+          }
+          return "tick"
+        }
         const drop = (node: ESTree.Node) =>
-          context.report({ node, messageId: takes === "none" ? "dropped" : method === "restore" || method === "rewind" ? method : "tick", data })
+          context.report({ node, messageId: messageIdForDrop(), data })
 
         let node: ESTree.Node = call
         let parent: ESTree.Node | null | undefined = node.parent

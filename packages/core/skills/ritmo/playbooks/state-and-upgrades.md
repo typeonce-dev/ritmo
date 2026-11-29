@@ -19,5 +19,7 @@
    - 0.23: `Clock.duration` rounds a half step up: such a duration is one step longer, and replays recorded with it diverge.
    - 0.23: `FlowField` gives a way out of blocked cells, and `Collide2.moveCircle` / `pushOut` no longer pass through walls closing in: AI and balance numbers move. Find the change that moved a baseline before recording it again.
    - 0.23: a key pressed with Ctrl or Cmd presses no action unless the bindings hold `"Control"` or `"Meta"`; a gamepad without the standard mapping reads its buttons only (`standard: false`).
+   - 0.28: snapshots written by a runtime with `Snapshot.migrations` carry a `schema` fingerprint stamp, and `restore` rejects a latest-version save whose stamp differs (`SaveSchemaMismatch`); a test that fakes an older save by editing a new snapshot must remove its `schema` field.
+   - 0.28: `session.drop(seat)` returns `Result<void, InvalidSeat>` instead of throwing: check `.ok` (also flagged by `ritmo/handle-runtime-result`).
 
 **Check:** a test takes a snapshot, round-trips it through `JSON.stringify` and `JSON.parse`, restores it, and asserts each new value; a snapshot taken before the change restores after it; the game's check passes.

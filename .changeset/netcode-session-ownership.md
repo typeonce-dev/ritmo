@@ -1,8 +1,5 @@
 ---
 "@typeonce/ritmo-netcode": minor
-"@typeonce/ritmo": patch
-"@typeonce/ritmo-browser": patch
-"@typeonce/ritmo-devtools": patch
 ---
 
 Breaking changes in `@typeonce/ritmo-netcode` so a networked session owns its runtime and eliminates runtime throws:

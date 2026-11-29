@@ -930,16 +930,13 @@ export const streamCapacity = 65_536
 const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | undefined): Result.Result<Snapshot.WorldSnapshot, Snapshot.RestoreError> => {
   const latest = saves?.latest ?? 0
   if (save.gameVersion > latest) return Result.failure({ _tag: "NewerGameVersion", gameVersion: save.gameVersion, latest })
-  if (saves !== undefined && save.schema !== undefined) {
-    const expected = save.gameVersion === 0 ? saves.initial : saves.steps[save.gameVersion - 1]?.schema
-    if (expected !== undefined && save.schema !== expected) {
-      return Result.failure({ _tag: "SaveSchemaMismatch", gameVersion: save.gameVersion, expected, actual: save.schema })
-    }
+  if (saves !== undefined && save.schema !== undefined && save.gameVersion === latest && save.schema !== saves.schema) {
+    return Result.failure({ _tag: "SaveSchemaMismatch", gameVersion: save.gameVersion, expected: saves.schema, actual: save.schema })
   }
   let current = save
   for (const step of saves?.steps ?? []) {
     if (step.to <= current.gameVersion) continue
-    const next = Snapshot.parse({ ...step.migrate(current), gameVersion: step.to, schema: step.schema })
+    const next = Snapshot.parse({ ...step.migrate(current), gameVersion: step.to })
     if (!next.ok) return next
     current = next.value
   }
