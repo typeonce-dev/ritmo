@@ -16,7 +16,7 @@
  * of the ticks it undid, and reports every undone tick the reader saw, since
  * the ticks that run again publish their events again.
  */
-import type { EventReader, EventRecord, EventsLost } from "../Runtime.ts"
+import type { EventReader, EventRecord, EventsLost } from "./modules/Runtime.ts"
 import type { Streams } from "./streams.ts"
 
 /** How many ticks of events a host reader that is not read keeps; older ones are lost (`"unread"`). */

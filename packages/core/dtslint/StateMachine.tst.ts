@@ -7,6 +7,10 @@ import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+declare const SystemValues: typeof import("../src/internal/modules/System.ts")
+
 const Position = Descriptor.Component<{ x: number; y: number }>()("StateMachine/Position")
 const Counter = Descriptor.Resource<number>()("StateMachine/Counter")
 
@@ -45,7 +49,7 @@ const ReaderSystem = Game.System(
   "StateMachine/Reader",
   {
     machines: {
-      app: System.machine(AppState)
+      app: SystemValues.machine(AppState)
     }
   },
   ({ machines }) =>
@@ -61,7 +65,7 @@ const WriterSystem = Game.System(
   "StateMachine/Writer",
   {
     nextMachines: {
-      app: System.nextState(AppState)
+      app: SystemValues.nextState(AppState)
     }
   },
   ({ nextMachines }) =>
@@ -76,7 +80,7 @@ const TransitionSystem = Game.System(
   "StateMachine/TransitionReader",
   {
     transitions: {
-      app: System.readTransition(AppState)
+      app: SystemValues.readTransition(AppState)
     }
   },
   ({ transitions }) =>
@@ -132,11 +136,11 @@ describe("StateMachine", () => {
       "StateMachine/MultiMachineReader",
       {
         machines: {
-          app: System.machine(AppState),
-          round: System.machine(RoundState)
+          app: SystemValues.machine(AppState),
+          round: SystemValues.machine(RoundState)
         },
         nextMachines: {
-          round: System.nextState(RoundState)
+          round: SystemValues.nextState(RoundState)
         }
       },
       ({ machines, nextMachines }) =>
@@ -161,7 +165,7 @@ describe("StateMachine", () => {
       "StateMachine/InvalidWriter",
       {
         nextMachines: {
-          app: System.nextState(AppState)
+          app: SystemValues.nextState(AppState)
         }
       },
       ({ nextMachines }) =>
@@ -178,7 +182,7 @@ describe("StateMachine", () => {
       {
         machines: {
           // @ts-expect-error Type 'RootToken<"StateMachine/Other">' is not assignable to type 'RootToken<"StateMachine">'
-          other: System.machine(OtherState)
+          other: SystemValues.machine(OtherState)
         }
       },
       () => {}
@@ -211,7 +215,7 @@ describe("StateMachine", () => {
 
   it("rejects runtimes that omit required machine initialization", () => {
     const runtime = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         Counter: 0
       }
@@ -222,13 +226,13 @@ describe("StateMachine", () => {
 
   it("accepts runtimes that initialize the required machine", () => {
     const runtime = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         Counter: 0
       },
-      machines: Runtime.machines(
-        Runtime.machine(AppState, { _tag: "Menu" }),
-        Runtime.machine(RoundState, { _tag: "Warmup" })
+      machines: RuntimeValues.machines(
+        RuntimeValues.machine(AppState, { _tag: "Menu" }),
+        RuntimeValues.machine(RoundState, { _tag: "Warmup" })
       )
     }).value
 
@@ -246,20 +250,20 @@ describe("StateMachine", () => {
           )
         ],
         resources: {
-          counter: System.writeResource(Counter)
+          counter: SystemValues.writeResource(Counter)
         }
       },
       () => {}
     )
 
     const runtime = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         Counter: 0
       },
-      machines: Runtime.machines(
-        Runtime.machine(AppState, { _tag: "Menu" }),
-        Runtime.machine(RoundState, { _tag: "Warmup" })
+      machines: RuntimeValues.machines(
+        RuntimeValues.machine(AppState, { _tag: "Menu" }),
+        RuntimeValues.machine(RoundState, { _tag: "Warmup" })
       )
     }).value
 
@@ -268,13 +272,13 @@ describe("StateMachine", () => {
 
   it("rejects invalid multi-machine runtime initialization values", () => {
     Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         Counter: 0
       },
-      machines: Runtime.machines(
-        Runtime.machine(AppState, { _tag: "Menu" }),
-        Runtime.machine(
+      machines: RuntimeValues.machines(
+        RuntimeValues.machine(AppState, { _tag: "Menu" }),
+        RuntimeValues.machine(
           RoundState,
           // @ts-expect-error Type '"Playing"' is not assignable to type '"Warmup" | "Live" | "SuddenDeath"'
           { _tag: "Playing" }
@@ -318,10 +322,10 @@ describe("StateMachine", () => {
         "StateMachine/TransitionServiceRequirement",
         {
           transitions: {
-            app: System.readTransition(AppState)
+            app: SystemValues.readTransition(AppState)
           },
           services: {
-            logger: System.service(Logger)
+            logger: SystemValues.service(Logger)
           }
         },
         ({ services }) =>
@@ -364,34 +368,34 @@ describe("StateMachine", () => {
   it("requires the machine of every transition schedule in an applied bundle", () => {
     const bundle = Game.Schedule.transitions(Game.Schedule.onEnter(RoundState, "Live", []))
     const withMachine = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Counter: 0 },
-      machines: Runtime.machines(Runtime.machine(RoundState, { _tag: "Warmup" }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(RoundState, { _tag: "Warmup" }))
     }).value
     withMachine.tick(Game.Schedule(Game.Schedule.applyStateTransitions(bundle)))
     const withoutMachine = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Counter: 0 },
-      machines: Runtime.machines(Runtime.machine(AppState, { _tag: "Menu" }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(AppState, { _tag: "Menu" }))
     }).value
     // @ts-expect-error the runtime is missing machine RoundState
     withoutMachine.tick(Game.Schedule(Game.Schedule.applyStateTransitions(bundle)))
   })
 
   it("gates a group of systems with Schedule.when, requiring the machines its conditions read", () => {
-    const Increment = Game.System("StateMachine/WhenIncrement", { resources: { counter: System.writeResource(Counter) } }, ({ resources }) => {
+    const Increment = Game.System("StateMachine/WhenIncrement", { resources: { counter: SystemValues.writeResource(Counter) } }, ({ resources }) => {
       resources.counter.update((value) => value + 1)
     })
     const gated = Game.Schedule.when([Game.Condition.inState(AppState, "Playing")], Increment, Game.Schedule.applyDeferred())
 
     const withMachine = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Counter: 0 },
-      machines: Runtime.machines(Runtime.machine(AppState, { _tag: "Menu" }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(AppState, { _tag: "Menu" }))
     }).value
     withMachine.tick(gated)
 
-    const withoutMachine = Game.Runtime.make({ services: Runtime.services(), resources: { Counter: 0 } }).value
+    const withoutMachine = Game.Runtime.make({ services: RuntimeValues.services(), resources: { Counter: 0 } }).value
     // @ts-expect-error the runtime is missing machine AppState
     withoutMachine.tick(gated)
 
@@ -440,7 +444,7 @@ describe("per-state data", () => {
   })
 
   it("reads the committed value, narrowed on _tag", () => {
-    Game.System("StateMachine/ReadMode", { machines: { mode: System.machine(Mode) } }, ({ machines }) => {
+    Game.System("StateMachine/ReadMode", { machines: { mode: SystemValues.machine(Mode) } }, ({ machines }) => {
       const mode = machines.mode.get()
       expect(mode).type.toBe<{ readonly _tag: "Exploring" } | { readonly _tag: "Talking"; readonly speaker: string; readonly pages: ReadonlyArray<string>; readonly page: number }>()
       if (mode._tag === "Talking") expect(mode.speaker).type.toBe<string>()
@@ -452,7 +456,7 @@ describe("per-state data", () => {
   })
 
   it("queues a move with all of the target's fields and only them", () => {
-    Game.System("StateMachine/MoveMode", { nextMachines: { mode: System.nextState(Mode) } }, ({ nextMachines }) => {
+    Game.System("StateMachine/MoveMode", { nextMachines: { mode: SystemValues.nextState(Mode) } }, ({ nextMachines }) => {
       expect(nextMachines.mode.set({ _tag: "Talking", speaker: "Mira", pages: ["Hi"], page: 0 })).type.toBe<void>()
       nextMachines.mode.set({ _tag: "Exploring" })
       nextMachines.mode.setIfChanged({ _tag: "Talking", speaker: "Mira", pages: ["Hi"], page: 0 })
@@ -466,7 +470,7 @@ describe("per-state data", () => {
   })
 
   it("updates the current state's fields with a compare-and-set", () => {
-    Game.System("StateMachine/UpdateMode", { machines: { mode: System.updateMachine(Mode) } }, ({ machines }) => {
+    Game.System("StateMachine/UpdateMode", { machines: { mode: SystemValues.updateMachine(Mode) } }, ({ machines }) => {
       expect(machines.mode.get()._tag).type.toBe<"Exploring" | "Talking">()
       const updated = machines.mode.update({ state: "Talking", data: (talking) => ({ ...talking, page: talking.page + 1 }) })
       expect(updated).type.toBe<Result.Result<void, Machine.MachineStateMismatchError<"Exploring" | "Talking">>>()
@@ -487,23 +491,23 @@ describe("per-state data", () => {
 
   it("keeps updates out of read-only access, and one slot per machine", () => {
     // @ts-expect-error Type '"update"' is not assignable to type '"read"'
-    Game.Condition.check("StateMachine/CheckUpdate", { machines: { mode: System.updateMachine(Mode) } }, () => true)
+    Game.Condition.check("StateMachine/CheckUpdate", { machines: { mode: SystemValues.updateMachine(Mode) } }, () => true)
     // @ts-expect-error Type '"update"' is not assignable to type '"read"'
-    Game.Inspector("StateMachine/InspectUpdate", { machines: { mode: System.updateMachine(Mode) } }, () => 0)
+    Game.Inspector("StateMachine/InspectUpdate", { machines: { mode: SystemValues.updateMachine(Mode) } }, () => 0)
     Game.System("StateMachine/TwoSlots", {
       // @ts-expect-error read repeats a machine another slot of this system declares: keep one slot (an update view reads too)
-      machines: { read: System.machine(Mode), update: System.updateMachine(Mode) }
+      machines: { read: SystemValues.machine(Mode), update: SystemValues.updateMachine(Mode) }
     }, () => {})
   })
 
   it("starts a runtime with a full value", () => {
     Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Counter: 0 },
-      machines: Runtime.machines(Runtime.machine(Mode, { _tag: "Talking", speaker: "Mira", pages: [], page: 0 }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(Mode, { _tag: "Talking", speaker: "Mira", pages: [], page: 0 }))
     })
     // @ts-expect-error Property 'pages' is missing in type
-    Runtime.machine(Mode, { _tag: "Talking", speaker: "Mira", page: 0 })
+    RuntimeValues.machine(Mode, { _tag: "Talking", speaker: "Mira", page: 0 })
   })
 
   it("names states in transitions, conditions and schedules", () => {

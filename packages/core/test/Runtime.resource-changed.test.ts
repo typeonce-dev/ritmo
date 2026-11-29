@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
-import * as Runtime from "@typeonce/ritmo/Runtime"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 import { worldOf } from "./saved.ts"
 
 const hostClock = HostClock.test()

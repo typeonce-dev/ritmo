@@ -5,6 +5,10 @@ import * as System from "@typeonce/ritmo/System"
 import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const SystemValues: typeof import("../src/internal/modules/System.ts")
+declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
+
 const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
 const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
 const Time = Descriptor.Resource<number>()("Time")
@@ -36,14 +40,14 @@ const schema = Game.schema
 
 describe("System", () => {
   it("derives context from the explicit spec", () => {
-    const query = Query.Query({
+    const query = QueryValues.Query({
       selection: {
-        position: Query.write(SafePosition),
-        velocity: Query.read(Velocity)
+        position: QueryValues.write(SafePosition),
+        velocity: QueryValues.read(Velocity)
       }
     })
 
-    const system = System.System(
+    const system = SystemValues.System(
       "Move",
       {
         schema,
@@ -51,16 +55,16 @@ describe("System", () => {
           moving: query
         },
         resources: {
-          time: System.readResource(Time),
-          viewport: System.writeResource(Viewport),
-          phase: System.writeResource(Phase),
-          camera: System.writeResource(Camera)
+          time: SystemValues.readResource(Time),
+          viewport: SystemValues.writeResource(Viewport),
+          phase: SystemValues.writeResource(Phase),
+          camera: SystemValues.writeResource(Camera)
         },
         events: {
-          tick: System.writeEvent(TickEvent)
+          tick: SystemValues.writeEvent(TickEvent)
         },
         services: {
-          logger: System.service(Logger)
+          logger: SystemValues.service(Logger)
         }
       },
       ({ queries, resources, events, services }) =>
@@ -105,10 +109,10 @@ describe("System", () => {
   })
 
   it("accepts reusable plain object access fragments without a wrapper", () => {
-    const query = Query.Query({
+    const query = QueryValues.Query({
       selection: {
-        position: Query.write(SafePosition),
-        velocity: Query.read(Velocity)
+        position: QueryValues.write(SafePosition),
+        velocity: QueryValues.read(Velocity)
       }
     })
 
@@ -117,15 +121,15 @@ describe("System", () => {
         moving: query
       },
       resources: {
-        time: System.readResource(Time),
-        viewport: System.writeResource(Viewport)
+        time: SystemValues.readResource(Time),
+        viewport: SystemValues.writeResource(Viewport)
       },
       services: {
-        logger: System.service(Logger)
+        logger: SystemValues.service(Logger)
       }
     } satisfies System.SystemAccessSpec
 
-    System.System(
+    SystemValues.System(
       "MoveA",
       {
         schema,
@@ -145,7 +149,7 @@ describe("System", () => {
         }
     )
 
-    System.System(
+    SystemValues.System(
       "MoveB",
       {
         schema,

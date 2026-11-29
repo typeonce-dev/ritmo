@@ -33,9 +33,9 @@
  * schema guarantees those names are unique.
  */
 import type { Descriptor } from "../Descriptor.ts"
-import * as Entity from "../Entity.ts"
+import * as Entity from "./modules/Entity.ts"
 import { makeEntityId } from "./entity.ts"
-import * as Relation from "../Relation.ts"
+import * as Relation from "./modules/Relation.ts"
 import * as RelationErrors from "./relations.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"

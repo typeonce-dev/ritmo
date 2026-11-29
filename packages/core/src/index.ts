@@ -28,11 +28,11 @@ export * as Descriptor from "./Descriptor.ts"
 /**
  * Entity identity and proof helpers.
  */
-export * as Entity from "./Entity.ts"
+export * as Entity from "./internal/modules/Entity.ts"
 /**
  * Entity lifetime scopes used by scene and level ownership patterns.
  */
-export * as EntityScope from "./EntityScope.ts"
+export * as EntityScope from "./internal/modules/EntityScope.ts"
 /**
  * Fixed-step timing for any host: clamping, catch-up limits, interpolation.
  */
@@ -44,7 +44,7 @@ export * as HostClock from "./HostClock.ts"
 /**
  * Read-only typed world projections.
  */
-export * as Inspector from "./Inspector.ts"
+export * as Inspector from "./internal/modules/Inspector.ts"
 /**
  * Math functions that return the same bits on every engine, for simulation code.
  */

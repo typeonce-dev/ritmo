@@ -41,12 +41,12 @@
  */
 import type { Descriptor } from "./Descriptor.ts"
 import * as DescriptorModule from "./Descriptor.ts"
-import type { Condition, ConditionNeeds, NotCondition, OrCondition } from "./Machine.ts"
+import type { Condition, ConditionNeeds, NotCondition, OrCondition } from "./internal/modules/Machine.ts"
 import * as Result from "./Result.ts"
 import { standard } from "./internal/schema.ts"
-import type * as Schedule from "./Schedule.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
 import type { Schema } from "./Schema.ts"
-import type * as System from "./System.ts"
+import type * as System from "./internal/modules/System.ts"
 
 // ── The step ────────────────────────────────────────────────────────────
 

@@ -68,10 +68,10 @@
  */
 import type { FieldMeta } from "./Descriptor.ts"
 import type { HostClock } from "./HostClock.ts"
-import type * as Machine from "./Machine.ts"
+import type * as Machine from "./internal/modules/Machine.ts"
 import type * as Result from "./Result.ts"
-import type { MissingRuntimeRequirements, TickOrderViolation } from "./Runtime.ts"
-import type { ExecutableScheduleDefinition, FailureOf } from "./Schedule.ts"
+import type { MissingRuntimeRequirements, TickOrderViolation } from "./internal/modules/Runtime.ts"
+import type { ExecutableScheduleDefinition, FailureOf } from "./internal/modules/Schedule.ts"
 import type { Schema } from "./Schema.ts"
 
 /** Version of the description, dump, and trace formats. */

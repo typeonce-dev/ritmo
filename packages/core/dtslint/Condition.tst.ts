@@ -2,6 +2,9 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+
 const Freeze = Descriptor.Resource<{ readonly remaining: number }>()("CheckTypes/Freeze")
 const Enemy = Descriptor.Tag("CheckTypes/Enemy")
 const Health = Descriptor.Component<number>()("CheckTypes/Health")
@@ -88,16 +91,16 @@ describe("Game.Condition.check", () => {
     const gatedSystem = Game.System("CheckTypes/Gated", { when: [Game.Condition.not(frozen)] }, () => {})
     const group = Game.Schedule.when([Game.Condition.and(frozen, Game.Condition.inState(Flow, "Playing"))], Noop)
 
-    const withoutFreeze = Game.Runtime.make({ services: Runtime.services(), machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" })) }).value
+    const withoutFreeze = Game.Runtime.make({ services: RuntimeValues.services(), machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" })) }).value
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(Game.Schedule(gatedSystem))
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(group)
 
     const ready = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Freeze: { remaining: 0 } },
-      machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" }))
     }).value
     expect(ready.tick(Game.Schedule(gatedSystem, group)).ok).type.toBe<boolean>()
   })
@@ -108,7 +111,7 @@ describe("Game.Condition.check", () => {
     const pausedGroup = Game.Schedule.pauseWhile([frozen, Game.Condition.inState(Flow, "Playing")], Noop)
     expect(pausedGroup).type.toBe(Game.Schedule.when([frozen, Game.Condition.inState(Flow, "Playing")], Noop))
 
-    const withoutFreeze = Game.Runtime.make({ services: Runtime.services(), machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" })) }).value
+    const withoutFreeze = Game.Runtime.make({ services: RuntimeValues.services(), machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" })) }).value
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(Game.Schedule(pausedSystem))
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze

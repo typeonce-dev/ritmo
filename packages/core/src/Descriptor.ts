@@ -956,7 +956,7 @@ export const Relation = <const Name extends string, const RelatedName extends st
 ): Named<Name | RelatedName, RelationPair<Name, RelatedName, "relation">> => makePair("relation", name, relatedName) as never
 import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
-import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./Relation.ts"
+import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./internal/modules/Relation.ts"
 import { construction, constructionKey, standard } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
 import { makePair } from "./internal/relations.ts"

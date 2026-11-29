@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-import * as Runtime from "@typeonce/ritmo/Runtime"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const Log = Descriptor.Resource<ReadonlyArray<string>>()("ScheduleWhen/Log")
 const Ping = Descriptor.Event<number>()("ScheduleWhen/Ping")

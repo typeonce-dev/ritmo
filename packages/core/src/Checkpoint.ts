@@ -96,8 +96,8 @@ import * as Internal from "./internal/checkpoint.ts"
 import * as RewindableInternal from "./internal/rewindable.ts"
 import * as Result from "./Result.ts"
 import type * as Requirement from "./Requirement.ts"
-import type * as Schedule from "./Schedule.ts"
-import type { SystemDefinition } from "./System.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
+import type { SystemDefinition } from "./internal/modules/System.ts"
 
 declare const checkpointTypeId: unique symbol
 

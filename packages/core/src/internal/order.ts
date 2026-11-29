@@ -4,9 +4,9 @@
  * `Schedule.ts` (`TickOrderErrors`) and produces the same messages.
  */
 import type { Descriptor } from "../Descriptor.ts"
-import type * as Query from "../Query.ts"
-import * as Schedule from "../Schedule.ts"
-import type { SystemDefinition } from "../System.ts"
+import type * as Query from "./modules/Query.ts"
+import * as Schedule from "./modules/Schedule.ts"
+import type { SystemDefinition } from "./modules/System.ts"
 
 type AnySystem = SystemDefinition<any, any, any, any, any>
 type OrderIssue = Schedule.OrderIssue

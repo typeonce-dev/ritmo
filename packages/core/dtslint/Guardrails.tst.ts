@@ -3,6 +3,9 @@ import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const InspectorValues: typeof import("../src/internal/modules/Inspector.ts")
+
 const Root = Schema.defineRoot("GuardrailTypes")
 const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("GuardrailTypes/Pos")
 const Game = Schema.bind(Schema.fragment({ components: { Pos } }), Root)
@@ -131,7 +134,7 @@ describe("Cluster 4 compile-time guardrails", () => {
     const RichFlow = RichGame.StateMachine("GuardrailRich/Flow", { Idle: {}, Active: {} })
 
     // Inspector.make rejects unknown access keys (ExactInspectorAccess)
-    Inspector.make(
+    InspectorValues.make(
       "GuardrailRich/BadSpec",
       // @ts-expect-error Object literal may only specify known properties
       { schema: RichGame.schema, extra: true },

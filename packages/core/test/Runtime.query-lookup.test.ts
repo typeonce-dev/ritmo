@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
-import * as Command from "@typeonce/ritmo/Command"
-import type { EntityId } from "@typeonce/ritmo/Entity"
-import * as Query from "@typeonce/ritmo/Query"
-import * as Runtime from "@typeonce/ritmo/Runtime"
-import * as Schedule from "@typeonce/ritmo/Schedule"
-import * as System from "@typeonce/ritmo/System"
+import * as Command from "@typeonce/ritmo/internal/modules/Command"
+import type { EntityId } from "@typeonce/ritmo/internal/modules/Entity"
+import * as Query from "@typeonce/ritmo/internal/modules/Query"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
+import * as Schedule from "@typeonce/ritmo/internal/modules/Schedule"
+import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue, unknownEntityId } from "./utils/fixtures.ts"
 
 const Position = Descriptor.Component<{ x: number; y: number }>()("Position")

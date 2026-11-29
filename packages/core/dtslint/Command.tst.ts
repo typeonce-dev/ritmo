@@ -3,6 +3,9 @@ import * as Command from "@typeonce/ritmo/Command"
 import * as Codecs from "../test/codecs.ts"
 import { describe, expect, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const CommandValues: typeof import("../src/internal/modules/Command.ts")
+
 const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
 const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
 const Time = Descriptor.Resource<number>()("Time")
@@ -35,14 +38,14 @@ describe("Command", () => {
   })
 
   it("spawn starts with an empty draft proof", () => {
-    const draft = Command.spawn<typeof schema>()
+    const draft = CommandValues.spawn<typeof schema>()
 
     expect(draft).type.toBe<Entity.EntityDraft<typeof schema, {}>>()
   })
 
   it("insertMany widens an existing draft proof", () => {
-    const draft = Command.extend(
-      Command.spawn<typeof schema>(),
+    const draft = CommandValues.extend(
+      CommandValues.spawn<typeof schema>(),
       [Position, { x: 0, y: 0 }] as const,
       [Velocity, { x: 1, y: 1 }] as const
     )
@@ -62,7 +65,7 @@ describe("Command", () => {
     // @ts-expect-error Time is not a component of this game's schema
     Game.Command.spawn([Time, 1])
     // @ts-expect-error Time is not a component of this game's schema
-    Command.spawn([Time, 1])
+    CommandValues.spawn([Time, 1])
   })
 
   it("spawn with plain and raw entries preserves proof typing and plain entry slots", () => {

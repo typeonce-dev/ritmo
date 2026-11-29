@@ -49,26 +49,26 @@
  * const Game = Schema.bind(Core, Root)
  * ```
  */
-import type * as Command from "./Command.ts"
+import type * as Command from "./internal/modules/Command.ts"
 import type { CheckedStates, CheckedTransitions, ConstructedDescriptor, Descriptor, Named, StateDefinitions, StateTransitions } from "./Descriptor.ts"
-import type * as Entity from "./Entity.ts"
-import type * as EntityScope from "./EntityScope.ts"
+import type * as Entity from "./internal/modules/Entity.ts"
+import type * as EntityScope from "./internal/modules/EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
 import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
-import type * as Condition from "./Condition.ts"
-import type * as Inspector from "./Inspector.ts"
-import type * as Machine from "./Machine.ts"
-import type * as QueryModule from "./Query.ts"
-import type { Query } from "./Query.ts"
-import type * as Relation from "./Relation.ts"
+import type * as Condition from "./internal/modules/Condition.ts"
+import type * as Inspector from "./internal/modules/Inspector.ts"
+import type * as Machine from "./internal/modules/Machine.ts"
+import type * as QueryModule from "./internal/modules/Query.ts"
+import type { Query } from "./internal/modules/Query.ts"
+import type * as Relation from "./internal/modules/Relation.ts"
 import type * as Requirement from "./Requirement.ts"
 import type * as Result from "./Result.ts"
 import type * as Debug from "./Debug.ts"
-import type * as Runtime from "./Runtime.ts"
-import type * as Schedule from "./Schedule.ts"
+import type * as Runtime from "./internal/modules/Runtime.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
 import type * as Snapshot from "./Snapshot.ts"
-import type * as System from "./System.ts"
+import type * as System from "./internal/modules/System.ts"
 
 /**
  * A mapping from schema keys to nominal descriptors.

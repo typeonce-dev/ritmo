@@ -15,9 +15,9 @@
  */
 import type { Descriptor } from "../Descriptor.ts"
 import * as DescriptorModule from "../Descriptor.ts"
-import type * as Entity from "../Entity.ts"
-import * as Query from "../Query.ts"
-import type * as Relation from "../Relation.ts"
+import type * as Entity from "./modules/Entity.ts"
+import * as Query from "./modules/Query.ts"
+import type * as Relation from "./modules/Relation.ts"
 import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"

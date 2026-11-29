@@ -40,7 +40,7 @@ import type * as Brand from "./Brand.ts"
 import type { StandardSchema } from "./Descriptor.ts"
 import type { CompareNum, IsWhole } from "./internal/numbers.ts"
 import { standard } from "./internal/schema.ts"
-import type { WriteCell } from "./Query.ts"
+import type { WriteCell } from "./internal/modules/Query.ts"
 import * as Result from "./Result.ts"
 
 type ValidRangeMax<Min extends number, Max extends number> =

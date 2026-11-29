@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-import * as Runtime from "@typeonce/ritmo/Runtime"
-import * as Schedule from "@typeonce/ritmo/Schedule"
-import * as System from "@typeonce/ritmo/System"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
+import * as Schedule from "@typeonce/ritmo/internal/modules/Schedule"
+import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue } from "./utils/fixtures.ts"
 
 const Counter = Descriptor.Resource<number>()("Counter")

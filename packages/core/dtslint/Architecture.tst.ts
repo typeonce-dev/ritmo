@@ -2,6 +2,9 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+
 const R01 = Descriptor.Resource<number>()("Architecture/R01")
 const R02 = Descriptor.Resource<number>()("Architecture/R02")
 const R03 = Descriptor.Resource<number>()("Architecture/R03")
@@ -59,13 +62,13 @@ describe("normalized type architecture", () => {
     const second = Game.Schedule(S09, S10, S11, S12, S13, S14, S15, S16)
     const schedule = Game.Schedule(first, Game.Schedule.applyDeferred(), second)
 
-    const incomplete = Game.Runtime.make({ services: Runtime.services() }).value
+    const incomplete = Game.Runtime.make({ services: RuntimeValues.services() }).value
     // @ts-expect-error the runtime is missing resource
     incomplete.tick(schedule)
     incomplete.tryTick(schedule)
 
     const complete = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         R01: 0, R02: 0, R03: 0, R04: 0,
         R05: 0, R06: 0, R07: 0, R08: 0,

@@ -13,8 +13,8 @@
  */
 import type { Codec, Descriptor } from "../Descriptor.ts"
 import * as DescriptorModule from "../Descriptor.ts"
-import type * as Machine from "../Machine.ts"
-import type * as Relation from "../Relation.ts"
+import type * as Machine from "./modules/Machine.ts"
+import type * as Relation from "./modules/Relation.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
 import { constructionOf, isStandardSchema } from "./schema.ts"

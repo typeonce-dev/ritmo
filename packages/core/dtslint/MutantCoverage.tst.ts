@@ -3,6 +3,9 @@ import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const InspectorValues: typeof import("../src/internal/modules/Inspector.ts")
+
 const Root = Schema.defineRoot("MutCov")
 const step = Clock.hz(60)
 const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number() }))("MutCov/Pos")
@@ -83,7 +86,7 @@ describe("Core mutant-killing type coverage", () => {
   })
 
   it("low-level Inspector.make rejects excess access keys", () => {
-    Inspector.make(
+    InspectorValues.make(
       "MutCov/BadInspector",
       {
         schema: Game.schema,

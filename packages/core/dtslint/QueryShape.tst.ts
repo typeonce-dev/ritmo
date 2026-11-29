@@ -2,6 +2,9 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
+// The unbound functions under test are internal: the public modules export their types only.
+declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
+
 const Position = Descriptor.Component<{ readonly x: number }>()("QueryShape/Position")
 const Frozen = Descriptor.Component<{}>()("QueryShape/Frozen")
 const Tag = Descriptor.Component<{}>()("QueryShape/Tag")
@@ -29,8 +32,8 @@ describe("a query that can never match", () => {
       // @ts-expect-error QueryShape/Tag is both required and excluded (without)
       without: [Tag]
     })
-    Query.Query({
-      selection: { position: Query.read(Position) },
+    QueryValues.Query({
+      selection: { position: QueryValues.read(Position) },
       with: [Frozen],
       // @ts-expect-error QueryShape/Frozen is both required and excluded (without)
       without: [Frozen]
