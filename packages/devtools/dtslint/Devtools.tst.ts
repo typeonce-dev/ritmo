@@ -217,6 +217,13 @@ describe("Replay.recorder", () => {
     expect(Replay.recorder).type.not.toBeCallableWith(unsaved, { ...base, schedule: update })
   })
 
+  it("requires a wall clock (HostClock.standard or HostClock.test()), rejecting page-relative clocks", () => {
+    const update = Saved.Schedule(Saved.System("DevtoolsTypes/WallClockCheck", {}, () => {}))
+    const pageClock: HostClock.HostClock = { now: () => 0 }
+    // @ts-expect-error WallClock
+    Replay.recorder(runtime, { ...base, schedule: update, hostClock: pageClock })
+  })
+
   it("tells plain data from the rest", () => {
     expect<Schedule.IsPlain<{ readonly a: ReadonlyArray<{ readonly b: string | null }> }>>().type.toBe<true>()
     expect<Schedule.IsPlain<{ readonly f: () => void }>>().type.toBe<false>()
@@ -297,6 +304,19 @@ describe("Session.step", () => {
     expect(frame.check().data).type.toBe<Result.Result<void, Session.CheckStop>>()
     expect(frame.finish()).type.toBe<Rendered.Rendered<Session.RunResult>>()
     expect<Session.StepStop["reason"]>().type.toBe<"frameEnded" | "notAhead" | "failure" | "defect" | "missingRequirements" | "tickOrder">()
+  })
+})
+
+describe("Replay typed helpers", () => {
+  it("types playback.constant, Replay.sent, and ReplaySession.runtime without casts", () => {
+    const Rules = Descriptor.Service<{ readonly speed: number }>()("DevtoolsTypes/TypedRules")
+    const Ping = Descriptor.Event<{ readonly amount: number }>()("DevtoolsTypes/TypedPing")
+    const playback = {} as Replay.Playback
+    const record = {} as Replay.TickRecord
+    expect(playback.constant(Rules)).type.toBe<{ readonly speed: number } | undefined>()
+    expect(Replay.sent(record, Ping)).type.toBe<ReadonlyArray<{ readonly amount: number }>>()
+    // @ts-expect-error Type '"service"' is not assignable to type '"event"'
+    Replay.sent(record, Rules)
   })
 })
 

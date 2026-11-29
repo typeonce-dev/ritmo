@@ -38,9 +38,27 @@
  */
 import type * as Brand from "./Brand.ts"
 import type { StandardSchema } from "./Descriptor.ts"
+import type { CompareNum, IsWhole } from "./internal/numbers.ts"
 import { standard } from "./internal/schema.ts"
 import type { WriteCell } from "./Query.ts"
 import * as Result from "./Result.ts"
+
+type ValidRangeMax<Min extends number, Max extends number> =
+  CompareNum<Min, Max> extends "1"
+    ? "Random.range needs finite bounds with min <= max"
+    : Max
+
+type ValidWholeBound<N extends number> =
+  IsWhole<N> extends false
+    ? "Random.integer needs whole bounds (integers)"
+    : N
+
+type ValidIntegerMax<Min extends number, Max extends number> =
+  IsWhole<Max> extends false
+    ? "Random.integer needs whole bounds (integers)"
+    : CompareNum<Min, Max> extends "0" | "1"
+      ? "Random.integer needs whole bounds with min < maxExclusive"
+      : Max
 
 /**
  * A generator. Every draw advances `state`.
@@ -53,18 +71,20 @@ export interface Random {
   /** Uniform in [0, 1). */
   next(): number
   /**
-   * Uniform in [min, max), or `min` when they are equal. Throws when `min > max` or a bound is not finite.
+   * Uniform in [min, max), or `min` when they are equal. Literal inverted bounds (`min > max`)
+   * are rejected at compile time; dynamic bounds throw when `min > max` or a bound is not finite.
    * Any two finite bounds work, even when `max - min` is beyond the largest number. Where
    * the bounds are only a few doubles apart (`range(1e16, 1e16 + 2)`), the result rounds to
    * one of those doubles, `max` included.
    */
-  range(min: number, max: number): number
+  range<const Min extends number, const Max extends number>(min: Min, max: ValidRangeMax<Min, Max>): number
   /**
-   * A uniform integer in [min, maxExclusive). Throws unless both bounds are safe integers with
-   * min < maxExclusive and a span (`maxExclusive - min`) of at most `Number.MAX_SAFE_INTEGER`.
-   * A span up to 2**32 takes one draw; a wider one takes two draws, or more now and then.
+   * A uniform integer in [min, maxExclusive). Literal non-whole or non-increasing bounds
+   * (`min >= maxExclusive`) are rejected at compile time; dynamic bounds throw unless both bounds
+   * are safe integers with min < maxExclusive and a span (`maxExclusive - min`) of at most
+   * `Number.MAX_SAFE_INTEGER`. A span up to 2**32 takes one draw; a wider one takes two draws, or more now and then.
    */
-  integer(min: number, maxExclusive: number): number
+  integer<const Min extends number, const Max extends number>(min: ValidWholeBound<Min>, maxExclusive: ValidIntegerMax<Min, Max>): number
   /** A uniform element of `items`, or `undefined` when it is empty (no draw is made then). */
   pick<A>(items: ReadonlyArray<A>): A | undefined
   /** A shuffled copy of `items` (Fisher–Yates). */
@@ -88,7 +108,7 @@ const exact = 9007199254740992
 // A span `max - min` that overflows: halve both bounds, so neither the span nor the sum can.
 const wideRange = (min: number, max: number, unit: number): number => (min / 2 + (max / 2 - min / 2) * unit) * 2
 
-class Mulberry32 implements Random {
+class Mulberry32 {
   state: number
 
   constructor(state: number) {
@@ -184,7 +204,7 @@ const unusableTotal = (total: number): undefined => {
  *
  * @category Construction
  */
-export const make = (state: number): Random => new Mulberry32(state)
+export const make = (state: number): Random => new Mulberry32(state) as unknown as Random
 
 /**
  * A generator's state as a resource holds it: an unsigned 32-bit integer.
@@ -214,7 +234,9 @@ export const result = (raw: number): Result.Result<State, InvalidState> =>
 
 /**
  * Whether any value is a generator state: a guard, also for building a
- * state field in your own schema (`Schema.declare(Random.is)`).
+ * state field in your own schema (narrow from an integer schema such as
+ * `z.int().min(0).max(0xffffffff).refine(Random.is)` or
+ * `Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })), Schema.refine(Random.is))`).
  *
  * @category Resource
  */
@@ -228,7 +250,13 @@ export const is = (raw: unknown): raw is State => isState(raw)
  * @category Resource
  */
 export const codec: StandardSchema<number, State> = standard<State>(
-  (raw) => isState(raw) ? Result.success(raw) : Result.failure("Expected a generator state: an unsigned 32-bit integer")
+  (raw) => isState(raw) ? Result.success(raw) : Result.failure("Expected a generator state: an unsigned 32-bit integer"),
+  {
+    type: "integer",
+    minimum: 0,
+    maximum: 0xffffffff,
+    description: "ritmo/Random.State"
+  }
 )
 
 /**
@@ -249,10 +277,13 @@ class CellRandom extends Mulberry32 {
 
   override next(): number {
     // Read the cell each time, so two generators over one cell share one sequence.
-    this.state = this.#cell.get()
-    const value = super.next()
-    this.#cell.set(this.state as State)
-    return value
+    const nextState = (this.#cell.get() + 0x6d2b79f5) >>> 0
+    this.state = nextState
+    this.#cell.set(nextState as State)
+    let t = nextState
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
 
@@ -264,4 +295,4 @@ class CellRandom extends Mulberry32 {
  *
  * @category Resource
  */
-export const draw = (cell: WriteCell<State>): Random => new CellRandom(cell)
+export const draw = (cell: WriteCell<State>): Random => new CellRandom(cell) as unknown as Random

@@ -54,8 +54,8 @@ describe("component pages", () => {
     expect(world.pagesOf(health)[0]).not.toBe(page)
     world.rewindToMark(mark)
     expect(world.pagesOf(health)[0]).toBe(page)
-    expect(first.map((id) => world.valueAt(world.records.get(id)!, health))).toEqual([1, 2, 3])
-    expect(later.map((id) => world.records.has(id))).toEqual([false, false])
+    expect(first.map((id) => world.valueAt(world.recordAt(id)!, health))).toEqual([1, 2, 3])
+    expect(later.map((id) => world.hasRecord(id))).toEqual([false, false])
     // The rewound page takes writes and releases like any other.
     for (const id of first) world.destroyEntity(id)
     expect(pageCounts(world)[0]).toBe(0)

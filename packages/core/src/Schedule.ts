@@ -196,6 +196,90 @@ export type SystemsIn<Entry> =
     ? [Order] extends [never] ? never : SystemsIn<Order["entries"][number]>
     : never
 
+/** Every step entry inside `Entry`, walking recursively into nested schedules (not into transition bundles). */
+export type EntriesIn<Entry> =
+  Entry extends ScheduleDefinition<any, any, any, any, any, infer Order>
+    ? Order extends AnyScheduleOrder ? Entry | EntriesIn<Order["entries"][number]> : Entry
+    : Entry
+
+type ConcreteNames<S extends string> =
+  S extends unknown ? ({} extends { [K in S]: 1 } ? never : S) : never
+
+type EntrySystemNames<Entry> =
+  Entry extends { readonly name: infer Name extends string }
+    ? (string extends Name ? never : Name)
+    : Entry extends { readonly kind: "schedule"; readonly __order?: (_: never) => { readonly entries: ReadonlyArray<infer Sub> } }
+      ? EntrySystemNames<Sub>
+      : never
+
+type NameGroups<Entries extends ReadonlyArray<unknown>> = {
+  readonly [K in keyof Entries]: EntrySystemNames<Entries[K]>
+}
+
+type Dup4<A extends string, B extends string, C extends string, D extends string> =
+  Extract<A, B> | Extract<C, D> | Extract<A | B, C | D>
+
+type Dup8<
+  A extends string, B extends string, C extends string, D extends string,
+  E extends string, F extends string, G extends string, H extends string
+> = Dup4<A, B, C, D> | Dup4<E, F, G, H> | Extract<A | B | C | D, E | F | G | H>
+
+type DuplicateInGroups<
+  Groups extends ReadonlyArray<string>,
+  Seen extends string = never,
+  Found extends string = never
+> = Groups extends readonly [
+  infer A extends string, infer B extends string, infer C extends string, infer D extends string,
+  infer E extends string, infer F extends string, infer G extends string, infer H extends string,
+  ...infer Tail extends ReadonlyArray<string>
+]
+  ? DuplicateInGroups<
+      Tail,
+      Seen | A | B | C | D | E | F | G | H,
+      Found | Dup8<A, B, C, D, E, F, G, H> | Extract<A | B | C | D | E | F | G | H, Seen>
+    >
+  : Groups extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
+    ? DuplicateInGroups<Tail, Seen | Head, Found | Extract<Head, Seen>>
+    : ConcreteNames<Found>
+
+type SameSystemInSeen<Candidate extends AnySystem, Seen> =
+  Seen extends AnySystem
+    ? Candidate["name"] extends Seen["name"]
+      ? SameSystem<Candidate, Seen> extends true ? Candidate["name"] : never
+      : never
+    : never
+
+/** Slow path, evaluated ONLY when two entries share a concrete name: distinguishes two systems sharing a display name from the same system listed twice. */
+type ConfirmDuplicateSystem<
+  Entries extends ReadonlyArray<unknown>,
+  Names extends string,
+  Seen = never,
+  Found extends string = never
+> = Entries extends readonly [infer Head, ...infer Tail]
+  ? Head extends AnySystem
+    ? Head["name"] extends Names
+      ? ConfirmDuplicateSystem<Tail, Names, Seen | Head, Found | SameSystemInSeen<Head, Seen>>
+      : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+    : Head extends ScheduleDefinition<any, any, any, any, any, infer Order>
+      ? Order extends AnyScheduleOrder
+        ? number extends Order["entries"]["length"]
+          ? ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+          : ConfirmDuplicateSystem<[...Order["entries"], ...Tail], Names, Seen, Found>
+        : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+      : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+  : Found
+
+/** Rejects schedules that list the same system twice (including across nested schedules). */
+export type ValidateUniqueScheduleSystems<Entries extends ReadonlyArray<unknown>> =
+  number extends NoInfer<Entries>["length"] ? unknown
+  : DuplicateInGroups<NameGroups<NoInfer<Entries>>> extends infer Dup extends string
+    ? [Dup] extends [never] ? unknown
+      : ConfirmDuplicateSystem<NoInfer<Entries>, Dup> extends infer Confirmed extends string
+        ? [Confirmed] extends [never] ? unknown
+          : { readonly __fixSchedule__: `duplicate system step: ${Confirmed} is listed twice in this schedule; keep each system once` }
+        : unknown
+    : unknown
+
 type QueryReadOf<Slot, Q, Reader, ReaderSystem> =
   Q extends { readonly selection: infer Selection; readonly with: infer With extends ReadonlyArray<unknown>; readonly without: infer Without extends ReadonlyArray<unknown>; readonly filters: infer Filters extends ReadonlyArray<unknown> }
     ? QueryRead<
@@ -712,16 +796,13 @@ export const applyStateTransitions = <
  * instead, so marker-only schedules are valid there.
  */
 export function Schedule<const Entries extends ReadonlyArray<ScheduleEntry>>(
-  ...entries: Entries
+  ...entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): AnonymousScheduleBuildFor<EntrySchema<Entries[number]>, Entries> {
   validateEntries(entries)
-  return make(findPlanSchema(entries), entries)
+  return buildSchedule(findPlanSchema(entries), entries)
 }
 
-/**
- * Builds one schedule for a known schema.
- */
-export const make = <S extends Schema.Any, const Entries extends ReadonlyArray<ScheduleEntry>>(
+const buildSchedule = <S extends Schema.Any, const Entries extends ReadonlyArray<ScheduleEntry>>(
   schema: S,
   entries: Entries
 ): AnonymousScheduleBuildFor<S, Entries> => {
@@ -735,6 +816,14 @@ export const make = <S extends Schema.Any, const Entries extends ReadonlyArray<S
     requirements: collectStepRequirements(steps)
   } as AnonymousScheduleBuildFor<S, Entries>
 }
+
+/**
+ * Builds one schedule for a known schema.
+ */
+export const make = <S extends Schema.Any, const Entries extends ReadonlyArray<ScheduleEntry>>(
+  schema: S,
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
+): AnonymousScheduleBuildFor<S, Entries> => buildSchedule(schema, entries)
 
 /**
  * Builds one schedule whose systems run only while every condition passes,
@@ -764,7 +853,7 @@ export const when = <
 >(
   schema: S,
   conditions: Conditions,
-  entries: Entries
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): ConditionalScheduleBuildFor<S, Conditions, Entries> => {
   const steps = normalizeEntries(entries).map((step) => isSystemStep(step) ? gate(step, conditions, []) : step)
   validateUniqueSystemSteps(steps, "schedule")
@@ -814,7 +903,7 @@ export const pauseWhile = <
 >(
   schema: S,
   conditions: Conditions,
-  entries: Entries
+  entries: Entries & ValidateUniqueScheduleSystems<Entries>
 ): ConditionalScheduleBuildFor<S, Conditions, Entries> => {
   const steps = normalizeEntries(entries).map((step) => isSystemStep(step) ? gate(step, [], conditions) : step)
   validateUniqueSystemSteps(steps, "schedule")

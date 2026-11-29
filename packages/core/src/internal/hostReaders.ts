@@ -82,7 +82,18 @@ export const make = (host: Host): HostReaders => {
       host.streams.eachBatch(state.key, since, (values, sent) => {
         // The host knows what it sent itself: a reader hands back what the simulation published.
         if (sent) return
-        for (let index = 0; index < values.length; index++) state.records.push({ tick: frame, value: values[index] })
+        const len = values.length
+        if (len === 0) return
+        if (state.records.length === 0) {
+          const out = new Array<EventRecord<unknown>>(len)
+          for (let index = 0; index < len; index++) out[index] = { tick: frame, value: values[index] }
+          state.records = out
+        } else {
+          const out = state.records
+          const base = out.length
+          out.length = base + len
+          for (let index = 0; index < len; index++) out[base + index] = { tick: frame, value: values[index] }
+        }
       })
       state.since = now
     }

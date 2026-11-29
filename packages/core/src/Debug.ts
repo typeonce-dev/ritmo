@@ -89,7 +89,8 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * `onEnter(Game/Flow=Playing)`. Naming again replaces earlier names.
    */
   readonly nameSchedules: (
-    schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>
+    schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>,
+    options?: { readonly describeOnly?: ReadonlyArray<string> }
   ) => void
   /**
    * Declares the events the host publishes with `runtime.send`, so
@@ -384,6 +385,9 @@ export interface ScheduleDescription {
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
  *   {@link serviceLints}, with the service's severity.
+ * - `use-numeric-record`: a `Descriptor.ConstructedComponent` whose Standard
+ *   JSON Schema describes a flat record of 1–8 required plain numbers and no
+ *   other properties, where `Descriptor.NumericRecord` should be used instead.
  */
 export interface Lint {
   readonly severity: "warning" | "info"
@@ -404,6 +408,13 @@ export interface Lint {
     | "scope-trigger-never-applied"
     | "service-consumed-twice"
     | "service-lint"
+    | "save-schema-changed"
+    | "save-schema-unpinned"
+    | "save-schema-undescribable"
+    | "queued-commands-unapplied"
+    | "rendersync-written-renderable"
+    | "render-writes-saved-world"
+    | "use-numeric-record"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */
@@ -442,6 +453,8 @@ export interface AccessIndexEntry {
 /** What `describe()` returns: the schema, the named schedules, their systems, who reads and writes what, and {@link Lint}s. */
 export interface Description {
   readonly version: typeof formatVersion
+  /** Deterministic 16-hex-digit fingerprint of the game's saved schema (constructed components/resources, relations, machines), or `undefined` if a saved schema could not produce Standard JSON Schema v1. */
+  readonly saveSchema: string | undefined
   readonly components: ReadonlyArray<ComponentDescription>
   readonly resources: ReadonlyArray<ResourceDescription>
   readonly events: ReadonlyArray<{ readonly name: string }>

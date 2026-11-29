@@ -28,9 +28,9 @@
  * seen), so its checksums are not compared: such a replay is for reproducing
  * and inspecting a bug. `Determinism.check` verifies determinism.
  *
- * Every service the recorded schedule needs must be a `snapshot()` source of
- * plain data (input) or plain data itself (rules, config); anything else is
- * a compile error naming the service, because it could not be replayed.
+ * `recorder` accepts only `snapshot()` sources of plain data (input) or plain
+ * data itself (rules, config) as services of the recorded schedule; anything
+ * else is a compile error naming the service, because it could not be replayed.
  * Effects the simulation has on the host go out through the world (events,
  * resources) instead.
  *
@@ -183,10 +183,11 @@ export interface RecorderOptions<S extends Schema.Any, Root, Recorded extends An
   readonly sink: Sink
   /**
    * Wall time, for `savedAt` (milliseconds since the epoch): sinks name
-   * files from it, so use `HostClock.standard`, not a page-relative clock
-   * like `BrowserHostClock` (`HostClock.test()` in tests).
+   * files from it, so pass a `HostClock.WallClock` (`HostClock.standard`, or
+   * `HostClock.test()` in tests; page-relative clocks like `BrowserHostClock`
+   * do not compile).
    */
-  readonly hostClock: HostClock.HostClock
+  readonly hostClock: HostClock.WallClock
   /** Saves by itself: when a tick fails or throws, and when an invariant breaks (once until it holds again). */
   readonly saveOn?: {
     readonly failure?: boolean
@@ -241,9 +242,9 @@ const serviceNames = (schedule: { readonly requirements: ReadonlyArray<unknown> 
     isRecord(requirement) && requirement["kind"] === "service" && typeof requirement["name"] === "string" ? [requirement["name"]] : [])
 
 /**
- * Starts recording a runtime made with `debug: { hostClock }`. The schedule's source
- * services have their `snapshot` wrapped to record what the systems got; the
- * services must not be frozen.
+ * Starts recording a runtime made with `debug: { hostClock }`. The schedule's
+ * source services are wrapped on the runtime's service map (without mutating
+ * the service objects themselves, so frozen sources work).
  */
 export const recorder = <S extends Schema.Any, Root, const Recorded extends AnySchedule<S, Root>>(
   runtime: Recordable<S, Root>,
@@ -254,14 +255,15 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
   const constants: Record<string, unknown> = {}
   const restores: Array<() => void> = []
   let current: Map<string, Array<unknown>> | undefined
+  const servicesMap = runtime.services as Record<string, unknown>
   for (const name of serviceNames(options.schedule)) {
-    const service = runtime.services[name]
+    const service = servicesMap[name]
     if (!isSource(service)) {
       constants[name] = service
       continue
     }
     const own = service.snapshot
-    Reflect.set(service, "snapshot", () => {
+    const wrappedSnapshot = () => {
       const value = own.call(service)
       if (current !== undefined) {
         const calls = current.get(name)
@@ -269,8 +271,21 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
         else calls.push(value)
       }
       return value
+    }
+    const wrappedService = new Proxy({}, {
+      get(_target, prop) {
+        if (prop === "snapshot") return wrappedSnapshot
+        const value = Reflect.get(service, prop, service)
+        return typeof value === "function" ? (value as (...args: ReadonlyArray<unknown>) => unknown).bind(service) : value
+      },
+      has(_target, prop) {
+        return prop in service
+      }
     })
-    restores.push(() => Reflect.set(service, "snapshot", own))
+    servicesMap[name] = wrappedService
+    restores.push(() => {
+      servicesMap[name] = service
+    })
   }
 
   let tick = 0
@@ -490,8 +505,20 @@ export interface Playback {
     descriptor: Descriptor<"service", Name, Value> & ValidateSource<Name, Value>
   ) => Source<SourceData<Value>>
   /** A constant service's recorded value (`undefined` if it was not recorded). */
-  readonly constant: <const Name extends string, Value>(descriptor: Descriptor<"service", Name, Value>) => unknown
+  readonly constant: <const Name extends string, Value>(descriptor: Descriptor<"service", Name, Value>) => Value | undefined
 }
+
+/**
+ * Extracts the payloads of one event descriptor sent during a recorded tick,
+ * typed by the descriptor.
+ */
+export const sent = <D extends Descriptor<"event", string, any>>(
+  record: TickRecord,
+  descriptor: D
+): ReadonlyArray<Descriptor.Value<D>> =>
+  (record.sent ?? [])
+    .filter((entry) => entry.event === descriptor.name)
+    .map((entry) => entry.value as Descriptor.Value<D>)
 
 /**
  * What the game's `make` function returns: a fresh runtime
@@ -565,9 +592,11 @@ export interface PlayResult {
 }
 
 /** An opened replay, from `session`, restored to its start and ready to `play`. */
-export interface ReplaySession<S extends Schema.Any, Names extends string> {
+export interface ReplaySession<S extends Schema.Any, Names extends string, R = unknown> {
   /** The devtools session the ticks run in: `why`, `journal`, `report` work as in any run. */
   readonly session: Session.Session<S, Names>
+  /** The live runtime returned by `make(playback)`, typed directly. */
+  readonly runtime: R
   readonly file: ReplayFile
   /** Replays the recorded ticks (up to `to`, the recorder's tick number) and compares checkpoints when the replay starts at tick 0. */
   readonly play: (options?: { readonly to?: number }) => Rendered.Rendered<PlayResult>
@@ -593,15 +622,16 @@ export const session = <
   Services extends Record<string, unknown>,
   Resources extends object,
   Machines extends Record<string, unknown>,
+  R extends Target<S, Root, Schedules, Services, Resources, Machines>["runtime"] = Target<S, Root, Schedules, Services, Resources, Machines>["runtime"],
   const Invariants extends ReadonlyArray<Invariant> = readonly [],
   const Labels extends Session.LabelsInspector<Root> = never
 >(
-  make: (playback: Playback) => Target<S, Root, Schedules, Services, Resources, Machines>,
+  make: (playback: Playback) => Target<S, Root, Schedules, Services, Resources, Machines> & { readonly runtime: R },
   file: ReplayFile,
   options?: SessionOptions<Invariants, Labels> &
     Session.ValidateInvariants<Invariants, Services, Resources, Machines> &
     Session.ValidateLabels<Labels, Services, Resources, Machines>
-): Result.Result<ReplaySession<S, string>, ReplayError> => {
+): Result.Result<ReplaySession<S, string, R>, ReplayError> => {
   /** The last tick replayed (the start's tick before any). */
   let ran = file.start.tick
   let calls = new Map<string, number>()
@@ -617,7 +647,8 @@ export const session = <
         return values[Math.min(index, values.length - 1)] as never
       }
     }),
-    constant: (descriptor) => file.constants[descriptor.name]
+    constant: <const Name extends string, Value>(descriptor: Descriptor<"service", Name, Value>): Value | undefined =>
+      file.constants[descriptor.name] as Value | undefined
   }
   const target = make(playback)
   const schedules: Readonly<Record<string, AnySchedule<S, Root> | undefined>> = target.schedules
@@ -685,6 +716,7 @@ export const session = <
 
   return Result.success({
     session: replay,
+    runtime: target.runtime,
     file,
     play,
     hashes: () => hashes,

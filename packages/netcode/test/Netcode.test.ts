@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { FixedLoop, HostClock } from "@typeonce/ritmo"
+import { FixedLoop, HostClock, Result } from "@typeonce/ritmo"
 import { Desync } from "@typeonce/ritmo-devtools"
-import { MemoryNetworkLink, Netcode, NetworkLink } from "@typeonce/ritmo-netcode"
+import { MemoryNetworkLink, MemoryVisibility, Netcode, NetworkLink } from "@typeonce/ritmo-netcode"
 
 import { drift, idle, makePeer, pressed, simulate, step } from "./game.ts"
 import { checksumOf, frame, play, setUpMatch, stepMS, truth } from "./match.ts"
@@ -74,7 +74,7 @@ describe("Netcode.rollback", () => {
     expect(host!.session.status().epoch).toBe(1)
     expect(guest!.session.status().epoch).toBe(1)
     // Seat 1 never ran its setup: its world is seat 0's.
-    const saved = guest!.runtime.snapshot()
+    const saved = guest!.session.snapshot()
     expect(saved.ok ? saved.value.entities.length : 0).toBe(2)
   })
 
@@ -105,7 +105,7 @@ describe("Netcode.rollback", () => {
     for (let at = 0; at < 60; at++) frame(match, at, (seat) => pressed(seat, at))
     // Seat 1's world drifts outside the session.
     const [host, guest] = match.peers
-    expect(guest!.runtime.tick(drift).ok).toBe(true)
+    expect(guest!.session.render(drift).ok).toBe(true)
     let failure: Netcode.SessionError<unknown> | undefined
     for (let at = 60; at < 200 && failure === undefined; at++) {
       for (const peer of match.peers) {
@@ -159,8 +159,8 @@ describe("Netcode.rollback", () => {
     const hostClock = HostClock.test()
     const links = valueOf(MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 16 }))
     const peers = [makePeer({ drift: -0 }), makePeer({ setUp: false })]
-    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.runtime, {
-      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, checksumEvery: 5
+    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.make, {
+      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, checksumEvery: 5, hidden: "none"
     })))
     for (let at = 0; at < 60; at++) {
       for (const session of sessions) expect(errorOf(session.advance(idle))).toBeUndefined()
@@ -173,14 +173,14 @@ describe("Netcode.rollback", () => {
     const hostClock = HostClock.test()
     const links = valueOf(MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 16 }))
     const peers = [makePeer(), makePeer({ setUp: false })]
-    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.runtime, {
-      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, keepSnapshots: true, checksumEvery: 5
+    const sessions = peers.map((peer, seat) => valueOf(Netcode.rollback(peer.make, {
+      simulate, seats: peer.seats, seat, links: [links[seat]!], hostClock, step, keepSnapshots: true, checksumEvery: 5, hidden: "none"
     })))
     for (let at = 0; at < 20; at++) {
       for (const session of sessions) session.advance(idle)
       hostClock.adjust(stepMS)
     }
-    peers[1]!.runtime.tick(drift)
+    sessions[1]!.render(drift)
     let failure: Netcode.SessionError<unknown> | undefined
     for (let at = 20; at < 60 && failure === undefined; at++) {
       for (const session of sessions) {
@@ -230,8 +230,8 @@ describe("Netcode.rollback", () => {
     const inbox: Array<string> = []
     const link: NetworkLink.NetworkLink = { send: () => {}, receive: () => inbox.splice(0), status: () => NetworkLink.open }
     const peer = makePeer()
-    const session = valueOf(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }))
-    inbox.push("not json", JSON.stringify({ v: 7, from: 7, epoch: 0, m: [{ k: "hello", session: 1 }] }))
+    const session = valueOf(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }))
+    inbox.push("not json", JSON.stringify({ v: 8, from: 7, epoch: 0, m: [{ k: "hello", session: 1, opts: { saveDelay: 2, hiddenAfterMS: null, hiddenPolicy: null } }] }))
     expect(session.advance(idle).ok).toBe(true)
     expect(session.status().dropped).toBe(2)
     inbox.push(JSON.stringify({ v: 1, k: "hello", from: 1, epoch: 0 }))
@@ -256,29 +256,130 @@ describe("Netcode options", () => {
   const hostClock = HostClock.test()
   const link: NetworkLink.NetworkLink = { send: () => {}, receive: () => [], status: () => NetworkLink.open }
 
-  it("rejects a seat out of range, seats the runtime does not provide, and seats taken by another session", () => {
+  it("rejects a seat out of range and a runtime that does not provide the source handed to makeRuntime", () => {
     const peer = makePeer()
-    const other = makePeer()
-    expect(errorOf(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 2, links: [link], hostClock, step }))).toMatchObject({ field: "seat" })
-    expect(errorOf(Netcode.rollback(peer.runtime, { simulate, seats: other.seats, seat: 0, links: [link], hostClock, step }))).toMatchObject({ field: "seats" })
-    expect(Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }).ok).toBe(true)
-    expect(errorOf(Netcode.lockstep(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step }))).toMatchObject({
-      field: "seats",
-      reason: expect.stringContaining("already belong to a session")
-    })
+    expect(errorOf(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 2, links: [link], hostClock, step, hidden: "none" }))).toMatchObject({ field: "seat" })
+    expect(errorOf(Netcode.rollback(
+      () => peer.make({ snapshot: () => [idle, idle] }),
+      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
+    ))).toMatchObject({ field: "seats" })
+    expect(Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }).ok).toBe(true)
+    // Pure seats config can be reused across sessions: each session gets its own private source.
+    expect(Netcode.lockstep(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }).ok).toBe(true)
   })
 
   it("rejects a maxRollback the runtime's checkpoints cannot cover", () => {
     const peer = makePeer({ checkpoints: 4 })
-    const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 8 })
+    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 8, hidden: "none" })
     expect(errorOf(made)).toMatchObject({ field: "maxRollback", reason: expect.stringContaining("checkpoints") })
   })
 
   it("rejects seats with fewer than two players, or an idle input the schema rejects", () => {
     const schema = makePeer().seats
     expect(schema.count).toBe(2)
-    const bad = Netcode.seats({ "~standard": { version: 1, vendor: "test", validate: () => ({ issues: [{ message: "no" }] }) } }, { count: 2, idle: 0 })
+    const bad = Netcode.seats(
+      { "~standard": { version: 1, vendor: "test", validate: (): { value: number } | { issues: ReadonlyArray<{ message: string }> } => ({ issues: [{ message: "no" }] }) } },
+      { count: 2, idle: 0 }
+    )
     expect(errorOf(bad)).toMatchObject({ field: "idle", reason: expect.stringContaining("no") })
+  })
+
+  it("accepts a makeRuntime factory returning a Result across rollback, lockstep, and syncTest", () => {
+    const peer = makePeer()
+    const okRollback = Netcode.rollback(
+      (source) => Result.success(peer.make(source)),
+      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
+    )
+    expect(okRollback.ok).toBe(true)
+
+    const failedRollback = Netcode.rollback(
+      (source) => {
+        if (source) return Result.failure({ _tag: "BadResources" as const, reason: "boom" })
+        return Result.success(peer.make(source))
+      },
+      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
+    )
+    expect(errorOf(failedRollback)).toEqual({ _tag: "RuntimeFailed", error: { _tag: "BadResources", reason: "boom" } })
+
+    const failedLockstep = Netcode.lockstep(
+      (source) => {
+        if (source) return Result.failure("LockstepInitFailed" as const)
+        return Result.success(peer.make(source))
+      },
+      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
+    )
+    expect(errorOf(failedLockstep)).toEqual({ _tag: "RuntimeFailed", error: "LockstepInitFailed" })
+
+    const failedSync = Netcode.syncTest(
+      (source) => {
+        if (source) return Result.failure("SyncTestInitFailed" as const)
+        return Result.success(peer.make(source))
+      },
+      { simulate, seats: peer.seats, rewind: 4 }
+    )
+    expect(errorOf(failedSync)).toEqual({ _tag: "RuntimeFailed", error: "SyncTestInitFailed" })
+  })
+})
+
+describe("peer option agreement (OptionsMismatch)", () => {
+  const runDisagreement = (
+    optA: Partial<Netcode.RollbackOptions<typeof idle> & Netcode.Delay>,
+    optB: Partial<Netcode.RollbackOptions<typeof idle> & Netcode.Delay>
+  ) => {
+    const hostClock = HostClock.test()
+    const links = valueOf(MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 10, jitterMS: 0 }))
+    const peerA = makePeer({ setUp: true })
+    const peerB = makePeer({ setUp: false })
+    const sessionA = valueOf(Netcode.rollback(peerA.make, {
+      simulate, seats: peerA.seats, seat: 0, links: [links[0]!], hostClock, step, hidden: "none", ...optA
+    } as never))
+    const sessionB = valueOf(Netcode.rollback(peerB.make, {
+      simulate, seats: peerB.seats, seat: 1, links: [links[1]!], hostClock, step, hidden: "none", ...optB
+    } as never))
+    let errA: Netcode.SessionError<unknown> | undefined
+    let errB: Netcode.SessionError<unknown> | undefined
+    for (let tick = 0; tick < 20 && (errA === undefined || errB === undefined); tick++) {
+      if (errA === undefined) {
+        const res = sessionA.advance(idle)
+        if (!res.ok) errA = res.error
+      }
+      if (errB === undefined) {
+        const res = sessionB.advance(idle)
+        if (!res.ok) errB = res.error
+      }
+      hostClock.adjust(stepMS)
+    }
+    return { errA, errB }
+  }
+
+  it("ends both peers with OptionsMismatch naming inputDelay when inputDelay disagrees", () => {
+    const { errA, errB } = runDisagreement({ inputDelay: 2 }, { inputDelay: 4 })
+    expect(errA).toEqual({ _tag: "OptionsMismatch", option: "inputDelay", seat: 1, mine: 2, theirs: 4 })
+    expect(errB).toEqual({ _tag: "OptionsMismatch", option: "inputDelay", seat: 0, mine: 4, theirs: 2 })
+  })
+
+  it("ends with OptionsMismatch naming adaptiveDelay.max when adaptiveDelay.max disagrees", () => {
+    const { errA, errB } = runDisagreement({ inputDelay: 2 }, { adaptiveDelay: { min: 1, max: 5 } })
+    expect(errA).toEqual({ _tag: "OptionsMismatch", option: "inputDelay", seat: 1, mine: 2, theirs: 5 })
+    expect(errB).toEqual({ _tag: "OptionsMismatch", option: "adaptiveDelay.max", seat: 0, mine: 5, theirs: 2 })
+  })
+
+  it("ends with OptionsMismatch naming hidden.policy when hidden.policy disagrees", () => {
+    const { errA, errB } = runDisagreement(
+      { hidden: { visibility: MemoryVisibility.make(), afterMS: 5000, policy: "stall" } },
+      { hidden: { visibility: MemoryVisibility.make(), afterMS: 5000, policy: "resync-on-return" } }
+    )
+    expect(errA).toEqual({ _tag: "OptionsMismatch", option: "hidden.policy", seat: 1, mine: "stall", theirs: "resync-on-return" })
+    expect(errB).toEqual({ _tag: "OptionsMismatch", option: "hidden.policy", seat: 0, mine: "resync-on-return", theirs: "stall" })
+  })
+
+  it("ends with OptionsMismatch naming hidden.afterMS when hidden.afterMS disagrees", () => {
+    const { errA, errB } = runDisagreement(
+      { hidden: { visibility: MemoryVisibility.make(), afterMS: 5000, policy: "stall" } },
+      { hidden: { visibility: MemoryVisibility.make(), afterMS: 10000, policy: "stall" } }
+    )
+    expect(errA).toEqual({ _tag: "OptionsMismatch", option: "hidden.afterMS", seat: 1, mine: 5000, theirs: 10000 })
+    expect(errB).toEqual({ _tag: "OptionsMismatch", option: "hidden.afterMS", seat: 0, mine: 10000, theirs: 5000 })
   })
 })
 
@@ -286,7 +387,7 @@ describe("session.update", () => {
   it("drives a FixedLoop, answers a halt with one report and a resync, and stops once the session ends", () => {
     const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
     const halts: Array<Netcode.Halted<unknown>> = []
-    const failures: Array<FixedLoop.Failure<Netcode.Ended>> = []
+    const failures: Array<FixedLoop.Failure<Netcode.Ended | Netcode.InvalidLocalInput>> = []
     const ticks: Array<(tick: FixedLoop.Tick) => void> = []
     for (const peer of match.peers) {
       const loop = FixedLoop.start({
@@ -311,7 +412,7 @@ describe("session.update", () => {
       }
     }
     run(60)
-    match.peers[1]!.runtime.tick(drift)
+    match.peers[1]!.session.render(drift)
     run(120)
     expect(halts.map((halt) => halt._tag)).toContain("Desynced")
     // Each halt is reported once, and the resync starts the peers again.

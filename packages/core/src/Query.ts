@@ -68,7 +68,7 @@
  * Query authoring helpers for selecting components and declaring explicit filters.
  */
 import * as DescriptorModule from "./Descriptor.ts"
-import type { Descriptor, StateDefinitions, EntityStateDescriptor, SchemaIssues, StateEncodedOf, StateName, StateValueOf } from "./Descriptor.ts"
+import type { Descriptor, StateDefinitions, EntityStateDescriptor, NumericRecordDescriptor, NumericRecordValue, SchemaIssues, StateEncodedOf, StateName, StateValueOf } from "./Descriptor.ts"
 import type { EntityId, EntityRef, ProvenKey } from "./Entity.ts"
 import type * as Result from "./Result.ts"
 import type * as Relation from "./Relation.ts"
@@ -204,9 +204,8 @@ export type Filter<D extends ComponentDescriptor> =
  * Declares read-only access to a component in a query selection.
  *
  * A required read slot is both a matching requirement and a typing decision:
- * the entity must have that component, and the resulting slot becomes a
- * `ReadCell`. Use this for data the system needs to inspect but must not
- * mutate.
+ * the entity has that component, and the resulting slot becomes a
+ * `ReadCell`. Use this for data the system inspects read-only.
  */
 export const read = <D extends ComponentDescriptor>(descriptor: D): ReadAccess<D> => ({
   mode: "read",
@@ -315,12 +314,16 @@ export const added = <D extends ComponentDescriptor>(descriptor: D): AddedFilter
  *
  * A write counts when the value differs from the one before the writing
  * system's run: a different number or string (`NaN` equals `NaN`), or a
- * different object. Writing back the value read, or an equal number, is not
- * a change; a new object is one even when its fields are equal, so write the
- * value you read when nothing moved. Inserting a component counts as added
- * and changed. Writes from a system whose run failed are rolled back and do
- * not count. A system never sees its own writes as changes on its next run
- * (it does see the events it emitted).
+ * different object reference. Writing back the value read, or an equal number,
+ * is not a change; for `Descriptor.Component` and `Descriptor.ConstructedComponent`,
+ * a new object is a change even when its fields are equal, so write the value
+ * you read when nothing moved. For `Descriptor.NumericRecord`, each declared
+ * numeric field is compared by value (`NaN` equals `NaN`, `+0` equals `-0`),
+ * so writing an equal record when no field moved is not a change — identically
+ * in debug and release runtimes. Inserting a component counts as added and
+ * changed. Writes from a system whose run failed are rolled back and do not
+ * count. A system never sees its own writes as changes on its next run (it
+ * does see the events it emitted).
  *
  * @example
  * ```ts
@@ -586,9 +589,9 @@ export interface WriteCell<T, Name extends string = string> extends ReadCell<T> 
    * Replaces the current value. Takes the readonly shape reads return, so a
    * value read from any slot or cell can be written back as it is.
    *
-   * The world owns `value` from here: never mutate it afterwards, build a new
-   * one. A runtime made with `debug` freezes it, so a later mutation throws
-   * where it happens.
+   * The world owns `value` from here (`debug` freezes it, and
+   * `ritmo/no-mutate-after-write` rejects mutations to it afterwards): build a
+   * new value to change it later.
    */
   set(value: ReadonlyValue<T>): void
   /**
@@ -647,6 +650,45 @@ export interface ConstructedWriteCell<T, Raw, Error, Name extends string = strin
 export type ExactUpdate<T, Next, Name extends string> =
   [ExtraFields<T, Next>] extends [never] ? unknown
     : { readonly __fixUpdate__: `${Name} has no field ${ExtraFields<T, Next> & string}: return only its own fields` }
+
+/**
+ * Rejects a `set` argument of a `Descriptor.NumericRecord` component whose
+ * type has a field the component does not declare (including optional or extra
+ * fields on a variable).
+ */
+export type ExactSet<T, Next, Name extends string> =
+  [ExtraFields<T, Next>] extends [never] ? unknown
+    : { readonly __fixSet__: `${Name} has no field ${ExtraFields<T, Next> & string}: pass only its own fields` }
+
+/**
+ * Write slot of a `Descriptor.NumericRecord` component: enforces exact keys on
+ * `set` and `update` (so values with extra or optional fields do not compile),
+ * plus `setRaw` / `updateRaw` validating exact keys and finite numbers.
+ */
+export interface NumericRecordWriteSlot<T, D> extends ReadSlot<T, D> {
+  /**
+   * Replaces the entity's numeric fields. Rejects values whose type carries
+   * extra or optional fields not declared by the `NumericRecord`.
+   */
+  set<Next extends ReadonlyValue<T>>(
+    entity: EntityProving<D>,
+    value: Next & ExactSet<T, Next, DescriptorName<D>>
+  ): void
+  /**
+   * Updates the entity's numeric fields from its current value.
+   */
+  update<Next extends ReadonlyValue<T>>(
+    entity: EntityProving<D>,
+    f: ((current: ReadonlyValue<T>) => Next) & ExactUpdate<T, Next, DescriptorName<D>>
+  ): void
+  /** Validates one raw candidate (plain object with exact keys and finite numbers) and writes it only on success. */
+  setRaw(entity: EntityProving<D>, raw: T): Result.Result<void, DescriptorModule.SchemaIssues>
+  /** Derives one raw candidate from the current value, validates it, and writes it only on success. */
+  updateRaw<Next extends T>(
+    entity: EntityProving<D>,
+    f: ((current: ReadonlyValue<T>) => Next) & ExactUpdate<T, Next, DescriptorName<D>>
+  ): Result.Result<void, DescriptorModule.SchemaIssues>
+}
 
 /**
  * A `transition` or `update` found the entity state in another state, so
@@ -747,9 +789,9 @@ export interface WriteSlot<T, D> extends ReadSlot<T, D> {
    * Replaces the entity's value. Takes the readonly shape reads return, so a
    * value read from any slot can be written back as it is.
    *
-   * The world owns `value` from here: never mutate it afterwards, build a new
-   * one. A runtime made with `debug` freezes it, so a later mutation throws
-   * where it happens.
+   * The world owns `value` from here (`debug` freezes it, and
+   * `ritmo/no-mutate-after-write` rejects mutations to it afterwards): build a
+   * new value to change it later.
    */
   set(entity: EntityProving<D>, value: ReadonlyValue<T>): void
   /**
@@ -824,8 +866,8 @@ export type UncheckedEntityStateWrite<States extends StateDefinitions, Transitio
  * `transition` enters a state with all of its fields, and `update` changes the
  * current state's fields. Both are a compare-and-set: they write only while
  * the component is in the expected state, and otherwise return
- * `EntityStateMismatch` without writing. With a transition graph, `to` must be
- * one of the moves the graph allows from `from`, and `set` does not compile;
+ * `EntityStateMismatch` without writing. With a transition graph, only moves
+ * the graph allows from `from` compile, and `set` does not compile;
  * without one, any pair of states is accepted and `set` writes any value.
  */
 export interface EntityStateWriteSlot<States extends StateDefinitions, Transitions, D>
@@ -899,6 +941,8 @@ export interface EntityStateWriteSlot<States extends StateDefinitions, Transitio
 export type WriteSlotOf<D extends ComponentDescriptor> =
   D extends EntityStateDescriptor<string, infer States, infer Transitions>
     ? EntityStateWriteSlot<States, Transitions extends undefined ? { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> } : Transitions, D>
+    : D extends NumericRecordDescriptor<string, infer Fields>
+    ? NumericRecordWriteSlot<NumericRecordValue<Fields>, D>
     : D extends import("./Descriptor.ts").ConstructedDescriptor<"component", string, infer Value, infer Raw, infer Error>
     ? ConstructedWriteSlot<Value, Raw, Error, D>
     : WriteSlot<Descriptor.Value<D>, D>

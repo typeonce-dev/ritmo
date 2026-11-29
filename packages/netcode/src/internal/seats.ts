@@ -1,7 +1,7 @@
 /**
- * Seats and their input source. The source's current value and its owner
- * live in a module-private map, so only the session that took the seats
- * can set what the simulation reads.
+ * Seats and their per-session input sources. Each session gets its own source
+ * from {@link createSource} and passes it to the runtime factory, so only the
+ * session that owns the runtime can set what the simulation reads.
  */
 import type * as Descriptor from "@typeonce/ritmo/Descriptor"
 import * as Result from "@typeonce/ritmo/Result"
@@ -54,19 +54,34 @@ export const canonical = (value: unknown): string => {
 }
 
 export interface SeatsState {
+  readonly count: number
   readonly codec: Descriptor.Codec<any, any>
   /** `idle` as every peer simulates it. */
   readonly idle: Sent
   /** `left` as every peer simulates it. */
   readonly left: Sent
-  current: ReadonlyArray<unknown>
-  owner: object | undefined
+}
+
+export interface SeatFeed {
+  readonly source: Source<unknown>
+  readonly setCurrent: (next: ReadonlyArray<unknown>) => void
 }
 
 const states = new WeakMap<object, SeatsState>()
 
 /** The state behind seats {@link make} made, or `undefined` for anything else. */
 export const stateOf = (seats: Seats<unknown>): SeatsState | undefined => states.get(seats)
+
+/** Creates a fresh private input source owned by one session. */
+export const createSource = (state: SeatsState): SeatFeed => {
+  let current: ReadonlyArray<unknown> = Array.from({ length: state.count }, () => state.idle.value)
+  return {
+    source: { snapshot: () => current },
+    setCurrent: (next) => {
+      current = next
+    }
+  }
+}
 
 export const make = (
   codec: Descriptor.Codec<any, any>,
@@ -80,9 +95,8 @@ export const make = (
   const gone = "left" in options ? options.left : options.idle
   const left = send(codec, gone)
   if (!left.ok) return Result.failure({ _tag: "InvalidOptions", field: "left", value: gone, reason: `left ${left.error}` })
-  const state: SeatsState = { codec, idle: idle.value, left: left.value, current: Array.from({ length: options.count }, () => options.idle), owner: undefined }
-  const source: Source<unknown> = { snapshot: () => state.current }
-  const seats: Seats<unknown> = { count: options.count, idle: options.idle, left: gone, source }
+  const state: SeatsState = { count: options.count, codec, idle: idle.value, left: left.value }
+  const seats: Seats<unknown> = { count: options.count, idle: options.idle, left: gone }
   states.set(seats, state)
   return Result.success(seats)
 }

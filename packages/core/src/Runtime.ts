@@ -70,10 +70,13 @@ import type { Descriptor } from "./Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import type * as Inspector from "./Inspector.ts"
 import * as Cells from "./internal/cells.ts"
+import { applyCommand, CommandBuffer, commandTag, makeFastCommands } from "./internal/commands.ts"
+import type { CommandSnapshot, FastCommandQueue } from "./internal/commands.ts"
 import { sameValue } from "./internal/equal.ts"
 import { construction, constructionOf } from "./internal/schema.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { ExtraFields } from "./internal/exact.ts"
+import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
 import { emptyStates, stateCodec } from "./internal/states.ts"
 import * as DebugInternal from "./internal/debug.ts"
 import { makeQueryEngine } from "./internal/queries.ts"
@@ -86,7 +89,7 @@ import { makeWorld } from "./internal/world.ts"
 import type { WorldHooks, WorldMark, WorldRewind } from "./internal/world.ts"
 import type * as Machine from "./Machine.ts"
 import * as Query from "./Query.ts"
-import type { QueryData, QueryEntity, QueryRow, QueryValues, ReadonlyValue } from "./Query.ts"
+import type { QueryData, QueryEntity, QueryRow, ReadonlyValue } from "./Query.ts"
 import * as Relation from "./Relation.ts"
 import * as RelationErrors from "./internal/relations.ts"
 import type * as Requirement from "./Requirement.ts"
@@ -236,9 +239,9 @@ export type WithDebug<R, Enabled, S extends Schema.Any, Root> =
   : R & Partial<Debug.Member<S, Root>>
 
 /**
- * What `make` returns: always a `Result`. It is a `Success` when nothing
+ * What `make` returns: a `Result`. It is a `Success` when nothing
  * provided can fail, so `.value` is the runtime; when a provided resource
- * goes through a constructor, it may be a `Failure` and must be checked.
+ * goes through a constructor, it may be a `Failure` (narrow on `.ok`).
  */
 export type MakeRuntimeResult<
   S extends Schema.Any,
@@ -348,16 +351,21 @@ type ServiceEntriesToRecord<
  * makeRuntime(Game.Runtime.services(Game.Runtime.service(Input, Keyboard.scripted(bindings, []))))
  * ```
  */
-export type RuntimeServices<Services extends Record<string, unknown> = {}> = Readonly<Services> & {
-  readonly [runtimeServicesTypeId]: {
-    /** What a hand-written object in its place lacks: the message names the fix. Type-level only. */
-    readonly __fixServices__: "services are built with Game.Runtime.services(Game.Runtime.service(Descriptor, implementation)), or Game.Runtime.services() when there are none"
-    readonly _Services: (_: never) => Services
-  }
-}
+export type RuntimeServices<Services extends Record<string, unknown> = {}> =
+  0 extends 1 & Services
+    ? { readonly __fixRuntimeServices__: "bound the parameter by RuntimeServices (with no <any>), never RuntimeServices<any>: `<const Services extends RuntimeServices>(services: Services) => ...` keeps every missing-service check" }
+    : Readonly<Services> & {
+        readonly [runtimeServicesTypeId]: {
+          /** What a hand-written object in its place lacks: the message names the fix. Type-level only. */
+          readonly __fixServices__: "services are built with Game.Runtime.services(Game.Runtime.service(Descriptor, implementation)), or Game.Runtime.services() when there are none"
+          readonly _Services: (_: never) => Services
+        }
+      }
 
-type RuntimeServicesOf<Provided extends RuntimeServices<any>> =
-  [Provided] extends [RuntimeServices<infer Services>] ? Services : never
+type RuntimeServicesOf<Provided extends RuntimeServices<Record<string, unknown>>> =
+  Provided extends { readonly [runtimeServicesTypeId]: { readonly _Services: (_: never) => infer Services extends Record<string, unknown> } }
+    ? Services
+    : never
 
 type RuntimeMachinesOf<Provided extends RuntimeMachines<any>> =
   [Provided] extends [RuntimeMachines<infer Machines>] ? Machines : {}
@@ -595,31 +603,6 @@ type InitialRegistryValues<R extends Registry> = Partial<{
   readonly [K in keyof R]: Descriptor.Value<R[K]>
 }>
 
-/**
- * Seeds a descriptor-keyed runtime store from one schema registry.
- *
- * The public initialization API is keyed by schema property names, while the
- * runtime store is keyed by descriptor symbols. This helper is the only place
- * that converts between the two, so descriptor names can never drift into the
- * seeding path.
- */
-const seedRegistryStore = <R extends Registry>(
-  registry: R,
-  initialValues: InitialRegistryValues<R> | undefined,
-  target: Map<symbol, unknown>
-): void => {
-  if (!initialValues) {
-    return
-  }
-
-  for (const [schemaKey, descriptor] of Object.entries(registry) as Array<[keyof R, R[keyof R]]>) {
-    const initial = initialValues[schemaKey]
-    if (initial !== undefined) {
-      target.set(descriptor.key, initial)
-    }
-  }
-}
-
 const collectConstructedRegistryValues = <R extends Registry>(
   registry: R,
   provided: Partial<{ readonly [K in keyof R]: unknown }> | undefined
@@ -695,8 +678,8 @@ export interface Runtime<
   /**
    * Runs schedules in order.
    *
-   * Every resource, service, and machine the schedules need must have been
-   * provided when the runtime was made; missing ones are compile errors.
+   * Every resource, service, and machine the schedules need is checked against
+   * what the runtime was made with; missing ones are compile errors.
    *
    * Deferred commands and machine transitions are applied only at explicit
    * `applyDeferred()` / `applyStateTransitions(...)` steps. Nothing is flushed
@@ -786,9 +769,9 @@ export interface Runtime<
    * for rollback and client prediction, not for saving (use `snapshot`).
    * `schedule` is the one that will be ticked again after a rewind: its
    * systems' read positions rewind with the world, and every other reader
-   * sees the rewind as changes. It must use only input sources and plain
-   * data as services, and keep no `local` state; anything else does not
-   * compile, naming the fix. See the `Checkpoint` module.
+   * sees the rewind as changes. Schedules using services other than input
+   * sources and plain data, or keeping `local` state, do not compile, naming
+   * the fix. See the `Checkpoint` module.
    *
    * Calling it while a schedule is running throws.
    */
@@ -828,7 +811,7 @@ export interface Runtime<
    * A reader that has not run yet sees it on its first run, however many
    * ticks of other schedules come first (up to `Runtime.streamCapacity`
    * entries), so a request sent before the first fixed step is not lost.
-   * The event must belong to the schema. Calling it while a schedule is
+   * Accepts any event descriptor of the schema. Calling it while a schedule is
    * running is a defect and throws: inside a tick, emit from a system.
    */
   readonly send: <D extends Schema.EventDescriptor<S>>(descriptor: D, value: ReadonlyValue<Descriptor.Value<D>>) => void
@@ -947,6 +930,9 @@ export const streamCapacity = 65_536
 const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | undefined): Result.Result<Snapshot.WorldSnapshot, Snapshot.RestoreError> => {
   const latest = saves?.latest ?? 0
   if (save.gameVersion > latest) return Result.failure({ _tag: "NewerGameVersion", gameVersion: save.gameVersion, latest })
+  if (saves !== undefined && save.schema !== undefined && save.gameVersion === latest && save.schema !== saves.schema) {
+    return Result.failure({ _tag: "SaveSchemaMismatch", gameVersion: save.gameVersion, expected: saves.schema, actual: save.schema })
+  }
   let current = save
   for (const step of saves?.steps ?? []) {
     if (step.to <= current.gameVersion) continue
@@ -965,7 +951,7 @@ const makeValidatedRuntime = <
   Machines extends Record<string, unknown>
 >(options: {
   readonly schema: S
-  readonly services: RuntimeServices<any>
+  readonly services: RuntimeServices<Record<string, unknown>>
   readonly resources: Partial<Record<string, unknown>>
   readonly machines: RuntimeMachines<any> | undefined
   readonly machineDefinitions: ReadonlyArray<Machine.StateMachine.Any>
@@ -976,20 +962,93 @@ const makeValidatedRuntime = <
 }): Runtime<S, Services, Resources, Root, Machines> => {
   const world = makeWorld(options.schema, streamCapacity, options.debug !== undefined)
   const queries = makeQueryEngine(world)
+  const debugEnabled = options.debug !== undefined
 
   /**
-   * Descriptor-keyed world resource and state storage.
+   * Indexed flat-array resource storage (with unboxed numbers in Float64Array)
+   * and per-slot change ticks. Eliminates `Map` lookups and HeapNumber boxes on
+   * hot resource reads and writes.
    */
-  const resources = new Map<symbol, unknown>()
-  seedRegistryStore(options.schema.resources, options.resources as InitialRegistryValues<Registry>, resources)
+  const resourceEntries = Object.entries(options.schema.resources) as Array<[string, Descriptor<"resource", string, any>]>
+  const resourceDescriptors = resourceEntries.map(([, descriptor]) => descriptor)
+  const resourceSlotByKey = new Map<symbol, number>()
+  const resourceStore = Cells.makeSlotStore(resourceDescriptors.length)
+  for (let slot = 0; slot < resourceEntries.length; slot++) {
+    const [schemaKey, descriptor] = resourceEntries[slot]!
+    resourceSlotByKey.set(descriptor.key, slot)
+    const initial = options.resources[schemaKey]
+    if (initial !== undefined) {
+      if (debugEnabled) deepFreeze(initial)
+      Cells.writeSlotDirect(resourceStore, slot, initial)
+    }
+  }
   /** The values the runtime was made with: what `restore` gives every resource the save does not hold, and every transient one. */
-  const initialResources: ReadonlyMap<symbol, unknown> = new Map(resources)
+  const initialResourceValues = resourceStore.values.slice()
+  const initialResourcePresent = resourceStore.present.slice()
+  const watchedResourceSlots = new Uint8Array(resourceDescriptors.length)
+  let anyWatchedResource = false
+  const resourceChangedAt = new Float64Array(resourceDescriptors.length)
+  const hasResourceKey = (key: symbol): boolean => {
+    const slot = resourceSlotByKey.get(key)
+    return slot !== undefined && resourceStore.present[slot] === 1
+  }
 
   /**
-   * Machine-keyed committed, pending, and previous values.
+   * Indexed machine storage for committed values, plus Maps for queued next
+   * values and previous values.
    */
-  const currentMachines = new Map<symbol, unknown>()
-  /** Queued next values; with `debug`, `by` is the system that queued it, for the `next-state-replaced` lint. */
+  const machineEntries = (options.machines ?? machines())[runtimeMachinesEntries]
+  const machineSlotByKey = new Map<symbol, number>()
+  const machineBySlot: Array<Machine.StateMachine.Any> = []
+  const registerMachineSlot = (machine: Machine.StateMachine.Any): number => {
+    let slot = machineSlotByKey.get(machine.key)
+    if (slot === undefined) {
+      slot = machineBySlot.length
+      machineSlotByKey.set(machine.key, slot)
+      machineBySlot.push(machine)
+    }
+    return slot
+  }
+  for (const machine of options.machineDefinitions) registerMachineSlot(machine)
+  for (const provision of machineEntries) registerMachineSlot(provision.machine)
+  let machineCurrent: Array<unknown> = new Array<unknown>(machineBySlot.length)
+  let machineSavedIn = new Int32Array(machineBySlot.length)
+  let committedMachineOriginals: Array<unknown> = new Array<unknown>(machineBySlot.length)
+  let machineDirty = new Int32Array(machineBySlot.length)
+  let machineDirtyCount = 0
+  const ensureMachineSlot = (machine: Machine.StateMachine.Any): number => {
+    const existing = machineSlotByKey.get(machine.key)
+    if (existing !== undefined) return existing
+    const slot = machineBySlot.length
+    machineSlotByKey.set(machine.key, slot)
+    machineBySlot.push(machine)
+    machineCurrent.push(undefined)
+    committedMachineOriginals.push(undefined)
+    const nextSaved = new Int32Array(machineBySlot.length)
+    nextSaved.set(machineSavedIn)
+    machineSavedIn = nextSaved
+    const nextDirty = new Int32Array(machineBySlot.length)
+    nextDirty.set(machineDirty)
+    machineDirty = nextDirty
+    return slot
+  }
+  const getMachine = (key: symbol): unknown => {
+    const slot = machineSlotByKey.get(key)
+    return slot === undefined ? undefined : machineCurrent[slot]
+  }
+  const hasMachine = (key: symbol): boolean => {
+    const slot = machineSlotByKey.get(key)
+    return slot !== undefined && machineCurrent[slot] !== undefined
+  }
+  const setMachine = (key: symbol, value: unknown): void => {
+    const slot = machineSlotByKey.get(key)
+    if (slot !== undefined) machineCurrent[slot] = value
+  }
+  const deleteMachine = (key: symbol): void => {
+    const slot = machineSlotByKey.get(key)
+    if (slot !== undefined) machineCurrent[slot] = undefined
+  }
+
   /** Next values by machine. `from` is set by `transition`: the state the move must still start from at the marker. */
   const pendingMachines = new Map<symbol, PendingMachine>()
   /** Requests dropped because their sub-state stopped existing: skipped by the marker that queued them. */
@@ -1031,11 +1090,12 @@ const makeValidatedRuntime = <
   const droppedRelations = Streams.make<Relation.Relation.Dropped<Relation.Relation.Any, S, Root>>(streamCapacity)
 
   /**
-   * Commands queued by systems and not yet applied. They persist across
-   * schedule runs until an `applyDeferred()` or `applyStateTransitions(...)`
-   * step applies them.
+   * Commands queued by systems and not yet applied, stored in a flat SoA
+   * buffer and swapped with `applyingCommands` on `applyDeferred()` to avoid
+   * per-command closures and array copies.
    */
-  const pendingCommands: Array<Command.DeferredCommand<S>> = []
+  let pendingCommands = new CommandBuffer<S>()
+  let applyingCommands = new CommandBuffer<S>()
 
   /**
    * Debug state. With `debug`, `pendingOrigins` names the system that
@@ -1043,9 +1103,6 @@ const makeValidatedRuntime = <
    * on only while `observe` listeners are registered; untraced runs pay one
    * boolean check at each system, schedule, and marker boundary.
    */
-  const debugEnabled = options.debug !== undefined
-  /** With `debug`, the world owns what it is given: provided values, then every write (`deepFreeze`). */
-  if (debugEnabled) for (const value of resources.values()) deepFreeze(value)
   const pendingOrigins: Array<string> = []
   const traceListeners = new Set<(event: Debug.TraceEvent) => void>()
   let tracing = false
@@ -1084,9 +1141,8 @@ const makeValidatedRuntime = <
     if (commandEffects !== undefined) commandEffects.push(effect)
   }
 
-  const providedServices = options.services as unknown as Services
+  const providedServices = { ...(options.services as unknown as Record<string, unknown>) } as unknown as Services
   const providedMachines = (options.machines ?? machines()) as unknown as Machines
-  const machineEntries = (options.machines ?? machines())[runtimeMachinesEntries]
   const machineDefinitionOrder = new Map(
     options.machineDefinitions.map((machine, index) => [machine.key, index] as const)
   )
@@ -1096,7 +1152,7 @@ const makeValidatedRuntime = <
   for (const provision of machineEntries) {
     const initial = sharedValue(provision.machine, provision.initial)
     if (debugEnabled) deepFreeze(initial)
-    currentMachines.set(provision.machine.key, initial)
+    setMachine(provision.machine.key, initial)
     providedMachineKeys.add(provision.machine.key)
   }
 
@@ -1113,18 +1169,22 @@ const makeValidatedRuntime = <
     const siblings = subStates.get(machine.within.machine.key)
     if (siblings === undefined) subStates.set(machine.within.machine.key, [machine])
     else siblings.push(machine)
-    if (!currentMachines.has(machine.key)) continue
-    subStateEntry.set(machine.key, currentMachines.get(machine.key))
+    if (!hasMachine(machine.key)) continue
+    subStateEntry.set(machine.key, getMachine(machine.key))
   }
   // Definition order puts a parent before its sub-states, so a sub-state of
   // an inactive sub-state is cleared too.
   for (const machine of options.machineDefinitions) {
-    if (machine.within !== undefined && stateOf(currentMachines.get(machine.within.machine.key)) !== machine.within.state) {
-      currentMachines.delete(machine.key)
+    if (machine.within !== undefined && stateOf(getMachine(machine.within.machine.key)) !== machine.within.state) {
+      deleteMachine(machine.key)
     }
   }
   /** The committed values the runtime was made with: what `restore` gives every machine the save does not hold. */
-  const initialMachines: ReadonlyMap<symbol, unknown> = new Map(currentMachines)
+  const initialMachines = new Map<symbol, unknown>()
+  for (let slot = 0; slot < machineBySlot.length; slot++) {
+    const value = machineCurrent[slot]
+    if (value !== undefined) initialMachines.set(machineBySlot[slot]!.key, value)
+  }
 
   /**
    * Scope despawn triggers by machine key, in scope definition order
@@ -1293,7 +1353,7 @@ const makeValidatedRuntime = <
     }
   }
   const holds = (id: number) => {
-    const record = world.records.get(id)
+    const record = world.recordAt(id)
     return (descriptor: Descriptor<"component", string, any>): boolean =>
       record !== undefined && world.has(record, world.ordinalOf(descriptor))
   }
@@ -1324,14 +1384,14 @@ const makeValidatedRuntime = <
           return false
         }
       }
-      if (debugEnabled) for (const [descriptor] of components) noteCommand("spawns", descriptor.name)
+      if (debugEnabled) for (let i = 0; i < components.length; i++) noteCommand("spawns", components[i]![0].name)
       world.spawnEntity(id, components)
       return true
     },
     destroyEntity(id) {
       if (debugEnabled) {
-        const record = world.records.get(id)
-        for (const ordinal of record?.held ?? []) noteCommand("despawns", world.descriptorAt(ordinal).name)
+        const record = world.recordAt(id)
+        if (record !== undefined) world.forEachHeld(record, (ordinal) => noteCommand("despawns", world.descriptorAt(ordinal).name))
       }
       world.destroyEntity(id)
     },
@@ -1343,7 +1403,7 @@ const makeValidatedRuntime = <
       world.destroyEntityScope(scope.key)
     },
     removeComponents(id, descriptors) {
-      if (!requirements.empty && world.records.has(id)) {
+      if (!requirements.empty && world.hasRecord(id)) {
         const held = holds(id)
         for (const descriptor of descriptors) {
           for (const requirer of requirements.requiredBy.get(descriptor.name) ?? []) {
@@ -1354,22 +1414,24 @@ const makeValidatedRuntime = <
           }
         }
       }
-      for (const descriptor of descriptors) {
+      for (let i = 0; i < descriptors.length; i++) {
+        const descriptor = descriptors[i]!
         if (debugEnabled) noteCommand("removes", descriptor.name)
         world.removeComponent(id, descriptor)
       }
     },
     insertComponents(id, entries) {
-      if (!requirements.empty && world.records.has(id)) {
+      if (!requirements.empty && world.hasRecord(id)) {
         const missing = missingIn(entries, holds(id))
         if (missing !== undefined) {
           violateRequirement("insert", id, missing)
           return
         }
       }
-      for (const [descriptor, value] of entries) {
-        if (debugEnabled) noteCommand("inserts", descriptor.name)
-        world.writeComponent(id, descriptor, value)
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!
+        if (debugEnabled) noteCommand("inserts", entry[0].name)
+        world.writeComponent(id, entry[0], entry[1])
       }
     },
     reportStaleTarget(command, id) {
@@ -1432,13 +1494,15 @@ const makeValidatedRuntime = <
      * run, on top of its change ticks.
      */
     reverts: Reverts | undefined
+    /** Internal stamp used during `rewind` to avoid allocating an `inside` Set. */
+    rewindMark: number
   }
 
-  /** {@link QueryReverts}, per component ordinal the removals (and the despawns) a rewind made, and the resources it put back. */
+  /** {@link QueryReverts}, per component ordinal the removals (and the despawns) a rewind made, and the resource slots it put back. */
   interface Reverts extends QueryReverts {
     readonly removed: Map<number, Set<number>>
     readonly despawned: Set<number>
-    readonly resources: Set<symbol>
+    readonly resources: Set<number>
   }
 
   const resolve = <Q extends Query.Query.Any<Root>>(id: number, query: Q, reader: ReaderState) =>
@@ -1448,7 +1512,7 @@ const makeValidatedRuntime = <
     target: Entity.EntityId<S, Root>,
     relation: Relation.Relation.Any
   ): Result.Result<Entity.EntityId<S, Root>, Relation.Relation.LookupError> => {
-    if (!world.records.has(target)) {
+    if (!world.hasRecord(target)) {
       return Result.failure(RelationErrors.missingEntityError(target))
     }
     const targetId = world.relationTarget(relation, target)
@@ -1463,13 +1527,13 @@ const makeValidatedRuntime = <
     const lookup: LookupApi<S, Root> = {
     related: relatedTarget,
     relatedSources(target: Entity.EntityId<S, Root>, relation) {
-      if (!world.records.has(target)) {
+      if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       return Result.success(world.relatedSourceIds(relation, target).map(entityId))
     },
     ancestors(target: Entity.EntityId<S, Root>, relation) {
-      if (!world.records.has(target)) {
+      if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       const ancestors: Array<Entity.EntityId<S, Root>> = []
@@ -1481,34 +1545,43 @@ const makeValidatedRuntime = <
       return Result.success(ancestors)
     },
     descendants(target: Entity.EntityId<S, Root>, relation, options) {
-      if (!world.records.has(target)) {
+      if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
+      const sourcesMap = world.relatedSourcesMap(relation)
+      if (sourcesMap === undefined) return Result.success([])
+      const rootChildren = sourcesMap.get(target)
+      if (rootChildren === undefined || rootChildren.length === 0) return Result.success([])
       const descendants: Array<Entity.EntityId<S, Root>> = []
       if (options?.order === "breadth") {
-        const pending = [...world.relatedSourceIds(relation, target)]
+        const pending = rootChildren.slice()
         for (let index = 0; index < pending.length; index++) {
           const nextId = pending[index]!
-          descendants.push(entityId(nextId))
+          descendants.push(nextId as Entity.EntityId<S, Root>)
           // A loop, not `push(...children)`: a spread passes each child as an argument, which overflows the stack past ~100k.
-          const children = world.relatedSourceIds(relation, nextId)
-          for (let child = 0; child < children.length; child++) pending.push(children[child]!)
+          const children = sourcesMap.get(nextId)
+          if (children !== undefined) {
+            for (let child = 0; child < children.length; child++) pending.push(children[child]!)
+          }
         }
       } else {
-        const pending = [...world.relatedSourceIds(relation, target)].reverse()
+        const pending: Array<number> = new Array(rootChildren.length)
+        for (let i = 0, j = rootChildren.length - 1; j >= 0; i++, j--) pending[i] = rootChildren[j]!
         while (pending.length > 0) {
           const nextId = pending.pop()!
-          descendants.push(entityId(nextId))
-          const children = world.relatedSourceIds(relation, nextId)
-          for (let index = children.length - 1; index >= 0; index--) {
-            pending.push(children[index]!)
+          descendants.push(nextId as Entity.EntityId<S, Root>)
+          const children = sourcesMap.get(nextId)
+          if (children !== undefined) {
+            for (let index = children.length - 1; index >= 0; index--) {
+              pending.push(children[index]!)
+            }
           }
         }
       }
       return Result.success(descendants)
     },
     root(target: Entity.EntityId<S, Root>, relation) {
-      if (!world.records.has(target)) {
+      if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       let current: number = target
@@ -1523,97 +1596,127 @@ const makeValidatedRuntime = <
     return lookup
   }
 
+  class QueryHandle<Q extends Query.Query.Any<Root>> {
+    readonly query: Q
+    readonly reader: ReaderState
+    readonly lookup: LookupApi<S, Root>
+    readonly system: string
+    readonly systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+    guardedFor: Record<string, unknown> | undefined = undefined
+    guarded: Record<string, unknown> | undefined = undefined
+
+    constructor(
+      query: Q,
+      reader: ReaderState,
+      lookup: LookupApi<S, Root>,
+      system: string,
+      systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+    ) {
+      this.query = query
+      this.reader = reader
+      this.lookup = lookup
+      this.system = system
+      this.systemQueries = systemQueries
+    }
+
+    each(): ReadonlyArray<QueryEntity<S, Q>> {
+      return queries.each(this.query, this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
+    }
+
+    get data(): QueryData<Q> {
+      const made = queries.data(this.query)
+      if (!debugEnabled) return made as QueryData<Q>
+      // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
+      if (made !== this.guardedFor) {
+        this.guardedFor = made
+        this.guarded = queries.guardedData(this.query, made, this.systemQueries, this.system)
+      }
+      return this.guarded as QueryData<Q>
+    }
+
+    get(target: Entity.EntityId<S, Query.Query.Root<Q>>) {
+      return resolve(target, this.query, this.reader)
+    }
+
+    getHandle(handle: Entity.Handle<Root, any>) {
+      return resolve(handle, this.query, this.reader)
+    }
+
+    private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryEntity<S, Q>> {
+      const entities: Array<QueryEntity<S, Q>> = []
+      for (const id of ids) {
+        const resolved = resolve(id, this.query, this.reader)
+        if (resolved.ok) entities.push(resolved.value)
+      }
+      return entities
+    }
+
+    children(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Any) {
+      if (!world.hasRecord(target)) return Result.failure(RelationErrors.missingEntityError(target))
+      return Result.success(this.matching(world.relatedSourceIds(relation, target).map(entityId)))
+    }
+
+    descendants(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "depth" | "breadth" }) {
+      const ids = this.lookup.descendants(target, relation as never, options)
+      return ids.ok ? Result.success(this.matching(ids.value)) : ids
+    }
+
+    single() {
+      const entities = this.each()
+      if (entities.length === 0) {
+        return Result.failure(Query.noEntitiesError())
+      }
+      if (entities.length > 1) {
+        return Result.failure(Query.multipleEntitiesError(entities.length))
+      }
+      return Result.success(entities[0]!)
+    }
+
+    singleOptional() {
+      const entities = this.each()
+      if (entities.length > 1) {
+        return Result.failure(Query.multipleEntitiesError(entities.length))
+      }
+      return Result.success(entities[0])
+    }
+
+    rows(): Array<QueryRow<S, Q>> {
+      return queries.rows(this.query, this.reader.since, this.reader.reverts) as unknown as Array<QueryRow<S, Q>>
+    }
+  }
+
   const makeQueryHandle = <Q extends Query.Query.Any<Root>>(
     query: Q,
     reader: ReaderState,
     lookup: LookupApi<S, Root>,
     system: string,
     systemQueries: ReadonlyArray<Query.Query.Any<Root>>
-  ): QueryIteration<S, Q> & QueryLookups<S, Q> => {
-    const each = () => queries.each(query, reader.since, reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
-    let guardedFor: Record<string, unknown> | undefined
-    let guarded: Record<string, unknown> | undefined
-    const matching = (ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryEntity<S, Q>> => {
-      const entities: Array<QueryEntity<S, Q>> = []
-      for (const id of ids) {
-        const resolved = resolve(id, query, reader)
-        if (resolved.ok) entities.push(resolved.value)
-      }
-      return entities
-    }
-    return {
-      each,
-      get data() {
-        const made = queries.data(query)
-        if (!debugEnabled) return made as QueryData<Q>
-        // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
-        if (made !== guardedFor) {
-          guardedFor = made
-          guarded = queries.guardedData(query, made, systemQueries, system)
-        }
-        return guarded as QueryData<Q>
-      },
-      get(target: Entity.EntityId<S, Query.Query.Root<Q>>) {
-        return resolve(target, query, reader)
-      },
-      getHandle(handle) {
-        return resolve(handle as Entity.Handle<Root, any>, query, reader)
-      },
-      children(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation) {
-        if (!world.records.has(target)) return Result.failure(RelationErrors.missingEntityError(target))
-        return Result.success(matching(world.relatedSourceIds(relation, target).map(entityId)))
-      },
-      descendants(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation, options) {
-        const ids = lookup.descendants(target, relation, options)
-        return ids.ok ? Result.success(matching(ids.value)) : ids
-      },
-      single() {
-        const entities = each()
-        if (entities.length === 0) {
-          return Result.failure(Query.noEntitiesError())
-        }
-        if (entities.length > 1) {
-          return Result.failure(Query.multipleEntitiesError(entities.length))
-        }
-        return Result.success(entities[0]!)
-      },
-      singleOptional() {
-        const entities = each()
-        if (entities.length > 1) {
-          return Result.failure(Query.multipleEntitiesError(entities.length))
-        }
-        return Result.success(entities[0])
-      },
-      rows() {
-        const entities = each()
-        const data = queries.data(query) as Record<string, { get(entity: unknown): unknown }>
-        const names = Object.keys(data)
-        const slots = names.map((name) => data[name]!)
-        const rows: Array<QueryRow<S, Q>> = new Array(entities.length)
-        for (let index = 0; index < entities.length; index++) {
-          const entity = entities[index]!
-          const values: Record<string, unknown> = {}
-          for (let slot = 0; slot < slots.length; slot++) values[names[slot]!] = slots[slot]!.get(entity)
-          rows[index] = { id: entity.id, values: values as QueryValues<Q> }
-        }
-        return rows
-      }
-    }
-  }
+  ): QueryIteration<S, Q> & QueryLookups<S, Q> =>
+    new QueryHandle(query, reader, lookup, system, systemQueries) as unknown as QueryIteration<S, Q> & QueryLookups<S, Q>
 
   /**
-   * Journal for the running system's resource, state, event, machine field,
-   * and queued machine writes. Component writes are journaled by the world. On an
-   * expected failure everything is restored and the system's commands are
-   * discarded; on success, buffered events are published at a fresh tick,
-   * so every reader (including the emitter's next run) sees them.
+   * Journal for the running system's queued machine writes and emitted events.
+   * Resource and committed-machine writes use flat indexed journals
+   * (`resourceStore` and `machineDirty`); component writes are journaled by the
+   * world.
    */
   const absentValue = Symbol("ritmo/absent-value")
-  const resourceOriginals = new Map<symbol, unknown>()
   const machineOriginals = new Map<symbol, { value: unknown; skipIfSame: boolean } | typeof absentValue>()
-  /** Committed machine values before the running system's `update`s. */
-  const committedMachineOriginals = new Map<symbol, unknown>()
-  const emittedEvents = new Map<symbol, Array<unknown>>()
+  interface EventSlot {
+    readonly key: symbol
+    batch: Array<unknown> | undefined
+  }
+  const eventSlots = new Map<symbol, EventSlot>()
+  const dirtyEventSlots: Array<EventSlot> = []
+  let dirtyEventCount = 0
+  const eventSlotOf = (key: symbol): EventSlot => {
+    let slot = eventSlots.get(key)
+    if (slot === undefined) {
+      slot = { key, batch: undefined }
+      eventSlots.set(key, slot)
+    }
+    return slot
+  }
 
   /**
    * The open phase, or `undefined`. A transition's exit phase (the exit
@@ -1627,10 +1730,10 @@ const makeValidatedRuntime = <
     readonly tick: number
     readonly commands: number
     readonly origins: number
-    readonly resources: Map<symbol, unknown>
-    readonly resourceChangedAt: Map<symbol, number | undefined>
+    readonly resources: Map<number, readonly [present: number, value: unknown]>
+    readonly resourceChangedAt: Map<number, number>
     readonly machines: Map<symbol, { value: unknown; skipIfSame: boolean } | typeof absentValue>
-    readonly committedMachines: Map<symbol, unknown>
+    readonly committedMachines: Map<number, unknown>
     readonly readers: Map<ReaderState, readonly [since: number, lastRun: number, streamSince: number, streamLastRun: number, reverts: Reverts | undefined]>
   }
   let phase: Phase | undefined
@@ -1642,30 +1745,6 @@ const makeValidatedRuntime = <
     }
   }
 
-  const journalStoreWrite = (store: Map<symbol, unknown>, originals: Map<symbol, unknown>) =>
-    (key: symbol, value: unknown): void => {
-      if (!originals.has(key)) {
-        originals.set(key, store.has(key) ? store.get(key) : absentValue)
-      }
-      store.set(key, value)
-    }
-  const owned = (write: (key: symbol, value: unknown) => void) =>
-    debugEnabled ? (key: symbol, value: unknown): void => {
-      deepFreeze(value)
-      write(key, value)
-    } : write
-  const writeResource = owned(journalStoreWrite(resources, resourceOriginals))
-  const writeCommittedMachine = owned(journalStoreWrite(currentMachines, committedMachineOriginals))
-
-  /**
-   * Resource change ticks for `changedResource` readers. Only resources some
-   * system reads with `changedResource` are compared at commit; a reader's
-   * first run reports a change anyway, so writes before it registers are not
-   * needed.
-   */
-  const watchedResources = new Set<symbol>()
-  const resourceChangedAt = new Map<symbol, number>()
-
   const journalMachine = (key: symbol): void => {
     if (!machineOriginals.has(key)) {
       machineOriginals.set(key, pendingMachines.get(key) ?? absentValue)
@@ -1674,68 +1753,110 @@ const makeValidatedRuntime = <
 
   const beginSystemTransaction = (): void => {
     world.beginTransaction()
+    resourceStore.txId += 1
+    resourceStore.dirtyCount = 0
+    machineDirtyCount = 0
   }
 
   const commitSystemTransaction = (): void => {
     world.commitTransaction()
-    if (phase !== undefined) {
-      for (const [key, before] of resourceOriginals) {
-        if (!phase.resources.has(key)) phase.resources.set(key, before)
-      }
-      for (const [key, before] of machineOriginals) {
-        if (!phase.machines.has(key)) phase.machines.set(key, before)
-      }
-      for (const [key, before] of committedMachineOriginals) {
-        if (!phase.committedMachines.has(key)) phase.committedMachines.set(key, before)
-      }
-    }
-    if (watchedResources.size > 0) {
-      for (const [key, before] of resourceOriginals) {
-        if (!watchedResources.has(key)) continue
-        if (before === absentValue || !sameValue(before, resources.get(key))) {
-          if (phase !== undefined && !phase.resourceChangedAt.has(key)) phase.resourceChangedAt.set(key, resourceChangedAt.get(key))
-          resourceChangedAt.set(key, world.currentTick())
+    const rDirty = resourceStore.dirtyCount
+    if (rDirty > 0) {
+      const dirty = resourceStore.dirty
+      if (phase !== undefined) {
+        const pRes = phase.resources
+        for (let i = 0; i < rDirty; i++) {
+          const slot = dirty[i]!
+          if (!pRes.has(slot)) {
+            pRes.set(slot, [resourceStore.originalPresent[slot]!, Cells.readOriginalSlotValue(resourceStore, slot)])
+          }
         }
       }
+      if (anyWatchedResource) {
+        const nowTick = world.currentTick()
+        for (let i = 0; i < rDirty; i++) {
+          const slot = dirty[i]!
+          if (watchedResourceSlots[slot] === 0) continue
+          const hadBefore = resourceStore.originalPresent[slot] === 1
+          const before = hadBefore ? Cells.readOriginalSlotValue(resourceStore, slot) : undefined
+          if (!hadBefore || !sameValue(before, Cells.readSlotValue(resourceStore, slot))) {
+            if (phase !== undefined && !phase.resourceChangedAt.has(slot)) phase.resourceChangedAt.set(slot, resourceChangedAt[slot]!)
+            resourceChangedAt[slot] = nowTick
+          }
+        }
+      }
+      resourceStore.dirtyCount = 0
     }
-    if (emittedEvents.size > 0) {
+    if (machineDirtyCount > 0) {
+      if (phase !== undefined) {
+        const pMac = phase.committedMachines
+        for (let i = 0; i < machineDirtyCount; i++) {
+          const slot = machineDirty[i]!
+          if (!pMac.has(slot)) pMac.set(slot, committedMachineOriginals[slot])
+        }
+      }
+      machineDirtyCount = 0
+    }
+    if (machineOriginals.size > 0) {
+      if (phase !== undefined) {
+        for (const [key, before] of machineOriginals) {
+          if (!phase.machines.has(key)) phase.machines.set(key, before)
+        }
+      }
+      machineOriginals.clear()
+    }
+    if (dirtyEventCount > 0) {
       const published = world.advanceTick()
-      for (const [key, values] of emittedEvents) {
-        events.append(key, published, values)
+      for (let i = 0; i < dirtyEventCount; i++) {
+        const slot = dirtyEventSlots[i]!
+        events.append(slot.key, published, slot.batch!)
+        slot.batch = undefined
       }
-      emittedEvents.clear()
+      dirtyEventCount = 0
     }
-    // This runs after every system, and V8 allocates a new table on every
-    // clear(), even of an empty map: most systems write none of these.
-    if (resourceOriginals.size > 0) resourceOriginals.clear()
-    if (machineOriginals.size > 0) machineOriginals.clear()
-    if (committedMachineOriginals.size > 0) committedMachineOriginals.clear()
-  }
-
-  const restoreStore = (store: Map<symbol, unknown>, originals: Map<symbol, unknown>): void => {
-    for (const [key, value] of originals) {
-      if (value === absentValue) {
-        store.delete(key)
-      } else {
-        store.set(key, value)
-      }
-    }
-    originals.clear()
   }
 
   const rollbackSystemTransaction = (): void => {
     world.rollbackTransaction()
-    restoreStore(resources, resourceOriginals)
-    for (const [key, value] of machineOriginals) {
-      if (value === absentValue) {
-        pendingMachines.delete(key)
-      } else {
-        pendingMachines.set(key, value)
+    const rDirty = resourceStore.dirtyCount
+    if (rDirty > 0) {
+      const dirty = resourceStore.dirty
+      for (let i = 0; i < rDirty; i++) {
+        const slot = dirty[i]!
+        resourceStore.savedIn[slot] = 0
+        if (resourceStore.originalPresent[slot] === 0) {
+          resourceStore.present[slot] = 0
+          resourceStore.values[slot] = undefined
+        } else {
+          Cells.writeSlotDirect(resourceStore, slot, Cells.readOriginalSlotValue(resourceStore, slot))
+        }
       }
+      resourceStore.dirtyCount = 0
     }
-    machineOriginals.clear()
-    if (committedMachineOriginals.size > 0) restoreStore(currentMachines, committedMachineOriginals)
-    emittedEvents.clear()
+    if (machineDirtyCount > 0) {
+      for (let i = 0; i < machineDirtyCount; i++) {
+        const slot = machineDirty[i]!
+        machineSavedIn[slot] = 0
+        machineCurrent[slot] = committedMachineOriginals[slot]
+      }
+      machineDirtyCount = 0
+    }
+    if (machineOriginals.size > 0) {
+      for (const [key, value] of machineOriginals) {
+        if (value === absentValue) {
+          pendingMachines.delete(key)
+        } else {
+          pendingMachines.set(key, value)
+        }
+      }
+      machineOriginals.clear()
+    }
+    if (dirtyEventCount > 0) {
+      for (let i = 0; i < dirtyEventCount; i++) {
+        dirtyEventSlots[i]!.batch = undefined
+      }
+      dirtyEventCount = 0
+    }
   }
 
   /**
@@ -1764,15 +1885,23 @@ const makeValidatedRuntime = <
         world.commitPhase()
       } else {
         world.rollbackPhase()
-        restoreStore(resources, opened.resources)
+        for (const [slot, [present, value]] of opened.resources) {
+          if (present === 0) {
+            resourceStore.present[slot] = 0
+            resourceStore.values[slot] = undefined
+          } else {
+            Cells.writeSlotDirect(resourceStore, slot, value)
+          }
+        }
         for (const [key, value] of opened.machines) {
           if (value === absentValue) pendingMachines.delete(key)
           else pendingMachines.set(key, value)
         }
-        restoreStore(currentMachines, opened.committedMachines)
-        for (const [key, tick] of opened.resourceChangedAt) {
-          if (tick === undefined) resourceChangedAt.delete(key)
-          else resourceChangedAt.set(key, tick)
+        for (const [slot, value] of opened.committedMachines) {
+          machineCurrent[slot] = value
+        }
+        for (const [slot, tickVal] of opened.resourceChangedAt) {
+          resourceChangedAt[slot] = tickVal
         }
         for (const [reader, [since, lastRun, streamSince, streamLastRun, reverts]] of opened.readers) {
           reader.since = since
@@ -1782,27 +1911,32 @@ const makeValidatedRuntime = <
           reader.reverts = reverts
         }
         events.retract(opened.tick)
-        pendingCommands.length = opened.commands
+        pendingCommands.truncate(opened.commands)
         pendingOrigins.length = opened.origins
       }
     }
     return result
   }
 
-  const makeResourceWriteView = (
-    descriptor: Descriptor<"resource", string, any>,
-    store: Map<symbol, unknown>,
-    write: (key: symbol, value: unknown) => void
-  ) => Cells.storeWrite(store, descriptor.key, write, constructionOf(descriptor))
+  const makeResourceReadView = (descriptor: Descriptor<"resource", string, any>) => {
+    const slot = resourceSlotByKey.get(descriptor.key)!
+    return Cells.slotRead(resourceStore, slot)
+  }
+
+  const makeResourceWriteView = (descriptor: Descriptor<"resource", string, any>) => {
+    const slot = resourceSlotByKey.get(descriptor.key)!
+    return Cells.slotWrite(resourceStore, slot, debugEnabled, constructionOf(descriptor))
+  }
 
   const makeResourceChangedView = (descriptor: Descriptor<"resource", string, any>, reader: ReaderState): ResourceChangedView<unknown> => {
-    const key = descriptor.key
-    watchedResources.add(key)
-    const read = Cells.storeRead(resources, key)
+    const slot = resourceSlotByKey.get(descriptor.key)!
+    watchedResourceSlots[slot] = 1
+    anyWatchedResource = true
+    const read = Cells.slotRead(resourceStore, slot)
     return {
       get: () => read.get(),
       // `since` is the previous completed run; 0 before the first one.
-      changed: () => reader.since === 0 || (resourceChangedAt.get(key) ?? 0) > reader.since || reader.reverts?.resources.has(key) === true
+      changed: () => reader.since === 0 || resourceChangedAt[slot]! > reader.since || reader.reverts?.resources.has(slot) === true
     }
   }
 
@@ -1815,17 +1949,21 @@ const makeValidatedRuntime = <
     }
   })
 
-  const makeEventWriteView = <T>(descriptorKey: symbol): EventWriteView<T> => ({
-    emit(value) {
-      if (debugEnabled) deepFreeze(value)
-      const queue = emittedEvents.get(descriptorKey)
-      if (queue) {
-        queue.push(value)
-      } else {
-        emittedEvents.set(descriptorKey, [value])
+  const makeEventWriteView = <T>(descriptorKey: symbol): EventWriteView<T> => {
+    const slot = eventSlotOf(descriptorKey)
+    return {
+      emit(value) {
+        if (debugEnabled) deepFreeze(value)
+        const batch = slot.batch
+        if (batch !== undefined) {
+          batch.push(value)
+        } else {
+          slot.batch = [value]
+          dirtyEventSlots[dirtyEventCount++] = slot
+        }
       }
     }
-  })
+  }
 
   const makeTransitionEventReadView = <M extends Machine.StateMachine.Any>(
     stateMachine: M,
@@ -1850,7 +1988,7 @@ const makeValidatedRuntime = <
         const ids = [...logged]
         const seen = new Set(logged)
         for (const id of [...reverted].sort((left, right) => left - right)) {
-          const record = world.records.get(id)
+          const record = world.recordAt(id)
           if (seen.has(id) || (record !== undefined && world.has(record, ordinal))) continue
           seen.add(id)
           ids.push(id)
@@ -1872,7 +2010,7 @@ const makeValidatedRuntime = <
       const ids = [...logged]
       const seen = new Set(logged)
       for (const id of [...reverted].sort((left, right) => left - right)) {
-        if (seen.has(id) || world.records.has(id)) continue
+        if (seen.has(id) || world.hasRecord(id)) continue
         seen.add(id)
         ids.push(id)
       }
@@ -1907,23 +2045,44 @@ const makeValidatedRuntime = <
     }
   })
 
-  const makeMachineReadView = <M extends Machine.StateMachine.Any>(stateMachine: M): MachineReadView<M> => ({
-    get: () => currentMachines.get(stateMachine.key) as ReadonlyValue<Machine.CurrentValue<M>>,
-    is: (state) => stateOf(currentMachines.get(stateMachine.key)) === state
-  })
-
-  const makeMachineUpdateView = <M extends Machine.StateMachine.Any>(stateMachine: M): MachineUpdateView<M> => ({
-    ...makeMachineReadView(stateMachine),
-    update(change: { readonly state: string; readonly data: (current: never) => object }) {
-      const current = currentMachines.get(stateMachine.key) as { readonly _tag: string } | undefined
-      if (current === undefined) return subStateInactive(stateMachine)
-      if (current._tag !== change.state) {
-        return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: change.state, actual: current._tag })
+  const makeMachineReadView = <M extends Machine.StateMachine.Any>(stateMachine: M): MachineReadView<M> => {
+    const slot = ensureMachineSlot(stateMachine)
+    return {
+      get: () => machineCurrent[slot] as ReadonlyValue<Machine.CurrentValue<M>>,
+      is: (state) => {
+        const value = machineCurrent[slot]
+        return value !== undefined && (value as { readonly _tag: string })._tag === state
       }
-      writeCommittedMachine(stateMachine.key, { _tag: current._tag, ...change.data(current as never) })
-      return succeeded
     }
-  } as MachineUpdateView<M>)
+  }
+
+  const makeMachineUpdateView = <M extends Machine.StateMachine.Any>(stateMachine: M): MachineUpdateView<M> => {
+    const slot = ensureMachineSlot(stateMachine)
+    return {
+      get: () => machineCurrent[slot] as ReadonlyValue<Machine.CurrentValue<M>>,
+      is: (state) => {
+        const value = machineCurrent[slot]
+        return value !== undefined && (value as { readonly _tag: string })._tag === state
+      },
+      update(change: { readonly state: string; readonly data: (current: never) => object }) {
+        const current = machineCurrent[slot] as { readonly _tag: string } | undefined
+        if (current === undefined) return subStateInactive(stateMachine)
+        if (current._tag !== change.state) {
+          return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: change.state, actual: current._tag })
+        }
+        const next = Object.assign({ _tag: current._tag }, change.data(current as never))
+        if (debugEnabled) deepFreeze(next)
+        const tx = resourceStore.txId
+        if (machineSavedIn[slot] !== tx) {
+          machineSavedIn[slot] = tx
+          committedMachineOriginals[slot] = current
+          machineDirty[machineDirtyCount++] = slot
+        }
+        machineCurrent[slot] = next
+        return succeeded
+      }
+    } as MachineUpdateView<M>
+  }
 
   /** The failure of a write to a sub-state while its parent is in another state. */
   const subStateInactive = (stateMachine: Machine.StateMachine.Any): Result.Result<never, Machine.SubStateInactiveError> =>
@@ -1941,7 +2100,7 @@ const makeValidatedRuntime = <
    */
   const queueMachine = <M extends Machine.StateMachine.Any>(stateMachine: M, value: unknown, skipIfSame: boolean, from?: string): Machine.SetResult<M> => {
     const within = stateMachine.within
-    if (within !== undefined && !currentMachines.has(stateMachine.key)) {
+    if (within !== undefined && !hasMachine(stateMachine.key)) {
       return subStateInactive(stateMachine) as Machine.SetResult<M>
     }
     journalMachine(stateMachine.key)
@@ -1968,57 +2127,127 @@ const makeValidatedRuntime = <
     return (within === undefined ? undefined : succeeded) as Machine.SetResult<M>
   }
 
-  const makeNextMachineWriteView = <M extends Machine.StateMachine.Any>(stateMachine: M): NextMachineWriteView<M> => ({
-    getPending: () => pendingMachines.get(stateMachine.key)?.value as ReadonlyValue<Machine.StateOf<M>> | undefined,
-    // Typed as a message, not a function, for a machine that declares
-    // `transitions` (`UncheckedMachineWrite`): game code cannot call these.
-    set: ((value: unknown) => queueMachine(stateMachine, value, false)) as unknown as NextMachineWriteView<M>["set"],
-    setIfChanged: ((value: unknown) => queueMachine(stateMachine, value, true)) as unknown as NextMachineWriteView<M>["setIfChanged"],
-    transition(move: { readonly from: string; readonly to: string; readonly data?: object }) {
-      const current = currentMachines.get(stateMachine.key) as { readonly _tag: string } | undefined
-      if (current === undefined) return subStateInactive(stateMachine) as Machine.CompareAndSetResult<M>
-      if (current._tag !== move.from) {
-        return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: move.from, actual: current._tag })
+  const makeNextMachineWriteView = <M extends Machine.StateMachine.Any>(stateMachine: M): NextMachineWriteView<M> => {
+    const slot = ensureMachineSlot(stateMachine)
+    return {
+      getPending: () => pendingMachines.get(stateMachine.key)?.value as ReadonlyValue<Machine.StateOf<M>> | undefined,
+      // Typed as a message, not a function, for a machine that declares
+      // `transitions` (`UncheckedMachineWrite`): game code cannot call these.
+      set: ((value: unknown) => queueMachine(stateMachine, value, false)) as unknown as NextMachineWriteView<M>["set"],
+      setIfChanged: ((value: unknown) => queueMachine(stateMachine, value, true)) as unknown as NextMachineWriteView<M>["setIfChanged"],
+      transition(move: { readonly from: string; readonly to: string; readonly data?: object }) {
+        const current = machineCurrent[slot] as { readonly _tag: string } | undefined
+        if (current === undefined) return subStateInactive(stateMachine) as Machine.CompareAndSetResult<M>
+        if (current._tag !== move.from) {
+          return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: move.from, actual: current._tag })
+        }
+        queueMachine(stateMachine, move.data === undefined ? { _tag: move.to } : { _tag: move.to, ...move.data }, false, move.from)
+        return succeeded
+      },
+      cancelPending() {
+        journalMachine(stateMachine.key)
+        pendingMachines.delete(stateMachine.key)
       }
-      queueMachine(stateMachine, move.data === undefined ? { _tag: move.to } : { _tag: move.to, ...move.data }, false, move.from)
-      return succeeded
-    },
-    cancelPending() {
-      journalMachine(stateMachine.key)
-      pendingMachines.delete(stateMachine.key)
     }
-  })
+  }
 
   const makeTransitionReadView = <M extends Machine.StateMachine.Any>(stateMachine: M): TransitionReadView<M> => ({
     get: () => activeTransitions.get(stateMachine.key)
   })
 
-  const evaluateCondition = (condition: Machine.Condition): boolean => {
+  type CompiledCondition =
+    | { readonly kind: "alwaysTrue"; readonly raw: Machine.Condition }
+    | { readonly kind: "alwaysFalse"; readonly raw: Machine.Condition }
+    | { readonly kind: "inState"; readonly slot: number; readonly state: string; readonly raw: Machine.Condition }
+    | { readonly kind: "stateChanged"; readonly key: symbol; readonly raw: Machine.Condition }
+    | { readonly kind: "not"; readonly inner: CompiledCondition; readonly raw: Machine.Condition }
+    | { readonly kind: "and"; readonly items: ReadonlyArray<CompiledCondition>; readonly raw: Machine.Condition }
+    | { readonly kind: "or"; readonly items: ReadonlyArray<CompiledCondition>; readonly raw: Machine.Condition }
+    | { readonly kind: "check"; readonly projection: Inspector.InspectorDefinition<any, boolean>; readonly raw: Machine.Condition }
+
+  const compileCondition = (condition: Machine.Condition): CompiledCondition => {
     switch (condition.kind) {
       case "inState":
-        return stateOf(currentMachines.get(condition.machine.key)) === condition.state
+        return { kind: "inState", slot: ensureMachineSlot(condition.machine), state: condition.state, raw: condition }
       case "stateChanged":
-        return changedMachines.has(condition.machine.key)
+        return { kind: "stateChanged", key: condition.machine.key, raw: condition }
+      case "not": {
+        const inner = compileCondition(condition.condition)
+        if (inner.kind === "alwaysTrue") return { kind: "alwaysFalse", raw: condition }
+        if (inner.kind === "alwaysFalse") return { kind: "alwaysTrue", raw: condition }
+        return { kind: "not", inner, raw: condition }
+      }
+      case "and": {
+        if (condition.conditions.length === 0) return { kind: "alwaysTrue", raw: condition }
+        const items: Array<CompiledCondition> = []
+        for (const c of condition.conditions) {
+          const compiled = compileCondition(c)
+          if (compiled.kind === "alwaysFalse") return { kind: "alwaysFalse", raw: condition }
+          if (compiled.kind !== "alwaysTrue") items.push(compiled)
+        }
+        if (items.length === 0) return { kind: "alwaysTrue", raw: condition }
+        return { kind: "and", items, raw: condition }
+      }
+      case "or": {
+        if (condition.conditions.length === 0) return { kind: "alwaysFalse", raw: condition }
+        const items: Array<CompiledCondition> = []
+        for (const c of condition.conditions) {
+          const compiled = compileCondition(c)
+          if (compiled.kind === "alwaysTrue") return { kind: "alwaysTrue", raw: condition }
+          if (compiled.kind !== "alwaysFalse") items.push(compiled)
+        }
+        if (items.length === 0) return { kind: "alwaysFalse", raw: condition }
+        return { kind: "or", items, raw: condition }
+      }
+      case "check":
+        return { kind: "check", projection: condition.projection as Inspector.InspectorDefinition<any, boolean>, raw: condition }
+    }
+  }
+
+  const evaluateCompiledCondition = (condition: CompiledCondition): boolean => {
+    switch (condition.kind) {
+      case "alwaysTrue":
+        return true
+      case "alwaysFalse":
+        return false
+      case "inState": {
+        const v = machineCurrent[condition.slot]
+        return v !== undefined && (v as { readonly _tag: string })._tag === condition.state
+      }
+      case "stateChanged":
+        return changedMachines.has(condition.key)
       case "not":
-        return !evaluateCondition(condition.condition)
-      case "and":
-        return condition.conditions.every(evaluateCondition)
-      case "or":
-        return condition.conditions.some(evaluateCondition)
+        return !evaluateCompiledCondition(condition.inner)
+      case "and": {
+        const items = condition.items
+        for (let i = 0; i < items.length; i++) {
+          if (!evaluateCompiledCondition(items[i]!)) return false
+        }
+        return true
+      }
+      case "or": {
+        const items = condition.items
+        for (let i = 0; i < items.length; i++) {
+          if (evaluateCompiledCondition(items[i]!)) return true
+        }
+        return false
+      }
       case "check": {
         // Read-only and cursor-free by construction: evaluating it never
         // advances the world tick or any reader position.
-        const projection = condition.projection as Inspector.InspectorDefinition<any, boolean>
-        const { context } = slotOf(projection.system, false)
+        const { context } = slotOf(condition.projection.system, false)
         world.beginRun()
         try {
-          return projection.read(context as never) === true
+          return condition.projection.read(context as never) === true
         } finally {
           world.endRun()
         }
       }
     }
   }
+
+  const evaluateCondition = (condition: Machine.Condition): boolean =>
+    evaluateCompiledCondition(compileCondition(condition))
 
   const mapRecord = <A, B>(record: Record<string, A>, f: (value: A) => B): Record<string, B> => {
     const result: Record<string, B> = {}
@@ -2035,25 +2264,27 @@ const makeValidatedRuntime = <
    * views the implementation is allowed to see. Views read live storage, so
    * one context is built per system and reused for every run.
    */
-  const makeContext = (system: SystemDefinition<any, any, any>, reader: ReaderState, queue: Command.CommandQueue<S, Root>): SystemContext<any> => {
+  const makeContext = (system: SystemDefinition<any, any, any>, reader: ReaderState, queue: FastCommandQueue<S, Root>): SystemContext<any> => {
     const spec = system.spec
     const lookup = makeLookup()
     const paused = (spec.pauseWhile as ReadonlyArray<unknown>).length > 0
     /** On a debug runtime, records reads after a loss and calls of `lagged()`, for the `stream-loss-unread` lint. */
     const watch = <V extends { all(): unknown; lagged(): boolean }>(view: V, stream: string): V =>
       debugEnabled ? watchStreamLoss(view, system.name, stream, paused) : view
+    const queryValues = Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)
+    for (let i = 0; i < queryValues.length; i++) queries.trackFilters(queryValues[i]!)
     return {
       local: (spec.local as (() => unknown) | undefined)?.(),
       // A filtered query hands out the same object; its type hides the lookups.
       queries: mapRecord(spec.queries as Record<string, Query.Query.Any<Root>>, (query) =>
-        makeQueryHandle(query, reader, lookup, system.name, Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)) as never),
+        makeQueryHandle(query, reader, lookup, system.name, queryValues) as never),
       lookup,
       resources: mapRecord(spec.resources as Record<string, any>, (access) =>
         access.mode === "read"
-          ? Cells.storeRead(resources, access.descriptor.key)
+          ? makeResourceReadView(access.descriptor)
           : access.mode === "changed"
             ? makeResourceChangedView(access.descriptor, reader)
-            : makeResourceWriteView(access.descriptor, resources, writeResource)),
+            : makeResourceWriteView(access.descriptor)),
       events: mapRecord(spec.events as Record<string, any>, (access) =>
         access.mode === "read"
           ? watch(makeEventReadView(access.descriptor.key, reader), `events ${access.descriptor.name}`)
@@ -2077,11 +2308,13 @@ const makeValidatedRuntime = <
   interface SystemSlot {
     readonly context: SystemContext<any>
     /** The system's command queue (its context's `commands`, unchecked). */
-    readonly commands: Command.CommandQueue<S, Root>
+    readonly commands: FastCommandQueue<S, Root>
     readonly reader: ReaderState
   }
 
   const slots = new WeakMap<SystemDefinition<any, any, any>, SystemSlot>()
+  /** Bumped whenever `forgetSlot` drops a system slot, invalidating compiled schedule caches. */
+  let slotEpoch = 0
   /** Every reader, for what a rewind changed for those outside the rewound schedule. */
   const allReaders = new Set<ReaderState>()
   /** Slots of systems with `local` state, rebuilt on `restore`. */
@@ -2140,7 +2373,7 @@ const makeValidatedRuntime = <
     started: number,
     outcome: Debug.SystemEvent["outcome"],
     error: unknown,
-    commands: ReadonlyArray<Command.DeferredCommand<S>>
+    commandTags: ReadonlyArray<string>
   ): Debug.SystemEvent => {
     const names = debugNames!
     const writes: Array<Debug.ComponentWrite> = []
@@ -2148,24 +2381,33 @@ const makeValidatedRuntime = <
       writes.push({ entity, component: world.descriptorAt(ordinal).name, before, after })
     })
     const resourceWrites: Array<Debug.ResourceWrite> = []
-    for (const [key, before] of resourceOriginals) {
+    for (let i = 0; i < resourceStore.dirtyCount; i++) {
+      const slot = resourceStore.dirty[i]!
+      const descriptor = resourceDescriptors[slot]!
       resourceWrites.push({
-        resource: names.resources.get(key) ?? "?",
-        before: before === absentValue ? undefined : before,
-        after: resources.get(key)
+        resource: names.resources.get(descriptor.key) ?? descriptor.name,
+        before: resourceStore.originalPresent[slot] === 0 ? undefined : Cells.readOriginalSlotValue(resourceStore, slot),
+        after: Cells.readSlotValue(resourceStore, slot)
       })
     }
     const emitted: Array<Debug.EventEmit> = []
-    for (const [key, values] of emittedEvents) {
-      emitted.push({ event: names.events.get(key) ?? "?", values })
+    for (let i = 0; i < dirtyEventCount; i++) {
+      const slot = dirtyEventSlots[i]!
+      emitted.push({ event: names.events.get(slot.key) ?? "?", values: slot.batch! })
     }
     const nextStates: Array<Debug.NextStateWrite> = []
     for (const key of machineOriginals.keys()) {
       nextStates.push({ machine: names.machines.get(key) ?? "?", value: pendingMachines.get(key)?.value as Machine.AnyValue | undefined })
     }
     const machineWrites: Array<Debug.MachineWrite> = []
-    for (const [key, before] of committedMachineOriginals) {
-      machineWrites.push({ machine: names.machines.get(key) ?? "?", before: before as Machine.AnyValue, after: currentMachines.get(key) as Machine.AnyValue })
+    for (let i = 0; i < machineDirtyCount; i++) {
+      const slot = machineDirty[i]!
+      const machine = machineBySlot[slot]!
+      machineWrites.push({
+        machine: names.machines.get(machine.key) ?? machine.name,
+        before: committedMachineOriginals[slot] as Machine.AnyValue,
+        after: machineCurrent[slot] as Machine.AnyValue
+      })
     }
     return {
       type: "system",
@@ -2181,7 +2423,7 @@ const makeValidatedRuntime = <
       events: emitted,
       machines: machineWrites,
       nextStates,
-      commands: commands.map((command) => command.tag),
+      commands: commandTags,
       missed: missedReads(system, reader)
     }
   }
@@ -2243,12 +2485,13 @@ const makeValidatedRuntime = <
   const stateKey = (system: SystemDefinition<any, any, any>): SystemDefinition<any, any, any> => system.base ?? system
 
   const slotOf = (system: SystemDefinition<any, any, any>, holdsStreams: boolean): SystemSlot => {
-    let slot = slots.get(stateKey(system))
+    const key = stateKey(system)
+    let slot = slots.get(key)
     if (!slot) {
-      const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined }
-      const commands = Command.makeCommands<S, Root>(() => world.allocateEntity(), debugEnabled ? deepFreeze : undefined)
+      const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined, rewindMark: 0 }
+      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), debugEnabled ? deepFreeze : undefined)
       slot = { context: makeContext(system, reader, commands), commands, reader }
-      slots.set(stateKey(system), slot)
+      slots.set(key, slot)
       allReaders.add(reader)
       if (holdsStreams) registerStreamReader(system, slot.reader)
       const make = system.spec.local as (() => unknown) | undefined
@@ -2260,6 +2503,7 @@ const makeValidatedRuntime = <
   /** Drops a system's slot, so its next run makes a fresh one, as on its first run. */
   const forgetSlot = (system: SystemDefinition<any, any, any>, reader: ReaderState): void => {
     slots.delete(system)
+    slotEpoch += 1
     allReaders.delete(reader)
     streamReaders.delete(reader)
     events.unregister(reader)
@@ -2320,65 +2564,83 @@ const makeValidatedRuntime = <
       outcome = system.run(context) ?? succeeded
     } catch (defect) {
       world.endRun()
-      if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.flush()))
+      if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
       rollbackSystemTransaction()
-      commands.flush()
+      commands.discard()
       throw defect
     }
     world.endRun()
     if (!outcome.ok) {
-      if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands.flush()))
+      if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands.buffer.tags()))
       rollbackSystemTransaction()
-      commands.flush()
+      commands.discard()
       return Result.failure({ kind: "SystemFailure", system: system.name, error: outcome.error })
     }
-    const queued = commands.flush()
-    const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, queued) : undefined
+    const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
     commitSystemTransaction()
     // A failed run leaves `lastRun` unchanged, so the next run sees the same changes again.
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
     reader.reverts = undefined
-    for (let index = 0; index < queued.length; index++) {
-      pendingCommands.push(queued[index]!)
-    }
-    if (debugEnabled) {
-      for (let index = 0; index < queued.length; index++) pendingOrigins.push(system.name)
+    const drained = commands.buffer.drainInto(pendingCommands)
+    commands.resetSpawns()
+    if (debugEnabled && drained > 0) {
+      for (let i = 0; i < drained; i++) pendingOrigins.push(system.name)
     }
     if (traced !== undefined) emit(traced)
     return succeeded
   }
 
   const applyDeferred = (marker: Debug.DeferredEvent["marker"] = "applyDeferred"): void => {
-    // Commands applied here may not queue further commands, so one drain is enough.
-    const commands = pendingCommands.splice(0, pendingCommands.length)
-    const origins = pendingOrigins.splice(0, pendingOrigins.length)
     world.advanceTick()
+    const count = pendingCommands.length
+    if (count === 0) return
+    // Swap buffers so `pendingCommands` is empty during execution with zero allocations.
+    const batch = pendingCommands
+    pendingCommands = applyingCommands
+    applyingCommands = batch
+    const kinds = batch.kinds
+    const ids = batch.ids
+    const argA = batch.argA
+    const argB = batch.argB
     if (!tracing) {
       if (!debugEnabled) {
-        for (const command of commands) {
-          command.apply(commandWorld)
+        try {
+          for (let index = 0; index < count; index++) {
+            applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
+          }
+        } finally {
+          batch.clear()
         }
         return
       }
-      for (let index = 0; index < commands.length; index++) {
-        commandOrigin = origins[index] ?? "(unknown)"
-        commands[index]!.apply(commandWorld)
+      const origins = pendingOrigins.splice(0, pendingOrigins.length)
+      try {
+        for (let index = 0; index < count; index++) {
+          commandOrigin = origins[index] ?? "(unknown)"
+          applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
+        }
+      } finally {
+        batch.clear()
       }
       return
     }
+    const origins = pendingOrigins.splice(0, pendingOrigins.length)
     const applied: Array<Debug.AppliedCommand> = []
-    for (let index = 0; index < commands.length; index++) {
-      const command = commands[index]!
-      const effects: Array<Debug.Effect> = []
-      commandEffects = effects
-      commandOrigin = origins[index] ?? "(unknown)"
-      try {
-        command.apply(commandWorld)
-      } finally {
-        commandEffects = undefined
+    try {
+      for (let index = 0; index < count; index++) {
+        const effects: Array<Debug.Effect> = []
+        commandEffects = effects
+        commandOrigin = origins[index] ?? "(unknown)"
+        try {
+          applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
+        } finally {
+          commandEffects = undefined
+        }
+        applied.push({ tag: commandTag(kinds[index]!), system: origins[index] ?? "(unknown)", effects })
       }
-      applied.push({ tag: command.tag, system: origins[index] ?? "(unknown)", effects })
+    } finally {
+      batch.clear()
     }
     if (applied.length > 0) {
       emit({ type: "deferred", frame: frameCount, tick: world.currentTick(), schedule: currentSchedule(), marker, commands: applied })
@@ -2502,7 +2764,7 @@ const makeValidatedRuntime = <
       const requeue = () => {
         if (!pendingMachines.has(machineKey)) pendingMachines.set(machineKey, pending)
       }
-      const current = currentMachines.get(machineKey)
+      const current = getMachine(machineKey)
       if (current === undefined) {
         continue
       }
@@ -2531,7 +2793,7 @@ const makeValidatedRuntime = <
       const leaving = activeSubStatesIn(machineKey, snapshot.from)
       const exited = runAsPhase(() => {
         for (const sub of leaving) {
-          const state = stateOf(currentMachines.get(sub.key))
+          const state = stateOf(getMachine(sub.key))
           const result = runPhase(sub.key, "exit", state, { from: state, to: undefined } as unknown as Machine.TransitionSnapshot, schedules)
           if (!result.ok) return result
         }
@@ -2557,7 +2819,7 @@ const makeValidatedRuntime = <
         return exited
       }
 
-      for (const sub of leaving) commitMachine(sub.key, currentMachines.get(sub.key), undefined)
+      for (const sub of leaving) commitMachine(sub.key, getMachine(sub.key), undefined)
       commitMachine(machineKey, current, pending.value)
       // Sub-states that exist in the entered state enter their value together
       // with the parent, parents first, before any onEnter schedule runs: a
@@ -2585,12 +2847,12 @@ const makeValidatedRuntime = <
     const snapshot = { from: stateOf(from), to: stateOf(to) } as unknown as Machine.TransitionSnapshot
     if (from !== undefined) previousMachines.set(machineKey, from)
     if (to === undefined) {
-      currentMachines.delete(machineKey)
+      deleteMachine(machineKey)
       const discarded = pendingMachines.get(machineKey)
       if (discarded !== undefined) discardedPending.add(discarded)
       pendingMachines.delete(machineKey)
     } else {
-      currentMachines.set(machineKey, to)
+      setMachine(machineKey, to)
     }
     changedMachines.add(machineKey)
     transitionEvents.append(machineKey, world.advanceTick(), [snapshot])
@@ -2622,7 +2884,7 @@ const makeValidatedRuntime = <
   const activeSubStatesIn = (parentKey: symbol, state: string): Array<Machine.StateMachine.Any> => {
     const result: Array<Machine.StateMachine.Any> = []
     for (const sub of subStates.get(parentKey) ?? []) {
-      const value = currentMachines.get(sub.key)
+      const value = getMachine(sub.key)
       if (sub.within!.state !== state || value === undefined) continue
       result.push(...activeSubStatesIn(sub.key, stateOf(value)!), sub)
     }
@@ -2636,7 +2898,7 @@ const makeValidatedRuntime = <
   const commitSubStates = (parentKey: symbol, state: string): Array<readonly [symbol, unknown]> => {
     const entered: Array<readonly [symbol, unknown]> = []
     for (const sub of subStates.get(parentKey) ?? []) {
-      if (sub.within!.state !== state || currentMachines.has(sub.key) || !subStateEntry.has(sub.key)) continue
+      if (sub.within!.state !== state || hasMachine(sub.key) || !subStateEntry.has(sub.key)) continue
       const value = subStateEntry.get(sub.key)
       commitMachine(sub.key, undefined, value)
       entered.push([sub.key, value], ...commitSubStates(sub.key, stateOf(value)!))
@@ -2680,6 +2942,187 @@ const makeValidatedRuntime = <
     return first
   }
 
+  type CompiledSystemStep = {
+    readonly kind: 0
+    readonly system: SystemDefinition<any, any, any>
+    readonly when: ReadonlyArray<CompiledCondition>
+    readonly pauseWhile: ReadonlyArray<CompiledCondition>
+    readonly hasWhen: boolean
+    readonly hasPauseWhile: boolean
+    readonly whenAlwaysFalse: boolean
+    readonly hasCommands: boolean
+    readonly hasStreams: boolean
+    slot: SystemSlot | undefined
+    slotEpoch: number
+  }
+
+  type CompiledStep =
+    | CompiledSystemStep
+    | { readonly kind: 1 }
+    | { readonly kind: 2; readonly bundle: unknown }
+
+  const compiledSchedules = new WeakMap<object, ReadonlyArray<CompiledStep>>()
+
+  const systemHasStreams = (system: SystemDefinition<any, any, any>): boolean => {
+    const spec = system.spec
+    for (const access of Object.values(spec.events as Record<string, { readonly mode: string }>)) {
+      if (access.mode === "read") return true
+    }
+    if (Object.keys(spec.transitionEvents).length > 0) return true
+    if (Object.keys(spec.relationFailures).length > 0) return true
+    if (Object.keys(spec.droppedRelations).length > 0) return true
+    return false
+  }
+
+  const compileSchedule = (schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): ReadonlyArray<CompiledStep> => {
+    const existing = compiledSchedules.get(schedule)
+    if (existing !== undefined) return existing
+    const steps = schedule.steps
+    const compiled = new Array<CompiledStep>(steps.length)
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i]!
+      if (Schedule.isSystemStep(step)) {
+        const system = step as SystemDefinition<any, any, any>
+        const rawWhen = system.spec.when as ReadonlyArray<Machine.Condition>
+        const rawPause = system.spec.pauseWhile as ReadonlyArray<Machine.Condition>
+        const compiledWhen: Array<CompiledCondition> = []
+        let whenAlwaysFalse = false
+        for (let w = 0; w < rawWhen.length; w++) {
+          const c = compileCondition(rawWhen[w]!)
+          if (c.kind === "alwaysFalse") {
+            whenAlwaysFalse = true
+            break
+          }
+          if (c.kind !== "alwaysTrue") compiledWhen.push(c)
+        }
+        const compiledPause: Array<CompiledCondition> = []
+        for (let p = 0; p < rawPause.length; p++) {
+          const c = compileCondition(rawPause[p]!)
+          if (c.kind !== "alwaysFalse") compiledPause.push(c)
+        }
+        compiled[i] = {
+          kind: 0,
+          system,
+          when: compiledWhen,
+          pauseWhile: compiledPause,
+          hasWhen: compiledWhen.length > 0,
+          hasPauseWhile: compiledPause.length > 0,
+          whenAlwaysFalse,
+          hasCommands: system.spec.commands !== undefined,
+          hasStreams: systemHasStreams(system),
+          slot: undefined,
+          slotEpoch: -1
+        }
+      } else if (step.kind === "applyDeferred") {
+        compiled[i] = { kind: 1 }
+      } else {
+        compiled[i] = { kind: 2, bundle: step.bundle }
+      }
+    }
+    compiledSchedules.set(schedule, compiled)
+    return compiled
+  }
+
+  const resolveCompiledSlot = (step: CompiledSystemStep): SystemSlot => {
+    let slot = step.slot
+    if (slot === undefined || step.slotEpoch !== slotEpoch) {
+      slot = slotOf(step.system, true)
+      step.slot = slot
+      step.slotEpoch = slotEpoch
+    }
+    return slot
+  }
+
+  const shouldSkipCompiled = (step: CompiledSystemStep): boolean => {
+    if (step.whenAlwaysFalse) {
+      if (step.hasStreams) {
+        const slot = resolveCompiledSlot(step)
+        if (phase !== undefined) journalReader(slot.reader)
+        slot.reader.streamLastRun = world.currentTick()
+      }
+      return true
+    }
+    if (step.hasWhen) {
+      const when = step.when
+      for (let w = 0; w < when.length; w++) {
+        if (!evaluateCompiledCondition(when[w]!)) {
+          const slot = resolveCompiledSlot(step)
+          if (phase !== undefined) journalReader(slot.reader)
+          slot.reader.streamLastRun = world.currentTick()
+          return true
+        }
+      }
+    }
+    if (step.hasPauseWhile) {
+      const pauseWhile = step.pauseWhile
+      for (let p = 0; p < pauseWhile.length; p++) {
+        if (evaluateCompiledCondition(pauseWhile[p]!)) {
+          resolveCompiledSlot(step)
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  /** Executes one compiled system step; kept small so V8 preserves inlining budget for system bodies. */
+  const runCompiledSystem = (step: CompiledSystemStep): Result.Result<void, SystemFailure> => {
+    const slot = step.slot !== undefined && step.slotEpoch === slotEpoch ? step.slot : resolveCompiledSlot(step)
+    const reader = slot.reader
+    if (phase !== undefined) journalReader(reader)
+    reader.since = reader.lastRun
+    reader.streamSince = reader.streamLastRun
+    const thisRun = world.advanceTick()
+    beginSystemTransaction()
+    let outcome: Result.Result<unknown, unknown>
+    world.beginRun()
+    try {
+      outcome = step.system.run(slot.context) ?? succeeded
+    } catch (defect) {
+      world.endRun()
+      rollbackSystemTransaction()
+      if (step.hasCommands) slot.commands.discard()
+      throw defect
+    }
+    world.endRun()
+    if (!outcome.ok) {
+      rollbackSystemTransaction()
+      if (step.hasCommands) slot.commands.discard()
+      return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
+    }
+    commitSystemTransaction()
+    reader.lastRun = thisRun
+    reader.streamLastRun = thisRun
+    reader.reverts = undefined
+    if (step.hasCommands) {
+      if (slot.commands.buffer.length > 0) slot.commands.buffer.drainInto(pendingCommands)
+      slot.commands.resetSpawns()
+    }
+    return succeeded
+  }
+
+  /** Fast non-debug schedule runner using precompiled steps and cached system slots. */
+  const runCompiled = (schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): Result.Result<void, SystemFailure> => {
+    const compiled = compileSchedule(schedule)
+    const len = compiled.length
+    for (let index = 0; index < len; index++) {
+      const step = compiled[index]!
+      if (step.kind === 0) {
+        if ((step.whenAlwaysFalse || step.hasWhen || step.hasPauseWhile) && shouldSkipCompiled(step)) continue
+        const result = runCompiledSystem(step)
+        if (!result.ok) return result
+        continue
+      }
+      if (step.kind === 1) {
+        applyDeferred()
+      } else {
+        const result = applyStateTransitions(step.bundle as never)
+        if (!result.ok) return result
+      }
+    }
+    return succeeded
+  }
+
   /**
    * Executes schedule steps in authored order.
    *
@@ -2689,6 +3132,7 @@ const makeValidatedRuntime = <
    * marker-driven.
    */
   function runSteps(schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): Result.Result<void, SystemFailure> {
+    if (!debugEnabled && !tracing) return runCompiled(schedule)
     const steps = schedule.steps
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]!
@@ -2857,6 +3301,14 @@ const makeValidatedRuntime = <
     inTick = true
     try {
       advanceFrame()
+      if (hostListeners.size === 0) {
+        let res: Result.Result<void, SystemFailure> = succeeded
+        for (let i = 0; i < schedules.length; i++) {
+          res = runScheduleUnsafe(schedules[i]!)
+          if (!res.ok) break
+        }
+        return watchResult(res, schedules)
+      }
       return watchResult(observedTick(schedules, () => {
         for (const schedule of schedules) {
           const result = runScheduleUnsafe(schedule)
@@ -2897,12 +3349,14 @@ const makeValidatedRuntime = <
       case "service":
         return Object.prototype.hasOwnProperty.call(providedServices, requirement.name)
       case "resource":
-        return resources.has(requirement.key)
+        return hasResourceKey(requirement.key)
       case "stateMachine":
         // An inactive sub-state has no value but is provided.
-        return providedMachineKeys.has(requirement.key) || currentMachines.has(requirement.key)
+        return providedMachineKeys.has(requirement.key) || hasMachine(requirement.key)
     }
   }
+
+  let verifiedSchedules = new WeakSet()
 
   const tryRunSchedule = <const Selected extends ExecutableScheduleDefinition<S, any, any, any, any>>(
     schedule: Selected
@@ -2910,26 +3364,33 @@ const makeValidatedRuntime = <
     if (frameOpen) throw openFrameDefect("runtime.tryTick")
     if (ticking) throw new Error("runtime.tryTick cannot run inside another tick")
     if (debugEnabled) reportUnread("next-tick")
-    const missing = schedule.requirements
-      .filter((requirement) => !hasRequirement(requirement))
-      .map(({ kind, name }) => ({ kind, name }))
+    if (!verifiedSchedules.has(schedule)) {
+      const missing = schedule.requirements
+        .filter((requirement) => !hasRequirement(requirement))
+        .map(({ kind, name }) => ({ kind, name }))
 
-    if (missing.length > 0) {
-      return watchResult(Result.failure({
-        kind: "MissingRuntimeRequirements" as const,
-        requirements: missing
-      }), [schedule])
-    }
+      if (missing.length > 0) {
+        return watchResult(Result.failure({
+          kind: "MissingRuntimeRequirements" as const,
+          requirements: missing
+        }), [schedule])
+      }
 
-    const issues = OrderInternal.tickOrderIssues(schedule.steps)
-    if (issues.length > 0) {
-      return watchResult(Result.failure({ kind: "TickOrderViolation" as const, issues }), [schedule])
+      const issues = OrderInternal.tickOrderIssues(schedule.steps)
+      if (issues.length > 0) {
+        return watchResult(Result.failure({ kind: "TickOrderViolation" as const, issues }), [schedule])
+      }
+      verifiedSchedules.add(schedule)
     }
 
     ticking = true
     inTick = true
     try {
       advanceFrame()
+      if (!debugEnabled && hostListeners.size === 0 && !tracing) {
+        if (changedMachines.size > 0) changedMachines.clear()
+        return runCompiled(schedule) as Result.Result<void, Schedule.FailureOf<Selected>>
+      }
       return watchResult(observedTick([schedule], () => runScheduleUnsafe(schedule)), [schedule]) as Result.Result<void, Schedule.FailureOf<Selected>>
     } finally {
       ticking = false
@@ -2963,13 +3424,26 @@ const makeValidatedRuntime = <
     return value
   }
 
-  const componentsByName = new Map(
-    (Object.values(options.schema.components) as ReadonlyArray<Descriptor<"component", string, any>>)
-      .map((descriptor) => [descriptor.name, descriptor] as const)
-  )
+  interface ComponentRestoreInfo {
+    readonly descriptor: Descriptor<"component", string, any>
+    readonly transient: boolean
+    readonly validateFn: Construction["codec"]["~standard"]["validate"] | undefined
+    readonly encode: Construction["encode"]
+  }
+  const componentsByName = new Map<string, ComponentRestoreInfo>()
+  let anyComponentEncoder = false
+  for (const descriptor of Object.values(options.schema.components) as ReadonlyArray<Descriptor<"component", string, any>>) {
+    const ctor = constructionOf(descriptor)
+    if (ctor?.encode !== undefined) anyComponentEncoder = true
+    componentsByName.set(descriptor.name, {
+      descriptor,
+      transient: DescriptorModule.isTransient(descriptor),
+      validateFn: ctor?.codec["~standard"].validate,
+      encode: ctor?.encode
+    })
+  }
   const resourcesByName = new Map(
-    (Object.values(options.schema.resources) as ReadonlyArray<Descriptor<"resource", string, any>>)
-      .map((descriptor) => [descriptor.name, descriptor] as const)
+    resourceDescriptors.map((descriptor, slot) => [descriptor.name, { descriptor, slot }] as const)
   )
   const relationsByName = new Map(
     (Object.values(options.schema.relations) as ReadonlyArray<Relation.Relation.Any>)
@@ -2997,47 +3471,70 @@ const makeValidatedRuntime = <
     if (inTick) throw new Error("runtime.snapshot was called while a schedule is running: it would capture writes a failing system rolls back; take it between ticks")
     if (pendingCommands.length > 0) return Result.failure({ _tag: "QueuedCommands", count: pendingCommands.length })
     const savedEntities = world.exportEntities(DescriptorModule.isTransient)
-    for (const entity of savedEntities) {
-      for (const [name, value] of Object.entries(entity.components)) {
-        const saved = encoded(constructionOf(componentsByName.get(name)!), value)
-        if (!saved.ok) return Result.failure({ _tag: "UnencodableComponent", entityId: entity.id, name, error: saved.error })
-        entity.components[name] = saved.value
+    if (anyComponentEncoder) {
+      for (let i = 0; i < savedEntities.length; i++) {
+        const entity = savedEntities[i]!
+        const comps = entity.components
+        for (const name in comps) {
+          const encode = componentsByName.get(name)!.encode
+          if (encode === undefined) continue
+          const saved = encode(comps[name])
+          if (!saved.ok) return Result.failure({ _tag: "UnencodableComponent", entityId: entity.id, name, error: saved.error })
+          comps[name] = saved.value
+        }
       }
     }
     const savedResources: Record<string, unknown> = {}
-    for (const [name, descriptor] of resourcesByName) {
-      if (!DescriptorModule.isTransient(descriptor) && resources.has(descriptor.key)) {
-        const saved = encoded(constructionOf(descriptor), resources.get(descriptor.key))
-        if (!saved.ok) return Result.failure({ _tag: "UnencodableResource", name, error: saved.error })
-        savedResources[name] = saved.value
-      }
+    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
+      if (resourceStore.present[slot] === 0) continue
+      const descriptor = resourceDescriptors[slot]!
+      if (DescriptorModule.isTransient(descriptor)) continue
+      const saved = encoded(constructionOf(descriptor), Cells.readSlotValue(resourceStore, slot))
+      if (!saved.ok) return Result.failure({ _tag: "UnencodableResource", name: descriptor.name, error: saved.error })
+      savedResources[descriptor.name] = saved.value
     }
     const savedMachines: Record<string, unknown> = {}
     for (const [name, machine] of machinesByName) {
-      const value = currentMachines.get(machine.key)
+      const value = getMachine(machine.key)
       if (value === undefined) continue
       const saved = encoded(machineSchema(machine), value)
       if (!saved.ok) return Result.failure({ _tag: "UnencodableMachineState", name, error: saved.error })
       savedMachines[name] = saved.value
     }
     const savedNextStates: Record<string, Snapshot.NextStateSnapshot> = {}
-    for (const [name, machine] of machinesByName) {
-      const pending = pendingMachines.get(machine.key)
-      if (pending === undefined) continue
-      const saved = encoded(machineSchema(machine), pending.value)
-      if (!saved.ok) return Result.failure({ _tag: "UnencodableNextState", name, error: saved.error })
-      savedNextStates[name] = pending.from === undefined
-        ? { state: saved.value, ifChanged: pending.skipIfSame }
-        : { state: saved.value, ifChanged: pending.skipIfSame, from: pending.from }
+    if (pendingMachines.size > 0) {
+      for (const [name, machine] of machinesByName) {
+        const pending = pendingMachines.get(machine.key)
+        if (pending === undefined) continue
+        const saved = encoded(machineSchema(machine), pending.value)
+        if (!saved.ok) return Result.failure({ _tag: "UnencodableNextState", name, error: saved.error })
+        savedNextStates[name] = pending.from === undefined
+          ? { state: saved.value, ifChanged: pending.skipIfSame }
+          : { state: saved.value, ifChanged: pending.skipIfSame, from: pending.from }
+      }
     }
     const savedScopes: Record<string, ReadonlyArray<number>> = {}
     for (const [key, members] of world.exportScopes()) {
       const name = EntityScopeModule.nameOf(key)
       if (name !== undefined) savedScopes[name] = members
     }
+    if (options.saves === undefined) {
+      return Result.success({
+        version: Snapshot.version,
+        gameVersion: 0,
+        nextEntity: world.nextEntityValue(),
+        entities: savedEntities,
+        relations: world.exportRelations(),
+        resources: savedResources,
+        machines: savedMachines,
+        nextStates: savedNextStates,
+        scopes: savedScopes
+      })
+    }
     return Result.success({
       version: Snapshot.version,
-      gameVersion: options.saves?.latest ?? 0,
+      gameVersion: options.saves.latest,
+      schema: options.saves.schema,
       nextEntity: world.nextEntityValue(),
       entities: savedEntities,
       relations: world.exportRelations(),
@@ -3055,8 +3552,14 @@ const makeValidatedRuntime = <
     if (!saved.ok) return saved
     // Without queued next states, the hash of a save written before they
     // were saved: replays recorded then still verify.
-    const { nextStates, ...rest } = saved.value
-    return Result.success(Checksum.checksum(Object.keys(nextStates).length === 0 ? rest : saved.value))
+    const { nextStates, schema: _schema, ...rest } = saved.value
+    const payload = Object.keys(nextStates).length === 0 ? rest : { ...rest, nextStates }
+    return Result.success(Checksum.checksum(payload))
+  }
+
+  const asyncRestoreIssues: DescriptorModule.SchemaIssues = {
+    _tag: "SchemaIssues",
+    issues: [{ message: "Asynchronous validation is not supported: Ritmo validates synchronously, so use a schema without async checks" }]
   }
 
   // The public type only exposes `restore` when every saved descriptor has a
@@ -3106,40 +3609,55 @@ const makeValidatedRuntime = <
 
     // Validate everything before touching the world.
     const ids = new Set<number>()
-    const entities: Array<{ readonly id: number; readonly components: Array<Entity.StagedComponent> }> = []
+    const savedEntities = saved.entities
+    const entities = new Array<{ readonly id: number; readonly components: Array<Entity.StagedComponent> }>(savedEntities.length)
     // Exactly the save's: ids allocated after a restore do not depend on the world it replaced.
     // A loop, not a spread: a spread of every id overflows the stack on a large world.
     let nextEntity = saved.nextEntity
-    for (const entity of saved.entities) {
-      if (ids.has(entity.id)) return Result.failure({ _tag: "DuplicateEntity", entityId: entity.id })
-      ids.add(entity.id)
-      if (entity.id >= nextEntity) nextEntity = entity.id + 1
+    const hasRequirements = !requirements.empty
+    for (let i = 0; i < savedEntities.length; i++) {
+      const entity = savedEntities[i]!
+      const id = entity.id
+      if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
+      ids.add(id)
+      if (id >= nextEntity) nextEntity = id + 1
       const components: Array<Entity.StagedComponent> = []
-      for (const [name, raw] of Object.entries(entity.components)) {
-        const descriptor = componentsByName.get(name)
-        if (!descriptor || DescriptorModule.isTransient(descriptor)) {
-          return Result.failure({ _tag: "UnknownComponent", entityId: entity.id, name })
+      const rawComps = entity.components
+      for (const name in rawComps) {
+        if (!Object.prototype.hasOwnProperty.call(rawComps, name)) continue
+        const info = componentsByName.get(name)
+        if (info === undefined || info.transient) {
+          return Result.failure({ _tag: "UnknownComponent", entityId: id, name })
         }
-        const value = validate(raw, descriptor)
-        if (value === undefined) return Result.failure({ _tag: "UnvalidatedDescriptor", name })
-        if (!value.ok) return Result.failure({ _tag: "InvalidComponent", entityId: entity.id, name, error: value.error })
-        components.push([descriptor, value.value])
+        const validateFn = info.validateFn
+        if (validateFn === undefined) return Result.failure({ _tag: "UnvalidatedDescriptor", name })
+        const outcome = validateFn(rawComps[name])
+        if (outcome instanceof Promise) {
+          outcome.catch(() => {})
+          return Result.failure({ _tag: "InvalidComponent", entityId: id, name, error: asyncRestoreIssues })
+        }
+        if (outcome.issues !== undefined) {
+          return Result.failure({ _tag: "InvalidComponent", entityId: id, name, error: { _tag: "SchemaIssues", issues: outcome.issues } })
+        }
+        components.push([info.descriptor, outcome.value])
       }
       // Transient components are never saved, so a requirement on one is not checked here.
-      const missing = missingIn(components, DescriptorModule.isTransient)
-      if (missing !== undefined) {
-        return Result.failure({ _tag: "MissingRequiredComponent", entityId: entity.id, name: missing[1], requiredBy: missing[0] })
+      if (hasRequirements) {
+        const missing = missingIn(components, DescriptorModule.isTransient)
+        if (missing !== undefined) {
+          return Result.failure({ _tag: "MissingRequiredComponent", entityId: id, name: missing[1], requiredBy: missing[0] })
+        }
       }
-      entities.push({ id: entity.id, components })
+      entities[i] = { id, components }
     }
-    const validatedResources: Array<readonly [symbol, unknown]> = []
+    const validatedResources: Array<readonly [number, unknown]> = []
     for (const [name, raw] of Object.entries(saved.resources)) {
-      const descriptor = resourcesByName.get(name)
-      if (!descriptor || DescriptorModule.isTransient(descriptor)) return Result.failure({ _tag: "UnknownResource", name })
-      const value = validate(raw, descriptor)
+      const entry = resourcesByName.get(name)
+      if (!entry || DescriptorModule.isTransient(entry.descriptor)) return Result.failure({ _tag: "UnknownResource", name })
+      const value = validate(raw, entry.descriptor)
       if (value === undefined) return Result.failure({ _tag: "UnvalidatedDescriptor", name })
       if (!value.ok) return Result.failure({ _tag: "InvalidResource", name, error: value.error })
-      validatedResources.push([descriptor.key, value.value])
+      validatedResources.push([entry.slot, value.value])
     }
     const edges: Array<readonly [Relation.Relation.Any, number, number]> = []
     for (const [name, groups] of Object.entries(saved.relations)) {
@@ -3220,11 +3738,11 @@ const makeValidatedRuntime = <
     // for a world that no longer leads here.
     if (hostReaders.active()) hostReaders.pull()
     releaseMarks(0, "restored")
-    pendingCommands.length = 0
+    pendingCommands.clear()
     pendingOrigins.length = 0
-    pendingMachines.clear()
+    if (pendingMachines.size > 0) pendingMachines.clear()
     for (const [key, value] of restoredNextStates) pendingMachines.set(key, value)
-    previousMachines.clear()
+    if (previousMachines.size > 0) previousMachines.clear()
     const loadedAt = world.advanceTick()
     events.clear(loadedAt)
     transitionEvents.clear(loadedAt)
@@ -3233,21 +3751,32 @@ const makeValidatedRuntime = <
     for (const reader of allReaders) reader.reverts = undefined
     world.replaceAll()
     world.setNextEntity(nextEntity)
-    for (const entity of entities) {
+    for (let i = 0; i < entities.length; i++) {
+      const entity = entities[i]!
       world.spawnEntity(world.entityIdOf(entity.id), entity.components)
     }
-    for (const [relation, source, target] of edges) {
-      world.tryRelate(source, relation, target)
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i]!
+      world.tryRelate(edge[1], edge[0], edge[2])
     }
-    for (const [id, key] of memberships) world.assignEntityScope(id, key)
+    for (let i = 0; i < memberships.length; i++) {
+      const membership = memberships[i]!
+      world.assignEntityScope(membership[0], membership[1])
+    }
     // A resource the save does not hold, and every transient one, takes the
     // value the runtime was made with.
-    resources.clear()
-    for (const [key, value] of initialResources) resources.set(key, value)
-    for (const [key, value] of validatedResources) resources.set(key, value)
-    for (const descriptor of resourcesByName.values()) resourceChangedAt.set(descriptor.key, loadedAt)
-    currentMachines.clear()
-    for (const [key, value] of restoredMachines) currentMachines.set(key, value)
+    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
+      resourceStore.values[slot] = initialResourceValues[slot]
+    }
+    resourceStore.present.set(initialResourcePresent)
+    for (let i = 0; i < validatedResources.length; i++) {
+      const entry = validatedResources[i]!
+      Cells.writeSlotDirect(resourceStore, entry[0], entry[1])
+    }
+    resourceChangedAt.fill(loadedAt)
+    machineCurrent.fill(undefined)
+    for (const [key, value] of restoredMachines) setMachine(key, value)
+    verifiedSchedules = new WeakSet()
     // Locals are not saved: each system starts over from its factory.
     localSlots.forEach(({ slot }, index) => { (slot.context as { local: unknown }).local = rebuiltLocals[index] })
     if (hostReaders.active()) hostReaders.restored()
@@ -3262,27 +3791,29 @@ const makeValidatedRuntime = <
     return result
   }
 
-  /** What a checkpoint holds beyond the world's mark: the runtime's own stores, copied when it was taken. */
+  /** What a checkpoint holds beyond the world's mark: flat array copies of the runtime's own stores. */
   interface RuntimeMark {
     readonly owner: object
     readonly world: WorldMark
     /** How many ticks the runtime had begun when it was taken. */
     readonly frame: number
-    readonly resources: ReadonlyMap<symbol, unknown>
-    readonly resourceChangedAt: ReadonlyMap<symbol, number>
-    readonly currentMachines: ReadonlyMap<symbol, unknown>
-    readonly pendingMachines: ReadonlyMap<symbol, PendingMachine>
-    readonly previousMachines: ReadonlyMap<symbol, unknown>
-    readonly pendingCommands: ReadonlyArray<Command.DeferredCommand<S>>
-    readonly pendingOrigins: ReadonlyArray<string>
+    readonly resourceValues: Array<unknown>
+    readonly resourcePresent: Uint8Array
+    readonly resourceChangedAt: Float64Array
+    readonly currentMachines: Array<unknown>
+    readonly pendingMachines: ReadonlyMap<symbol, PendingMachine> | undefined
+    readonly previousMachines: ReadonlyMap<symbol, unknown> | undefined
+    readonly pendingCommands: CommandSnapshot | undefined
+    readonly pendingOrigins: ReadonlyArray<string> | undefined
     readonly events: Streams.StreamMark
     readonly transitionEvents: Streams.StreamMark
     readonly relationFailures: Streams.StreamMark
     /** Each rewindable service's save, in `rewindables` order; `undefined` when the runtime has none. */
     readonly rewindables: ReadonlyArray<unknown> | undefined
     readonly droppedRelations: Streams.StreamMark
-    /** The rewound schedule's systems (their state keys), with each reader's positions then (`undefined`: not run yet). */
-    readonly readers: ReadonlyMap<SystemDefinition<any, any, any>, readonly [since: number, lastRun: number, streamSince: number, streamLastRun: number] | undefined>
+    /** The rewound schedule's systems (their state keys), and 4 flat numbers per system (`since === -1` when not yet run). */
+    readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
+    readonly readerPositions: Float64Array
     released: Checkpoint.Released["reason"] | undefined
   }
 
@@ -3293,6 +3824,7 @@ const makeValidatedRuntime = <
   const checkpointWindow = options.checkpoints
   /** The provided `Checkpoint.rewindable` services, saved with every checkpoint. */
   const rewindables = RewindableInternal.collect(providedServices)
+  let rewindEpoch = 0
 
   /** Releases the marks from `from` on (newest last), for `reason`. */
   const releaseMarks = (from: number, reason: Checkpoint.Released["reason"]): void => {
@@ -3315,7 +3847,7 @@ const makeValidatedRuntime = <
   }
 
   /** The systems a schedule runs, transition bundles included, by the key their state is kept under. */
-  const rewoundSystems = (steps: ReadonlyArray<Schedule.ScheduleStep>, into: Set<SystemDefinition<any, any, any>>): void => {
+  const collectRewoundSystems = (steps: ReadonlyArray<Schedule.ScheduleStep>, into: Set<SystemDefinition<any, any, any>>): void => {
     for (const step of steps) {
       if (Schedule.isSystemStep(step)) {
         const system = step as SystemDefinition<any, any, any>
@@ -3325,39 +3857,59 @@ const makeValidatedRuntime = <
         into.add(stateKey(system))
       } else if (step.kind === "applyStateTransitions" && step.bundle !== undefined) {
         for (const schedule of (step.bundle as { readonly entries: ReadonlyArray<{ readonly steps: ReadonlyArray<Schedule.ScheduleStep> }> }).entries) {
-          rewoundSystems(schedule.steps, into)
+          collectRewoundSystems(schedule.steps, into)
         }
       }
     }
+  }
+  const rewoundSystemsCache = new WeakMap<object, ReadonlyArray<SystemDefinition<any, any, any>>>()
+  const rewoundSystemsOf = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): ReadonlyArray<SystemDefinition<any, any, any>> => {
+    let list = rewoundSystemsCache.get(schedule)
+    if (list === undefined) {
+      const set = new Set<SystemDefinition<any, any, any>>()
+      collectRewoundSystems(schedule.steps, set)
+      list = [...set]
+      rewoundSystemsCache.set(schedule, list)
+    }
+    return list
   }
 
   const checkpoint = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): Checkpoint.Checkpoint<Root> => {
     if (frameOpen) throw openFrameDefect("runtime.checkpoint")
     if (inTick) throw new Error("runtime.checkpoint was called while a schedule is running: the running systems' writes are not committed yet; take it between ticks")
-    const systems = new Set<SystemDefinition<any, any, any>>()
-    rewoundSystems(schedule.steps, systems)
-    const readers = new Map<SystemDefinition<any, any, any>, readonly [number, number, number, number] | undefined>()
-    for (const system of systems) {
-      const reader = slots.get(system)?.reader
-      readers.set(system, reader === undefined ? undefined : [reader.since, reader.lastRun, reader.streamSince, reader.streamLastRun])
+    const systems = rewoundSystemsOf(schedule)
+    const positions = new Float64Array(systems.length * 4)
+    for (let i = 0; i < systems.length; i++) {
+      const reader = slots.get(systems[i]!)?.reader
+      const base = i * 4
+      if (reader === undefined) {
+        positions[base] = -1
+      } else {
+        positions[base] = reader.since
+        positions[base + 1] = reader.lastRun
+        positions[base + 2] = reader.streamSince
+        positions[base + 3] = reader.streamLastRun
+      }
     }
     const mark: RuntimeMark = {
       owner: checkpointOwner,
       world: world.takeMark(),
       frame: frameCount,
-      resources: new Map(resources),
-      resourceChangedAt: new Map(resourceChangedAt),
-      currentMachines: new Map(currentMachines),
-      pendingMachines: new Map(pendingMachines),
-      previousMachines: new Map(previousMachines),
-      pendingCommands: pendingCommands.slice(),
-      pendingOrigins: pendingOrigins.slice(),
+      resourceValues: resourceStore.values.slice(),
+      resourcePresent: resourceStore.present.slice(),
+      resourceChangedAt: resourceChangedAt.slice(),
+      currentMachines: machineCurrent.slice(),
+      pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
+      previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
+      pendingCommands: pendingCommands.snapshot(),
+      pendingOrigins: pendingOrigins.length === 0 ? undefined : pendingOrigins.slice(),
       events: events.mark(),
       transitionEvents: transitionEvents.mark(),
       relationFailures: relationFailures.mark(),
       rewindables: rewindables === undefined ? undefined : RewindableInternal.saveAll(rewindables),
       droppedRelations: droppedRelations.mark(),
-      readers,
+      readerSystems: systems,
+      readerPositions: positions,
       released: undefined
     }
     runtimeMarks.push(mark)
@@ -3378,7 +3930,7 @@ const makeValidatedRuntime = <
   }
 
   /** Gives a reader outside the rewound schedule what the rewind changed, for its next run. */
-  const revert = (reader: ReaderState, rewound: WorldRewind, putBack: ReadonlySet<symbol>): void => {
+  const revert = (reader: ReaderState, rewound: WorldRewind, putBack: ReadonlySet<number>): void => {
     const reverts = reader.reverts ??= { added: new Map(), changed: new Map(), seen: new Map(), removed: new Map(), despawned: new Set(), resources: new Set() }
     addAll(reverts.added, rewound.back)
     addAll(reverts.changed, rewound.back)
@@ -3396,7 +3948,7 @@ const makeValidatedRuntime = <
       }
     }
     for (const id of rewound.despawned) reverts.despawned.add(id)
-    for (const key of putBack) reverts.resources.add(key)
+    for (const slot of putBack) reverts.resources.add(slot)
     // Removals made after the checkpoint that the reader had not read yet: the rewind took them back.
     for (const [ordinal, id, at] of rewound.removedAfter) {
       if (at <= reader.lastRun) continue
@@ -3409,7 +3961,11 @@ const makeValidatedRuntime = <
     }
   }
 
-  const restoreMap = <K, V>(target: Map<K, V>, from: ReadonlyMap<K, V>): void => {
+  const restoreOptionalMap = <K, V>(target: Map<K, V>, from: ReadonlyMap<K, V> | undefined): void => {
+    if (from === undefined) {
+      if (target.size > 0) target.clear()
+      return
+    }
     target.clear()
     for (const [key, value] of from) target.set(key, value)
   }
@@ -3426,22 +3982,67 @@ const makeValidatedRuntime = <
       if (failed !== undefined) return Result.failure({ _tag: "RestoreFailed", service: failed.service, error: failed.error })
     }
     const index = runtimeMarks.indexOf(mark)
-    // Resources written after the checkpoint: the rewind puts each back.
-    const putBack = new Set<symbol>()
-    for (const [key, at] of resourceChangedAt) if (at > mark.world.tick) putBack.add(key)
-    const rewound = world.rewindToMark(mark.world)
+
+    // Restore rewound schedule readers first and detect whether any outside reader needs a diff.
+    rewindEpoch += 1
+    const epoch = rewindEpoch
+    const systems = mark.readerSystems
+    const positions = mark.readerPositions
+    for (let i = 0; i < systems.length; i++) {
+      const system = systems[i]!
+      const reader = slots.get(system)?.reader
+      if (reader === undefined) continue
+      const base = i * 4
+      const since = positions[base]!
+      if (since < 0) {
+        // A system first run after the checkpoint starts over, as if it never
+        // ran: unregistered, so it holds nothing until its first run again.
+        forgetSlot(system, reader)
+        continue
+      }
+      reader.rewindMark = epoch
+      reader.since = since
+      reader.lastRun = positions[base + 1]!
+      reader.streamSince = positions[base + 2]!
+      reader.streamLastRun = positions[base + 3]!
+      reader.reverts = undefined
+    }
+    let needsDiff = false
+    for (const reader of allReaders) {
+      if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) {
+        needsDiff = true
+        break
+      }
+    }
+
+    let putBack: Set<number> | undefined
+    if (needsDiff) {
+      putBack = new Set<number>()
+      for (let slot = 0; slot < resourceChangedAt.length; slot++) {
+        if (resourceChangedAt[slot]! > mark.world.tick) putBack.add(slot)
+      }
+    }
+    const rewound = world.rewindToMark(mark.world, needsDiff)
     for (let newer = index + 1; newer < runtimeMarks.length; newer++) runtimeMarks[newer]!.released = "rewound"
     runtimeMarks.length = index + 1
 
-    restoreMap(resources, mark.resources)
-    restoreMap(resourceChangedAt, mark.resourceChangedAt)
-    restoreMap(currentMachines, mark.currentMachines)
-    restoreMap(pendingMachines, mark.pendingMachines)
-    restoreMap(previousMachines, mark.previousMachines)
-    pendingCommands.length = 0
-    for (const command of mark.pendingCommands) pendingCommands.push(command)
+    const savedResValues = mark.resourceValues
+    for (let slot = 0; slot < savedResValues.length; slot++) {
+      resourceStore.values[slot] = savedResValues[slot]
+    }
+    resourceStore.present.set(mark.resourcePresent)
+    resourceChangedAt.set(mark.resourceChangedAt)
+    const savedMachines = mark.currentMachines
+    for (let slot = 0; slot < machineCurrent.length; slot++) {
+      machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
+    }
+    restoreOptionalMap(pendingMachines, mark.pendingMachines)
+    restoreOptionalMap(previousMachines, mark.previousMachines)
+    pendingCommands.restore(mark.pendingCommands)
     pendingOrigins.length = 0
-    for (const origin of mark.pendingOrigins) pendingOrigins.push(origin)
+    if (mark.pendingOrigins !== undefined) {
+      for (let i = 0; i < mark.pendingOrigins.length; i++) pendingOrigins.push(mark.pendingOrigins[i]!)
+    }
     // Host readers copy what the undone ticks published before the streams go back.
     if (hostReaders.active()) {
       hostReaders.pull()
@@ -3453,27 +4054,11 @@ const makeValidatedRuntime = <
     droppedRelations.rewind(mark.droppedRelations, mark.world.tick)
     releaseStreams()
 
-    const inside = new Set<ReaderState>()
-    for (const [system, positions] of mark.readers) {
-      const reader = slots.get(system)?.reader
-      if (reader === undefined) continue
-      if (positions === undefined) {
-        // A system first run after the checkpoint starts over, as if it never
-        // ran: unregistered, so it holds nothing until its first run again.
-        forgetSlot(system, reader)
-        continue
+    if (needsDiff) {
+      for (const reader of allReaders) {
+        // A reader that has not run since the checkpoint never saw what the rewind undid.
+        if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) revert(reader, rewound, putBack!)
       }
-      inside.add(reader)
-      const [since, lastRun, streamSince, streamLastRun] = positions
-      reader.since = since
-      reader.lastRun = lastRun
-      reader.streamSince = streamSince
-      reader.streamLastRun = streamLastRun
-      reader.reverts = undefined
-    }
-    for (const reader of allReaders) {
-      // A reader that has not run since the checkpoint never saw what the rewind undid.
-      if (!inside.has(reader) && reader.lastRun > mark.world.tick) revert(reader, rewound, putBack)
     }
     return succeeded
   }
@@ -3495,9 +4080,25 @@ const makeValidatedRuntime = <
     services: providedServices,
     resourceValues: options.resources as Resources,
     machineValues: providedMachines,
-    tick(...schedules) {
-      return tickUnsafe(schedules) as never
-    },
+    tick: (function (s0?: ExecutableScheduleDefinition<S, any, any, any, any>) {
+      if (arguments.length === 1 && !debugEnabled && hostListeners.size === 0 && !tracing) {
+        if (frameOpen) throw openFrameDefect("runtime.tick")
+        if (ticking) throw new Error("runtime.tick cannot run inside another tick")
+        ticking = true
+        inTick = true
+        try {
+          advanceFrame()
+          if (changedMachines.size > 0) changedMachines.clear()
+          return runCompiled(s0!)
+        } finally {
+          ticking = false
+          inTick = false
+        }
+      }
+      const schedules = new Array<ExecutableScheduleDefinition<S, any, any, any, any>>(arguments.length)
+      for (let i = 0; i < arguments.length; i++) schedules[i] = arguments[i]
+      return tickUnsafe(schedules)
+    }) as Runtime<S, Services, Resources, Root, Machines>["tick"],
     tryTick: tryRunSchedule,
     // The gate is type-only: the functions exist on every runtime.
     snapshot: snapshot as unknown as Snapshot.Gate<S, typeof snapshot>,
@@ -3517,7 +4118,7 @@ const makeValidatedRuntime = <
   const keyedNames = <A extends { readonly key: symbol }>(entries: Iterable<readonly [string, A]>): Map<symbol, string> =>
     new Map([...entries].map(([name, value]) => [value.key, name] as const))
   debugNames = {
-    resources: keyedNames(resourcesByName),
+    resources: new Map(resourceDescriptors.map((descriptor) => [descriptor.key, descriptor.name] as const)),
     events: keyedNames((Object.values(options.schema.events) as ReadonlyArray<Descriptor.Any>).map((descriptor) => [descriptor.name, descriptor] as const)),
     machines: keyedNames(machinesByName),
     relations: keyedNames(relationsByName)
@@ -3540,26 +4141,30 @@ const makeValidatedRuntime = <
     const only = filter?.entities === undefined ? undefined : new Set(filter.entities)
     const limit = filter?.limit ?? Number.POSITIVE_INFINITY
     const entities: Array<Debug.EntityDump> = []
-    for (const record of [...world.records.values()].sort((left, right) => left.id - right.id)) {
-      if (entities.length >= limit) break
-      if (only !== undefined && !only.has(record.id)) continue
-      if (!required.every((ordinal) => world.has(record, ordinal))) continue
+    world.forEachRecord((record) => {
+      if (entities.length >= limit) return
+      if (only !== undefined && !only.has(record.id)) return
+      if (!required.every((ordinal) => world.has(record, ordinal))) return
       const components: Record<string, unknown> = {}
-      for (const ordinal of record.held) components[world.descriptorAt(ordinal).name] = world.valueAt(record, ordinal)
+      world.forEachHeld(record, (ordinal) => {
+        components[world.descriptorAt(ordinal).name] = world.valueAt(record, ordinal)
+      })
       const relations: Record<string, number> = {}
       for (const relation of world.relationDefinitions) {
         const target = world.relationTarget(relation, record.id)
         if (target !== undefined) relations[relation.name] = target
       }
       entities.push({ id: record.id, components, relations })
-    }
+    })
     const dumpedResources: Record<string, unknown> = {}
-    for (const [name, descriptor] of resourcesByName) {
-      if (resources.has(descriptor.key)) dumpedResources[name] = resources.get(descriptor.key)
+    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
+      if (resourceStore.present[slot] === 1) {
+        dumpedResources[resourceDescriptors[slot]!.name] = Cells.readSlotValue(resourceStore, slot)
+      }
     }
     const dumpedMachines: Record<string, Debug.MachineDump> = {}
     for (const [name, machine] of machinesByName) {
-      const current = currentMachines.get(machine.key)
+      const current = getMachine(machine.key)
       if (current === undefined) continue
       const pending = pendingMachines.get(machine.key)
       const previous = previousMachines.get(machine.key)
@@ -3569,15 +4174,19 @@ const makeValidatedRuntime = <
         ...(previous === undefined ? {} : { previous: previous as Machine.AnyValue })
       }
     }
+    const pendingList = new Array<{ readonly tag: string; readonly system: string }>(pendingCommands.length)
+    for (let i = 0; i < pendingCommands.length; i++) {
+      pendingList[i] = { tag: commandTag(pendingCommands.kinds[i]!), system: pendingOrigins[i] ?? "(unknown)" }
+    }
     return {
       version: 1,
       frame: frameCount,
       tick: world.currentTick(),
-      entityCount: world.records.size,
+      entityCount: world.recordCount(),
       entities,
       resources: dumpedResources,
       machines: dumpedMachines,
-      pendingCommands: pendingCommands.map((command, index) => ({ tag: command.tag, system: pendingOrigins[index] ?? "(unknown)" }))
+      pendingCommands: pendingList
     }
   }
 
@@ -3715,11 +4324,13 @@ const makeValidatedRuntime = <
     return Result.success(cursor)
   }
 
+  let describeOnlySchedules = new Set<string>()
   const handle: Debug.Handle<S, Root> = {
     beginFrame: beginFrame as Debug.Handle<S, Root>["beginFrame"],
-    nameSchedules(named) {
+    nameSchedules(named, opts) {
       scheduleNames.clear()
       for (const [name, schedule] of Object.entries(named)) scheduleNames.set(schedule, name)
+      describeOnlySchedules = new Set(opts?.describeOnly ?? [])
     },
     declareHostEvents(declared) {
       hostEvents = new Set(declared.map((descriptor) => descriptor.name))
@@ -3730,7 +4341,7 @@ const makeValidatedRuntime = <
     describe: () => DebugInternal.describe({
       schema: options.schema,
       machines: [...new Set(machinesByName.values())],
-      currentMachine: (machine) => currentMachines.get(machine.key) as Machine.AnyValue | undefined,
+      currentMachine: (machine) => getMachine(machine.key) as Machine.AnyValue | undefined,
       providesMachine: (machine) => providedMachineKeys.has(machine.key),
       scopes: options.scopeDefinitions,
       providedServices: Object.keys(providedServices),
@@ -3754,8 +4365,11 @@ const makeValidatedRuntime = <
       nextStateReplacements: [...nextStateReplacements.values()],
       staleTargets: [...staleTargets.values()],
       streamLosses: [...streamLosses.values()],
-      hasResource: (descriptor) => resources.has(descriptor.key),
-      schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const)
+      hasResource: (descriptor) => hasResourceKey(descriptor.key),
+      schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
+      describeOnlySchedules,
+      declaredSaveSchema: options.saves?.schema,
+      declaredSaveVersion: options.saves?.latest
     }),
     dump,
     observe(listener) {
@@ -3781,9 +4395,9 @@ const makeValidatedRuntime = <
     population: () => {
       const components: Record<string, number> = {}
       for (const descriptor of Object.values(options.schema.components) as ReadonlyArray<Descriptor<"component", string, unknown>>) {
-        components[descriptor.name] = world.membersOf(world.ordinalOf(descriptor)).size
+        components[descriptor.name] = world.memberCount(world.ordinalOf(descriptor))
       }
-      return { entities: world.records.size, components }
+      return { entities: world.recordCount(), components }
     },
     frame: () => frameCount
   }
@@ -3815,11 +4429,12 @@ const makeValidatedRuntime = <
  */
 export const make = <
   S extends Schema.Any,
-  const ProvidedServices extends RuntimeServices<any>,
+  const ProvidedServices extends RuntimeServices<Record<string, unknown>>,
   const Resources extends RuntimeResources<S> = {},
   Root = unknown,
   const ProvidedMachines extends RuntimeMachines<any> = RuntimeMachines,
-  const Enabled extends Debug.Option | undefined = undefined
+  const Enabled extends Debug.Option | undefined = undefined,
+  const Checkpoints extends number = 16
 >(options: {
   readonly schema: S
   readonly services: ProvidedServices
@@ -3832,14 +4447,20 @@ export const make = <
   readonly debug?: Enabled
   /** The game's save migrations (`Snapshot.migrations`), applied by `restore`. */
   readonly saves?: Snapshot.Migrations
-  /** How many checkpoints `runtime.checkpoint` keeps, a positive whole number ({@link Checkpoint.defaultWindow} by default). */
-  readonly checkpoints?: number
+  /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number ({@link Checkpoint.defaultWindow} by default) or a {@link Checkpoint.window} result. */
+  readonly checkpoints?: [Checkpoints] extends [Checkpoint.Window]
+    ? Checkpoints
+    : ValidLiteralPositiveWhole<
+        Checkpoints,
+        "checkpoints must be a positive whole number (1 or more)",
+        "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
+      >
 }): MakeRuntimeResult<S, Simplify<RuntimeServicesOf<ProvidedServices>>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled> => {
   const validated = collectConstructedRegistryValues(options.schema.resources, options.resources)
   if (!validated.ok) {
     return Result.failure({ resources: validated.error }) as never
   }
-  const checkpoints = options.checkpoints ?? Checkpoint.defaultWindow
+  const checkpoints = (options.checkpoints as number | undefined) ?? Checkpoint.defaultWindow
   if (!Number.isSafeInteger(checkpoints) || checkpoints < 1) {
     throw new Error(`Game.Runtime.make: checkpoints must be a positive whole number, got ${checkpoints}`)
   }

@@ -270,8 +270,10 @@ describe("system local state", () => {
     const first = define()
     const second = define()
     const runtime = make()
-    runtime.tick(Game.Schedule(first, second))
-    runtime.tick(Game.Schedule(first, second))
+    runtime.tick(Game.Schedule(first))
+    runtime.tick(Game.Schedule(second))
+    runtime.tick(Game.Schedule(first))
+    runtime.tick(Game.Schedule(second))
     expect(seen).toEqual([1, 1, 2, 2])
   })
 

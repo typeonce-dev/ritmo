@@ -116,12 +116,13 @@ describe("the exit phase of a transition", () => {
 
   it("cannot contain applyDeferred()", () => {
     const Noop = Game.System("ExitPhase/Noop", {}, () => {})
-    // A nested schedule hides the marker from the types; the build still rejects it.
     const nested = Game.Schedule(Noop, Game.Schedule.applyDeferred())
-    expect(() => Game.Schedule.onExit(Flow, "Playing", [nested])).toThrow(
+    const onExitErased = Game.Schedule.onExit as (...args: ReadonlyArray<unknown>) => unknown
+    const onTransitionErased = Game.Schedule.onTransition as (...args: ReadonlyArray<unknown>) => unknown
+    expect(() => onExitErased(Flow, "Playing", [nested])).toThrow(
       "onExit and onTransition schedules cannot contain applyDeferred()"
     )
-    expect(() => Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [nested])).toThrow("cannot contain applyDeferred()")
+    expect(() => onTransitionErased(Flow, ["Playing", "Menu"], [nested])).toThrow("cannot contain applyDeferred()")
     expect(() => Game.Schedule.onEnter(Flow, "Menu", [nested])).not.toThrow()
   })
 })

@@ -46,6 +46,10 @@ describe("descriptor meta", () => {
     Descriptor.ConstructedComponent(HealthSchema)("MetaTypes/Typo", { meta: { hpp: { unit: "points" } } })
     // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
     Descriptor.Resource<Health>()("MetaTypes/TypoResource", { meta: { mana: { unit: "points" } } })
+    // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
+    Descriptor.ConstructedResource(HealthSchema)("MetaTypes/TypoConstructedResource", { meta: { mana: { unit: "points" } } })
+    // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
+    Descriptor.TransientResource<Health>()("MetaTypes/TypoTransientResource", { meta: { mana: { unit: "points" } } })
     // @ts-expect-error this value has no fields: meta describes the top-level fields of an object value
     Descriptor.Resource<number>()("MetaTypes/Gold", { meta: { toFixed: { unit: "coins" } } })
   })

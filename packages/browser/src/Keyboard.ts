@@ -658,19 +658,43 @@ export const actions = <const B extends Bindings>(
   // Fixed at creation: a rebind swaps keys, never the actions. Vector
   // actions are tracked as their four directions.
   const names = Object.keys(flatten(initial))
+  const buttonActionNames: Array<string> = []
+  const analogActionNames: Array<string> = []
+  const vectorActionSpecs: Array<{ readonly name: string; readonly up: string; readonly down: string; readonly left: string; readonly right: string }> = []
+  for (const [name, entry] of Object.entries(initial)) {
+    if (isVectorBinding(entry)) {
+      vectorActionSpecs.push({
+        name,
+        up: directionName(name, "up"),
+        down: directionName(name, "down"),
+        left: directionName(name, "left"),
+        right: directionName(name, "right")
+      })
+    } else if (isAnalogBinding(entry)) analogActionNames.push(name)
+    else buttonActionNames.push(name)
+  }
   let bindings = flatten(initial)
   const actionsByToken = new Map<string, Array<string>>()
+  const tokensByName = new Map<string, ReadonlyArray<string>>()
   // Off while the bindings use Ctrl or Cmd as a button: then every key pressed with them is the game's.
   let leavesShortcuts = true
+  let heldVersion = 0
+  let cachedSteady: Snapshot<B> | undefined
+  let cachedSteadyFlat: Readonly<Record<string, ActionState>> | undefined
+  let cachedSteadyVersion = -1
   const index = (): void => {
     actionsByToken.clear()
+    tokensByName.clear()
     for (const name of names) {
+      const tokens: Array<string> = []
       for (const binding of bindings[name]!) {
         const token = bindingToken(binding)
+        tokens.push(token)
         const bound = actionsByToken.get(token)
         if (bound) bound.push(name)
         else actionsByToken.set(token, [name])
       }
+      tokensByName.set(name, tokens)
     }
     leavesShortcuts = !shortcutModifierTokens.some((token) => actionsByToken.has(token))
   }
@@ -706,6 +730,7 @@ export const actions = <const B extends Bindings>(
     if (!holding) return
     heldTokens.delete(token)
     codesByToken.delete(token)
+    heldVersion += 1
     for (const name of holding) released.add(name)
   }
 
@@ -752,6 +777,7 @@ export const actions = <const B extends Bindings>(
       }
       if (heldTokens.has(token)) continue
       heldTokens.set(token, new Set(bound))
+      heldVersion += 1
       for (const name of bound) pressed.add(name)
     }
     if (handled && preventDefault) {
@@ -778,6 +804,7 @@ export const actions = <const B extends Bindings>(
   }
 
   const onBlur = (): void => {
+    if (heldTokens.size > 0) heldVersion += 1
     for (const holding of heldTokens.values()) {
       for (const name of holding) released.add(name)
     }
@@ -791,8 +818,9 @@ export const actions = <const B extends Bindings>(
   host.addEventListener("blur", onBlur)
 
   const isHeld = (name: string): boolean => {
-    for (const binding of bindings[name]!) {
-      if (heldTokens.get(bindingToken(binding))?.has(name)) return true
+    const tokens = tokensByName.get(name)!
+    for (let i = 0; i < tokens.length; i++) {
+      if (heldTokens.get(tokens[i]!)?.has(name)) return true
     }
     return false
   }
@@ -801,24 +829,63 @@ export const actions = <const B extends Bindings>(
   const live: Actions<B> & WithFlatStates & ReportsBoundKeys = {
     [boundKeys]: () => labelsOf(bindings),
     snapshot() {
+      const noEdges = pressed.size === 0 && released.size === 0
+      if (noEdges && cachedSteady !== undefined && cachedSteadyVersion === heldVersion) {
+        last = cachedSteadyFlat!
+        return cachedSteady
+      }
       const states: Record<string, ActionState> = {}
-      for (const name of names) {
-        const held = isHeld(name)
-        const isPressed = pressed.has(name)
-        const isReleased = released.has(name) && !held
-        states[name] = held || isPressed || isReleased ? { held, pressed: isPressed, released: isReleased } : idleState
+      let used = false
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i]!
+        const held = heldTokens.size > 0 && isHeld(name)
+        const isPressed = pressed.size > 0 && pressed.has(name)
+        const isReleased = released.size > 0 && released.has(name) && !held
+        if (held || isPressed || isReleased) {
+          states[name] = { held, pressed: isPressed, released: isReleased }
+          if (held || isPressed) used = true
+        } else {
+          states[name] = idleState
+        }
       }
       // V8 allocates a new table on every clear(), even of an empty set, and this runs every frame.
       if (pressed.size > 0) pressed.clear()
       if (released.size > 0) released.clear()
       last = states
-      return assemble(initial, (name) => states[name]!, anyUsed(states)) as Snapshot<B>
+      const actionsOut: Record<string, ActionState> = {}
+      for (let i = 0; i < buttonActionNames.length; i++) {
+        const name = buttonActionNames[i]!
+        actionsOut[name] = states[name]!
+      }
+      const vectorsOut: Record<string, Vector> = {}
+      for (let i = 0; i < vectorActionSpecs.length; i++) {
+        const spec = vectorActionSpecs[i]!
+        vectorsOut[spec.name] = digital(
+          states[spec.up]!.held,
+          states[spec.down]!.held,
+          states[spec.left]!.held,
+          states[spec.right]!.held
+        )
+      }
+      const analogsOut: Record<string, number> = {}
+      for (let i = 0; i < analogActionNames.length; i++) {
+        const name = analogActionNames[i]!
+        analogsOut[name] = states[name]!.held ? 1 : 0
+      }
+      const result = { actions: actionsOut, vectors: vectorsOut, analogs: analogsOut, used } as Snapshot<B>
+      if (noEdges) {
+        cachedSteady = result
+        cachedSteadyFlat = states
+        cachedSteadyVersion = heldVersion
+      }
+      return result
     },
     [flatStates]: () => last,
     rebind(next) {
       const before = names.filter(isHeld)
       bindings = flatten(next)
       index()
+      heldVersion += 1
       // A held key keeps only the actions still bound to it; new ones wait for a fresh press.
       for (const [token, holding] of heldTokens) {
         const bound = actionsByToken.get(token) ?? []

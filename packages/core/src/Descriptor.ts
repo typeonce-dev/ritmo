@@ -189,15 +189,29 @@ type PlainEncoded<Encoded> = false extends PlainData<Encoded>
   ? "the saved form of this schema is not plain data: decode it from numbers, strings, booleans, null, arrays, and objects"
   : never
 
+type HasUnknown<T, Depth extends ReadonlyArray<0> = []> =
+  0 extends 1 & T ? false
+  : [unknown] extends [T] ? true
+  : Depth["length"] extends 6 ? false
+  : T extends ReadonlyArray<infer Item> ? HasUnknown<Item, [...Depth, 0]>
+  : T extends object ? { readonly [K in keyof T]: K extends symbol ? false : HasUnknown<T[K], [...Depth, 0]> }[keyof T]
+  : false
+
+type UnknownTypeRejection<Type> = true extends HasUnknown<Type>
+  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): narrow the value with z.unknown().refine(guard) or a typed schema"
+  : never
+
 /** The message naming what is wrong with schema `S`, or `never` when Ritmo can validate and save with it. */
 export type CodecRejection<S> = S extends StandardSchema<infer Encoded, infer Type>
-  ? S extends { readonly "~encode": StandardSchema<infer EncodeInput, infer EncodeOutput> }
-    ? [Type] extends [EncodeInput]
-      ? [EncodeOutput] extends [Encoded] ? PlainEncoded<Encoded>
-      : "its ~encode does not return the saved form the schema decodes: make ~encode the schema's inverse"
-    : "its ~encode does not take the value the schema decodes: make ~encode the schema's inverse"
-  : [Type] extends [Encoded] ? PlainEncoded<Encoded>
-  : "this schema changes its value when it decodes (an Option, a Map, a Date, a class): give it a ~encode schema back to the saved form (the skill's codec helper for Zod or Effect, or the reverse schema by hand)"
+  ? [UnknownTypeRejection<Type>] extends [never]
+    ? S extends { readonly "~encode": StandardSchema<infer EncodeInput, infer EncodeOutput> }
+      ? [Type] extends [EncodeInput]
+        ? [EncodeOutput] extends [Encoded] ? PlainEncoded<Encoded>
+        : "its ~encode does not return the saved form the schema decodes: make ~encode the schema's inverse"
+      : "its ~encode does not take the value the schema decodes: make ~encode the schema's inverse"
+    : [Type] extends [Encoded] ? PlainEncoded<Encoded>
+    : "this schema changes its value when it decodes (an Option, a Map, a Date, a class): give it a ~encode schema back to the saved form (the skill's codec helper for Zod or Effect, or the reverse schema by hand)"
+    : UnknownTypeRejection<Type>
   : never
 
 /** The schema argument of a constructed descriptor, or the message naming what is wrong with it. */
@@ -321,9 +335,25 @@ export type MetaField<Value> = [Value] extends [ReadonlyArray<unknown>] ? never
   : never
 
 // Rejections are objects: a message string would intersect with the given literal to `never`.
+type CheckedRange<Given> =
+  Given extends readonly [infer Min extends number, infer Max extends number]
+    ? CompareNum<Min, Max> extends "1"
+      ? { readonly __fixMeta__: "`range` must be [min, max] with min <= max" }
+      : CompareNum<Min, Max> extends "unknown"
+        ? { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
+        : readonly [min: number, max: number]
+    : { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
+
 type CheckedFieldMeta<Field, Given> = {
-  readonly [Key in keyof Given]: Key extends "unit" | "hint" ? Given[Key] extends string ? string : { readonly __fixMeta__: "`unit` and `hint` are strings" }
-    : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? readonly [min: number, max: number]
+  readonly [Key in keyof Given]: Key extends "unit" | "hint"
+    ? Given[Key] extends ""
+      ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty strings" }
+      : Given[Key] extends string
+        ? string extends Given[Key]
+          ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty literal strings" }
+          : string
+        : { readonly __fixMeta__: "`unit` and `hint` are strings" }
+    : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? CheckedRange<Given[Key]>
       : { readonly __fixMeta__: "`range` is only for number fields: describe this field with `unit` or `hint`" }
     : { readonly __fixMeta__: "a field's meta has only `unit`, `range`, and `hint`" }
 }
@@ -497,11 +527,18 @@ type NameInSecondCall<Constructor extends string> =
  * every other descriptor constructor). Use `unknown` for a value no system
  * reads, and `Descriptor.Tag` for a marker.
  *
+ * For a flat record of 1–8 required `number` fields (such as positions,
+ * velocities, or bounds), use {@link NumericRecord} instead: it stores fields
+ * unboxed in planar `Float64Array` columns (identically in debug and release)
+ * and `Game.Query.changed` compares each field by value so an equal value
+ * written again is not a change. Use `Component` for unsaved primitives,
+ * unions, or records with non-numeric/optional/nested fields.
+ *
  * @example
  * ```ts
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
  * // What an entity is, replaced with commands.insert and never written by a query:
  * const EnemyKind = Descriptor.Component<"grunt" | "boss">()("Game/EnemyKind", { immutable: true })
+ * const Label = Descriptor.Component<{ readonly text: string }>()("Game/Label")
  * ```
  */
 export const Component = <Value>(_name?: NameInSecondCall<"Component">): CheckedValue<"component", Value, <const Name extends string, const Options extends ComponentOptions = {}>(
@@ -516,19 +553,25 @@ export const Component = <Value>(_name?: NameInSecondCall<"Component">): Checked
  * (`setRaw`, `Game.Command.entryRaw`) and saved values are decoded by it,
  * and snapshots save its values through its `"~encode"`.
  *
- * Use this for every component a snapshot saves, and for values that should
- * never exist in the world in an unvalidated shape (vectors, sizes, ids).
- * `Raw` (what the raw APIs take) is the schema's saved form. The options
- * are {@link ComponentOptions}: `immutable`, and `meta` for each field's
- * unit, range, and hint ({@link FieldMeta}).
+ * Use {@link NumericRecord} instead when the component is a flat record of 1–8
+ * required plain numbers with no custom refinements (positions, velocities,
+ * sizes): `NumericRecord` is saveable out of the box, stores fields unboxed in
+ * planar `Float64Array` columns, and compares fields by value on
+ * `Game.Query.changed` (an equal value written again is not a change). Use
+ * `ConstructedComponent` for records with non-numeric, optional, or nested
+ * fields, or custom schema refinements (bounds, integers, brands). `Raw` (what
+ * the raw APIs take) is the schema's saved form. The options are
+ * {@link ComponentOptions}: `immutable`, and `meta` for each field's unit,
+ * range, and hint ({@link FieldMeta}).
  *
  * @example
  * ```ts
- * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
+ * // A record with a non-numeric field or schema refinement:
+ * const Loot = Descriptor.ConstructedComponent(z.object({ label: z.string(), amount: z.number().min(0) }))("Game/Loot")
  * // A tuning value that says what its number means:
- * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Game/Health", {
+ * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Game/Health", {
  *   meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left; 0 despawns the entity." } }
  * })
  * ```
@@ -575,9 +618,182 @@ export const Tag = <const Name extends string>(
 ): Named<Name, ConstructedDescriptor<"component", Name, {}, {}, SchemaIssues>> =>
   makeConstructedDescriptor("component", name, tagSchema) as never
 
-const tagSchema = standard<{}>((raw) =>
-  typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object")
+const tagSchema = standard<{}>(
+  (raw) => typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object"),
+  { type: "object", properties: {}, additionalProperties: false, description: "ritmo/Tag" }
 )
+
+/**
+ * The record value of a {@link NumericRecord} component: one readonly `number`
+ * field per declared name, with no optional or extra fields.
+ */
+export type NumericRecordValue<Fields extends ReadonlyArray<string>> = {
+  readonly [Field in Fields[number]]: number
+}
+
+/**
+ * A component descriptor built with {@link NumericRecord}: a saveable
+ * constructed component stored unboxed in planar `Float64Array` columns in
+ * both debug and release runtimes.
+ */
+export interface NumericRecordDescriptor<
+  out Name extends string,
+  Fields extends ReadonlyArray<string>
+> extends ConstructedDescriptor<"component", Name, NumericRecordValue<Fields>, NumericRecordValue<Fields>, SchemaIssues> {
+  readonly numericRecord: true
+  readonly fields: Fields
+}
+
+type DuplicateField<Fields extends ReadonlyArray<string>, Seen extends string = never> =
+  Fields extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
+    ? Head extends Seen ? Head : DuplicateField<Tail, Seen | Head>
+    : never
+
+type NonLiteralField<Fields extends ReadonlyArray<string>> =
+  Fields extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
+    ? string extends Head ? "field names must be non-empty literal strings"
+      : Head extends "" ? "field names must be non-empty literal strings"
+      : NonLiteralField<Tail>
+    : never
+
+/** Validates the field tuple of {@link NumericRecord}: 1..8 distinct non-empty literal field names. */
+type CheckedNumericFields<Fields extends ReadonlyArray<string>> =
+  number extends Fields["length"] ? "NumericRecord needs a literal tuple of 1 to 8 field names (e.g. [\"x\", \"y\"])"
+  : Fields["length"] extends 0 ? "NumericRecord needs at least one field name (e.g. [\"x\", \"y\"])"
+  : Fields["length"] extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+    ? [NonLiteralField<Fields>] extends [never]
+      ? [DuplicateField<Fields>] extends [never]
+        ? Fields
+        : `NumericRecord lists field "${DuplicateField<Fields>}" more than once: each field name must be unique`
+      : NonLiteralField<Fields>
+    : "NumericRecord supports at most 8 numeric fields; split larger records into separate components or use ConstructedComponent"
+
+const makeNumericRecordSchema = <Fields extends ReadonlyArray<string>>(fields: Fields): StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>> => {
+  const properties: Record<string, { readonly type: "number" }> = {}
+  const allowed = new Set<string>()
+  for (const field of fields) {
+    properties[field] = { type: "number" }
+    allowed.add(field)
+  }
+  const fieldCount = fields.length
+  const jsonSchema = {
+    type: "object",
+    properties,
+    required: [...fields],
+    additionalProperties: false
+  }
+  const hasOwn = Object.prototype.hasOwnProperty
+  const fail = (message: string) => ({ issues: [{ message, path: [] as ReadonlyArray<PropertyKey> }] })
+  const validate: StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>>["~standard"]["validate"] =
+    fieldCount === 2 && fields[0] === "x" && fields[1] === "y"
+      ? (raw: unknown) => {
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("Expected an object")
+          const record = raw as { readonly x?: unknown; readonly y?: unknown }
+          const x = record.x
+          if (typeof x !== "number" || !Number.isFinite(x)) {
+            return hasOwn.call(record, "x") ? fail("Expected finite number for field \"x\"") : fail("Missing required field \"x\"")
+          }
+          const y = record.y
+          if (typeof y !== "number" || !Number.isFinite(y)) {
+            return hasOwn.call(record, "y") ? fail("Expected finite number for field \"y\"") : fail("Missing required field \"y\"")
+          }
+          let count = 0
+          for (const key in record) {
+            if (hasOwn.call(record, key)) count++
+          }
+          if (count !== 2) {
+            for (const key in record) {
+              if (hasOwn.call(record, key) && key !== "x" && key !== "y") return fail(`Unexpected field "${key}"`)
+            }
+          }
+          return { value: { x, y } as unknown as NumericRecordValue<Fields> }
+        }
+      : (raw: unknown) => {
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("Expected an object")
+          const record = raw as Record<string, unknown>
+          const out: Record<string, number> = {}
+          for (let i = 0; i < fieldCount; i++) {
+            const field = fields[i]!
+            const value = record[field]
+            if (typeof value !== "number" || !Number.isFinite(value)) {
+              return hasOwn.call(record, field)
+                ? fail(`Expected finite number for field "${field}"`)
+                : fail(`Missing required field "${field}"`)
+            }
+            out[field] = value
+          }
+          let count = 0
+          for (const key in record) {
+            if (hasOwn.call(record, key)) count++
+          }
+          if (count !== fieldCount) {
+            for (const key in record) {
+              if (hasOwn.call(record, key) && !allowed.has(key)) return fail(`Unexpected field "${key}"`)
+            }
+          }
+          return { value: out as NumericRecordValue<Fields> }
+        }
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "ritmo",
+      validate,
+      jsonSchema: { input: () => jsonSchema }
+    } as StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>>["~standard"]
+  }
+}
+
+/**
+ * Defines a flat numeric record component stored unboxed in planar
+ * `Float64Array` columns in both debug and release runtimes.
+ *
+ * Use `NumericRecord` for hot per-frame numeric records such as positions,
+ * velocities, or bounds (`["x", "y"]`, `["x", "y", "z"]`, `["width", "height"]`).
+ * Use {@link ConstructedComponent} for records with non-numeric, optional, or
+ * nested fields, or custom schema refinements.
+ *
+ * Semantics (identical in debug and release):
+ *
+ * - Every declared field is a required `number`. Writes (`set`, `update`,
+ *   `spawn`, `insert`) reject extra or optional fields at compile time.
+ * - `Game.Query.changed` compares each numeric field by value (`NaN` equals
+ *   `NaN`, `+0` equals `-0`): writing `{ x: p.x, y: p.y }` when no field moved
+ *   is not a change.
+ * - Saveable out of the box: `snapshot()` / `restore()` and `setRaw` / `updateRaw`
+ *   validate that every declared field is a finite number with no extra keys.
+ *
+ * @example
+ * ```ts
+ * const Aim = Descriptor.NumericRecord("Game/Aim", ["x", "y"])
+ * const Bounds = Descriptor.NumericRecord("Game/Bounds", ["width", "height"])
+ * ```
+ */
+export const NumericRecord = <
+  const Name extends string,
+  const Fields extends readonly [string, ...Array<string>],
+  const Options extends ComponentOptions = {}
+>(
+  name: Name,
+  fields: Fields & CheckedNumericFields<Fields>,
+  options?: Options & CheckedOptions<NumericRecordValue<Fields>, Options>
+): Named<Name, WithComponentOptions<NumericRecordDescriptor<Name, Fields>, Options>> => {
+  if (!Array.isArray(fields) || fields.length === 0 || fields.length > 8) {
+    throw new Error(`Descriptor.NumericRecord("${name}") requires 1 to 8 field names`)
+  }
+  const seen = new Set<string>()
+  for (const field of fields) {
+    if (typeof field !== "string" || field.length === 0 || seen.has(field)) {
+      throw new Error(`Descriptor.NumericRecord("${name}") requires distinct non-empty string field names`)
+    }
+    seen.add(field)
+  }
+  const schema = makeNumericRecordSchema(fields)
+  const descriptor = makeConstructedDescriptor("component", name, schema)
+  Object.defineProperty(descriptor, "numericRecord", { value: true, enumerable: true })
+  Object.defineProperty(descriptor, "fields", { value: [...fields], enumerable: true })
+  attachNumericRecordLayout(descriptor, fields)
+  return applyComponentOptions(descriptor, options) as never
+}
 
 /**
  * One state of an {@link EntityState} component or a `Game.StateMachine(...)`:
@@ -920,9 +1136,10 @@ export const Relation = <const Name extends string, const RelatedName extends st
   name: Name,
   relatedName: RelatedName
 ): Named<Name | RelatedName, RelationPair<Name, RelatedName, "relation">> => makePair("relation", name, relatedName) as never
+import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./Relation.ts"
-import { construction, constructionKey, standard } from "./internal/schema.ts"
+import { attachNumericRecordLayout, construction, constructionKey, standard } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"

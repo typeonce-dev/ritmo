@@ -60,6 +60,16 @@ describe("Gamepad", () => {
   })
 })
 
+describe("Gamepad.isButtonName", () => {
+  it("narrows unknown or string values to Gamepad.Button without casting buttonNames", () => {
+    const raw: string = "south"
+    if (Gamepad.isButtonName(raw)) {
+      expect(raw).type.toBe<Gamepad.Button>()
+    }
+    expect(Gamepad.isButtonName).type.toBe<(value: unknown) => value is Gamepad.Button>()
+  })
+})
+
 describe("Gamepad.parseRebinding", () => {
   it("parses into a rebinding for the same actions", () => {
     const bindings = { attack: ["west"], dash: ["south"] } as const

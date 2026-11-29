@@ -114,6 +114,30 @@ export namespace Inspector {
   export type Needs<T extends Any> = T extends InspectorDefinition<any, any, any, any, infer Needs> ? Needs : never
 }
 
+type IsLiveQueryValue<T> =
+  T extends { readonly __entity: Record<string, true> } ? true
+  : T extends { readonly get: (entity: Query.EntityProving<any>) => any } ? true
+  : false
+
+type ContainsLiveQuery<T, Depth extends ReadonlyArray<0> = []> =
+  0 extends 1 & T ? false
+  : [T] extends [never] ? false
+  : true extends IsLiveQueryValue<T> ? true
+  : Depth["length"] extends 5 ? false
+  : T extends string | number | boolean | bigint | symbol | null | undefined ? false
+  : T extends (...args: ReadonlyArray<any>) => any ? false
+  : T extends ReadonlyArray<infer Item> ? ContainsLiveQuery<Item, [...Depth, 0]>
+  : T extends ReadonlyMap<infer Key, infer Val> ? ContainsLiveQuery<Key, [...Depth, 0]> | ContainsLiveQuery<Val, [...Depth, 0]>
+  : T extends ReadonlySet<infer Item> ? ContainsLiveQuery<Item, [...Depth, 0]>
+  : T extends object ? { readonly [K in keyof T]: K extends symbol ? false : ContainsLiveQuery<T[K], [...Depth, 0]> }[keyof T]
+  : false
+
+/** Rejects returning live query entities or query data from an inspector: both expire after the read. */
+export type CheckedInspectorReturn<Value> =
+  true extends ContainsLiveQuery<Value>
+    ? { readonly __fixInspector__: "return plain data (such as entity.id or queries.x.rows()) from Game.Inspector, never live query entities or query data" }
+    : unknown
+
 /** Low-level constructor used by the schema-bound `Game.Inspector` interface. */
 export const make = <
   S extends Schema.Any,
@@ -124,7 +148,7 @@ export const make = <
 >(
   name: Name,
   spec: { readonly schema: S } & ExactInspectorAccess<Access>,
-  read: (context: InspectorContext<System.SystemSpec<S, Access, Root>>) => Value
+  read: (context: InspectorContext<System.SystemSpec<S, Access, Root>>) => Value & CheckedInspectorReturn<Value>
 ): InspectorDefinition<
   System.SystemSpec<S, Access, Root>,
   Value,

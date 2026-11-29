@@ -74,7 +74,10 @@ export interface Report {
 
 /** Lints the target's schedules. */
 export const run = <S extends Schema.Any, Root>(target: Target<S, Root>): Rendered.Rendered<Report> => {
-  target.runtime.debug.nameSchedules({ ...target.describe, ...target.schedules })
+  target.runtime.debug.nameSchedules(
+    { ...target.describe, ...target.schedules },
+    { describeOnly: Object.keys(target.describe ?? {}) }
+  )
   target.runtime.debug.declareHostEvents(target.hostEvents ?? [])
   target.runtime.debug.declareHostReads(target.hostReads ?? [])
   const lints = target.runtime.debug.describe().lints

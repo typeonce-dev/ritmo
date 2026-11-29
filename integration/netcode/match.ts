@@ -8,12 +8,11 @@ import { HostClock } from "@typeonce/ritmo"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 
-import { draw, Game, Hit, idle, makeRuntime, playerInput, setup, simulate, step, type GameRuntime, type PlayerInput, type Screen } from "./game.ts"
+import { draw, Game, Hit, idle, makeRuntime, playerInput, Root, setup, simulate, step, type PlayerInput, type Screen } from "./game.ts"
 
 export interface Peer {
-  readonly runtime: GameRuntime
   readonly screen: Screen
-  readonly session: Netcode.Session<PlayerInput, unknown, typeof Hit>
+  readonly session: Netcode.Session<PlayerInput, unknown, typeof Game.schema, any, any, typeof Root, any>
   /** The input this seat's session recorded, by tick. */
   readonly recorded: Map<number, PlayerInput>
   /** Every hit the host was told of once its tick was confirmed, as a sound would play it: once. */
@@ -52,13 +51,18 @@ export const match = (options: MatchOptions): readonly [Peer, Peer] => {
   const peer = (seat: 0 | 1): Peer => {
     const seats = Netcode.seats(playerInput, { count: 2, idle })
     if (!seats.ok) return fail("seats", seats.error)
-    const { runtime, screen } = makeRuntime(seats.value.source)
-    // Only seat 0 sets up: seat 1 starts from its save.
-    if (seat === 0 && !runtime.tick(setup).ok) fail("setup", seat)
-    const shared = { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step }
-    const session = options.mode === "rollback" ? Netcode.rollback(runtime, shared) : Netcode.lockstep(runtime, shared)
+    let screen: Screen | undefined
+    const make = (source: Netcode.Source<PlayerInput>) => {
+      const built = makeRuntime(source)
+      screen = built.screen
+      // Only seat 0 sets up: seat 1 starts from its save.
+      if (seat === 0 && !built.runtime.tick(setup).ok) fail("setup", seat)
+      return built.runtime
+    }
+    const shared = { simulate, seats: seats.value, seat, links: [links.value[seat]!], hostClock, step, hidden: "none" as const }
+    const session = options.mode === "rollback" ? Netcode.rollback(make, shared) : Netcode.lockstep(make, shared)
     if (!session.ok) return fail("session", session.error)
-    return { runtime, screen, session: session.value, recorded: new Map(), heard: [], flashes: new Map(), lost: [] }
+    return { screen: screen!, session: session.value, recorded: new Map(), heard: [], flashes: new Map(), lost: [] }
   }
   const peers = [peer(0), peer(1)] as const
   // The host's effects read the simulation's hits through the session: one reader each.
@@ -66,13 +70,13 @@ export const match = (options: MatchOptions): readonly [Peer, Peer] => {
   const frames = options.script[0].length + (options.tail ?? 120)
   for (let frame = 0; frame < frames; frame++) {
     if (options.resyncAt?.includes(frame) === true) peers[0].session.resync()
-    for (const [seat, { runtime, session, recorded }] of peers.entries()) {
+    for (const [seat, { session, recorded }] of peers.entries()) {
       const local = options.script[seat]![frame] ?? idle
       const advanced = session.advance(local)
       if (!advanced.ok) fail(`seat ${seat}, frame ${frame}`, advanced.error)
       else if (advanced.value._tag !== "Waiting" && advanced.value.input !== undefined) recorded.set(advanced.value.input, local)
       // The screen draws every frame, outside the simulation: it never rewinds.
-      if (!runtime.tick(draw).ok) fail("draw", seat)
+      if (!session.render(draw).ok) fail("draw", seat)
       const { heard, flashes } = peers[seat]!
       const reader = hits[seat]!
       for (const record of reader.confirmed()) heard.push(record)

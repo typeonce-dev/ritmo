@@ -71,7 +71,7 @@ export const mount = async (host: HTMLElement) => {
       g.fillRect(x + player.x * SCALE - 7, y + player.y * SCALE - 7, 14, 14)
     }
     // Draws outside the simulation, so a rollback reaches it as changes
-    peer.runtime.tick(drawShots)
+    peer.session.render(drawShots)
     g.fillStyle = color.ink
     for (const shot of peer.screen.sprites.values()) g.fillRect(x + shot.x * SCALE - 2, y + shot.y * SCALE - 2, 4, 4)
   }

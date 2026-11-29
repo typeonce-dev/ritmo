@@ -9,6 +9,11 @@ ritmo-math holds the 2D helpers most games would otherwise rewrite, as plain dat
 - `Collide2`: swept circle collision against boxes and segments that slides along walls and never tunnels through them, circle against circle, and `pushOut`.
 - `FlowField`: one search toward a goal that leads every body around the walls.
 
+<!-- example-check:
+declare const walls: ReadonlyArray<Box2.Box2>
+declare const player: Vec2.Vec2, enemy: Vec2.Vec2
+declare const radius: number, speed: number, dt: number
+-->
 ```ts
 import { Collide2, FlowField, Vec2 } from "@typeonce/ritmo-math"
 

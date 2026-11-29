@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint } from "@typeonce/ritmo-devtools"
 
@@ -70,6 +71,40 @@ describe("Lint.run", () => {
     const report = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Emit) }, describe: { render: Game.Schedule(Read) } })
     expect(report.data.ok).toBe(true)
   })
+
+  it("warns on ConstructedComponent flat records of 1-8 required plain numbers and ignores refined, optional, wide, or NumericRecord components", () => {
+    const BoxedPos = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("NumLint/BoxedPos")
+    const StrictVel = Descriptor.ConstructedComponent(z.strictObject({ vx: z.number(), vy: z.number() }))("NumLint/StrictVel")
+    const FastPos = Descriptor.NumericRecord("NumLint/FastPos", ["x", "y"])
+    const Bounded = Descriptor.ConstructedComponent(z.object({ width: z.number().min(0), height: z.number().min(0) }))("NumLint/Bounded")
+    const IntegerPair = Descriptor.ConstructedComponent(z.object({ col: z.number().int(), row: z.number().int() }))("NumLint/IntegerPair")
+    const OptionalField = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number().optional() }))("NumLint/OptionalField")
+    const CatchallObj = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).catchall(z.number()))("NumLint/CatchallObj")
+    const Empty = Descriptor.ConstructedComponent(z.object({}))("NumLint/Empty")
+    const Mixed = Descriptor.ConstructedComponent(z.object({ x: z.number(), label: z.string() }))("NumLint/Mixed")
+    const Nine = Descriptor.ConstructedComponent(z.object({
+      a: z.number(), b: z.number(), c: z.number(), d: z.number(),
+      e: z.number(), f: z.number(), g: z.number(), h: z.number(), i: z.number()
+    }))("NumLint/Nine")
+    const NumRoot = Schema.defineRoot("NumLint")
+    const NumGame = Schema.bind(Schema.fragment({
+      components: { BoxedPos, StrictVel, FastPos, Bounded, IntegerPair, OptionalField, CatchallObj, Empty, Mixed, Nine }
+    }), NumRoot)
+    const numRuntime = NumGame.Runtime.make({ services: NumGame.Runtime.services(), debug: { hostClock } }).value
+    const report = Lint.run({ runtime: numRuntime, schedules: { update: NumGame.Schedule() } })
+    const numericLints = report.data.lints.filter((lint) => lint.code === "use-numeric-record")
+    expect(numericLints.map((lint) => lint.subject)).toEqual(["NumLint/BoxedPos", "NumLint/StrictVel"])
+    expect(numericLints[0]!.severity).toBe("warning")
+    expect(numericLints[0]!.fix).toContain('Descriptor.NumericRecord("NumLint/BoxedPos", ["x","y"])')
+    expect(numericLints[0]!.fix).toContain("an equal value written again is not a change")
+    expect(numericLints[1]!.fix).toContain('Descriptor.NumericRecord("NumLint/StrictVel", ["vx","vy"])')
+    // Using NumericRecord + refined/empty components produces zero use-numeric-record warnings.
+    const CleanRoot = Schema.defineRoot("CleanNum")
+    const CleanGame = Schema.bind(Schema.fragment({ components: { FastPos, Bounded, Empty } }), CleanRoot)
+    const cleanRuntime = CleanGame.Runtime.make({ services: CleanGame.Runtime.services(), debug: { hostClock } }).value
+    const cleanReport = Lint.run({ runtime: cleanRuntime, schedules: { update: CleanGame.Schedule() } })
+    expect(cleanReport.data.lints.filter((lint) => lint.code === "use-numeric-record")).toEqual([])
+  })
 })
 
 describe("ritmo-devtools lint", () => {
@@ -82,5 +117,48 @@ describe("ritmo-devtools lint", () => {
 
   it("exits 0 when there is no warning", () => {
     expect(runCli({ LINT_QUIET: "1" })).toMatchObject({ status: 0 })
+  })
+
+  it.each([
+    ["save-shape-change-without-migration.ts", "warning save-schema-changed"],
+    ["save-shape-unpinned.ts", "warning save-schema-unpinned"],
+    ["save-shape-undescribable-schema.ts", "warning save-schema-undescribable"],
+    ["upgrade-023-snapshot-queued-commands.ts", "warning queued-commands-unapplied"],
+    ["upgrade-023-rendersync-written-renderable.ts", "warning rendersync-written-renderable"],
+    ["core-render-writes-saved-world.ts", "warning render-writes-saved-world"],
+    ["upgrade-023-transient-read-before-write.ts", "warning read-before-write"],
+    ["core-constructed-numeric-record.ts", "warning use-numeric-record"]
+  ])("exits non-zero for new warning-level lint fixture %s (%s)", (fixture, expected) => {
+    const fixturePath = fileURLToPath(new URL(`../../../integration/holes/${fixture}`, import.meta.url))
+    let status = 0
+    let output = ""
+    try {
+      output = execFileSync(process.execPath, [cli, "lint", fixturePath], { encoding: "utf8" })
+    } catch (error) {
+      const failed = error instanceof Error && "status" in error && "stdout" in error ? error : undefined
+      status = typeof failed?.status === "number" ? failed.status : -1
+      output = typeof failed?.stdout === "string" ? failed.stdout : ""
+    }
+    expect(status, output).toBe(1)
+    expect(output).toContain(expected)
+    expect(output).toContain("fix:")
+  })
+
+  it("exits 1 solely on use-numeric-record and prints NumericRecord fix + changed-by-value note", () => {
+    const fixturePath = fileURLToPath(new URL("../../../integration/holes/core-constructed-numeric-record.ts", import.meta.url))
+    let status = 0
+    let output = ""
+    try {
+      output = execFileSync(process.execPath, [cli, "lint", fixturePath], { encoding: "utf8" })
+    } catch (error) {
+      const failed = error instanceof Error && "status" in error && "stdout" in error ? error : undefined
+      status = typeof failed?.status === "number" ? failed.status : -1
+      output = typeof failed?.stdout === "string" ? failed.stdout : ""
+    }
+    expect(status, output).toBe(1)
+    expect(output).toContain("warning use-numeric-record Hole/Position")
+    expect(output).toContain('Descriptor.NumericRecord("Hole/Position", ["x","y"])')
+    expect(output).toContain("an equal value written again is not a change")
+    expect(output).toContain("1 warning, 0 info")
   })
 })

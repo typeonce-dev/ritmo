@@ -26,10 +26,12 @@ in the browser).
 A dev-only debug handle in a browser game:
 
 ```ts
-const runtime = Game.Runtime.make({
+const made = Game.Runtime.make({
   services,
   debug: import.meta.env.DEV ? { hostClock: BrowserHostClock.make(window) } : undefined
-}).value
+})
+if (!made.ok) throw new Error("runtime failed to start")
+const runtime = made.value
 ```
 
 In the browser, record a replay (see [Replays](#replays)) and debug it
@@ -86,6 +88,13 @@ node --import tsx debug.ts
 
 ## Cheat sheet
 
+<!-- example-check:
+const resources = { Time: Clock.start(step), DeltaTime: 1 / 60, Score: 0, Gold: 0, EnemyCount: 0, Tuning: { speed: 120, waves: [] } }
+const machines = Game.Runtime.machines(Game.Runtime.machine(GameFlow, { _tag: "Menu" }))
+const ApplyDamage = Game.System("Game/ApplyDamage", {}, () => {})
+const update = Game.Schedule(Move, ApplyDamage)
+const render = Game.Schedule(Move)
+-->
 ```ts
 import { Keyboard } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
@@ -96,7 +105,9 @@ const keyboard = Keyboard.scripted(bindings, [
   { frame: 32, press: ["jump"], release: ["jump"] } // a tap within one frame
 ])
 const hostClock = HostClock.test()           // every timing 0: identical text on every run
-const runtime = Game.Runtime.make({ services, resources, machines, debug: { hostClock } }).value
+const made = Game.Runtime.make({ services, resources, machines, debug: { hostClock } })
+if (!made.ok) throw new Error("runtime failed to start")
+const runtime = made.value
 // An invariant is a typed, read-only Inspector that returns a violation
 // message, or undefined while it holds. It declares its reads like a system:
 // Session.make rejects at compile time one that reads a resource, service,
@@ -251,6 +262,7 @@ host schedules: it is the one module that imports both, so the simulation
 never imports render or audio code. Load the host schedules inside
 `lintTarget`:
 
+<!-- example-check: skip illustrates a game's local ./simulation and ./render module layout -->
 ```ts
 // src/lint.ts
 import { makeRuntime, setup, update } from "./simulation/index.ts"
@@ -300,6 +312,9 @@ system (it runs, in order, and writes this value) and the rest is its code.
 `Determinism.check` compares the same scripted simulation twice, including
 transient components that snapshots omit:
 
+<!-- example-check:
+declare const makeSimulation: (hostClock: HostClock.HostClock) => { runtime: typeof runtime; schedules: { readonly update: typeof update } }
+-->
 ```ts
 const result = Determinism.check(({ hostClock }) => makeSimulation(hostClock), {
   schedule: "update", frames: 1800, hostClock: HostClock.test()
@@ -323,6 +338,10 @@ fails with `Desynced` carrying its save of that tick, and the other peer's
 carries its own. `Desync.compare` lists what differs, entities by id and
 values by path, in a stable order:
 
+<!-- example-check:
+declare const mine: { readonly snapshot: Snapshot.WorldSnapshot }, theirs: { readonly snapshot: Snapshot.WorldSnapshot }
+const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Game.schema>, string>())
+-->
 ```ts
 console.log(Desync.compare(mine.snapshot, theirs.snapshot, { labels: runtime.inspect(Labels) }))
 // 2 differences (mine -> theirs):
@@ -343,6 +362,10 @@ what the rewind did not put back.
 A replay is the last seconds of a play session as a file: a debug artifact
 to open headless, explain, and turn into a test, then delete.
 
+<!-- example-check:
+const STEP = step
+const DeadAreGone = Invariant.fromInspector(Game.Inspector("dead", {}, () => undefined))
+-->
 ```ts
 // In the game's dev build: record the simulation schedule.
 import { HostClock } from "@typeonce/ritmo"
@@ -367,9 +390,10 @@ import { defineConfig } from "vite"
 export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
 ```
 
-- The recorded schedule's services must be `snapshot()` sources of plain
-  data (input) or plain data (rules); anything else is a compile error that
-  names the service. Time and randomness live in the world, so the file holds
+- `Replay.recorder` accepts `snapshot()` sources of plain data (input) or
+  plain data (rules) as services of the recorded schedule; anything else is
+  a compile error that names the service. Time and randomness live in the
+  world, so the file holds
   everything the simulation read: periodic snapshots, each tick's source
   values (as changes), and every `runtime.send`. On a rollback peer a
   `runtime.rewind` undoes recorded ticks; the recorder forgets them, so the
@@ -379,6 +403,12 @@ export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
   server). The generic modules call no platform API; wall time comes from
   `hostClock`.
 
+<!-- example-check:
+import { readFileSync } from "node:fs"
+const Input = Descriptor.Service<Schedule.Source<{ readonly dx: number }>>()("Game/Input")
+declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: { readonly hostClock: HostClock.HostClock } }) => typeof runtime
+const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Game.schema>, string>())
+-->
 ```ts
 // In Node: make(playback) builds the game with the recorded input.
 const make = (playback: Replay.Playback) => {
@@ -387,7 +417,9 @@ const make = (playback: Replay.Playback) => {
   return { runtime, schedules: { simulate }, hostClock }
 }
 const file = Replay.parse(JSON.parse(readFileSync(".replays/....json", "utf8")))
-const replay = file.ok ? Replay.session(make, file.value) : file
+if (!file.ok) throw new Error(file.error._tag)
+const replay = Replay.session(make, file.value)
+if (!replay.ok) throw new Error(replay.error._tag)
 replay.value.play()                       // run the ticks; compares checkpoints from tick 0 (below)
 replay.value.session.why(12, Position)    // a normal Session over the replayed frames
 Replay.session(make, file.value, { labels: Labels }) // names entities, as in Session.make
@@ -455,6 +487,10 @@ ritmo-devtools verify src/replay-target.ts replays/boss-fight.json --engines nod
 `Replay.session` takes (above). It must load in a browser too: keep Node
 built-ins out of it.
 
+<!-- example-check:
+const Input = Descriptor.Service<Schedule.Source<{ readonly dx: number }>>()("Game/Input")
+declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: { readonly hostClock: HostClock.HostClock } }) => typeof runtime
+-->
 ```ts
 // src/replay-target.ts
 export const replayTarget = (playback: Replay.Playback) => {
@@ -481,6 +517,10 @@ export const replayTarget = (playback: Replay.Playback) => {
 The same check from code, for a game's own test (leave out `engines` to
 check this process alone):
 
+<!-- example-check:
+declare const replayTarget: (playback: Replay.Playback) => { runtime: typeof runtime; schedules: { readonly simulate: typeof simulate }; hostClock: HostClock.HostClock }
+declare const file: Replay.ReplayFile
+-->
 ```ts
 import { Verify } from "@typeonce/ritmo-devtools"
 import * as PlaywrightEngine from "@typeonce/ritmo-devtools/PlaywrightEngine"
@@ -723,6 +763,11 @@ run headless against the game's invariants, until an invariant breaks, a
 system fails, or something throws. It then shrinks the failing input to the
 few frames that still fail the same way, and returns them as a replay file.
 
+<!-- example-check:
+const PadInput = Descriptor.Service<Schedule.Source<{ readonly key: number; readonly aim: number }>>()("Game/PadInput")
+const HealthNeverNegative = Invariant.fromInspector(Game.Inspector("health >= 0", {}, () => undefined))
+declare const make: (playback: Replay.Playback) => { runtime: typeof runtime; schedules: { readonly setup: typeof setup; readonly update: typeof update }; hostClock: HostClock.HostClock }
+-->
 ```ts
 import { Fuzz, Replay } from "@typeonce/ritmo-devtools"
 import * as ReplayNodeSink from "@typeonce/ritmo-devtools/ReplayNodeSink"
@@ -769,6 +814,12 @@ if (!found.ok && found.error._tag === "Found") {
 
 The shrunk replay is the regression test:
 
+<!-- example-check:
+import { readFileSync } from "node:fs"
+const HealthNeverNegative = Invariant.fromInspector(Game.Inspector("health >= 0", {}, () => undefined))
+declare const make: (playback: Replay.Playback) => { runtime: typeof runtime; schedules: { readonly simulate: typeof simulate }; hostClock: HostClock.HostClock }
+declare const expect: (value: unknown) => { toBe(expected: unknown): void }
+-->
 ```ts
 const file = Replay.parse(JSON.parse(readFileSync(".replays/....json", "utf8")))
 const opened = file.ok ? Replay.session(make, file.value, { invariants: [HealthNeverNegative] }) : file
@@ -783,6 +834,12 @@ plays on its own peer, a fresh `make(playback)`, joined by a seeded
 `MemoryNetworkLink` and driven by a `Netcode.rollback` session from
 [`@typeonce/ritmo-netcode`](https://github.com/typeonce-dev/ritmo/blob/main/packages/netcode/README.md).
 
+<!-- example-check:
+const PlayerInput = z.object({ dx: z.int(), fire: z.boolean() })
+const Seats = Descriptor.Service<Netcode.Source<{ readonly dx: number; readonly fire: boolean }>>()("Game/Seats")
+const HealthNeverNegative = Invariant.fromInspector(Game.Inspector("health >= 0", {}, () => undefined))
+declare const make: (playback: Replay.Playback) => { runtime: typeof runtime; schedules: { readonly setup: typeof setup; readonly simulate: typeof simulate }; hostClock: HostClock.HostClock }
+-->
 ```ts
 // The seats service the simulation captures; make provides it with playback.source(Seats).
 const Players = Fuzz.seats(Seats, {
@@ -823,6 +880,10 @@ if (!found.ok && found.error._tag === "Found" && found.error.violation._tag === 
 
 ## Recording a browser session
 
+<!-- example-check:
+declare const copy: (text: string) => void
+declare const saved: string
+-->
 ```ts
 const recorder = Keyboard.recording(Keyboard.actions(window, bindings))
 // ...provide `recorder` as the keyboard service, play, reproduce the bug...

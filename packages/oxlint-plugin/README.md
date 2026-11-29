@@ -32,8 +32,12 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
   "rules": {
     "ritmo/handle-runtime-result": "error",
     "ritmo/prefix-descriptor-and-system-names": "error",
+    "ritmo/no-duplicate-name": "error",
     "ritmo/no-state-spread": "error",
     "ritmo/no-kept-query-values": "error",
+    "ritmo/no-runtime-call-in-system": "error",
+    "ritmo/no-object-values-on-input-snapshot": "error",
+    "ritmo/no-intl-in-function": "error",
     "ritmo/use-keyboard-for-game-keys": "error"
   },
   "overrides": [
@@ -48,7 +52,11 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
         "ritmo/no-infinity-in-simulation-data": "error",
         "ritmo/no-float-timers": "error",
         "ritmo/no-brand-cast": "error",
-        "ritmo/no-locale-in-simulation": "error"
+        "ritmo/no-locale-in-simulation": "error",
+        "ritmo/no-module-state-in-simulation": "error",
+        "ritmo/no-mutate-after-write": "error",
+        "ritmo/no-rows-in-system": "error",
+        "ritmo/check-stream-lagged": "error"
       }
     }
   ]
@@ -74,10 +82,18 @@ const started = performance.now()
 | [`no-float-timers`](#ritmono-float-timers) | simulation | `timer -= dt`, `cooldown = cooldown - time.dt` | `Clock.deadline` / `Clock.reached` |
 | [`no-brand-cast`](#ritmono-brand-cast) | simulation | `raw as UserId`, `1 as Random.State` | the schema or constructor that brands it |
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
-| [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick(...)` / `restore(...)` / `rewind(...)` / `snapshot()` / `checksum()` result | check `.ok` |
+| [`no-module-state-in-simulation`](#ritmono-module-state-in-simulation) | simulation | mutating module-level or closed-over variables inside `Game.System` / `Game.Inspector` | components, resources, `local`, or reading `Checkpoint.rewindable`'s `.current` fresh each run |
+| [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
+| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` and `queries.x.data`, or a `Game.Inspector` |
+| [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
+| [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
+| [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Game.StateMachine` or `Game.EntityScope` values with the same literal name in one scope | give each state machine and entity scope a unique name |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `data.state.transition(entity, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.target = queries.x.each()[0]`, `local.slots = queries.x.data` | `entity.id` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
+| [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
+| [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
+| [`no-intl-in-function`](#ritmono-intl-in-function) | everywhere | `new Intl.NumberFormat(...)` inside a message or render function | create each `Intl` formatter once at module level |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
 
 ## Simulation rules
@@ -88,6 +104,7 @@ The five rules that read globals (`use-clock-for-time`, `use-random-for-randomne
 
 The wall clock differs on every run, so a simulation that reads it cannot replay, and a timer fires between ticks at a moment no replay can reproduce.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 if (Date.now() - started > 3000) open()        // reported
 setTimeout(() => spawnWave(), 500)              // reported
@@ -105,6 +122,7 @@ Catches `Date.now()`, `performance.now()`, `performance.timeOrigin`, `performanc
 
 `Math.random()` and `crypto` cannot be seeded or saved, so the run cannot replay. The world's `Random` resource is seeded, saved with the world, and rolled back with a failed system.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const crit = Math.random() < 0.1                                       // reported
 
@@ -120,6 +138,7 @@ Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, 
 
 The spec lets engines approximate `Math.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `cbrt`, `pow`, `hypot`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, and `a ** b`, and they do: Chrome, Safari, macOS, and Linux disagree in the last bit, and a simulation grows that bit into a different run. [`Ops`](https://github.com/typeonce-dev/ritmo/blob/main/packages/core/README.md) from `@typeonce/ritmo` has each of them as a port that returns the same bits everywhere.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const turn = Math.atan2(Math.sin(b - a), Math.cos(b - a))     // reported
 const beauty = base * repeat ** n                              // reported
@@ -148,8 +167,8 @@ The simulation runs in tests, bots, replays, and on servers, where there is no p
 | Page globals: `window`, `document`, `navigator`, `matchMedia`, ... | Capture input in the host with `Keyboard`, `Gamepad`, `Pointer`, or `Touch` (merged with `Controls`) from `@typeonce/ritmo-browser` and `InputCapture` into a resource that systems read. Pass page state (size, settings) in with `runtime.send(...)` or a resource. |
 | Host I/O: `localStorage`, `fetch`, `location`, ... | Do the I/O in host code and pass the result in with `runtime.send(...)` or a resource. Save and load the world in the host with `runtime.snapshot()` and `runtime.restore(...)`. |
 | Sound: `Audio`, `AudioContext` | Publish what happened as an event (`Game.System.writeEvent(Hit)`), and play the sound from a render or host system that reads it (`Game.System.readEvent(Hit)`) and requests the game's audio as a service (`Game.System.service(Audio)`), so a headless test can provide one that records. Under a netcode session, play it from `session.events(Hit)`, so a rolled-back tick does not play it twice. |
-| Connections to other peers: `WebSocket`, `RTCPeerConnection`, `RTCDataChannel` | For online play, run the simulation under a [`@typeonce/ritmo-netcode`](https://github.com/typeonce-dev/ritmo/blob/main/packages/netcode/README.md) session: host code opens the connection and wraps it in a link, and remote input reaches the simulation through `Netcode.seats`, never `runtime.send(...)`. |
-| Renderer and UI imports, types included: `pixi.js`, `three`, `@typeonce/ritmo-render`, `react`, `preact`, ... | Draw from a render schedule in render code: mirror entities into nodes with `RenderSync` and a `NodeRegistry` from `@typeonce/ritmo-render`, and declare renderer services (a node registry) and their types there; renderer nodes stay in the registry, never in components. The schema and simulation systems name no renderer type, so another renderer can replace this one. |
+| Connections to other peers: `WebSocket`, `RTCPeerConnection`, `RTCDataChannel` | For online play, run the simulation under a [`@typeonce/ritmo-netcode`](https://github.com/typeonce-dev/ritmo/blob/main/packages/netcode/README.md) session: host code opens the connection and wraps it in a link, and remote input reaches the simulation through `Netcode.seats`. |
+| Renderer and UI imports, types included: `pixi.js`, `three`, `@typeonce/ritmo-render`, `react`, `preact`, ... | Draw from a render schedule in render code: mirror entities into nodes with `RenderSync` and a `NodeRegistry` from `@typeonce/ritmo-render`, and declare renderer services (a node registry) and their types there; renderer nodes stay in the registry. The schema and simulation systems name no renderer type, so another renderer can replace this one. |
 
 Locals and fields with these names (`term.window`, a `location` parameter) are not globals and are not reported.
 
@@ -159,6 +178,7 @@ Options: `{ "packages": ["@my-game/canvas"] }` adds the game's own renderer or U
 
 `JSON.stringify` turns `Infinity` and `NaN` into `null`, and a number schema rejects `null`, so a world holding them saves but no longer loads (devtools also warns `non-finite-value`).
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 dash: { remaining: 0, since: Infinity }                          // reported
 { remaining: Infinity, duration: Infinity, permanent: true }     // reported
@@ -176,6 +196,7 @@ Local scratch is not reported: a search seed in a `let`, a literal one too (`let
 
 A timer counted down by `dt` adds a rounded float every tick, so it ends a step early or late, and the float it saves means nothing once the fixed step changes. A deadline is the step the timer ends on: written once, exact, and valid after a restore or a rollback, since the clock it is measured against is saved and rewound with it.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 cooldown.remaining -= dt                                               // reported
 data.buff.set(entity, { ...buff, left: buff.left - time.dt })          // reported
@@ -193,6 +214,7 @@ const bar = ready === null ? 0 : Clock.remaining(time, ready) / Clock.steps(cool
 
 A timer that must stop while the world clock keeps running (gameplay frozen in hit-stop, a menu over the level) is measured against a second clock that holds, instead of against the world clock:
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const GameplayTime = Clock.resource("Game/GameplayTime", step)
 const gameplayClock = Clock.system(Game, { name: "Game/GameplayClock", resource: GameplayTime, hold: [inHitStop] })
@@ -216,6 +238,7 @@ Not reported: a rate scaled by `dt` (`position.x += velocity.x * dt`, integratio
 
 A branded type (`UserId`, `Random.State`, `Clock.Deadline<60>`) stands for a check the value passed. A cast claims the brand without running the check, so an invalid value travels as a valid one: a save holding it fails to load, or the simulation computes with it.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const UserId = z.string().uuid().brand("UserId")
 type UserId = z.infer<typeof UserId>
@@ -240,6 +263,7 @@ Make the value through its check: decode at the boundary with the game's schema,
 
 How a language orders, cases, and writes a value comes from two things a replay does not share: the machine's language settings, and the language data its engine ships, which differs between browsers and Node versions. The simulation holds ids and numbers, and view code puts them into words.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const order = heroes.sort((a, b) => a.name.localeCompare(b.name))   // reported: "Ärla, Zara" on an English machine, "Zara, Ärla" on a Swedish one
 const kind = kinds[label.toLocaleLowerCase()]                       // reported: "FIRE" is "fıre" on a Turkish machine, and the lookup misses
@@ -260,12 +284,98 @@ Oxlint has no type information, so the methods are found by name on any value: a
 
 View, UI, and host files are outside the simulation override, so these calls are fine there. For a game in several languages, the `ritmo` skill's [`playbooks/languages.md`](https://github.com/typeonce-dev/ritmo/blob/main/packages/core/skills/ritmo/playbooks/languages.md) has the setup.
 
+### `ritmo/no-module-state-in-simulation`
+
+Module-level and closed-over mutable variables sit outside the ECS world: they survive `runtime.restore(save)`, ignore `runtime.rewind(checkpoint)` and failed-system rollback, and are shared across every runtime instance in tests and netcode matches.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+let nextWave = 0
+const Spawn = Game.System("Game/Spawn", {}, () => {
+  nextWave++                                         // reported
+})
+
+// instead: saved state in a resource or component, unsaved per-system state in `local`
+const SpawnFixed = Game.System("Game/Spawn", {
+  resources: { wave: Game.System.writeResource(Wave) }
+}, ({ resources }) => {
+  resources.wave.update((n) => n + 1)
+})
+```
+
+Catches assignments (`=`, `+=`, ...), `++`/`--`, and mutating collection methods (`push`, `pop`, `shift`, `unshift`, `splice`, `sort`, `reverse`, `fill`, `set`, `add`, `delete`, `clear`) inside a `Game.System` or `Game.Inspector` callback (or a function in the same file passed to one by name) when the mutated root identifier is declared outside that system.
+
+### `ritmo/no-mutate-after-write`
+
+Once a value is passed to `set`, `setRaw`, `emit`, or a `commands.spawn` / `commands.insert` entry, the world owns it. Mutating the same object or array in place afterwards bypasses change detection and rollback, and throws a `TypeError` on a debug runtime (which freezes written values).
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const pos = { x: 1, y: 2 }
+queries.bodies.data.pos.set(entity, pos)
+pos.x = 3                                            // reported
+
+// instead: build a fresh value
+queries.bodies.data.pos.set(entity, { x: 1, y: 2 })
+queries.bodies.data.pos.set(entity, { x: 3, y: 2 })
+```
+
+Catches property/element assignments, `++`/`--`, and mutating array/map/set methods on a local variable inside a `Game.System` or `Game.Inspector` after that variable was passed to `set`, `setRaw`, `emit`, `commands.spawn`, or `commands.insert` (until the variable is reassigned to a new value).
+
+### `ritmo/no-rows-in-system`
+
+`queries.x.rows()` allocates a plain row object for every matching entity on each call. Inside a per-tick `Game.System`, that creates garbage every frame; `each()` with `data` reads and writes without allocating rows.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const Move = Game.System("Game/Move", { queries: { bodies } }, ({ queries }) => {
+  for (const row of queries.bodies.rows()) {         // reported
+    ...
+  }
+})
+
+// instead
+const MoveFast = Game.System("Game/Move", { queries: { bodies } }, ({ queries }) => {
+  const { data } = queries.bodies
+  for (const entity of queries.bodies.each()) {
+    const pos = data.pos.get(entity)
+    ...
+  }
+})
+```
+
+Reports `queries.<slot>.rows()` inside `Game.System` callbacks only; `Game.Inspector` callbacks are intentionally allowed to return plain rows.
+
+### `ritmo/check-stream-lagged`
+
+After `runtime.restore(save)` or ring-buffer overflow, `removed` and `despawned` streams report `lagged() === true` instead of listing every entity from the replaced world. Reading `.all()` without checking `.lagged()` leaves mirrored state stale.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const Cleanup = Game.System("Game/Cleanup", {
+  despawned: { gone: Game.System.despawned(Enemy) }
+}, ({ despawned }) => {
+  for (const id of despawned.gone.all()) dropCache(id)   // reported
+})
+
+// instead
+const CleanupSafe = Game.System("Game/Cleanup", {
+  despawned: { gone: Game.System.despawned(Enemy) }
+}, ({ despawned }) => {
+  if (despawned.gone.lagged()) rebuildCache()
+  for (const id of despawned.gone.all()) dropCache(id)
+})
+```
+
+Reports `removed.<slot>.all()` or `despawned.<slot>.all()` in a `Game.System` or `Game.Inspector` when the same system does not also call `.lagged()` on that stream.
+
 ## Rules for every file
 
 ### `ritmo/handle-runtime-result`
 
-`runtime.tick(...)` returns a `Result`: a system that fails stops the tick, and the failure comes back here. `runtime.restore(...)` returns one too: an invalid save leaves the previous world in place. So does `runtime.rewind(...)`: a checkpoint the runtime let go of changes nothing, and the ticks meant to run again run on top of the present. `runtime.snapshot()` and `runtime.checksum()` return one because a schema's `encode` may reject a value, and a save cannot hold commands still queued. Dropping any of them hides the failure, and so does passing one on where any value is accepted: a save function that takes `unknown` stores the `{ ok, value }` wrapper, not the world.
+`runtime.tick(...)`, `tryTick(...)`, `restore(...)`, `rewind(...)`, `snapshot()`, and `checksum()` return a `Result`, and so do a netcode session's or sync test's `advance(...)`, `drop(...)`, `render(...)`, `snapshot()`, and `checksum()`. Dropping any of them hides the failure (`InvalidSeat`, `Desynced`, `TickFailed`, `InvalidSnapshot`, `Released`, `QueuedCommands`), and passing one on where any value is accepted stores or logs the `{ ok, value }` wrapper instead of the value.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 runtime.tick(update)                                             // reported
 runtime.restore(save)                                            // reported
@@ -273,6 +383,8 @@ if (!runtime.restore(save)) showLoadError()                      // reported: a 
 runtime.rewind(checkpoint)                                       // reported
 persist(runtime.snapshot())                                      // reported
 log(`hash ${runtime.checksum()}`)                                // reported
+session.drop(seat)                                               // reported
+session.advance(input)                                           // reported
 
 // instead
 const ran = runtime.tick(update)
@@ -283,17 +395,20 @@ const rewound = runtime.rewind(checkpoint)
 if (!rewound.ok) resync(rewound.error)                           // Released or OtherRuntime
 const saved = runtime.snapshot()
 if (saved.ok) persist(saved.value)
+const dropped = session.drop(seat)
+if (!dropped.ok) console.error(dropped.error)                    // InvalidSeat
 void runtime.tick(render)                                        // ignored on purpose
 ```
 
-A runtime is a receiver named like one (`runtime`, `game.runtime`, `worldRuntime`), the `.value` of a `Game.Runtime.make(...)` held in a `const` of the same file (`made.value`, or `game` after `const game = made.value`), or a method destructured from one in a `const` (`const { tick } = runtime`).
+A runtime is a receiver named like one (`runtime`, `game.runtime`, `worldRuntime`), the `.value` of a `Game.Runtime.make(...)` held in a `const` of the same file (`made.value`, or `game` after `const game = made.value`), or a method destructured from one in a `const` (`const { tick } = runtime`). A netcode session or sync test is matched the same way: a receiver named like one (`session`, `netSession`, `match.session`, `syncTest`), the `.value` of `Netcode.rollback(...)`, `Netcode.lockstep(...)`, or `Netcode.syncTest(...)` held in a `const`, or a method destructured from one.
 
-Catches these calls on a runtime used as a statement, as the value an arrow returns to a caller that drops it (`forEach`, `addEventListener`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), as any but the last expression of a sequence (`runtime.tick(update), draw()`), tested as a condition (`!`, `if`, `while`, `for`, `? :`, the left of `&&` / `||`), or passed on unchecked: as a call argument, inside a template string, an object or array literal, a spread, or an operand, also through `??`, `? :`, and `as`. A variable, a field, a `return`, `.ok`, and `void` keep the `Result` for the code to check (`() => void runtime.tick(update)` ignores it on purpose). A `tick`, `tryTick`, `restore`, or `rewind` result passed to a function is left to that function (a test's `expectOk(runtime.tick(update))`), unless it only prints or encodes (`JSON.stringify`, `String`, `console.*`). A `snapshot()` or `checksum()` result is data on its way somewhere, so passing it to any function unchecked is reported; a helper that takes that `Result` itself gets it once it is named: `const checksum = runtime.checksum(); helper(checksum)`. Other receivers cannot be told from a runtime by syntax and are not reported: game wrappers (`town.restore(...)`) and runtimes reached any other way (`game.tick(...)` with `game` a parameter or an import). Option: `{ "runtimePattern": "^(runtime|world)$" }` (a case-insensitive regular expression for the receiver's name; default `runtime$`).
+Catches these calls used as a statement, as the value an arrow returns to a caller that drops it (`forEach`, `addEventListener`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), as any but the last expression of a sequence (`runtime.tick(update), draw()`), tested as a condition (`!`, `if`, `while`, `for`, `? :`, the left of `&&` / `||`), or passed on unchecked: as a call argument, inside a template string, an object or array literal, a spread, or an operand, also through `??`, `? :`, and `as`. A variable, a field, a `return`, `.ok`, and `void` keep the `Result` for the code to check (`() => void runtime.tick(update)` ignores it on purpose). A `tick`, `tryTick`, `restore`, `rewind`, `advance`, `drop`, or `render` result passed to a function is left to that function (a test's `expectOk(runtime.tick(update))`), unless it only prints or encodes (`JSON.stringify`, `String`, `console.*`). A `snapshot()` or `checksum()` result is data on its way somewhere, so passing it to any function unchecked is reported; a helper that takes that `Result` itself gets it once it is named: `const checksum = runtime.checksum(); helper(checksum)`. Options: `{ "runtimePattern": "^(runtime|world)$", "sessionPattern": "^(session|peer)$" }` (case-insensitive regular expressions; defaults `runtime$` and `(?:session|syncTest)$`).
 
 ### `ritmo/prefix-descriptor-and-system-names`
 
-Ritmo registers names given to descriptors, systems, state machines, scopes, and plugin systems, and they must be unique across everything bound with `Schema.bind`; a clash throws there. A `Game/` prefix keeps a game's names apart from its packages' and fragments'.
+Ritmo registers names given to descriptors, systems, state machines, scopes, and plugin systems; `Schema.bind` and `ritmo/no-duplicate-name` reject clashes. A `Game/` prefix keeps a game's names apart from its packages' and fragments'.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const Position = Descriptor.Component<Vec2>()("Position")       // reported
 const Move = Game.System("Move", ...)                             // reported
@@ -305,10 +420,27 @@ const Move = Game.System("Town/Move", ...)
 
 Checks the names given to `Descriptor.*`, `*.System`, `*.StateMachine`, `*.EntityScope`, `Clock.resource`, and the `name` of `Clock.system`, `InputCapture.system`, and `RenderSync.system` / `interpolate`.
 
+### `ritmo/no-duplicate-name`
+
+State machines and entity scopes are keyed by name in snapshots and runtimes: declaring two with the same literal name compiles and throws when the game binds or constructs the runtime.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const A = Game.StateMachine("Game/Phase", { Idle: {} })
+const B = Game.StateMachine("Game/Phase", { Running: {} })   // reported
+
+// instead
+const Phase = Game.StateMachine("Game/Phase", { Idle: {} })
+const Turn = Game.StateMachine("Game/Turn", { Running: {} })
+```
+
+Reports two `*.StateMachine("...", ...)` or `*.EntityScope("...", ...)` declarations in the same lexical scope that share the same owner and literal name.
+
 ### `ritmo/no-state-spread`
 
 A tagged value, such as the value of a `Descriptor.EntityState` component or of a `Game.StateMachine`, changes state with the new state's own fields. Setting `_tag` over a spread of the previous state keeps every field of that state at runtime, while the new state's type hides them: they come back when the value is saved, compared, or spread again.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const pop = (contact: Contact): Contact =>
   contact._tag === "ground" ? { ...contact, _tag: "air", vy: 2, coyote: 0 } : contact   // reported: `platform` survives in the air
@@ -328,6 +460,7 @@ Not reported: a value nothing in the file shows to be a state, such as a plain v
 
 An entity from `queries.x.each()` and a query's `data` live for one run. Kept past it, the data throws in the next run, and the entity is not checked against its query again: a runtime without `debug` keeps reading it after it left the query (gained a `without` component, lost a `with` one), and a debug runtime throws. The rule reports an entity or `data` stored in `local` state (directly, in a field or element of a literal, pushed or set into a collection there, merged in with `Object.assign(local, ...)`, or captured by a closure stored there) or in a variable declared outside the system's function: the callback of `Game.System` or `Game.Inspector`, or a function of the same file passed to one by name (`Game.System(name, spec, run)`). It follows entities copied (`Array.from(queries.x.each())`, `const [first] = queries.x.each()`) or returned by a `map` or `reduce` callback, and a context destructured or renamed (`({ queries: q })`, `({ queries: { x } })`, `({ local: kept })`, `ctx.queries.x`).
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 local.target ??= queries.targets.each()[0]       // reported
 local.slots = queries.targets.data               // reported
@@ -341,10 +474,63 @@ local.rows = queries.targets.rows()              // plain values, safe to keep
 
 Ids (`entity.id`, `.map((entity) => entity.id)`), values read from `data`, and rows are not reported, nor are variables of the run itself (`let best` in the system's body). An entity handed to a service (`services.cache.remember(entity)`) is not judged: the rule cannot see what the service keeps.
 
+### `ritmo/no-runtime-call-in-system`
+
+Calling runtime methods (`tick`, `tryTick`, `send`, `snapshot`, `checksum`, `restore`, `checkpoint`, `rewind`, `inspect`, `events`) while a schedule is running throws at runtime.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const Bad = Game.System("Game/Bad", {}, () => {
+  runtime.snapshot()                                 // reported
+})
+
+// instead: call runtime methods between ticks in host code
+const ran = runtime.tick(update)
+if (ran.ok) {
+  const saved = runtime.snapshot()
+}
+```
+
+Catches calls to those methods on a runtime receiver (named `*runtime` or `.value` of `Runtime.make(...)`) directly inside a `Game.System` / `Game.Inspector` or inside a same-file function called by one.
+
+### `ritmo/no-object-values-on-input-snapshot`
+
+Keyboard, pointer, gamepad, touch, and controls snapshots group their fields (`{ actions, vectors, used, ... }`). Walking the top-level snapshot with `Object.values`, `Object.keys`, or `Object.entries` walks those groups instead of the actions.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const snap = keyboard.snapshot()
+const anyDown = Object.values(snap).some((a) => a.pressed)          // reported
+
+// instead
+const anyDownFixed = Object.values(snap.actions).some((a) => a.pressed)
+// or simply:
+const used = snap.used
+```
+
+Catches `Object.values`, `Object.keys`, and `Object.entries` given a `.snapshot()` call (or a variable assigned from one) whose receiver is not a runtime or netcode session.
+
+### `ritmo/no-intl-in-function`
+
+Constructing `new Intl.NumberFormat(...)` (or any other `Intl.*` formatter) on every call is expensive compared to reusing one formatter and calling `.format(...)`.
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
+const coinsLabel = (n: number) =>
+  new Intl.NumberFormat("en").format(n)              // reported
+
+// instead: create the formatter once at module level (or in a one-time locale factory)
+const numberFormat = new Intl.NumberFormat("en")
+const coinsLabelFast = (n: number) => numberFormat.format(n)
+```
+
+Catches `new Intl.NumberFormat`, `DateTimeFormat`, `Collator`, `PluralRules`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`, and `DurationFormat` inside functions, while allowing one-time locale factories that construct a formatter and return closures referencing it.
+
 ### `ritmo/use-keyboard-for-game-keys`
 
 A `keydown` listener on the whole page runs for every key, whatever has focus, so one that calls `preventDefault()` for Enter, Space, or the arrows also stops them on a focused button, link, tab, or open dialog: a player who reaches a menu by keyboard cannot press it, and Escape does not close a modal `<dialog>`. Games then hide it with `tabIndex = -1` on every button or `blur()` after each click. [`Keyboard.actions`](https://github.com/typeonce-dev/ritmo/blob/main/packages/browser/README.md) leaves keys the page is using to the page (a form field, a control reached by keyboard, an open modal dialog, a key a widget already handled) and keeps them when a control only kept focus after a click.
 
+<!-- example-check: skip oxlint before/after illustration -->
 ```ts
 window.addEventListener("keydown", (event) => {    // reported
   if (event.key === "Escape") togglePause()

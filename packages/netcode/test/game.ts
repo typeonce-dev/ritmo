@@ -4,7 +4,7 @@
  * in a resource sums every move, so a wrong input on any tick changes the
  * checksum from then on.
  */
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -44,7 +44,7 @@ export const Fired = Descriptor.Event<{ readonly seat: number; readonly x: numbe
 /** Host-side and out of band: lets a test break one peer's determinism on purpose. */
 export const Drift = Descriptor.ConstructedResource(Whole)("NetTest/Drift")
 
-const Root = Schema.defineRoot("NetTest")
+export const Root = Schema.defineRoot("NetTest")
 export const Game = Schema.bind(Schema.fragment({ components: { Player, Marker }, resources: { Total, Time, Inputs, Drift }, events: { Fired } }), Root)
 
 const Capture = InputCapture.system(Game, { name: "NetTest/Capture", source: Seats, resource: Inputs })
@@ -97,14 +97,14 @@ const Bump = Game.System("NetTest/Bump", { resources: { drift: Game.System.write
 /** Run on one peer only, outside the session: its world no longer matches the others'. */
 export const drift = Game.Schedule(Bump)
 
-/** A runtime of the game and its seats, set up. Peers other than seat 0 need no setup: they restore seat 0's save. */
-export const makePeer = (options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number; readonly left?: PlayerInput } = {}) => {
-  const seats = Netcode.seats(PlayerInput, { count: options.count ?? 2, idle, ...(options.left === undefined ? {} : { left: options.left }) })
-  if (!seats.ok) throw new Error(seats.error.reason)
+/** Builds a runtime of the game from a session's `source`, optionally set up. */
+export const makePeerRuntime = (source: Netcode.Source<PlayerInput>, options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number } = {}) => {
+  const window = options.checkpoints === undefined ? undefined : Checkpoint.window(options.checkpoints)
+  if (window !== undefined && !window.ok) throw new Error(`invalid checkpoints: ${window.error.size}`)
   const made = Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
+    services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
     resources: { Total: 0, Time: Clock.start(step), Inputs: [idle, idle], Drift: options.drift ?? 0 },
-    ...(options.checkpoints === undefined ? {} : { checkpoints: options.checkpoints })
+    ...(window === undefined ? {} : { checkpoints: window.value })
   })
   if (!made.ok) throw new Error("the starting resources did not validate")
   const runtime = made.value
@@ -112,7 +112,15 @@ export const makePeer = (options: { readonly count?: number; readonly checkpoint
     const ran = runtime.tick(setups.get(options.count ?? 2)!)
     if (!ran.ok) throw new Error("setup failed")
   }
-  return { runtime, seats: seats.value }
+  return runtime
+}
+
+/** A peer factory and its seats config, for session tests. */
+export const makePeer = (options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number; readonly left?: PlayerInput } = {}) => {
+  const seats = Netcode.seats(PlayerInput, { count: options.count ?? 2, idle, ...(options.left === undefined ? {} : { left: options.left }) })
+  if (!seats.ok) throw new Error(seats.error.reason)
+  const make = (source: Netcode.Source<PlayerInput>) => makePeerRuntime(source, options)
+  return { make, seats: seats.value }
 }
 
 export type Peer = ReturnType<typeof makePeer>

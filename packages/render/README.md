@@ -8,11 +8,23 @@ pnpm add @typeonce/ritmo-render @typeonce/ritmo
 
 The package imports no renderer. You say what attaching and releasing a node means, and what a node looks like; it owns the bookkeeping (one node per entity, created, re-applied, and destroyed in step with the world). For example with Three.js:
 
+<!-- example-check:
+declare class Mesh {
+  constructor(geometry: unknown, material: unknown)
+  readonly position: { set(x: number, y: number, z: number): void }
+  add(child: Mesh): void
+  removeFromParent(): void
+}
+declare const geometry: unknown, materials: Record<string, unknown>, scene: { add(mesh: Mesh): void }
+const Renderable = Descriptor.ConstructedComponent(z.object({ material: z.string() }))("Game/Renderable")
+const _game = () => Schema.bind(Schema.fragment({ components: { Position, Renderable } }), Root)
+declare const Game: ReturnType<typeof _game>
+-->
 ```ts
 import { Descriptor } from "@typeonce/ritmo"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
-const Meshes = Descriptor.Service<NodeRegistry.NodeRegistry<Mesh>>()("Game/Meshes")
+const Meshes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Mesh>>()("Game/Meshes")
 
 const Render = RenderSync.system(Game, {
   name: "Game/Render",
@@ -23,17 +35,20 @@ const Render = RenderSync.system(Game, {
   apply: (mesh, { transform }) => mesh.position.set(transform.x, 0, transform.y)
 })
 
-const runtime = Game.Runtime.make({
+const made = Game.Runtime.make({
   services: Game.Runtime.services(
     Game.Runtime.service(Meshes, NodeRegistry.make<Mesh>({
-      attach: (mesh, parent) => (parent ?? scene).add(mesh),
+      attach: (mesh) => scene.add(mesh),
+      attachChild: (mesh, parent) => parent.add(mesh),
       detach: (mesh) => mesh.removeFromParent()
     }))
   )
-}).value
+})
+if (!made.ok) throw new Error("failed to start runtime")
+const runtime = made.value
 ```
 
-`attach` receives the node to add and the node to add it under (`undefined` for the root). It is also called to move an attached node to another parent, so it must take the node out of the parent it is in, as Three.js's `add` and Pixi's `addChild` do. Declare both parameters: a one-parameter `attach` still compiles but puts every node on the root.
+`attach(node)` adds a node to the scene root. Pass `attachChild(node, parent)` as well to build a `HierarchicalNodeRegistry<Node>` that nests child entities under their parent's node (`RenderSync.system` requires a `HierarchicalNodeRegistry` whenever `hierarchy` is set). Both must take a node out of any parent it is already in, as Three.js's `add` and Pixi's `addChild` do.
 
 ## What goes in the renderable
 
@@ -44,6 +59,18 @@ Making a node costs more than applying one, so split the data by how often it ch
 - The renderable holds what decides which node to make: a kind, a texture, a mesh, a material.
 - What changes while the node lives (an animation frame, a tint, a facing) goes in other components, listed in `redrawOn` and set by `apply`.
 
+<!-- example-check:
+type Character = "hero" | "slime"
+declare class AnimatedSprite {
+  constructor(sheet: unknown)
+  readonly position: { set(x: number, y: number): void }
+  gotoAndStop(frame: number): void
+}
+declare const sheets: Record<Character, unknown>
+const Sprites = Descriptor.Service<NodeRegistry.NodeRegistry<AnimatedSprite>>()("Game/Sprites")
+const _game = () => Schema.bind(Schema.fragment({ components: { Position, Look, Frame } }), Root)
+declare const Game: ReturnType<typeof _game>
+-->
 ```ts
 const Look = Descriptor.Component<{ character: Character }>()("Game/Look") // which sprite sheet
 const Frame = Descriptor.Component<number>()("Game/Frame") // changes every few ticks
@@ -69,6 +96,17 @@ A `frame` field inside `Look` would make the sprite again each time it moved on.
 
 A part that moves with its entity (a turret on a tank, a name over a head) is a child entity in a `Descriptor.Hierarchy`. Pass the hierarchy to `RenderSync.system` and each child's node is attached under its parent's node, so the renderer composes the transforms:
 
+<!-- example-check:
+declare class Mesh {
+  constructor(geometry: unknown, material: unknown)
+  readonly position: { set(x: number, y: number, z: number): void }
+}
+declare const geometry: unknown, materials: Record<string, unknown>
+const Meshes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Mesh>>()("Game/Meshes")
+const Renderable = Descriptor.ConstructedComponent(z.object({ material: z.string() }))("Game/Renderable")
+const _game = () => Schema.bind(Schema.fragment({ components: { Position, Renderable }, relations: { Attached } }), Root)
+declare const Game: ReturnType<typeof _game>
+-->
 ```ts
 const { relation: Attached } = Descriptor.Hierarchy("Game/Attached", "Game/Attachments")
 

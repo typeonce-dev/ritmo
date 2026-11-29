@@ -1,0 +1,15 @@
+{
+  "name": "@typeonce/ritmo-integration-holes",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@typeonce/ritmo": "workspace:*",
+    "@typeonce/ritmo-browser": "workspace:*",
+    "@typeonce/ritmo-devtools": "workspace:*",
+    "@typeonce/ritmo-math": "workspace:*",
+    "@typeonce/ritmo-netcode": "workspace:*",
+    "@typeonce/ritmo-pixi": "workspace:*",
+    "@typeonce/ritmo-render": "workspace:*",
+    "@typeonce/oxlint-plugin-ritmo": "workspace:*"
+  }
+}

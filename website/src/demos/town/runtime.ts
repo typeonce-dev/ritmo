@@ -4,7 +4,7 @@ import { Clock } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Touch } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
-import { Game, leftKeys, makePlayers, Mode, padBindings, Players, PlayersInput, rightKeys, step, touchButtons } from "./schema.ts"
+import { Game, leftKeys, makePlayers, Mode, padBindings, Players, PlayerSeats, PlayersInput, rightKeys, step, touchButtons } from "./schema.ts"
 import type { HostValue } from "./schema.ts"
 import { setupSchedule, updateSchedule } from "./schedules.ts"
 
@@ -30,13 +30,14 @@ export const createTownSimulation = (devices: {
   readonly left?: Keyboard.Actions<typeof leftKeys>
   readonly hostClock: HostClock.HostClock
 }) => {
+  const players = makePlayers({
+    left: devices.left ?? Keyboard.scripted(leftKeys, []),
+    right: devices.right,
+    pads: Gamepad.scriptedPads(padBindings, []),
+    touch: Touch.scripted({ buttons: touchButtons, sticks: [] }, [])
+  })
   const made = Game.Runtime.make({
-    services: Game.Runtime.services(Game.Runtime.service(PlayersInput, makePlayers({
-      left: devices.left ?? Keyboard.scripted(leftKeys, []),
-      right: devices.right,
-      pads: Gamepad.scriptedPads(padBindings, []),
-      touch: Touch.scripted({ buttons: touchButtons, sticks: [] }, [])
-    }))),
+    services: Game.Runtime.services(Game.Runtime.service(PlayersInput, players), Game.Runtime.service(PlayerSeats, players)),
     resources: initialResources("right"),
     machines: initialMachines(),
     debug: { hostClock: devices.hostClock }

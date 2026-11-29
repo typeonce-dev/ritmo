@@ -171,7 +171,7 @@ describe("Runtime storage", () => {
     expect(children).toBe(1)
   })
 
-  it("runs distinct systems that share a display name", () => {
+  it("runs distinct systems in separate schedules even when they share a display name", () => {
     const append = (entry: string) => Game.System("Storage/Same", {
       resources: { log: Game.System.writeResource(Log) }
     }, ({ resources }) => {
@@ -180,14 +180,15 @@ describe("Runtime storage", () => {
     const sink = { value: [] as ReadonlyArray<string> }
 
     const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(append("first"), append("second"), ReadLog(sink)))
+    runtime.tick(Game.Schedule(append("first")), Game.Schedule(append("second")), Game.Schedule(ReadLog(sink)))
 
     expect(sink.value).toEqual(["first", "second"])
   })
 
   it("rejects the same system value twice in one schedule", () => {
     const Once = Game.System("Storage/Once", {}, () => {})
-    expect(() => Game.Schedule(Once, Once)).toThrow("Duplicate system step in schedule: Storage/Once")
+    const scheduleErased = Game.Schedule as (...args: ReadonlyArray<unknown>) => unknown
+    expect(() => scheduleErased(Once, Once)).toThrow("Duplicate system step in schedule: Storage/Once")
   })
 
   it("guards duplicate descriptor names when types are erased", () => {

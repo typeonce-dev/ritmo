@@ -51,17 +51,51 @@ export const construction = (codec: Codec<unknown, unknown>): Construction => {
   }
 }
 
-/** A Standard Schema from a plain check, for Ritmo's own descriptors. */
-export const standard = <Value>(check: (raw: unknown) => Result.Result<Value, string>): StandardSchema<Value, Value> => ({
+/** A Standard Schema (with Standard JSON Schema v1) from a plain check, for Ritmo's own descriptors. */
+export const standard = <Value>(
+  check: (raw: unknown) => Result.Result<Value, string>,
+  jsonSchema: Readonly<Record<string, unknown>>
+): StandardSchema<Value, Value> => ({
   "~standard": {
     version: 1,
     vendor: "ritmo",
     validate: (raw) => {
       const checked = check(raw)
       return checked.ok ? { value: checked.value } : { issues: [{ message: checked.error }] }
-    }
-  }
+    },
+    jsonSchema: { input: () => jsonSchema }
+  } as StandardSchema<Value, Value>["~standard"]
 })
+
+/** Specialized layout kind for flat numeric record components (`Descriptor.NumericRecord`). */
+export type StructKind = "xy" | "xyz" | "generic"
+
+/** Immutable planar typed-array layout carried by a `Descriptor.NumericRecord` descriptor. */
+export interface StructLayout {
+  readonly keys: ReadonlyArray<string>
+  readonly fieldCount: number
+  readonly kind: StructKind
+}
+
+/** The key under which a `Descriptor.NumericRecord` carries its {@link StructLayout}. */
+export const numericRecordKey: unique symbol = Symbol("ritmo/NumericRecordLayout")
+
+/** The planar layout a `Descriptor.NumericRecord` carries, or `undefined` for every other descriptor. */
+export const numericRecordLayoutOf = (descriptor: object): StructLayout | undefined =>
+  (descriptor as { readonly [numericRecordKey]?: StructLayout })[numericRecordKey]
+
+/** Attaches a planar numeric layout to a `Descriptor.NumericRecord` descriptor at creation time. */
+export const attachNumericRecordLayout = <D extends object>(descriptor: D, fields: ReadonlyArray<string>): D => {
+  const fieldCount = fields.length
+  const kind: StructKind =
+    fieldCount === 2 && fields[0] === "x" && fields[1] === "y"
+      ? "xy"
+      : fieldCount === 3 && fields[0] === "x" && fields[1] === "y" && fields[2] === "z"
+        ? "xyz"
+        : "generic"
+  const layout: StructLayout = { keys: [...fields], fieldCount, kind }
+  return Object.defineProperty(descriptor, numericRecordKey, { value: layout })
+}
 
 /** Whether a value is a Standard Schema (a state with data) rather than `{}` (a state without). */
 export const isStandardSchema = (value: unknown): value is StandardSchema<unknown, unknown> =>

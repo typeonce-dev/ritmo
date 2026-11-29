@@ -15,14 +15,19 @@ export const sameValue = (left: unknown, right: unknown): boolean => {
     return true
   }
   if (Array.isArray(right) || !isPlain(left) || !isPlain(right)) return false
-  const leftKeys = Object.keys(left)
-  if (leftKeys.length !== Object.keys(right).length) return false
   const leftRecord = left as Record<string, unknown>
   const rightRecord = right as Record<string, unknown>
-  for (const key of leftKeys) {
-    if (!(key in rightRecord) || !sameValue(leftRecord[key], rightRecord[key])) return false
+  let leftCount = 0
+  for (const key in leftRecord) {
+    if (!Object.prototype.hasOwnProperty.call(leftRecord, key)) continue
+    leftCount += 1
+    if (!Object.prototype.hasOwnProperty.call(rightRecord, key) || !sameValue(leftRecord[key], rightRecord[key])) return false
   }
-  return true
+  let rightCount = 0
+  for (const key in rightRecord) {
+    if (Object.prototype.hasOwnProperty.call(rightRecord, key)) rightCount += 1
+  }
+  return leftCount === rightCount
 }
 
 const isPlain = (value: object): boolean => {

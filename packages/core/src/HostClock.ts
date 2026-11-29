@@ -8,8 +8,8 @@
  * in the browser package); `standard` works in every JavaScript engine, and
  * `test()` is a manual clock for deterministic tests.
  *
- * Host time is for measuring the host (how long a tick took), never for game
- * logic: simulation time is a resource the schedule advances.
+ * Host time is for measuring the host (how long a tick took); simulation
+ * time is a resource the schedule advances.
  *
  * @example
  * ```ts
@@ -21,9 +21,21 @@
  */
 import * as Result from "./Result.ts"
 
+declare const wallClockBrand: unique symbol
+
 /** A host clock: `now()` in milliseconds, from an arbitrary origin. */
 export interface HostClock {
   readonly now: () => number
+}
+
+/**
+ * A host clock whose readings are wall time (milliseconds since the Unix
+ * epoch), such as {@link standard} or {@link test}. Required by APIs that
+ * stamp files with wall time (such as `Replay.recorder`), rejecting
+ * page-relative monotonic clocks like `BrowserHostClock`.
+ */
+export interface WallClock extends HostClock {
+  readonly [wallClockBrand]: true
 }
 
 /**
@@ -34,7 +46,7 @@ export interface HostClock {
  * (`BrowserHostClock.make(window)`).
  */
 // oxlint-disable-next-line ritmo/use-clock-for-time -- HostClock is host time, for hosts and tools; systems read Clock.
-export const standard: HostClock = { now: () => Date.now() }
+export const standard: WallClock = { now: () => Date.now() } as WallClock
 
 /** `adjust` must leave a finite clock reading and never move backwards. */
 export interface InvalidAdjustment {
@@ -43,7 +55,7 @@ export interface InvalidAdjustment {
 }
 
 /** A manual clock for tests: starts at 0 and moves only through `adjust`. */
-export interface TestHostClock extends HostClock {
+export interface TestHostClock extends WallClock {
   /** Moves the clock forward by `ms` (0 or more). */
   readonly adjust: (ms: number) => Result.Result<void, InvalidAdjustment>
 }
@@ -58,7 +70,7 @@ export const test = (): TestHostClock => {
       current += ms
       return Result.success(undefined)
     }
-  }
+  } as TestHostClock
 }
 
 /** A duration between two readings, clamped to 0 when the clock went backwards. */

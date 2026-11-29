@@ -80,7 +80,8 @@
  * }
  * ```
  */
-import type { Descriptor, SchemaIssues, TransientDescriptor } from "./Descriptor.ts"
+import type { ConstructedDescriptor, Descriptor, SchemaIssues, TransientDescriptor } from "./Descriptor.ts"
+import { constructionOf } from "./internal/schema.ts"
 import * as Result from "./Result.ts"
 import type { Schema } from "./Schema.ts"
 
@@ -157,6 +158,14 @@ export interface WorldSnapshot {
    * before game versions existed).
    */
   readonly gameVersion: number
+  /**
+   * The pinned schema fingerprint of the game that wrote this save (present
+   * when the runtime was created with `saves: Snapshot.migrations(...)`).
+   * `restore` checks it when `gameVersion` is the runtime's latest version so
+   * changing a saved shape without adding a migration step fails on load;
+   * older saves and saves with no `schema` stamp load as before.
+   */
+  readonly schema?: string
   /** The next id the runtime will allocate. */
   readonly nextEntity: number
   readonly entities: ReadonlyArray<EntitySnapshot>
@@ -216,6 +225,12 @@ export type RestoreError =
   | { readonly _tag: "UnsupportedVersion"; readonly version: unknown }
   /** A save written by a newer game than this runtime's migrations reach. */
   | { readonly _tag: "NewerGameVersion"; readonly gameVersion: number; readonly latest: number }
+  /**
+   * A save at the latest `gameVersion` whose `schema` stamp does not match the
+   * fingerprint pinned in `Snapshot.migrations`: a saved shape changed without
+   * adding a migration step.
+   */
+  | { readonly _tag: "SaveSchemaMismatch"; readonly gameVersion: number; readonly expected: string; readonly actual: string }
   | { readonly _tag: "UnknownComponent"; readonly entityId: number; readonly name: string }
   | { readonly _tag: "InvalidComponent"; readonly entityId: number; readonly name: string; readonly error: SchemaIssues }
   /** A saved entity holds `requiredBy` but lacks `name`, which `Schema.requires` says it needs. */
@@ -263,6 +278,8 @@ export const parse = (data: unknown): Result.Result<WorldSnapshot, RestoreError>
   if (data["version"] !== version) return Result.failure({ _tag: "UnsupportedVersion", version: data["version"] })
   const gameVersion = data["gameVersion"] ?? 0
   if (typeof gameVersion !== "number" || !Number.isSafeInteger(gameVersion) || gameVersion < 0) return invalid("$.gameVersion")
+  const schema = data["schema"]
+  if (schema !== undefined && (typeof schema !== "string" || schema.length === 0)) return invalid("$.schema")
   if (!isEntityId(data["nextEntity"])) return invalid("$.nextEntity")
   const entities = data["entities"]
   if (!Array.isArray(entities)) return invalid("$.entities")
@@ -316,10 +333,18 @@ export interface Migration<To extends number = number> {
 /** A game's save migrations, given to `Game.Runtime.make({ saves })`. Built with {@link migrations}. */
 export interface Migrations<Latest extends number = number> {
   readonly kind: "SnapshotMigrations"
+  /** The literal fingerprint of the current saved shape. Checked by `ritmo-devtools lint` and stamped onto saves. */
+  readonly schema: string
   /** The game version `snapshot()` writes. */
   readonly latest: Latest
   readonly steps: ReadonlyArray<Migration>
 }
+
+type ValidMigrationVersion<To extends number> =
+  number extends To ? "migration version must be a literal positive whole number (1, 2, 3, ...)"
+  : `${To}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}`
+    ? "migration version must be a literal positive whole number (1, 2, 3, ...)"
+    : To
 
 /**
  * Declares the step that upgrades saves to game version `to` (from `to - 1`).
@@ -329,26 +354,43 @@ export interface Migrations<Latest extends number = number> {
  * Snapshot.migration(2, (save) => ({ ...save, resources: { ...save.resources, "Town/Gold": 0 } }))
  * ```
  */
-export const migration = <const To extends number>(to: To, migrate: (save: WorldSnapshot) => WorldSnapshot): Migration<To> => ({ to, migrate })
+export const migration = <const To extends number>(
+  to: ValidMigrationVersion<To>,
+  migrate: (save: WorldSnapshot) => WorldSnapshot
+): Migration<To> => ({ to: to as To, migrate })
 
-type Last<Steps> = Steps extends readonly [...Array<unknown>, infer L extends Migration] ? L["to"] : number
+type Last<Steps extends ReadonlyArray<Migration>> =
+  Steps extends readonly [] ? 0
+  : Steps extends readonly [...Array<unknown>, infer L extends Migration] ? L["to"]
+  : number
 
-/** `unknown` when the steps are numbered 1, 2, 3, ... in order; otherwise the message naming the misplaced one. */
+/** `unknown` when steps are numbered 1, 2, 3, ... in order; otherwise the message naming what is wrong. */
 type Consecutive<Steps, Count extends Array<0> = []> =
   Steps extends readonly [infer Head extends Migration, ...infer Tail]
-    ? number extends Head["to"] ? unknown
-    : Head["to"] extends [...Count, 0]["length"] ? Consecutive<Tail, [...Count, 0]>
+    ? number extends Head["to"]
+      ? { readonly __fixMigrations__: "migration numbers must be literal whole numbers (1, 2, 3, ...): write the version number directly" }
+    : Head["to"] extends [...Count, 0]["length"]
+      ? Consecutive<Tail, [...Count, 0]>
     : { readonly __fixMigrations__: `migration ${Head["to"]} is listed where migration ${[...Count, 0]["length"]} belongs: number migrations 1, 2, 3, ... in order` }
     : unknown
 
+type ValidFingerprint<F extends string> =
+  string extends F
+    ? "Snapshot.migrations needs the literal schema fingerprint string printed by ritmo-devtools lint (e.g. \"a1b2c3d4e5f60718\"), never a computed expression"
+    : F extends ""
+      ? "Snapshot.migrations needs a non-empty literal schema fingerprint string (run ritmo-devtools lint to see the current one)"
+      : F
+
 /**
- * A game's save migrations, numbered 1, 2, 3, ... in order (checked at
- * compile time for literal numbers, and at runtime). Pass them to
- * `Game.Runtime.make({ saves })`: `snapshot()` then writes the last number as
- * the save's `gameVersion`, and `restore(data)` runs every step after the
- * save's version, in order, before validating it as usual. A save newer than
- * the last step fails with `NewerGameVersion`. Use it instead of editing raw
- * save data before `restore`.
+ * A game's save migrations: `fingerprint` pins the literal schema fingerprint
+ * of the shape the code has now (printed by `ritmo-devtools lint`), and each
+ * `Snapshot.migration(to, migrate)` step upgrades older saves from `to - 1`
+ * to `to`. Pass them to `Game.Runtime.make({ saves })`: `snapshot()` stamps
+ * the latest version and fingerprint, `restore(data)` rejects a latest-version
+ * save whose `schema` stamp differs (`SaveSchemaMismatch`) while migrating
+ * older saves and loading unstamped saves as before, and `ritmo-devtools lint`
+ * fails with `save-schema-changed` whenever a saved shape changes until you
+ * add the next migration step and pin the new fingerprint.
  *
  * @example
  * ```ts
@@ -358,6 +400,7 @@ type Consecutive<Steps, Count extends Array<0> = []> =
  * const runtime = Game.Runtime.make({
  *   services,
  *   saves: Snapshot.migrations(
+ *     "c3d4e5f60718293a",
  *     Snapshot.migration(1, (save) => ({ ...save, scopes: {} })),
  *     Snapshot.migration(2, renameGold)
  *   )
@@ -365,13 +408,75 @@ type Consecutive<Steps, Count extends Array<0> = []> =
  * runtime.restore(raw)
  * ```
  */
-export const migrations = <const Steps extends readonly [Migration, ...Array<Migration>]>(
+export const migrations = <
+  const Fingerprint extends string,
+  const Steps extends ReadonlyArray<Migration>
+>(
+  fingerprint: ValidFingerprint<Fingerprint>,
   ...steps: Steps & Consecutive<Steps>
 ): Migrations<Last<Steps>> => {
+  const currentSchema = fingerprint as string
   steps.forEach((step, index) => {
     if (step.to !== index + 1) {
       throw new Error(`migration ${step.to} is listed where migration ${index + 1} belongs: number migrations 1, 2, 3, ... in order`)
     }
   })
-  return { kind: "SnapshotMigrations", latest: steps.length as Last<Steps>, steps }
+  return { kind: "SnapshotMigrations", schema: currentSchema, latest: steps.length as Last<Steps>, steps }
+}
+
+/**
+ * Decodes one constructed resource from a {@link WorldSnapshot} through its
+ * descriptor's schema, returning `undefined` when the snapshot does not hold
+ * it. Use this instead of casting `snapshot.resources[name]`.
+ */
+export const resource = <D extends ConstructedDescriptor<"resource", string, any, any, any>>(
+  snapshot: WorldSnapshot,
+  descriptor: D
+): Result.Result<Descriptor.Value<D> | undefined, SchemaIssues> => {
+  if (!Object.prototype.hasOwnProperty.call(snapshot.resources, descriptor.name)) {
+    return Result.success(undefined)
+  }
+  const constructed = constructionOf(descriptor)
+  if (constructed === undefined) return Result.success(snapshot.resources[descriptor.name] as Descriptor.Value<D>)
+  const decoded = constructed.decode(snapshot.resources[descriptor.name])
+  return decoded.ok
+    ? Result.success(decoded.value as Descriptor.Value<D>)
+    : Result.failure(decoded.error)
+}
+
+/** One entity's decoded component value from {@link components}. */
+export interface SnapshotComponentEntry<Value> {
+  readonly id: number
+  readonly value: Value
+}
+
+/** Why decoding one entity's component in {@link components} failed. */
+export interface SnapshotComponentError {
+  readonly entityId: number
+  readonly error: SchemaIssues
+}
+
+/**
+ * Decodes every entity's value for one constructed component from a
+ * {@link WorldSnapshot} through its descriptor's schema. Use this instead of
+ * casting `snapshot.entities[i].components[name]`.
+ */
+export const components = <D extends ConstructedDescriptor<"component", string, any, any, any>>(
+  snapshot: WorldSnapshot,
+  descriptor: D
+): Result.Result<ReadonlyArray<SnapshotComponentEntry<Descriptor.Value<D>>>, SnapshotComponentError> => {
+  const constructed = constructionOf(descriptor)
+  const out: Array<SnapshotComponentEntry<Descriptor.Value<D>>> = []
+  for (const entity of snapshot.entities) {
+    if (!Object.prototype.hasOwnProperty.call(entity.components, descriptor.name)) continue
+    const raw = entity.components[descriptor.name]
+    if (constructed === undefined) {
+      out.push({ id: entity.id, value: raw as Descriptor.Value<D> })
+      continue
+    }
+    const decoded = constructed.decode(raw)
+    if (!decoded.ok) return Result.failure({ entityId: entity.id, error: decoded.error })
+    out.push({ id: entity.id, value: decoded.value as Descriptor.Value<D> })
+  }
+  return Result.success(out)
 }

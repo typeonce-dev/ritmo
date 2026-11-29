@@ -152,6 +152,10 @@ describe("schema libraries", () => {
     type Handle = Entity.Handle<typeof Root>
     const zod = Descriptor.ConstructedComponent(z.object({ target: z.unknown().refine(isHandle) }))("Values/ZodTarget")
     expect<Descriptor.Descriptor.Value<typeof zod>["target"]>().type.toBe<Handle>()
+    // @ts-expect-error this schema decodes to unknown (such as z.custom(guard)
+    Descriptor.ConstructedComponent(z.custom(isHandle))
+    // @ts-expect-error this schema decodes to unknown (such as z.custom(guard)
+    Descriptor.ConstructedComponent(z.object({ target: z.custom(isHandle) }))
     const valibot = Descriptor.ConstructedComponent(v.object({ target: v.pipe(v.unknown(), v.guard(isHandle)) }))("Values/ValibotTarget")
     expect<Descriptor.Descriptor.Value<typeof valibot>["target"]>().type.toBe<Handle>()
     const arktype = Descriptor.ConstructedComponent(type({ target: type("unknown").narrow(isHandle) }))("Values/ArkTypeTarget")

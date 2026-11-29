@@ -24,7 +24,7 @@ import tilesetWater from "./assets/TilesetWater.png"
 import type { Images } from "./render.ts"
 import { ActorNode, ActorNodes, Art, Camera, drawMap, FONT_FAMILY, makeArt, makeCamera, makeDialogBox, makeHint, PropNodes, renderSchedule, VIEW_HEIGHT, VIEW_WIDTH } from "./render.ts"
 import { initialMachines, initialResources } from "./runtime.ts"
-import { Game, leftKeys, makePlayers, padBindings, PlayersInput, rightKeys, step, touchButtons } from "./schema.ts"
+import { Game, leftKeys, makePlayers, padBindings, PlayerSeats, PlayersInput, rightKeys, step, touchButtons } from "./schema.ts"
 import { setupSchedule, updateSchedule } from "./schedules.ts"
 import { ReadScreen } from "./view.ts"
 
@@ -158,6 +158,7 @@ export const mount = async (host: HTMLElement): Promise<() => void> => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(
       Game.Runtime.service(PlayersInput, controls),
+      Game.Runtime.service(PlayerSeats, controls),
       Game.Runtime.service(Art, art),
       Game.Runtime.service(ActorNodes, PixiNodeRegistry.make(actors)),
       Game.Runtime.service(PropNodes, PixiNodeRegistry.make(props)),

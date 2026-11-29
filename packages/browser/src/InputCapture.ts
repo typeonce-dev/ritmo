@@ -10,10 +10,9 @@
  *
  * The source is any service with `snapshot()`: one device such as
  * `Keyboard.actions(...)`, a `Controls` merge of several, or a
- * `Controls.players(...)` pool. The resource's
- * value type must be exactly the snapshot type (declare it as
- * `InputCapture.SnapshotOf<typeof Source>`): not a wider type, and not one
- * with extra optional fields.
+ * `Controls.players(...)` pool. The resource's value type matches the snapshot
+ * type exactly (declare it as `InputCapture.SnapshotOf<typeof Source>`): not a
+ * wider type, and not one with extra optional fields.
  *
  * The system declares its access like any other: it writes the resource, so
  * a reader declared with `Game.System.thisTick(...)` placed before it does
@@ -111,6 +110,13 @@ type MatchingResource<Resource extends ResourceDescriptor, Service extends Servi
     ? Resource
     : "The resource's value type must be exactly the source's snapshot type: declare it with InputCapture.SnapshotOf<typeof Source>"
 
+type CheckedSource<Service extends ServiceDescriptor> =
+  Descriptor.Value<Service> extends Source<any>
+    ? [Exclude<keyof Descriptor.Value<Service> & string, "snapshot">] extends [never]
+      ? Service
+      : "declare the source service with InputCapture.SourceOf<typeof device> (only snapshot()), not the whole device (which exposes rebind/dispose)"
+    : "The source service must provide snapshot()"
+
 /** Options for {@link system}. */
 export interface Options<
   S extends Schema.Any,
@@ -121,9 +127,9 @@ export interface Options<
 > {
   /** The system name. */
   readonly name: Name
-  /** The service to read snapshots from; its value must have `snapshot()`. */
-  readonly source: Descriptor.Value<Service> extends Source<any> ? Service : "The source service must provide snapshot()"
-  /** The resource to write each snapshot into; its value type must be exactly the snapshot type. */
+  /** The service to read snapshots from; expects a snapshot-only Source (`InputCapture.SourceOf<typeof device>`). */
+  readonly source: CheckedSource<Service>
+  /** The resource to write each snapshot into; expects the exact snapshot type (`InputCapture.SnapshotOf<typeof Source>`). */
   readonly resource: MatchingResource<Resource, Service>
   /**
    * Run conditions, like a system's `when`. While they fail, snapshots are

@@ -27,6 +27,8 @@
  * socket.addEventListener("open", () => startMatch([WebSocketNetworkLink.make(socket)]))
  * ```
  */
+import * as Result from "@typeonce/ritmo/Result"
+
 import * as NetworkLink from "./NetworkLink.ts"
 
 /** What the link needs from a WebSocket. */
@@ -82,6 +84,25 @@ export const make = (socket: Socket): NetworkLink.NetworkLink => {
 }
 
 /**
+ * Why `GameChannel.send` rejected a message: its first character is `"\u0001"`,
+ * which marks the session's own messages on a shared socket.
+ */
+export interface ReservedPrefix {
+  readonly _tag: "ReservedPrefix"
+  readonly text: string
+  readonly reason: string
+}
+
+/**
+ * Rejects a literal string starting with `"\u0001"` at compile time; dynamic
+ * strings are checked at runtime and return `Result.failure(ReservedPrefix)`.
+ */
+export type GameChannelText<T extends string> =
+  T extends `\u0001${string}`
+    ? "a text sent on a shared socket cannot start with \"\\u0001\" (reserved for session framing): send JSON, or start it with any other character"
+    : T
+
+/**
  * The game's own messages on a socket {@link shared} with a session: a
  * lobby's, a chat's, the room's. Polled like a link, so it never sees a
  * session message, and the link never sees one of these.
@@ -89,11 +110,10 @@ export const make = (socket: Socket): NetworkLink.NetworkLink => {
 export interface GameChannel {
   /**
    * Sends `text` as it is, while the socket is open (dropped otherwise, as a
-   * link's message is). A text that starts with `"\u0001"` would read as a
-   * session message: it throws, a defect in the game (JSON never starts
-   * with it).
+   * link's message is). A literal text starting with `"\u0001"` does not
+   * compile; a dynamic string starting with it fails with {@link ReservedPrefix}.
    */
-  readonly send: (text: string) => void
+  readonly send: <const T extends string>(text: GameChannelText<T>) => Result.Result<void, ReservedPrefix>
   /** Every text of the game's own that arrived since the previous call, in arrival order. Read it each frame, or they pile up. */
   readonly receive: () => ReadonlyArray<string>
   /** Whether the socket is still open: the same status as the link's. */
@@ -156,10 +176,16 @@ export const shared = (socket: Socket): Shared => {
     },
     channel: {
       send: (text) => {
-        if (isSession(text)) {
-          throw new Error("WebSocketNetworkLink: a text the game sends on a shared socket cannot start with \"\\u0001\", which marks the session's messages: send JSON, or start it with any other character")
+        const value = text as string
+        if (isSession(value)) {
+          return Result.failure({
+            _tag: "ReservedPrefix",
+            text: value,
+            reason: "a text the game sends on a shared socket cannot start with \"\\u0001\", which marks the session's messages: send JSON, or start it with any other character"
+          })
         }
-        if (socket.readyState === OPEN) socket.send(text)
+        if (socket.readyState === OPEN) socket.send(value)
+        return Result.success(undefined)
       },
       receive: () => {
         const arrived = game

@@ -88,17 +88,16 @@
 import type { HostClock } from "@typeonce/ritmo"
 import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import type * as Clock from "@typeonce/ritmo/Clock"
-import type { Descriptor } from "@typeonce/ritmo/Descriptor"
 import * as Result from "@typeonce/ritmo/Result"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"
 
-import type { AdaptiveDelay, Advanced, Ended, Halted, HiddenOptions, InvalidOptions, Left, Seats, Session, SessionError, Status } from "../Netcode.ts"
+import type { AdaptiveDelay, Advanced, Ended, Halted, HiddenOptions, InvalidOptions, InvalidSeat, Left, RuntimeFailed, Seats, Session, SessionError, Source, Status } from "../Netcode.ts"
 import * as Delay from "./delay.ts"
 import * as Events from "./events.ts"
 import { isHalted } from "./halted.ts"
 import * as Hidden from "./hidden.ts"
 import type { NetworkLink } from "../NetworkLink.ts"
-import { canonical, decode, encode, send, stateOf, type Sent } from "./seats.ts"
+import { canonical, createSource, decode, encode, send, stateOf, type Sent } from "./seats.ts"
 import * as Wire from "./wire.ts"
 
 /** What a session calls on its runtime. The public constructors check the real types. */
@@ -112,6 +111,7 @@ export interface Driven {
   readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
   readonly restore: (data: unknown) => Result.Result<void, Snapshot.RestoreError>
   readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
+  readonly debug?: unknown
 }
 
 export interface MakeOptions {
@@ -128,7 +128,7 @@ export interface MakeOptions {
   readonly keepSnapshots?: boolean
   readonly maxRollback?: number
   readonly predict?: (previous: unknown) => unknown
-  readonly hidden?: HiddenOptions
+  readonly hidden: HiddenOptions | "none"
 }
 
 type Mode = "rollback" | "lockstep"
@@ -145,12 +145,24 @@ const invalid = (field: string, value: unknown, reason: string): Result.Failure<
 
 const wholeNumber = (value: number, least: number): boolean => Number.isSafeInteger(value) && value >= least
 
-export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.Result<Session<unknown, unknown, Descriptor<"event", string, any>>, InvalidOptions> => {
+const isRuntimeResult = (value: Driven | Result.Result<Driven, unknown>): value is Result.Result<Driven, unknown> =>
+  typeof value === "object" && value !== null && "ok" in value && typeof (value as { readonly ok?: unknown }).ok === "boolean"
+
+export const make = (
+  mode: Mode,
+  makeRuntime: (source: Source<unknown>) => Driven | Result.Result<Driven, unknown>,
+  options: MakeOptions
+): Result.Result<Session<unknown, unknown>, InvalidOptions | RuntimeFailed<unknown>> => {
   const seatsState = stateOf(options.seats)
   if (seatsState === undefined) return invalid("seats", options.seats, "make seats with Netcode.seats")
-  if (seatsState.owner !== undefined) return invalid("seats", options.seats, "these seats already belong to a session: make one Netcode.seats for each runtime")
-  if (!Object.values(runtime.services).includes(options.seats.source)) {
-    return invalid("seats", options.seats, "the runtime does not provide seats.source: give it to Game.Runtime.service(...) for the service the simulation captures")
+  const seatFeed = createSource(seatsState)
+  const made = makeRuntime(seatFeed.source)
+  if (isRuntimeResult(made)) {
+    if (!made.ok) return Result.failure({ _tag: "RuntimeFailed", error: made.error })
+  }
+  const runtime = isRuntimeResult(made) ? made.value : made
+  if (!Object.values(runtime.services).includes(seatFeed.source)) {
+    return invalid("seats", options.seats, "the runtime does not provide the source handed to makeRuntime: give it to Game.Runtime.service(...) for the service the simulation captures")
   }
   const count = options.seats.count
   const seat = options.seat
@@ -170,14 +182,14 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
   if (!wholeNumber(every, 1)) return invalid("checksumEvery", every, "a whole number of ticks, 1 or more")
   const timeoutMS = options.timeoutMS ?? 5000
   if (!(timeoutMS > 0 && Number.isFinite(timeoutMS))) return invalid("timeoutMS", timeoutMS, "a positive number of milliseconds")
-  const hiddenOptions = options.hidden
+  const hiddenOptions = options.hidden === "none" ? undefined : options.hidden
   if (hiddenOptions !== undefined) {
     const visibility = hiddenOptions.visibility as Partial<HiddenOptions["visibility"]> | undefined
     if (typeof visibility?.hidden !== "function" || typeof visibility.subscribe !== "function") {
       return invalid("hidden.visibility", visibility, "a Visibility: BrowserVisibility.make(document) in the browser, MemoryVisibility.make() in tests")
     }
     if (!(hiddenOptions.afterMS >= 0 && Number.isFinite(hiddenOptions.afterMS))) return invalid("hidden.afterMS", hiddenOptions.afterMS, "a number of milliseconds, 0 or more")
-    if (hiddenOptions.then !== "stall" && hiddenOptions.then !== "resync-on-return") return invalid("hidden.then", hiddenOptions.then, "\"stall\" or \"resync-on-return\"")
+    if (hiddenOptions.policy !== "stall" && hiddenOptions.policy !== "resync-on-return") return invalid("hidden.policy", hiddenOptions.policy, "\"stall\" or \"resync-on-return\"")
   }
   const maxRollback = options.maxRollback ?? 8
   /**
@@ -205,7 +217,6 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
       return invalid("maxRollback", maxRollback, "the runtime keeps fewer checkpoints than maxRollback: give Game.Runtime.make a checkpoints option of at least maxRollback")
     }
   }
-  seatsState.owner = {}
 
   const { codec } = seatsState
   // Idle as the other peers decode it, like every local input.
@@ -338,6 +349,46 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
   // Hidden pages.
   const tracker = Hidden.make(count)
   const graceMS = hiddenOptions?.afterMS ?? 0
+  const myOpts: Wire.AgreedOptions = {
+    saveDelay,
+    hiddenAfterMS: hiddenOptions === undefined ? null : hiddenOptions.afterMS,
+    hiddenPolicy: hiddenOptions === undefined ? null : hiddenOptions.policy
+  }
+  const optsMatch = (a: Wire.AgreedOptions, b: Wire.AgreedOptions): boolean =>
+    a.saveDelay === b.saveDelay && a.hiddenAfterMS === b.hiddenAfterMS && a.hiddenPolicy === b.hiddenPolicy
+  const checkAgreedOptions = (other: number, theirs: Wire.AgreedOptions): boolean => {
+    if (theirs.saveDelay !== myOpts.saveDelay) {
+      end({
+        _tag: "OptionsMismatch",
+        option: options.adaptiveDelay !== undefined ? "adaptiveDelay.max" : "inputDelay",
+        seat: other,
+        mine: myOpts.saveDelay,
+        theirs: theirs.saveDelay
+      })
+      return false
+    }
+    if (theirs.hiddenPolicy !== myOpts.hiddenPolicy) {
+      end({
+        _tag: "OptionsMismatch",
+        option: "hidden.policy",
+        seat: other,
+        mine: myOpts.hiddenPolicy,
+        theirs: theirs.hiddenPolicy
+      })
+      return false
+    }
+    if (theirs.hiddenAfterMS !== myOpts.hiddenAfterMS) {
+      end({
+        _tag: "OptionsMismatch",
+        option: "hidden.afterMS",
+        seat: other,
+        mine: myOpts.hiddenAfterMS,
+        theirs: theirs.hiddenAfterMS
+      })
+      return false
+    }
+    return true
+  }
   /** Per seat, whether it was played around when last looked at. */
   const wasAway: Array<boolean> = Array.from({ length: count }, () => false)
   /** Per seat, the messages of its latest announced spell: this seat's own to repeat, the others' to pass on while they are hidden. */
@@ -590,7 +641,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
       if (other !== seat) used[other]!.set(tick, key)
       if (mode === "rollback") ran += other === 0 ? key : `,${key}`
     }
-    seatsState.current = current
+    seatFeed.setCurrent(current)
     if (mode === "rollback") {
       ranKeys.set(tick, `${ran}]`)
       ranKeys.delete(tick - ranReach)
@@ -775,7 +826,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     while (ranFrom > lowest && ranKeys.has(ranFrom - 1)) ranFrom -= 1
     const ran: Array<string> = []
     for (let at = ranFrom; at < next; at++) ran.push(ranKeys.get(at)!)
-    syncMessage = { k: "sync", from: seat, epoch: epoch + 1, tick: next, save, returned: tracker.shown.slice(), sessions: named, roster: roster + (seated > 0 ? 1 : 0), left, ahead, ranFrom, ran }
+    syncMessage = { k: "sync", from: seat, epoch: epoch + 1, tick: next, save, returned: tracker.shown.slice(), sessions: named, roster: roster + (seated > 0 ? 1 : 0), left, ahead, ranFrom, ran, opts: myOpts }
     applySync(syncMessage)
     broadcast(syncMessage)
     syncSentAt.fill(clock.now())
@@ -861,9 +912,10 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     if (isHost() && epoch > 0 && Hidden.returned(tracker, other)) pendingSync = true
   }
 
-  /** Before this peer's first save: a hello or ping names its session, and a peer already in a match shows there is one. */
+  /** Before this peer's first save: a hello checks option agreement and names its session, and a peer already in a match shows there is one. */
   const beforeMatch = (message: Wire.Message): void => {
     const other = message.from
+    if (message.k === "hello" && !checkAgreedOptions(other, message.opts)) return
     // Seat 0 starts a match: it names the session of every seat that is not in one yet.
     if (seat === 0 && (message.k === "hello" || message.k === "ping") && message.epoch === 0) {
       sessions = sessions.map((known, at) => at === other ? message.session : known)
@@ -1137,6 +1189,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
   const heardSync = (message: Wire.Sync): void => {
     const from = message.from
     if (from === seat || message.left[from] !== null) return
+    if (!checkAgreedOptions(from, message.opts)) return
     // A newer epoch, or this one from a lower seat: two seats that both made a save settle on the lower seat's.
     if (!(message.epoch > epoch || (message.epoch === epoch && epoch > 0 && from < syncFrom))) return
     // A seat out of this peer's match makes saves of its own until it learns: only a later roster says it came back.
@@ -1200,6 +1253,11 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     // A session that left asks for nothing: a hello or ping of it that was on its way does not seat it again.
     if ((message.k === "hello" || message.k === "ping") && message.session === byes[other]) return
     if (epoch > 0 && message.k === "hello") {
+      if (!optsMatch(myOpts, message.opts)) {
+        // Tell the mismatched peer our current save so its `heardSync` ends with `OptionsMismatch` without disrupting the running match.
+        resendSync(other)
+        return
+      }
       const known = message.session === sessions[other]
       if (gone[other] !== undefined || !known) {
         // A session that is not in the match asks for its seat: the next save gives it, once the seat's earlier session is out.
@@ -1437,7 +1495,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     const pinged = lastPing === now
     // Not in a match: this session asks for its seat.
     if (epoch === 0 || out !== undefined) {
-      broadcast({ k: "hello", from: seat, epoch, session: sessionId })
+      broadcast({ k: "hello", from: seat, epoch, session: sessionId, opts: myOpts })
       return
     }
     // The seats this peer stopped waiting for, until they are out: at once, then with every ping. A peer played around has no say.
@@ -1593,7 +1651,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     if (ended !== undefined) return Result.failure(ended)
     // This peer simulates what every other peer will: the input as it decodes from its message.
     const sentInput = send(codec, pressed)
-    if (!sentInput.ok) throw new Error(`Netcode: the local input ${sentInput.error}`)
+    if (!sentInput.ok) return Result.failure({ _tag: "InvalidLocalInput", reason: sentInput.error })
     const local = sentInput.value
     // This page ran nothing for a while (a hitch, a frozen tab): the others' silence was not theirs, and their reports of this seat are fair.
     const now = clock.now()
@@ -1667,7 +1725,7 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
     return Result.success({ _tag: "Ran", tick: next, ticks: ran + ranAgain, again: ranAgain, input })
   }
 
-  const session: Session<unknown, unknown, Descriptor<"event", string, any>> = {
+  const session: Session<unknown, unknown> = {
     advance,
     resync: () => {
       if (ended !== undefined || epoch === 0) return
@@ -1689,10 +1747,18 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
       end({ _tag: "Disconnected", who: "self", seat, reason: "left", detail: `seat ${seat} left the match (session.leave())` })
     },
     drop: (other) => {
-      if (!Number.isSafeInteger(other) || other < 0 || other >= count || other === seat) {
-        throw new Error(`Netcode: drop(${other}) names no other seat of this match: give another seat's number, 0 to ${count - 1}, not this session's own (${seat})`)
+      const target = other as number
+      if (!Number.isSafeInteger(target) || target < 0 || target >= count || target === seat) {
+        return Result.failure<InvalidSeat>({
+          _tag: "InvalidSeat",
+          seat: target,
+          ownSeat: seat,
+          count,
+          reason: `drop(${target}) names no other seat of this match: give another seat's number, 0 to ${count - 1}, not this session's own (${seat})`
+        })
       }
-      if (ended === undefined) suspect(other, "dropped")
+      if (ended === undefined) suspect(target, "dropped")
+      return Result.success(undefined)
     },
     rate: () => {
       const lead = ahead()
@@ -1739,12 +1805,17 @@ export const make = (mode: Mode, runtime: Driven, options: MakeOptions): Result.
       // A peer ahead of the host settles up to the host's own inputs, which reach `saveDelay` past the tick it saves at: a resync runs that tick and the `saveDelay` after it again (`resyncReach`).
       if (ledger === undefined) ledgers.set(descriptor, ledger = Events.make({ schema: runtime.schema, inspect: runtime.inspect, settled: () => settled, resyncReach: saveDelay + 1 }, descriptor))
       return ledger.reader(next) as never
-    }
+    },
+    render: (schedule) => runtime.tick(schedule) as never,
+    inspect: (inspector) => runtime.inspect(inspector) as never,
+    snapshot: () => runtime.snapshot(),
+    checksum: () => runtime.checksum(),
+    ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })
   }
 
   if (hiddenOptions !== undefined) {
     const visibility = hiddenOptions.visibility
-    const resyncs = hiddenOptions.then === "resync-on-return"
+    const resyncs = hiddenOptions.policy === "resync-on-return"
     const hide = (): void => {
       // Every input recorded is real: the announcement carries those the others may not have, since this page may send nothing more.
       // The host is never played around: the saves are its world.

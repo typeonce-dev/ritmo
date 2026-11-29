@@ -169,11 +169,15 @@ describe("a seat that leaves for good", () => {
   it("drops only another seat of the match, and nothing before the match started", () => {
     const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 20, jitterMS: 0 })
     const [host] = match.peers
-    expect(() => host!.session.drop(0)).toThrow("not this session's own (0)")
-    expect(() => host!.session.drop(3)).toThrow("names no other seat")
-    expect(() => host!.session.drop(0.5)).toThrow("names no other seat")
+    const own = host!.session.drop(0)
+    expect(own.ok ? undefined : own.error).toMatchObject({ _tag: "InvalidSeat", seat: 0, reason: expect.stringContaining("not this session's own (0)") })
+    const out = host!.session.drop(3)
+    expect(out.ok ? undefined : out.error).toMatchObject({ _tag: "InvalidSeat", seat: 3, reason: expect.stringContaining("names no other seat") })
+    const frac: number = 0.5
+    const bad = host!.session.drop(frac)
+    expect(bad.ok ? undefined : bad.error).toMatchObject({ _tag: "InvalidSeat", seat: 0.5, reason: expect.stringContaining("names no other seat") })
     // No match yet: there is nobody to play on with.
-    host!.session.drop(2)
+    expect(host!.session.drop(2).ok).toBe(true)
     playOn(match, 60)
     expect(match.halts).toEqual([])
     for (const peer of match.peers) expect(peer.session.status().left).toEqual([undefined, undefined, undefined])
@@ -322,7 +326,7 @@ describe("the last seat in a match", () => {
 
 describe("a hidden seat that never returns", () => {
   it("is out of the match after afterMS + timeoutMS, from a tick every peer agrees on", () => {
-    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 20, timeoutMS: 500, checksumEvery: 10, left, hidden: { afterMS: 500, then: "resync-on-return" } })
+    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 20, timeoutMS: 500, checksumEvery: 10, left, hidden: { afterMS: 500, policy: "resync-on-return" } })
     const events = readers(match)
     let at = events.play(0, 90)
     match.peers[2]!.visibility.hide()
@@ -363,7 +367,7 @@ describe("a mesh: one link per peer", () => {
     }
     const peers = Array.from({ length: count }, (_, seat) => {
       const peer = makePeer({ count, setUp: seat === 0 })
-      const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat, links: ends[seat]!, hostClock, step, checksumEvery: 10, hidden: { visibility: MemoryVisibility.make(), afterMS: 0, then: "stall" } })
+      const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat, links: ends[seat]!, hostClock, step, checksumEvery: 10, hidden: { visibility: MemoryVisibility.make(), afterMS: 0, policy: "stall" } })
       if (!made.ok) throw new Error(made.error.reason)
       return { ...peer, session: made.value }
     })

@@ -446,7 +446,10 @@ export const extend = <
   draft: Entity.EntityDraft<S, P, Root, Relates>,
   ...entries: ExactEntries<S, Entries>
 ): DraftFor<S, Entries, P, Root, Relates> =>
-  build(draft.id, { ...draft.proof }, [...draft.components], draft.relations, entries) as DraftFor<S, Entries, P, Root, Relates>
+  build(draft.id, draft.components.slice(), draft.relations, entries) as DraftFor<S, Entries, P, Root, Relates>
+
+/** Shared phantom proof object: `draft.proof` is type-level only and never read at runtime. */
+const emptyProof: Record<string, unknown> = Object.freeze({})
 
 /**
  * Shared draft builder. Plain entries take a fast path; the first `Result`
@@ -454,7 +457,6 @@ export const extend = <
  */
 const build = (
   id: Entity.EntityId<any, any>,
-  proof: Record<string, unknown>,
   components: Array<Entity.StagedComponent>,
   relations: ReadonlyArray<Relation.StagedRelation<any, any>>,
   entries: ReadonlyArray<SpawnEntry<any>>
@@ -478,13 +480,12 @@ const build = (
       errors.push(null)
       resolved = result.value
     }
-    proof[resolved[0].name] = resolved[1]
     components.push(resolved)
   }
   if (errors === undefined) {
-    return makeDraft(id, proof, components, relations)
+    return makeDraft(id, emptyProof, components, relations)
   }
-  return failed ? Result.failure(errors) : Result.success(makeDraft(id, proof, components, relations))
+  return failed ? Result.failure(errors) : Result.success(makeDraft(id, emptyProof, components, relations))
 }
 
 /**
@@ -493,8 +494,8 @@ const build = (
  * Drafts are plain values: build them anywhere (including small factories),
  * then queue them with `commands.spawn(...)`. Entries may be `[Descriptor,
  * value]` pairs or results from `entryRaw(...)`; see `extend(...)` for how
- * failures are reported. Once queued, the world owns each value: never
- * mutate one afterwards (a runtime made with `debug` freezes them).
+ * failures are reported. Once queued, the world owns each value (a runtime
+ * made with `debug` freezes them).
  *
  * @example
  * ```ts
@@ -514,8 +515,14 @@ export const spawn = <
   const Entries extends ReadonlyArray<SpawnEntry<S> | UncheckedEntry> = readonly []
 >(
   ...entries: ExactEntries<S, Entries>
-): DraftFor<S, Entries, {}, Root> =>
-  build(unspawnedId, {}, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
+): DraftFor<S, Entries, {}, Root> => {
+  for (let i = 0; i < entries.length; i++) {
+    if (!Array.isArray(entries[i])) {
+      return build(unspawnedId, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
+    }
+  }
+  return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+}
 
 const noRelations: ReadonlyArray<Relation.StagedRelation<any, any>> = []
 
@@ -576,7 +583,7 @@ export const removes = <const Components extends readonly [ComponentDescriptor, 
 
 /**
  * Allows `despawn(entity)` where `entity` comes from a query proving one
- * of `components`, never a raw id: the system can only
+ * of `components` (raw ids are rejected at compile time): the system can only
  * despawn what it has proven is, for example, an `Enemy`.
  */
 export const despawns = <const Components extends readonly [ComponentDescriptor, ...ReadonlyArray<ComponentDescriptor>]>(...components: Components): Permission<"despawns", Components[number]> =>
@@ -680,7 +687,7 @@ type RemoveAllowed<D, Removes> =
 /**
  * Why each possible target of a despawn is not allowed (`never` when it is).
  * Computed per member, so a target chosen from several queries
- * (`cond ? a : b`) must pass for every one of them.
+ * (`cond ? a : b`) is checked for every one of them.
  */
 type DespawnRejections<E, Despawns> =
   E extends { readonly kind: "EntityRef"; readonly __proves?: (_: infer Proves) => void }
@@ -727,7 +734,7 @@ type MissingPairsFrom<S extends Schema.Any, From extends string, Held extends st
  * alternatives when an entry is conditional, and has optional keys for
  * spread entries: in each alternative, every component it may hold needs
  * every component it requires surely held. Direct requirements are enough:
- * each required component must be held too, with its own requirements.
+ * each required component is held too, with its own requirements.
  */
 type DraftViolations<S extends Schema.Any, P> =
   P extends unknown ? MissingPairsFrom<S, keyof P & string, RequiredKeys<P>> : never
@@ -810,7 +817,7 @@ type RemoveViolations<S extends Schema.Any, E, Removed extends string> =
 type RemoveRequirementsMet<S extends Schema.Any, E, Removed extends string> =
   [RemoveViolations<S, E, Removed>] extends [never] ? unknown : Fix<RemoveViolations<S, E, Removed>>
 
-/** A remove target: an entity from a query, or the id `spawn` returned in this run; never a raw id, not even as one of several. */
+/** A remove target: an entity from a query, or the id `spawn` returned in this run (raw ids are rejected, even in a union). */
 type RemoveTargetRejections<S extends Schema.Any, Root, E> =
   E extends { readonly kind: "EntityRef"; readonly id: Entity.EntityId<S, Root> }
     ? never
@@ -883,7 +890,7 @@ export interface CommandsApi<
   /**
    * Queues a staged entity for spawning and returns its stable runtime id.
    *
-   * The draft must hold every component its components require
+   * Checks that the draft holds every component its components require
    * (`Schema.requires`); drafts are checked here, so a partial draft built
    * with `Game.Command.spawn(...)` and completed with `extend(...)` is fine.
    * A component the draft may hold (a conditional or spread entry) needs
@@ -910,13 +917,13 @@ export interface CommandsApi<
    * matched, write through a query (`Game.Query.write`) instead; components
    * declared `immutable: true` change only through `insert`.
    *
-   * Pass an entity from a query: its query proves what the entity holds, which must
-   * cover what the inserted components require (`Schema.requires`) together
+   * Pass an entity from a query: its query proves what the entity holds,
+   * covering what the inserted components require (`Schema.requires`) together
    * with the entries inserted in the same call. The id `spawn` returned in
    * this run proves its draft. A raw `EntityId` proves nothing, so it only
    * inserts components without requirements.
    *
-   * Entries must already be valid; validate raw input with
+   * Accepts already-valid entries; validate raw input with
    * `Game.Command.entryRaw(...)` first.
    */
   readonly insert: [Inserts] extends [never]
@@ -937,7 +944,7 @@ export interface CommandsApi<
    *
    * Pass an entity from a query proving one of the `despawns`
    * components, or the id `spawn` returned in this run (it holds its draft's
-   * components); never a raw id.
+   * components); raw ids are rejected at compile time.
    */
   readonly despawn: [Despawns] extends [never]
     ? MethodNotDeclared<"despawn", "despawns">
@@ -952,8 +959,8 @@ export interface CommandsApi<
    * Queues the removal of one or more components from an existing entity,
    * applied together at the next `applyDeferred()`.
    *
-   * Pass an entity from a query, or the id `spawn` returned in this run;
-   * never a raw id. A component another one requires (`Schema.requires`) can
+   * Pass an entity from a query, or the id `spawn` returned in this run
+   * (raw ids are rejected at compile time). A component another one requires (`Schema.requires`) can
    * only go together with that requirer, in the same call, or from an
    * entity whose query has `without: [Requirer]`.
    */

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": [
+    "@typeonce/oxlint-plugin-ritmo"
+  ],
+  "rules": {
+    "ritmo/use-clock-for-time": "error",
+    "ritmo/use-random-for-randomness": "error",
+    "ritmo/use-ops-for-math": "error",
+    "ritmo/keep-simulation-headless": "error",
+    "ritmo/no-infinity-in-simulation-data": "error",
+    "ritmo/no-float-timers": "error",
+    "ritmo/no-brand-cast": "error",
+    "ritmo/no-locale-in-simulation": "error",
+    "ritmo/no-module-state-in-simulation": "error",
+    "ritmo/no-mutate-after-write": "error",
+    "ritmo/no-rows-in-system": "error",
+    "ritmo/check-stream-lagged": "error",
+    "ritmo/handle-runtime-result": "error",
+    "ritmo/prefix-descriptor-and-system-names": "error",
+    "ritmo/no-duplicate-name": "error",
+    "ritmo/no-state-spread": "error",
+    "ritmo/no-kept-query-values": "error",
+    "ritmo/no-runtime-call-in-system": "error",
+    "ritmo/no-object-values-on-input-snapshot": "error",
+    "ritmo/no-intl-in-function": "error",
+    "ritmo/use-keyboard-for-game-keys": "error"
+  }
+}

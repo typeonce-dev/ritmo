@@ -7,6 +7,14 @@ When many bodies test each other every step (separation, pickups, hits, sensing)
 - Insert under the index of an array the system keeps (positions, entities), never an entity id: the grid relies on small, dense indices.
 - The grid returns candidates; the exact test (`Collide2.overlapsCircleCircle`, `Box2.overlapsCircle`) decides.
 
+<!-- example-check:
+import * as SpatialGrid from "../packages/core/skills/ritmo/references/spatial-grid.ts"
+const Body = Descriptor.ConstructedComponent(z.object({ radius: z.number() }))("Game/Body")
+const _game = () => Schema.bind(Schema.fragment({ components: { Position, Body } }), Root)
+declare const Game: ReturnType<typeof _game>
+declare const range: number, radius: number
+declare const push: (a: number, b: number) => void
+-->
 ```ts
 /** For authored constants: a failure here is a typo, so it throws with the error. */
 const made = <A, E>(result: Result.Result<A, E>): A => {

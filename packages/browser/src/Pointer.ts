@@ -373,10 +373,20 @@ const tracker = <B extends Bindings>(initial: B, start: Position) => {
   // Analog actions read the held buttons directly; the tracker holds the button actions.
   let bindings: Bindings = initial
   const buttons = buttonTracker(buttonNames, flattenButtons<Button>(initial))
+  const analogNames = Object.entries(initial)
+    .filter(([, entry]) => isAnalogBinding(entry))
+    .map(([name]) => name)
+  const emptyVectors = {} as Record<never, Delta>
+  const zeroDelta: Delta = { x: 0, y: 0 }
   let position = start
   let moved = false
-  let movement = { x: 0, y: 0 }
-  let wheel = { x: 0, y: 0 }
+  let movement = zeroDelta
+  let wheel = zeroDelta
+  let cachedIdle: Snapshot<B> | undefined
+  let cachedPosX = NaN
+  let cachedPosY = NaN
+  let cachedOver = false
+  let cachedLocked = false
   // Scrolled toward the next pulse, per axis; reset when the direction turns.
   const pending = { x: 0, y: 0 }
   const pulse = (button: Button): void => {
@@ -396,6 +406,7 @@ const tracker = <B extends Bindings>(initial: B, start: Position) => {
     buttons,
     rebind(next: Rebinding<B>) {
       bindings = next
+      cachedIdle = undefined
       buttons.rebind(flattenButtons<Button>(next))
     },
     move(next: Position) {
@@ -412,18 +423,33 @@ const tracker = <B extends Bindings>(initial: B, start: Position) => {
       step("x", delta.x, "wheelLeft", "wheelRight")
     },
     snapshot(over: boolean, locked: boolean): Snapshot<B> {
+      if (!moved && movement.x === 0 && movement.y === 0 && wheel.x === 0 && wheel.y === 0 && buttons.isIdle()) {
+        if (cachedIdle !== undefined && cachedPosX === position.x && cachedPosY === position.y && cachedOver === over && cachedLocked === locked) {
+          return cachedIdle
+        }
+        const taken = buttons.take()
+        const analogs: Record<string, number> = {}
+        for (let i = 0; i < analogNames.length; i++) analogs[analogNames[i]!] = 0
+        const snap = { ...taken, vectors: emptyVectors, analogs, position: { x: position.x, y: position.y }, movement: zeroDelta, wheel: zeroDelta, over, locked, used: false } as Snapshot<B>
+        cachedIdle = snap
+        cachedPosX = position.x
+        cachedPosY = position.y
+        cachedOver = over
+        cachedLocked = locked
+        return snap
+      }
       const taken = buttons.take()
       const used = moved || movement.x !== 0 || movement.y !== 0 || wheel.x !== 0 || wheel.y !== 0 || anyUsed(taken.buttons)
       const analogs: Record<string, number> = {}
-      for (const [name, entry] of Object.entries(initial)) {
-        if (!isAnalogBinding(entry)) continue
+      for (let i = 0; i < analogNames.length; i++) {
+        const name = analogNames[i]!
         analogs[name] = (bindings[name] as AnalogBinding).buttons.some((button) => buttons.held.has(button)) ? 1 : 0
       }
       // The tracker's actions are exactly the button actions, and `analogs` the analog ones.
-      const snapshot = { ...taken, vectors: {}, analogs, position: { x: position.x, y: position.y }, movement, wheel, over, locked, used } as Snapshot<B>
+      const snapshot = { ...taken, vectors: emptyVectors, analogs, position: { x: position.x, y: position.y }, movement, wheel, over, locked, used } as Snapshot<B>
       moved = false
-      movement = { x: 0, y: 0 }
-      wheel = { x: 0, y: 0 }
+      movement = zeroDelta
+      wheel = zeroDelta
       return snapshot
     }
   }

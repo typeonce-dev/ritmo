@@ -8,12 +8,16 @@ Import the generic `NodeRegistry` contract and `RenderSync` systems from [`@type
 pnpm add @typeonce/ritmo-pixi @typeonce/ritmo-render @typeonce/ritmo
 ```
 
+<!-- example-check:
+import type { Container, Sprite } from "pixi.js"
+declare const actorLayer: Container<Sprite>
+-->
 ```ts
 import { Descriptor } from "@typeonce/ritmo"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 import { PixiNodeRegistry } from "@typeonce/ritmo-pixi"
 
-const Sprites = Descriptor.Service<NodeRegistry.NodeRegistry<Sprite>>()("Game/Sprites")
+const Sprites = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Sprite>>()("Game/Sprites")
 // actorLayer is a Pixi Container<Sprite>.
 const sprites = PixiNodeRegistry.make(actorLayer)
 const services = Game.Runtime.services(Game.Runtime.service(Sprites, sprites))

@@ -306,15 +306,22 @@ export const handle = <
  *
  * @example
  * ```ts
- * // Zod
- * const Target = Descriptor.ConstructedComponent(z.object({ enemy: z.unknown().refine(Entity.isHandle(Root, Health)) }))("Game/Target")
+ * // Zod (narrow from z.int().min(1) so JSON Schema describes an integer, not `{}`)
+ * const Target = Descriptor.ConstructedComponent(z.object({
+ *   enemy: z.int().min(1).refine(Entity.isHandle(Root, Health)).meta({ description: "ritmo/Entity.Handle" })
+ * }))("Game/Target")
  * ```
  *
  * ```ts
  * // Effect, through the playbook's `codec`
  * import { Schema } from "effect"
  *
- * const Target = Descriptor.ConstructedComponent(codec(Schema.Struct({ enemy: Schema.declare(Entity.isHandle(Root, Health)) })))("Game/Target")
+ * const EnemyHandle = Schema.Int.pipe(
+ *   Schema.check(Schema.isGreaterThanOrEqualTo(1)),
+ *   Schema.annotate({ description: "ritmo/Entity.Handle" }),
+ *   Schema.refine(Entity.isHandle(Root, Health))
+ * )
+ * const Target = Descriptor.ConstructedComponent(codec(Schema.Struct({ enemy: EnemyHandle })))("Game/Target")
  * ```
  */
 export const isHandle = <

@@ -49,7 +49,20 @@ tester.run("handle-runtime-result", rule, {
     "game.tick(update)",
     "const rt = makeRuntime()\nrt.tick(update)",
     "let made = Game.Runtime.make(options)\nmade = other\nmade.value.tick(update)",
-    "const world = Game.Runtime.make(options)\nworld.tick(update)"
+    "const world = Game.Runtime.make(options)\nworld.tick(update)",
+    // Netcode session & syncTest Result methods handled properly.
+    "const stepped = session.advance(input); if (!stepped.ok) handleError(stepped.error)",
+    "const dropped = session.drop(seat); if (!dropped.ok) log(dropped.error)",
+    "const drawn = session.render(draw); if (!drawn.ok) log(drawn.error)",
+    "const saved = session.snapshot(); if (saved.ok) persist(saved.value)",
+    "const hash = session.checksum(); if (hash.ok) report(hash.value)",
+    "void session.drop(1)",
+    "void session.render(draw)",
+    "expectOk(session.advance(input))",
+    "expectOk(session.drop(1))",
+    "session.leave()",
+    "session.resync()",
+    "const st = Netcode.syncTest(makeRuntime, opts)\nif (st.ok) { const r = st.value.advance(input); if (!r.ok) fail(r.error) }"
   ],
   invalid: [
     {
@@ -156,6 +169,42 @@ tester.run("handle-runtime-result", rule, {
       code: "world.tick(update)",
       options: [{ runtimePattern: "^world$" }],
       errors: [{ messageId: "tick", data: { call: "world.tick" } }]
+    },
+    // Netcode session and syncTest Result methods dropped, tested truthy, or passed unchecked.
+    { code: "session.drop(seat)", errors: [{ messageId: "drop", data: { call: "session.drop" } }] },
+    { code: "match.session.advance(input)", errors: [{ messageId: "advance", data: { call: "match.session.advance" } }] },
+    { code: "netSession.render(draw)", errors: [{ messageId: "render", data: { call: "netSession.render" } }] },
+    { code: "session.snapshot()", errors: [{ messageId: "dropped", data: { call: "session.snapshot" } }] },
+    { code: "session.checksum()", errors: [{ messageId: "dropped", data: { call: "session.checksum" } }] },
+    { code: "if (!session.drop(1)) log(\"bad seat\")", errors: [{ messageId: "truthy", data: { call: "session.drop" } }] },
+    { code: "if (session.advance(input)) draw()", errors: [{ messageId: "truthy", data: { call: "session.advance" } }] },
+    { code: "persist(session.snapshot())", errors: [{ messageId: "unchecked", data: { call: "session.snapshot" } }] },
+    { code: "log(`hash ${session.checksum()}`)", errors: [{ messageId: "unchecked", data: { call: "session.checksum" } }] },
+    { code: "syncTest.advance(input)", errors: [{ messageId: "advance", data: { call: "syncTest.advance" } }] },
+    {
+      code: "const made = Netcode.rollback(makeRt, opts)\nconst peer = made.value\npeer.drop(1)\npeer.advance(input)\npeer.render(draw)",
+      errors: [
+        { messageId: "drop", data: { call: "peer.drop" } },
+        { messageId: "advance", data: { call: "peer.advance" } },
+        { messageId: "render", data: { call: "peer.render" } }
+      ]
+    },
+    {
+      code: "const made = Netcode.lockstep(makeRt, opts)\nmade.value.drop(2)",
+      errors: [{ messageId: "drop", data: { call: "made.value.drop" } }]
+    },
+    {
+      code: "const made = Netcode.syncTest(makeRt, opts)\nmade.value.advance(input)",
+      errors: [{ messageId: "advance", data: { call: "made.value.advance" } }]
+    },
+    {
+      code: "const { drop } = session\ndrop(1)",
+      errors: [{ messageId: "drop", data: { call: "drop" } }]
+    },
+    {
+      code: "peer.drop(1)",
+      options: [{ sessionPattern: "^peer$" }],
+      errors: [{ messageId: "drop", data: { call: "peer.drop" } }]
     }
   ]
 })

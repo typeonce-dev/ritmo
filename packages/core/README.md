@@ -38,6 +38,10 @@ Modules are also importable by path, for example `@typeonce/ritmo/Result`.
 
 JavaScript engines may approximate `Math.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `cbrt`, `pow`, `hypot`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, and `a ** b`, and they do: Chrome, Safari, macOS, and Linux disagree in the last bit, and a simulation grows that bit into a different run, so a session recorded on a phone stops replaying on a server. `Ops` has the same functions as pure-JavaScript ports of fdlibm, built only from operations every engine rounds exactly, so they return the same bits everywhere (within an ulp of the exact value). The list is closed: `Math.abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `sign`, `sqrt`, the constants, `+ - * /`, and `x ** 2` are already exact. The `ritmo/use-ops-for-math` rule of [`@typeonce/oxlint-plugin-ritmo`](https://github.com/typeonce-dev/ritmo/blob/main/packages/oxlint-plugin/README.md) reports the `Math` calls left in simulation code, and `oxlint --fix` rewrites them and adds the import.
 
+<!-- example-check:
+declare const target: { x: number; y: number }, position: { x: number; y: number }
+declare const speed: number, friction: number, dt: number
+-->
 ```ts
 import { Ops } from "@typeonce/ritmo"
 

@@ -73,15 +73,31 @@ export type ValidHz<N extends number> =
   : AtLeast<Trimmed<Reversed<`${N}`>>, Reversed<"9007199254740992">> extends true ? HzMessage
   : N
 
+/** Why a dynamic rate given to {@link hzRaw} is not a valid fixed step. */
+export interface InvalidHz {
+  readonly _tag: "InvalidHz"
+  readonly hz: number
+}
+
 /**
- * The step of `hz` steps per second. `hz` must be a positive whole literal
- * (`Clock.hz(60)`); anything else is a compile error, and the same check
- * runs at runtime (it throws, which only a cast can reach).
+ * The step of `hz` steps per second. Accepts a positive whole literal
+ * (`Clock.hz(60)`); anything else is a compile error. For a dynamic
+ * rate loaded from config or a replay, use {@link hzRaw}.
  */
 export const hz = <const N extends number>(hz: ValidHz<N>): Step<N> => {
   const value = hz as number
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Clock.hz needs a positive whole number of steps per second, got ${value}`)
   return { kind: "ClockStep", hz: value as N, dt: 1 / value } as Step<N>
+}
+
+/**
+ * Validates a dynamic step rate at runtime, returning a `Result` instead of
+ * requiring a literal type or throwing. Use {@link hz} for compile-time
+ * constant rates (`Clock.hz(60)`).
+ */
+export const hzRaw = (value: number): Result.Result<Step, InvalidHz> => {
+  if (!Number.isSafeInteger(value) || value <= 0) return Result.failure({ _tag: "InvalidHz", hz: value })
+  return Result.success({ kind: "ClockStep", hz: value, dt: 1 / value } as Step)
 }
 
 // ── The time value and its resource ─────────────────────────────────────
@@ -127,7 +143,19 @@ export type ClockResource<Name extends string, Hz extends number> =
  * runtime given validated resources.
  */
 export const resource = <const Name extends string, Hz extends number>(name: Name, step: Step<Hz>): DescriptorModule.Named<Name, ClockResource<Name, Hz>> =>
-  DescriptorModule.ConstructedResource(standard<unknown>((raw) => timeOf(step, raw)))(name) as never
+  DescriptorModule.ConstructedResource(
+    standard<Time>((raw) => timeOf(step, raw), {
+      type: "object",
+      properties: {
+        step: { type: "integer", minimum: 0 },
+        hz: { const: step.hz },
+        dt: { enum: [0, step.dt] }
+      },
+      required: ["step", "hz", "dt"],
+      additionalProperties: false,
+      description: "ritmo/Clock.Time"
+    })
+  )(name) as never
 
 /** Seconds of simulation time since the start: `step / hz`, exact (no accumulated floats). */
 export const elapsed = (time: Time): number => time.step / time.hz
@@ -179,15 +207,17 @@ export const system = <
   options: { readonly name: Name; readonly resource: R; readonly hold?: Hold }
 ): ClockSchedule<S, Root, R, Name, Hold> => {
   // Internally the descriptors are erased; the result type above carries the exact access.
-  const Sys = Game.System as unknown as (name: string, spec: object, run: (context: { readonly resources: { readonly clock: { update: (f: (time: Time) => Time) => void } } }) => void) => unknown
+  const Sys = Game.System as unknown as (name: string, spec: object, run: (context: { readonly resources: { readonly clock: { get: () => Time; set: (time: Time) => void } } }) => void) => unknown
   const Build = Game.Schedule as unknown as (...entries: ReadonlyArray<unknown>) => unknown
   const held = Game.Condition.or(...(options.hold ?? []))
   const write = { clock: Game.System.writeResource(options.resource) }
   const Hold = Sys(`${options.name}/Hold`, { resources: write, when: [held] }, ({ resources }) => {
-    resources.clock.update((time) => time.dt === 0 ? time : { step: time.step, hz: time.hz, dt: 0 })
+    const time = resources.clock.get()
+    if (time.dt !== 0) resources.clock.set({ step: time.step, hz: time.hz, dt: 0 })
   })
   const Advance = Sys(options.name, { resources: write, when: [Game.Condition.not(held)] }, ({ resources }) => {
-    resources.clock.update((time) => ({ step: time.step + 1, hz: time.hz, dt: 1 / time.hz }))
+    const time = resources.clock.get()
+    resources.clock.set({ step: time.step + 1, hz: time.hz, dt: 1 / time.hz })
   })
   return Build(Hold, Advance) as ClockSchedule<S, Root, R, Name, Hold>
 }
@@ -380,9 +410,9 @@ declare const deadlineBrand: unique symbol
 /**
  * The step a duration ends on: an absolute step of one clock rate, stored as
  * a plain number. A cooldown, a respawn timer, or a buff's end is a deadline
- * kept in a component or resource and checked with `reached`, never a float
- * counted down by `dt` each tick (which drifts, and saves a number that
- * means nothing once the step length changes).
+ * kept in a component or resource and checked with `reached` (unlike a float
+ * counted down by `dt` each tick, which drifts and loses meaning when the
+ * step length changes).
  *
  * It is absolute rather than a count of steps left: it is written once, when
  * it is set, and stays valid through a save, a restore, and a rollback
@@ -404,7 +434,7 @@ export interface DeadlineBrand<Hz extends number> {
 
 /**
  * The step `duration` from now ends on: `time.step + steps(duration)`. Store
- * it, and check it each tick with `reached`. The duration must be of the
+ * it, and check it each tick with `reached`. Accepts a duration of the
  * clock's own rate.
  *
  * @example
@@ -457,15 +487,22 @@ export const remaining = <Hz extends number>(time: Time<Hz>, deadline: Deadline<
  *
  * @example
  * ```ts
- * // Zod
- * const Weapon = Descriptor.ConstructedComponent(z.object({ ready: z.unknown().refine(Clock.isDeadline(step)).nullable() }))("Game/Weapon")
+ * // Zod (narrow from z.int().min(0) so JSON Schema describes an integer, not `{}`)
+ * const Weapon = Descriptor.ConstructedComponent(z.object({
+ *   ready: z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" }).nullable()
+ * }))("Game/Weapon")
  * ```
  *
  * ```ts
  * // Effect, through the playbook's `codec`
  * import { Schema } from "effect"
  *
- * const Weapon = Descriptor.ConstructedComponent(codec(Schema.Struct({ ready: Schema.NullOr(Schema.declare(Clock.isDeadline(step))) })))("Game/Weapon")
+ * const Deadline = Schema.Int.pipe(
+ *   Schema.check(Schema.isGreaterThanOrEqualTo(0)),
+ *   Schema.annotate({ description: "ritmo/Clock.Deadline" }),
+ *   Schema.refine(Clock.isDeadline(step))
+ * )
+ * const Weapon = Descriptor.ConstructedComponent(codec(Schema.Struct({ ready: Schema.NullOr(Deadline) })))("Game/Weapon")
  * ```
  */
 export const isDeadline = <Hz extends number>(_step: Step<Hz>): (raw: unknown) => raw is Deadline<Hz> =>

@@ -33,7 +33,8 @@
  * declare const despawned: Entity.EntityId<typeof Game.schema>
  * // ---cut---
  * const meshes = NodeRegistry.make({
- *   attach: (mesh: Mesh, parent) => (parent ?? scene).add(mesh),
+ *   attach: (mesh: Mesh) => scene.add(mesh),
+ *   attachChild: (mesh, parent) => parent.add(mesh),
  *   detach: (mesh) => {
  *     mesh.removeFromParent()
  *     mesh.geometry.dispose()
@@ -101,32 +102,61 @@ export interface NodeRegistry<Node> {
   entries(): IterableIterator<readonly [number, Node]>
 }
 
-/** What attaching and detaching a node mean for one renderer; see `make`. */
-export interface RegistryOptions<Node> {
-  /**
-   * Adds a node to the scene: under `parent` (another entity's node), or at
-   * the root when `parent` is `undefined`. Called for new nodes and to move
-   * an attached node to a new parent, so it must also take a node out of the
-   * parent it is in: Pixi's `addChild` and Three.js's `add` do.
-   *
-   * Declare both parameters. A one-parameter `attach` still compiles but
-   * ignores `parent`, so every node lands on the root.
-   */
-  readonly attach: (node: Node, parent: Node | undefined) => void
-  /**
-   * Removes a node from the scene, from the root or the parent node it is
-   * attached under, and releases it.
-   */
+declare const hierarchicalBrand: unique symbol
+
+/**
+ * A {@link NodeRegistry} that knows how to attach child nodes under a parent
+ * entity's node (`attachChild(node, parent)`). Built by `NodeRegistry.make`
+ * when given `attachChild`, or by renderer adapters such as
+ * `PixiNodeRegistry.make`. Required by `RenderSync.system` when `hierarchy` is
+ * set; assignable anywhere a flat `NodeRegistry<Node>` is accepted.
+ */
+export interface HierarchicalNodeRegistry<Node> extends NodeRegistry<Node> {
+  readonly [hierarchicalBrand]: true
+}
+
+/** Flat registry options: attaches every node to the scene root. */
+export interface FlatRegistryOptions<Node> {
+  /** Adds a node to the scene root. */
+  readonly attach: (node: Node) => void
+  /** Removes a node from the scene and releases it. */
+  readonly detach: (node: Node) => void
+  readonly attachChild?: undefined
+}
+
+/** Hierarchical registry options: attaches root nodes with `attach` and nested nodes under their parent with `attachChild`. */
+export interface HierarchicalRegistryOptions<Node> {
+  /** Adds a node to the scene root (also called to move a nested node back to the root). */
+  readonly attach: (node: Node) => void
+  /** Adds a node under `parent` (another entity's node), moving it out of its previous parent if needed. */
+  readonly attachChild: (node: Node, parent: Node) => void
+  /** Removes a node from the scene (root or parent) and releases it. */
   readonly detach: (node: Node) => void
 }
 
+/** What attaching and detaching a node mean for one renderer; see `make`. */
+export type RegistryOptions<Node> = FlatRegistryOptions<Node> | HierarchicalRegistryOptions<Node>
+
 /**
- * Creates a registry with explicit attach/detach behavior: `attach` adds a
- * node under its parent node or at the root, `detach` removes and releases
- * it. Renderer packages build on this (for example `PixiNodeRegistry.make`
- * in `@typeonce/ritmo-pixi`).
+ * Creates a hierarchical registry whose `attachChild(node, parent)` nests child
+ * entities' nodes under their parent's node. Required when `RenderSync.system`
+ * is given a `hierarchy`.
  */
-export const make = <Node>(options: RegistryOptions<Node>): NodeRegistry<Node> => {
+export function make<Node>(options: HierarchicalRegistryOptions<Node>): HierarchicalNodeRegistry<Node>
+/**
+ * Creates a flat registry whose `attach(node)` puts every node on the scene
+ * root. Pass `attachChild(node, parent)` too when using `RenderSync.system`
+ * with a `hierarchy`.
+ */
+export function make<Node>(options: FlatRegistryOptions<Node>): NodeRegistry<Node>
+export function make<Node>(options: RegistryOptions<Node>): NodeRegistry<Node> {
+  const attachNode = (node: Node, parent: Node | undefined): void => {
+    if (parent !== undefined && options.attachChild !== undefined) {
+      options.attachChild(node, parent)
+    } else {
+      options.attach(node)
+    }
+  }
   const nodes = new Map<number, Node>()
   // The tree: each nested node's parent, and each parent's nested children.
   const parents = new Map<number, number>()
@@ -161,7 +191,7 @@ export const make = <Node>(options: RegistryOptions<Node>): NodeRegistry<Node> =
     for (const child of nested) {
       parents.delete(child)
       const node = nodes.get(child)
-      if (node !== undefined) options.attach(node, undefined)
+      if (node !== undefined) attachNode(node, undefined)
     }
   }
   // Detaches a node after the nodes nested under it, depth first.
@@ -189,7 +219,7 @@ export const make = <Node>(options: RegistryOptions<Node>): NodeRegistry<Node> =
       const parentNode = parent === undefined ? undefined : nodes.get(parent)
       nodes.set(entity, node)
       if (parent !== undefined && parentNode !== undefined) link(entity, parent)
-      options.attach(node, parentNode)
+      attachNode(node, parentNode)
       return node
     },
     reparent(entity, parent) {
@@ -207,7 +237,7 @@ export const make = <Node>(options: RegistryOptions<Node>): NodeRegistry<Node> =
       }
       unlink(entity)
       if (next !== undefined) link(entity, next)
-      options.attach(node, parentNode)
+      attachNode(node, parentNode)
       return true
     },
     remove(entity) {

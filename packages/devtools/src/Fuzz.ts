@@ -132,9 +132,9 @@ export const seats = <const Name extends string, const C extends CoreDescriptor.
   options: {
     readonly codec: C & CoreDescriptor.CheckedCodec<C>
     readonly count: number
-    readonly generate: (random: Random.Random, frame: number, seat: number) => NoInfer<CoreDescriptor.CodecType<C>>
-    readonly idle: NoInfer<CoreDescriptor.CodecType<C>>
-    readonly left?: NoInfer<CoreDescriptor.CodecType<C>>
+    readonly generate: (random: Random.Random, frame: number, seat: number) => CoreDescriptor.CodecType<C>
+    readonly idle: CoreDescriptor.CodecType<C>
+    readonly left?: CoreDescriptor.CodecType<C>
   }
 ): Seats<Name, CoreDescriptor.CodecType<C>> => ({
   name: descriptor.name,
@@ -366,8 +366,8 @@ const simpler = (value: unknown, neutral: unknown): Array<unknown> => {
 }
 
 /**
- * Over a `network`: the only input is a `Fuzz.seats`, the fuzzed schedule
- * must rewind and the runtime save (as for `Netcode.rollback`).
+ * Over a `network`: requires `Fuzz.seats` as the only input, a rewindable
+ * schedule, and a saveable runtime (as for `Netcode.rollback`).
  */
 type NetworkChecks<Net, S extends Schema.Any, Fuzzed> =
   [Net] extends [Network]
@@ -404,7 +404,7 @@ export const run = <
   const Net extends Network | undefined = undefined
 >(
   make: (playback: Replay.Playback) => Replay.Target<S, Root, Schedules, Services, Resources, Machines>,
-  options: Options<Name, NoInfer<keyof Schedules & string>, Invariants>
+  options: Options<Name, keyof Schedules & string, Invariants>
     & Session.ValidateInvariants<Invariants, Services, Resources, Machines>
     & Replay.ValidateRecordable<Schedules[Name]>
     & {

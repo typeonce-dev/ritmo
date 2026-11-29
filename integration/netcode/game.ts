@@ -259,6 +259,11 @@ const Draw = Game.System("Netcode/Draw", {
   const { sprites, draws } = services.screen
   const drawn: Drawn = { created: [], destroyed: [] }
   draws.push(drawn)
+  // After a restore or overflow, rebuild the mirrored sprites cleanly from restored queries.
+  if (removed.shots.lagged() || removed.positions.lagged()) {
+    for (const id of sprites.keys()) drawn.destroyed.push(id)
+    sprites.clear()
+  }
   // Take down first, like a renderer: an entity that lost a shot since the last draw has no sprite.
   for (const entity of [...removed.shots.all(), ...removed.positions.all()]) {
     if (sprites.delete(entity)) drawn.destroyed.push(entity)

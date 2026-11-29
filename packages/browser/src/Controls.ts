@@ -530,21 +530,50 @@ export const actions = <
         const motors = (device as Device & { readonly rumble?: unknown }).rumble
         if (typeof motors === "function") rumble[name] = (effect) => motors.call(device, effect) as Gamepad.RumbleResult
       }
+      const prevDeviceSnapshots: Array<DeviceSnapshot<string, string, string> | undefined> = all.map(() => undefined)
+      let cachedMerged: Record<string, unknown> | undefined
       const controls = {
         snapshot() {
+          let allSame = cachedMerged !== undefined
+          const rawSnaps: Array<DeviceSnapshot<string, string, string>> = new Array(all.length)
+          for (let i = 0; i < all.length; i++) {
+            const snap = all[i]!.device.snapshot()
+            rawSnaps[i] = snap
+            if (snap !== prevDeviceSnapshots[i]) allSame = false
+          }
+          if (allSame) return cachedMerged!
           const snapshots: Record<string, DeviceSnapshot<string, string, string>> = {}
-          for (const { name, device } of all) snapshots[name] = device.snapshot()
-          const used = entries.filter(({ members }) => members.some(({ name }) => snapshots[name]!.used))
-          if (used.length > 0 && !used.some(({ name }) => name === lastUsed)) lastUsed = used[0]!.name
+          for (let i = 0; i < all.length; i++) {
+            prevDeviceSnapshots[i] = rawSnaps[i]
+            snapshots[all[i]!.name] = rawSnaps[i]!
+          }
+          let firstUsedName: string | null = null
+          let lastUsedActive = false
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i]!
+            let entryUsed = false
+            for (let m = 0; m < entry.members.length; m++) {
+              if (snapshots[entry.members[m]!.name]!.used) {
+                entryUsed = true
+                break
+              }
+            }
+            if (entryUsed) {
+              if (firstUsedName === null) firstUsedName = entry.name
+              if (entry.name === lastUsed) lastUsedActive = true
+            }
+          }
+          if (firstUsedName !== null && !lastUsedActive) lastUsed = firstUsedName
           const current = entries.find(({ name }) => name === lastUsed)
           const merged: Record<string, ActionState> = {}
           const available: Record<string, boolean> = {}
-          for (const action of list) {
+          for (let i = 0; i < list.length; i++) {
+            const action = list[i]!
             let held = false
             let pressed = false
             let released = false
-            for (const { name } of all) {
-              const state = (snapshots[name]!.actions as Readonly<Record<string, ActionState | undefined>>)[action]
+            for (let d = 0; d < all.length; d++) {
+              const state = (rawSnaps[d]!.actions as Readonly<Record<string, ActionState | undefined>>)[action]
               if (state === undefined) continue
               held ||= state.held
               pressed ||= state.pressed
@@ -554,27 +583,31 @@ export const actions = <
             available[action] = current === undefined || !current.lacking.has(action)
           }
           const analogs: Record<string, number> = {}
-          for (const action of analogList) {
+          for (let i = 0; i < analogList.length; i++) {
+            const action = analogList[i]!
             let highest = 0
-            for (const { name } of all) {
-              const value = (snapshots[name]!.analogs as Readonly<Record<string, number | undefined>> | undefined)?.[action]
+            for (let d = 0; d < all.length; d++) {
+              const value = (rawSnaps[d]!.analogs as Readonly<Record<string, number | undefined>> | undefined)?.[action]
               if (value !== undefined && value > highest) highest = value
             }
             analogs[action] = highest
             available[action] = current === undefined || !current.lacking.has(action)
           }
           const vectors: Record<string, Vector> = {}
-          for (const action of vectorList) {
+          for (let i = 0; i < vectorList.length; i++) {
+            const action = vectorList[i]!
             let longest = zero
-            for (const { name } of all) {
-              const vector = (snapshots[name]!.vectors as Readonly<Record<string, Vector | undefined>>)[action]
+            for (let d = 0; d < all.length; d++) {
+              const vector = (rawSnaps[d]!.vectors as Readonly<Record<string, Vector | undefined>>)[action]
               if (vector !== undefined) longest = longer(longest, vector)
             }
             // A plain vector, even from a device whose vectors carry more (a touch stick's `active`).
             vectors[action] = longest === zero ? zero : { x: longest.x, y: longest.y }
             available[action] = current === undefined || !current.lacking.has(action)
           }
-          return { actions: merged, vectors, analogs, available, devices: snapshots, lastUsed }
+          const out = { actions: merged, vectors, analogs, available, devices: snapshots, lastUsed }
+          cachedMerged = out
+          return out
         },
         rebind,
         rumble,

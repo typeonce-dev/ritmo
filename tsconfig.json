@@ -12,6 +12,9 @@
     "packages/*/skills/**/*.ts",
     "**/vitest.config.ts"
   ],
+  "exclude": [
+    "integration/holes/*.ts"
+  ],
   "compilerOptions": {
     "rootDir": ".",
     "noEmit": true,

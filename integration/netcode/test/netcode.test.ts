@@ -24,8 +24,8 @@ const player = (seed: number, frames: number): ReadonlyArray<PlayerInput> => {
 const script = [player(1, 600), player(2, 600)] as const
 
 /** The whole world's checksum: equal checksums are equal worlds. */
-const world = (runtime: GameRuntime) => {
-  const sum = runtime.checksum()
+const world = (target: { readonly checksum: GameRuntime["checksum"] }) => {
+  const sum = target.checksum()
   if (!sum.ok) throw new Error("checksum failed")
   return sum.value
 }
@@ -37,7 +37,7 @@ const shown = (screen: Screen) => [...screen.sprites.entries()].sort(([a], [b]) 
 const agree = (peers: readonly [Peer, Peer]) =>
   peers.map((peer) => {
     const expected = truth(peers, peer.session.status().tick)
-    expect(world(peer.runtime)).toBe(world(expected.runtime))
+    expect(world(peer.session)).toBe(world(expected.runtime))
     expect(shown(peer.screen)).toEqual(shown(expected.screen))
     return expected
   })[0]!
@@ -91,7 +91,7 @@ describe("two peers play the shooter over a slow, reordering network", () => {
       expect(status.epoch).toBe(3)
       expect(status.verified).toBeGreaterThan(400)
     }
-    expect(world(peers[0].runtime)).toBe(world(peers[1].runtime))
+    expect(world(peers[0].session)).toBe(world(peers[1].session))
     // The host's saves are its world: it confirms every tick it ran. The other seat may not tell a few ticks before each save, and says so.
     expect(peers[0].lost).toEqual([])
     for (const lost of peers[1].lost) expect(lost.to - lost.from).toBeLessThanOrEqual(8)
@@ -103,16 +103,23 @@ describe("the shooter rewinds exactly", () => {
   it("passes a sync test that rolls back 8 ticks after every tick, drawing in between", () => {
     const seats = Netcode.seats(playerInput, { count: 2, idle })
     if (!seats.ok) throw new Error(seats.error.reason)
-    const { runtime, screen } = makeRuntime(seats.value.source)
-    expect(runtime.tick(setup).ok).toBe(true)
-    const test = Netcode.syncTest(runtime, { simulate, seats: seats.value, rewind: 8 })
+    let screen: Screen | undefined
+    const test = Netcode.syncTest(
+      (source) => {
+        const built = makeRuntime(source)
+        screen = built.screen
+        expect(built.runtime.tick(setup).ok).toBe(true)
+        return built.runtime
+      },
+      { simulate, seats: seats.value, rewind: 8 }
+    )
     if (!test.ok) throw new Error(test.error.reason)
     for (const [frame, local] of script[0].entries()) {
       const advanced = test.value.advance(local)
       if (!advanced.ok) throw new Error(`frame ${frame}: ${JSON.stringify(advanced.error)}`)
-      expect(runtime.tick(draw).ok).toBe(true)
+      expect(test.value.render(draw).ok).toBe(true)
     }
     expect(test.value.status()).toMatchObject({ tick: 600, verified: 600, rollbacks: 600 })
-    expect(screen.draws.flatMap((drawn) => drawn.created).length).toBeGreaterThan(20)
+    expect(screen!.draws.flatMap((drawn) => drawn.created).length).toBeGreaterThan(20)
   })
 })

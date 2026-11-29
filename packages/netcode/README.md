@@ -8,9 +8,21 @@ pnpm add @typeonce/ritmo-netcode @typeonce/ritmo
 
 The package carries no server and opens no connection: a `NetworkLink` wraps one the game made. `WebSocketNetworkLink.make(socket)` (to a relay that forwards every message to the other peers) and `WebRtcNetworkLink.make(channel)` (straight between peers) ship here; any other transport, an Effect `Socket` for example, implements the three methods of `NetworkLink`. `MemoryNetworkLink.make(...)` joins peers in one process with seeded latency, jitter, and loss, for headless tests.
 
+<!-- example-check:
+const PlayerInput = z.object({ dx: z.int(), fire: z.boolean() })
+type PlayerInput = z.infer<typeof PlayerInput>
+const _game = () => Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time, Inputs } }), Root)
+declare const Game: ReturnType<typeof _game>
+declare const Move: ReturnType<typeof Game.System<"Game/Move", {}>>
+declare const Fire: ReturnType<typeof Game.System<"Game/Fire", {}>>
+declare const socket: WebSocket
+declare const readLocalInput: () => PlayerInput
+const draw = Game.Schedule(Move)
+declare const showDisconnected: (failure: unknown) => void
+-->
 ```ts
 import { Descriptor, FixedLoop } from "@typeonce/ritmo"
-import { BrowserHostClock, BrowserTickSource, InputCapture } from "@typeonce/ritmo-browser"
+import { BrowserHostClock, BrowserTickSource, BrowserVisibility, InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode, WebSocketNetworkLink } from "@typeonce/ritmo-netcode"
 
 // The simulation reads every seat's input from one source, captured once per tick.
@@ -22,27 +34,31 @@ const simulate = Game.Schedule(Capture, Move, Fire)
 // PlayerInput here is the game's own Standard Schema: every seat's input, the local one too, is decoded with it.
 const seats = Netcode.seats(PlayerInput, { count: 2, idle: { dx: 0, fire: false } })
 if (!seats.ok) throw new Error(seats.error.reason)
-const runtime = Game.Runtime.make({
-  services: Game.Runtime.services(Game.Runtime.service(Seats, seats.value.source)),
-  resources: { ... }
-}).value
 
-const session = Netcode.rollback(runtime, {
-  simulate,
-  seats: seats.value,
-  seat: 0, // seat 0 hosts: it starts the match and answers resyncs, until it leaves
-  links: [WebSocketNetworkLink.make(socket)],
-  hostClock: BrowserHostClock.make(window),
-  step
-})
-if (!session.ok) throw new Error(session.error.reason)
+const session = Netcode.rollback(
+  (source) => Game.Runtime.make({
+    services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+    resources: { Time: Clock.start(step), Inputs: [] },
+    checkpoints: 16
+  }),
+  {
+    simulate,
+    seats: seats.value,
+    seat: 0, // seat 0 hosts: it starts the match and answers resyncs, until it leaves
+    links: [WebSocketNetworkLink.make(socket)],
+    hostClock: BrowserHostClock.make(window),
+    step,
+    hidden: { visibility: BrowserVisibility.make(document), afterMS: 30_000, policy: "resync-on-return" }
+  }
+)
+if (!session.ok) throw new Error(session.error._tag)
 
 FixedLoop.start({
   source: BrowserTickSource.make(window), step, maxFrameSeconds: 0.25, maxStepsPerFrame: 5,
   rate: session.value.rate, // slows this peer while it runs ahead of the others
   // Advances the session each step. A halt (a desync, a failed tick) is reported and answered with a resync.
   update: session.value.update({ input: readLocalInput, onHalted: (error) => console.error(error) }),
-  render: () => runtime.tick(draw),
+  render: () => session.value.render(draw),
   onFailure: (failure) => showDisconnected(failure) // the session ended: this page is out of the match or the last one in it (Disconnected's `who`), or the peers run different versions
 })
 ```
@@ -51,6 +67,9 @@ FixedLoop.start({
 
 A page usually keeps one WebSocket to its room, for the lobby's messages and the match's. `WebSocketNetworkLink.shared(socket)` splits it in two: `link` for the session, and `channel` for the game's own texts, which it sends and reads as they are. Neither sees the other's messages.
 
+<!-- example-check:
+declare const lobby: { show(message: unknown): void }
+-->
 ```ts
 const socket = new WebSocket("wss://relay.example.com/room/42")
 const { link, channel } = WebSocketNetworkLink.shared(socket)
@@ -58,8 +77,12 @@ channel.send(JSON.stringify({ ready: true }))
 for (const text of channel.receive()) lobby.show(JSON.parse(text)) // each frame: never a session message
 ```
 
-The session's messages start with a reserved character (`"\u0001"`) that a JSON text never starts with; `channel.send` throws for a text that does, a defect in the game. The relay is the game's own code (a Cloudflare Worker, a Node server), and needs one rule on such a socket:
+The session's messages start with a reserved character (`"\u0001"`) that a JSON text never starts with; literal strings starting with it do not compile on `channel.send`, and dynamic ones return `Result.failure(ReservedPrefix)`. The relay is the game's own code (a Cloudflare Worker, a Node server), and needs one rule on such a socket:
 
+<!-- example-check:
+declare const text: string, from: string
+declare const room: { others(id: string): ReadonlyArray<{ send(text: string): void }>; handle(id: string, text: string): void }
+-->
 ```ts
 // For each text message from a page:
 if (WebSocketNetworkLink.isSession(text)) for (const other of room.others(from)) other.send(text) // untouched
@@ -72,6 +95,11 @@ The framing is part of the session protocol, so the relay and every page run the
 
 A session says everything of one frame in one message per link: driven by `session.update` from a `FixedLoop`, that is one per host frame however many steps the frame ran (a frame that runs none sends nothing); each `advance` called directly is a frame of its own. A relay that bills per message (a Cloudflare Durable Object) sees one message per peer per frame, so a link sends each as it is, with no outbox or batching of its own. A game whose `update` wraps the session's passes both of the loop's arguments through:
 
+<!-- example-check:
+declare const session: { readonly value: Netcode.Session<{ readonly dx: number }, typeof Game.schema, any, any, any> }
+declare const readLocalInput: () => { readonly dx: number }
+declare const loop: Omit<FixedLoop.StartOptions<FixedLoop.Tick, unknown>, "update">
+-->
 ```ts
 const tick = session.value.update({ input: readLocalInput, onHalted: (error) => console.error(error) })
 FixedLoop.start({ ...loop, update: (seconds, at) => tick(seconds, at) })
@@ -83,12 +111,28 @@ Each message still carries every input a peer has not acknowledged, so one that 
 
 A session records the local input for a tick a few ticks ahead (`inputDelay`, 2 by default): a little lag that lets the input reach the other peers before its tick runs, so rollback guesses less often and lockstep waits less. The right value depends on the connection, which changes during a match. Give `adaptiveDelay` instead and the session moves the delay with the measured round trip:
 
+<!-- example-check:
+const PlayerInput = z.object({ dx: z.int() })
+type PlayerInput = z.infer<typeof PlayerInput>
+declare const makeRuntime: (source: Netcode.Source<PlayerInput>) => typeof runtime
+declare const seatsValue: Netcode.Seats<PlayerInput>
+declare const options: {
+  readonly simulate: typeof simulate
+  readonly seats: typeof seatsValue
+  readonly seat: 0
+  readonly links: ReadonlyArray<NetworkLink.NetworkLink>
+  readonly hostClock: HostClock.HostClock
+  readonly step: typeof step
+  readonly hidden: "none"
+}
+declare const session: Netcode.Session<PlayerInput, typeof Game.schema, any, any, any>
+-->
 ```ts
-Netcode.rollback(runtime, { ...options, adaptiveDelay: { min: 1, max: 4 } })
+Netcode.rollback(makeRuntime, { ...options, adaptiveDelay: { min: 1, max: 4 } })
 session.status().inputDelay // the delay in use; status().delayChanges counts moves
 ```
 
-It starts at `max` and moves to `ceil(roundTripMS / 2 / step ms)` (the round trip to the slowest other seat, smoothed), clamped to the bounds, once that target held for 4 measurements in a row (one every 250 ms), so a noisy link does not move it back and forth. Each seat moves only its own delay: every input message names its tick, so peers never agree on a change and seats may run different delays. A rise leaves the ticks it skips idle (`seats.idle`); a fall drops the local input for as many frames (`Advanced.input` is `undefined`). Giving both `inputDelay` and `adaptiveDelay` does not compile. Every peer must give the same `inputDelay`, or the same `adaptiveDelay.max`: after a save, that many ticks are idle for every seat.
+It starts at `max` and moves to `ceil(roundTripMS / 2 / step ms)` (the round trip to the slowest other seat, smoothed), clamped to the bounds, once that target held for 4 measurements in a row (one every 250 ms), so a noisy link does not move it back and forth. Each seat moves only its own delay: every input message names its tick, so peers never agree on a change and seats may run different delays. A rise leaves the ticks it skips idle (`seats.idle`); a fall drops the local input for as many frames (`Advanced.input` is `undefined`). Giving both `inputDelay` and `adaptiveDelay` does not compile. Peers exchange `inputDelay` / `adaptiveDelay.max` on match start and end with `OptionsMismatch` if they disagree.
 
 In tests, `link.setLatency(ms)` on a `MemoryNetworkLink` changes a peer's latency mid-match.
 
@@ -98,6 +142,13 @@ What does not compile: a rollback `simulate` that cannot be rewound (a service w
 
 A rollback runs ticks again, and a tick run again publishes its events again: a sound played from an event would play once per run. Host code (sound, particles, a message to a server) reads the simulation's events through the session, one reader per place that acts on them:
 
+<!-- example-check:
+const Hit = Descriptor.Event<{ readonly at: { x: number; y: number }; readonly kind: string }>()("Game/Hit")
+const _game = () => Schema.bind(Schema.fragment({ events: { Hit } }), Root)
+declare const session: Netcode.Session<{ readonly dx: number }, ReturnType<typeof _game>["schema"], any, any, any>
+declare const particles: { cancel(tick: number): void; burst(tick: number, at: { x: number; y: number }): void }
+declare const sounds: { play(kind: string): void }
+-->
 ```ts
 const hits = session.events(Hit) // an event of the runtime's schema; one reader per call
 
@@ -121,10 +172,24 @@ When checksums differ, `advance` fails with `Desynced` until `resync()`. With `k
 
 A browser stops a hidden tab's animation frames, so that peer sends nothing, and after `timeoutMS` the others count it out and play on without it (see [Seats that leave](#seats-that-leave)). With the `hidden` option, the session hears the moment its page hides (`Visibility`, a contract: `BrowserVisibility.make(document)` from [`@typeonce/ritmo-browser`](https://github.com/typeonce-dev/ritmo/blob/main/packages/browser/README.md), `MemoryVisibility.make()` in tests), tells the others, and they apply the policy:
 
+<!-- example-check:
+const PlayerInput = z.object({ dx: z.int() })
+type PlayerInput = z.infer<typeof PlayerInput>
+declare const makeRuntime: (source: Netcode.Source<PlayerInput>) => typeof runtime
+declare const seatsValue: Netcode.Seats<PlayerInput>
+declare const options: {
+  readonly simulate: typeof simulate
+  readonly seats: typeof seatsValue
+  readonly seat: 0
+  readonly links: ReadonlyArray<NetworkLink.NetworkLink>
+  readonly hostClock: HostClock.HostClock
+  readonly step: typeof step
+}
+-->
 ```ts
-const session = Netcode.rollback(runtime, {
+const session = Netcode.rollback(makeRuntime, {
   ...options,
-  hidden: { visibility: BrowserVisibility.make(document), afterMS: 30_000, then: "resync-on-return" }
+  hidden: { visibility: BrowserVisibility.make(document), afterMS: 30_000, policy: "resync-on-return" }
 })
 // The HUD: session.status().hidden[seat] is true while that seat's tab is hidden ("waiting for Ada").
 ```
@@ -134,12 +199,17 @@ The announcement carries the inputs the others still need, goes out several time
 - `"stall"`: the others wait for the hidden seat's input, as for a slow one (rollback runs `maxRollback` ticks on guesses, then stalls), and it goes on from where it stopped when it shows again.
 - `"resync-on-return"`: the others play on with idle input for the hidden seat after its last sent input. When it shows again, the host sends a save and it restores it, as in `resync()`; until then its `advance` is `Waiting`. The host (the lowest seat playing: seat 0 until it leaves) is never played around, since every save is its world: while it is hidden, the others wait for it.
 
-The bound: a hidden seat's silence counts only after `afterMS`, so a seat that hides and never returns (the tab was closed) is out of the match at most `afterMS + timeoutMS` after it hid: from then on the simulation reads `seats.left` for it, and `status().left` names it. If its page does show again later, a save seats it again. Every peer passes the same `afterMS` and `then`; without `hidden`, a hidden peer is silent and is counted out after `timeoutMS`. The session unsubscribes from the visibility once it ends, or leaves (`session.leave()`). On return, `FixedLoop` drops the hidden time beyond `maxFrameSeconds` and `maxStepsPerFrame`, so the loop does not burst through the missed frames. Pausing a single-player game on a hidden tab is the game's own policy (read `BrowserVisibility` in host code).
+The bound: a hidden seat's silence counts only after `afterMS`, so a seat that hides and never returns (the tab was closed) is out of the match at most `afterMS + timeoutMS` after it hid: from then on the simulation reads `seats.left` for it, and `status().left` names it. If its page does show again later, a save seats it again. Pass `hidden: "none"` for headless peers or bots; peers that disagree on `afterMS` or `policy` end with `OptionsMismatch` on match start. The session unsubscribes from the visibility once it ends, or leaves (`session.leave()`). On return, `FixedLoop` drops the hidden time beyond `maxFrameSeconds` and `maxStepsPerFrame`, so the loop does not burst through the missed frames. Pausing a single-player game on a hidden tab is the game's own policy (read `BrowserVisibility` in host code).
 
 ## Seats that leave
 
 A match outlives the seats that leave it. A seat is out of the match once it sent nothing for `timeoutMS` (5000 by default), once the link that carried it closed (one link per peer), once the game tells a session that its transport saw the seat go, or once its own session leaves:
 
+<!-- example-check:
+declare const room: { onPlayerGone(fn: (seat: number) => void): void }
+declare const session: Netcode.Session<{ readonly dx: number }, typeof Game.schema, any, any, any>
+declare const loop: FixedLoop.Subscription
+-->
 ```ts
 // A relay sees a socket close long before timeoutMS: tell the session.
 room.onPlayerGone((seat) => session.drop(seat))
@@ -153,6 +223,15 @@ session.leave()
 
 One peer that knows is enough, since it tells the others: a relay can tell every page, and in a mesh the peer whose channel closed learns it from its own link. The peers still playing then agree on the seat's last input and go on, with no save and no restart:
 
+<!-- example-check:
+const PlayerInput = z.object({ steer: z.number(), gone: z.boolean() })
+type PlayerInput = z.infer<typeof PlayerInput>
+declare const inputs: ReadonlyArray<PlayerInput>
+declare const car: { readonly seat: number }
+declare const park: (car: { readonly seat: number }) => void
+declare const session: Netcode.Session<PlayerInput, typeof Game.schema, any, any, any>
+declare const seat: number
+-->
 ```ts
 const seats = Netcode.seats(PlayerInput, {
   count: 8,
@@ -161,7 +240,7 @@ const seats = Netcode.seats(PlayerInput, {
 })
 
 // In a system, the game decides what a seat without a driver does: park it, remove it, hand it to a bot.
-if (inputs[car.seat].gone) { ... }
+if (inputs[car.seat]?.gone) park(car)
 
 // In host code, for the HUD ("Ada left"):
 session.status().left[seat] // undefined, or { reason: "timeout" | "closed" | "dropped" | "restarted" | "left", lastInput, tick }
@@ -189,8 +268,14 @@ In tests, close a seat's `MemoryNetworkLink` and stop advancing it. `Fuzz.run` w
 
 A rollback game is only as good as the code it rewinds. `Netcode.syncTest` runs one peer with no network, forces a rollback of `rewind` ticks after every tick, runs those ticks again with the same input, and compares the world's checksum at the start of each one with the first run's. State a rewind cannot put back (a module variable, a service with its own memory) fails the test on the first tick it matters, where two real peers would only desync later. Run it in the game's tests before shipping:
 
+<!-- example-check:
+type PlayerInput = { readonly dx: number }
+declare const makeRuntime: (source: Netcode.Source<PlayerInput>) => typeof runtime
+declare const seats: { readonly value: Netcode.Seats<PlayerInput> }
+declare const scriptedInput: ReadonlyArray<PlayerInput>
+-->
 ```ts
-const test = Netcode.syncTest(runtime, { simulate, seats: seats.value, rewind: 8, keepSnapshots: true })
+const test = Netcode.syncTest(makeRuntime, { simulate, seats: seats.value, rewind: 8, keepSnapshots: true })
 if (!test.ok) throw new Error(test.error.reason)
 for (const local of scriptedInput) {
   const advanced = test.value.advance(local) // seat 0's input; every other seat gets `predict` of its previous one

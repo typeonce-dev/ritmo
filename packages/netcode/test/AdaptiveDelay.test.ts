@@ -68,14 +68,14 @@ describe("adaptiveDelay options", () => {
 
   it("starts at max", () => {
     const peer = makePeer()
-    const session = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, adaptiveDelay: { min: 0, max: 3 } })
+    const session = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, adaptiveDelay: { min: 0, max: 3 }, hidden: "none" })
     expect(session.ok ? session.value.status() : undefined).toMatchObject({ inputDelay: 3, delayChanges: 0 })
   })
 
   it("rejects bounds out of order or below 0", () => {
     for (const bounds of [{ min: -1, max: 2 }, { min: 3, max: 2 }, { min: 1, max: 2.5 }]) {
       const peer = makePeer()
-      const made = Netcode.lockstep(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, adaptiveDelay: bounds })
+      const made = Netcode.lockstep(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, adaptiveDelay: bounds, hidden: "none" })
       expect(errorOf(made)).toMatchObject({ _tag: "InvalidOptions", field: "adaptiveDelay", value: bounds })
     }
   })
@@ -84,7 +84,7 @@ describe("adaptiveDelay options", () => {
     const peer = makePeer()
     const both = { inputDelay: 2, adaptiveDelay: { min: 1, max: 4 } }
     // @ts-expect-error give inputDelay or adaptiveDelay, not both
-    const made = Netcode.rollback(peer.runtime, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, ...both })
+    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none", ...both })
     expect(errorOf(made)).toMatchObject({ field: "adaptiveDelay", reason: "give inputDelay or adaptiveDelay, not both" })
   })
 })

@@ -14,6 +14,8 @@ import type * as Relation from "../Relation.ts"
 import * as Schedule from "../Schedule.ts"
 import { metaOf } from "./meta.ts"
 import * as OrderInternal from "./order.ts"
+import * as SaveSchema from "./saveSchema.ts"
+import { constructionOf, numericRecordLayoutOf } from "./schema.ts"
 import type { Schema } from "../Schema.ts"
 import type { SystemDefinition } from "../System.ts"
 
@@ -308,6 +310,11 @@ export interface DescribeInput {
   readonly streamLosses: ReadonlyArray<Debug.StreamLoss>
   readonly hasResource: (descriptor: Descriptor.Any) => boolean
   readonly schedules: ReadonlyArray<readonly [string, AnySchedule]>
+  /** Schedule names registered as describe-only (render/host schedules, not simulation). */
+  readonly describeOnlySchedules?: ReadonlySet<string>
+  /** The literal schema fingerprint declared in `Game.Runtime.make({ saves })`, if any. */
+  readonly declaredSaveSchema: string | undefined
+  readonly declaredSaveVersion?: number | undefined
 }
 
 export const describe = (input: DescribeInput): Debug.Description => {
@@ -382,7 +389,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
   const appliesTransitions = schedules.some(([, schedule]) =>
     schedule.steps.some((step) => !Schedule.isSystemStep(step) && step.kind === "applyStateTransitions"))
 
-  const lints: Array<Omit<Debug.Lint, "fix">> = []
+  const lints: Array<Omit<Debug.Lint, "fix"> & { readonly fix?: string }> = []
   const triggerName = (trigger: EntityScope.Trigger) =>
     `${trigger.phase === "exit" ? "onExit" : "onEnter"}(${trigger.machine.name}=${String(trigger.state)})`
   for (const scope of input.scopes) {
@@ -489,7 +496,92 @@ export const describe = (input: DescribeInput): Debug.Description => {
         message: `${name} is consumed by ${where.join(" and ")}: each run takes what arrived since the previous one, so each sees only what the others left (an input press reaches one of them)`
       })
     }
-    lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents))
+    const transientResources = new Set(
+      resourceDescriptors.filter((descriptor) => DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name)
+    )
+    const transientComponents = new Set(
+      componentDescriptors.filter((descriptor) => DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name)
+    )
+    const describeOnly = input.describeOnlySchedules ?? new Set<string>()
+
+    lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents, transientResources))
+
+    // Warn when a simulation schedule queues commands without a trailing applyDeferred() / applyStateTransitions().
+    for (const [name, schedule] of input.schedules) {
+      if (describeOnly.has(name)) continue
+      const pending: Array<string> = []
+      for (const step of schedule.steps) {
+        if (!Schedule.isSystemStep(step)) {
+          if (step.kind === "applyDeferred" || step.kind === "applyStateTransitions") pending.length = 0
+          continue
+        }
+        const sys = described.get(step as AnySystem)
+        if (sys === undefined) continue
+        const cmds = sys.commands
+        const queues = cmds.spawns.length > 0 || cmds.inserts.length > 0 || cmds.removes.length > 0 ||
+          cmds.despawns.length > 0 || cmds.despawnsScope.length > 0 || cmds.relates.length > 0
+        if (queues) pending.push(sys.name)
+      }
+      if (pending.length > 0) {
+        lints.push({
+          severity: "warning",
+          code: "queued-commands-unapplied",
+          subject: name,
+          message: `in ${name}, ${[...new Set(pending)].join(", ")} queue commands with no applyDeferred() or applyStateTransitions() after them: runtime.snapshot() and runtime.checksum() fail with QueuedCommands until commands are applied`
+        })
+      }
+    }
+
+    // Warn when a RenderSync system's renderable component is written by a Query.write slot (causes node recreation).
+    const renderSyncKey = Symbol.for("ritmo/renderSyncRenderable")
+    const renderables = new Map<string, Array<string>>()
+    for (const step of steps) {
+      const renderableName = (step as unknown as Record<PropertyKey, unknown>)[renderSyncKey]
+      if (typeof renderableName !== "string") continue
+      const list = renderables.get(renderableName)
+      if (list) list.push(step.name)
+      else renderables.set(renderableName, [step.name])
+    }
+    for (const [renderableName, renderSystems] of renderables) {
+      const writers = [...new Set(systems.flatMap((sys) =>
+        sys.queries.some((q) => q.writes.includes(renderableName)) ? [sys.name] : []
+      ))]
+      if (writers.length === 0) continue
+      lints.push({
+        severity: "warning",
+        code: "rendersync-written-renderable",
+        subject: renderableName,
+        message: `${renderableName} is the renderable of ${[...new Set(renderSystems)].join(", ")} and is written by ${writers.join(", ")}: RenderSync destroys and recreates the node whenever its renderable value changes`
+      })
+    }
+
+    // Warn when a describe-only (render) schedule writes saved (non-transient) world state.
+    if (describeOnly.size > 0) {
+      for (const [name, schedule] of input.schedules) {
+        if (!describeOnly.has(name)) continue
+        for (const step of schedule.steps) {
+          if (!Schedule.isSystemStep(step)) continue
+          const sys = described.get(step as AnySystem)
+          if (sys === undefined) continue
+          const savedComponents = [...new Set([
+            ...sys.queries.flatMap((q) => q.writes),
+            ...sys.commands.spawns,
+            ...sys.commands.inserts,
+            ...sys.commands.removes
+          ])].filter((c) => !transientComponents.has(c))
+          const savedResources = sys.resources.writes.filter((r) => !transientResources.has(r))
+          const savedMachines = [...new Set([...sys.machines.updates, ...sys.machines.next])]
+          for (const written of [...savedComponents, ...savedResources, ...savedMachines]) {
+            lints.push({
+              severity: "warning",
+              code: "render-writes-saved-world",
+              subject: written,
+              message: `render schedule ${name}'s system ${sys.name} writes saved world state ${written}: render schedules must never mutate saved simulation state (or draw from the world's Random resource)`
+            })
+          }
+        }
+      }
+    }
     // Each named schedule is checked as one tick; `tick` checks this at compile time.
     for (const [name, schedule] of input.schedules) {
       for (const issue of OrderInternal.tickOrderIssues(schedule.steps)) {
@@ -581,8 +673,61 @@ export const describe = (input: DescribeInput): Debug.Description => {
     }
   }
 
+  const hasSaved = SaveSchema.hasSavedState(input.schema, input.machines)
+  const fingerprinted = SaveSchema.fingerprint(input.schema, input.machines)
+  // Code that does not compile still runs under the lint: migrations written the
+  // older way put a step where the fingerprint goes, which pins nothing.
+  const declaredSaveSchema = typeof input.declaredSaveSchema === "string" && /^[0-9a-f]{16}$/.test(input.declaredSaveSchema)
+    ? input.declaredSaveSchema
+    : undefined
+  let saveSchema: string | undefined
+  if (!fingerprinted.ok) {
+    saveSchema = undefined
+    if (hasSaved || declaredSaveSchema !== undefined) {
+      for (const bad of fingerprinted.error) {
+        lints.push({
+          severity: "warning",
+          code: "save-schema-undescribable",
+          subject: bad.name,
+          message: `saved ${bad.kind} "${bad.name}" cannot describe its shape for save-schema checks: ${bad.reason}`
+        })
+      }
+    }
+  } else {
+    saveSchema = fingerprinted.value
+    if (declaredSaveSchema !== undefined && declaredSaveSchema !== saveSchema) {
+      const nextStep = (input.declaredSaveVersion ?? 0) + 1
+      lints.push({
+        severity: "warning",
+        code: "save-schema-changed",
+        subject: `${nextStep}:${saveSchema}`,
+        message: `saved schema fingerprint changed from "${declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, (save) => ...) and pin "${saveSchema}" in Snapshot.migrations("${saveSchema}", ...)`
+      })
+    } else if (hasSaved && declaredSaveSchema === undefined) {
+      lints.push({
+        severity: "warning",
+        code: "save-schema-unpinned",
+        subject: saveSchema,
+        message: `game has saved state (fingerprint "${saveSchema}") and no fingerprint pinned in Snapshot.migrations("${saveSchema}", ...steps): shape changes will break existing saves silently`
+      })
+    }
+  }
+
+  for (const descriptor of componentDescriptors) {
+    const fields = flatNumericRecordFields(descriptor)
+    if (fields === undefined) continue
+    lints.push({
+      severity: "warning",
+      code: "use-numeric-record",
+      subject: descriptor.name,
+      message: `${descriptor.name} is a ConstructedComponent of ${fields.length} required plain number ${fields.length === 1 ? "field" : "fields"} (${fields.join(", ")}): declare it with Descriptor.NumericRecord instead of a boxed object schema`,
+      fix: `replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
+    })
+  }
+
   return {
     version: 1,
+    saveSchema,
     components: componentDescriptors.map((descriptor) => ({
       name: descriptor.name,
       storage: storageOf(descriptor),
@@ -623,7 +768,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
       events: events.list()
     },
     lints: [
-      ...lints.map((lint) => ({ ...lint, fix: fixFor(lint.code, lint.subject) })),
+      ...lints.map((lint) => ({ ...lint, fix: lint.fix ?? fixFor(lint.code, lint.subject) })),
       ...input.serviceLints.flatMap(([service, reported]) =>
         reported.map((lint) => ({ severity: lint.severity, code: "service-lint" as const, subject: service, message: lint.message, fix: lint.fix })))
     ]
@@ -676,7 +821,76 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return "follow the fix the service reports"
     case "read-before-write":
       return "fine when a one-run lag is intended (input before movement); otherwise move the reader after the writer, or read with Game.System.thisTick to make it an error"
+    case "save-schema-changed": {
+      const [nextStep, hash] = subject.split(":")
+      const pinned = hash ?? subject
+      return `add Snapshot.migration(${nextStep ?? "1"}, (save) => ...) and pin "${pinned}" as the first argument to Snapshot.migrations("${pinned}", ...)`
+    }
+    case "save-schema-unpinned":
+      return `pass saves: Snapshot.migrations("${subject}", ...the migration steps the game already has) to Game.Runtime.make(...), with the fingerprint first, so future saved-shape changes fail lint unless migrated`
+    case "save-schema-undescribable":
+      return `expose Standard JSON Schema v1 (~standard.jsonSchema.input) on ${subject} (with Effect Schema 4, wrap with Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(json)) as in references/effect.md; with Zod 4 / Valibot, pass the schema without stripping ~standard.jsonSchema; or attach ~standard.jsonSchema.input on custom codecs), or mark runtime-only data Descriptor.Transient*`
+    case "queued-commands-unapplied":
+      return `end ${subject} with Game.Schedule.applyDeferred() (or applyStateTransitions()) so queued commands commit before runtime.snapshot() or runtime.checksum()`
+    case "rendersync-written-renderable":
+      return `key RenderSync on an immutable renderable component instead of ${subject}, and move mutable fields into a component listed in redrawOn and read through select`
+    case "render-writes-saved-world":
+      return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
+    case "use-numeric-record":
+      return `replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
   }
+}
+
+const allowedObjectSchemaKeys = new Set(["$schema", "type", "properties", "required", "additionalProperties"])
+
+/**
+ * Returns the declared field names when `descriptor` is a non-transient,
+ * non-transforming `ConstructedComponent` (not already `NumericRecord` or
+ * `EntityState`) whose Standard JSON Schema v1 describes a flat record of 1–8
+ * required plain `number` properties and no other properties.
+ */
+const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<string> | undefined => {
+  if (DescriptorModule.isTransient(descriptor) || !DescriptorModule.hasConstructor(descriptor)) return undefined
+  if (numericRecordLayoutOf(descriptor) !== undefined) return undefined
+  if ((descriptor as { readonly states?: unknown }).states !== undefined) return undefined
+  const codec = constructionOf(descriptor)?.codec
+  if (codec === undefined || "~encode" in codec) return undefined
+  const std = codec["~standard"] as {
+    readonly jsonSchema?: { readonly input?: (options: { readonly target: string }) => unknown }
+  } | undefined
+  const toJson = std?.jsonSchema?.input
+  if (typeof toJson !== "function") return undefined
+  let raw: unknown
+  try {
+    raw = toJson({ target: "draft-2020-12" })
+  } catch {
+    return undefined
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const schema = raw as Record<string, unknown>
+  if (schema.type !== "object") return undefined
+  for (const key of Object.keys(schema)) {
+    if (!allowedObjectSchemaKeys.has(key)) return undefined
+  }
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) return undefined
+  const properties = schema.properties
+  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return undefined
+  const propRecord = properties as Record<string, unknown>
+  const fields = Object.keys(propRecord)
+  if (fields.length < 1 || fields.length > 8) return undefined
+  if (!Array.isArray(schema.required) || schema.required.length !== fields.length) return undefined
+  const required = new Set(schema.required)
+  for (const field of fields) {
+    if (field.length === 0 || !required.has(field)) return undefined
+    const prop = propRecord[field]
+    if (prop === null || typeof prop !== "object" || Array.isArray(prop)) return undefined
+    const propObj = prop as Record<string, unknown>
+    if (propObj.type !== "number") return undefined
+    for (const key of Object.keys(propObj)) {
+      if (key !== "type" && key !== "$schema") return undefined
+    }
+  }
+  return fields
 }
 
 type Accesses = { readonly reads: ReadonlyArray<string>; readonly writes: ReadonlyArray<string> }
@@ -703,7 +917,8 @@ const accessesOf = (system: Debug.SystemDescription): Record<"component" | "reso
 const readBeforeWriteLints = (
   schedules: ReadonlyArray<readonly [string, AnySchedule]>,
   described: ReadonlyMap<AnySystem, Debug.SystemDescription>,
-  externallyWrittenEvents: ReadonlySet<string>
+  externallyWrittenEvents: ReadonlySet<string>,
+  transientResources: ReadonlySet<string>
 ): Array<Omit<Debug.Lint, "fix">> => {
   const lints: Array<Omit<Debug.Lint, "fix">> = []
   for (const [name, schedule] of schedules) {
@@ -721,9 +936,12 @@ const readBeforeWriteLints = (
           .map((step) => step.system.name))]
         if (readers.length === 0) continue
         const writer = steps[writerIndex]!.system.name
-        const sees = kind === "event" ? `${subject} events one run late` : `the ${subject} value from the previous run`
+        const isTransientResource = kind === "resource" && transientResources.has(subject)
+        const sees = kind === "event" ? `${subject} events one run late`
+          : isTransientResource ? `the starting value of transient resource ${subject} on the first step after runtime.restore(...)`
+          : `the ${subject} value from the previous run`
         lints.push({
-          severity: "info",
+          severity: isTransientResource ? "warning" : "info",
           code: "read-before-write",
           subject,
           message: `in ${name}, ${readers.join(", ")} ${readers.length === 1 ? "runs" : "run"} before ${writer} writes ${subject}, so ${readers.length === 1 ? "it sees" : "they see"} ${sees}`

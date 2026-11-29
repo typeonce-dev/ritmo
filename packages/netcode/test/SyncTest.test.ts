@@ -41,17 +41,17 @@ const leaky = Leaky.Schedule(Capture, Fire)
 const makeLeaky = () => {
   combo = 0
   const seats = valueOf(Netcode.seats(PlayerInput, { count: 2, idle }))
-  const runtime = valueOf(Leaky.Runtime.make({
-    services: Leaky.Runtime.services(Leaky.Runtime.service(Seats, seats.source)),
+  const make = (source: Netcode.Source<Input>) => valueOf(Leaky.Runtime.make({
+    services: Leaky.Runtime.services(Leaky.Runtime.service(Seats, source)),
     resources: { Score: 0, Shots: 0, Inputs: [idle, idle] }
   }))
-  return { runtime, seats }
+  return { make, seats }
 }
 
 describe("Netcode.syncTest", () => {
   it("passes a game that rewinds exactly, rolling back after every tick", () => {
     const peer = makePeer()
-    const test = valueOf(Netcode.syncTest(peer.runtime, { simulate, seats: peer.seats, rewind: 6 }))
+    const test = valueOf(Netcode.syncTest(peer.make, { simulate, seats: peer.seats, rewind: 6 }))
     for (let frame = 0; frame < 200; frame++) {
       const advanced = valueOf(test.advance(pressed(0, frame)))
       expect(advanced.tick).toBe(frame + 1)
@@ -63,15 +63,22 @@ describe("Netcode.syncTest", () => {
   it("gives every other seat its predicted input", () => {
     const peer = makePeer()
     const moving = (previous: Input): Input => ({ dx: previous.dx === 1 ? -1 : 1, fire: !previous.fire })
-    const test = valueOf(Netcode.syncTest(peer.runtime, { simulate, seats: peer.seats, rewind: 3, predict: moving }))
+    let seenSource: Netcode.Source<Input> | undefined
+    const test = valueOf(Netcode.syncTest(
+      (source) => {
+        seenSource = source
+        return peer.make(source)
+      },
+      { simulate, seats: peer.seats, rewind: 3, predict: moving }
+    ))
     for (let frame = 0; frame < 60; frame++) valueOf(test.advance(idle))
-    expect(peer.seats.source.snapshot()[0]).toEqual(idle)
-    expect(peer.seats.source.snapshot()[1]).not.toEqual(idle)
+    expect(seenSource!.snapshot()[0]).toEqual(idle)
+    expect(seenSource!.snapshot()[1]).not.toEqual(idle)
   })
 
   it("fails with RewindDiffers on the tick after the first fire a rewind runs again", () => {
-    const { runtime, seats } = makeLeaky()
-    const test = valueOf(Netcode.syncTest(runtime, { simulate: leaky, seats, rewind: 4, keepSnapshots: true }))
+    const { make, seats } = makeLeaky()
+    const test = valueOf(Netcode.syncTest(make, { simulate: leaky, seats, rewind: 4, keepSnapshots: true }))
     let failure: Netcode.SyncTestError<unknown> | undefined
     let frame = 0
     for (; frame < 30 && failure === undefined; frame++) {
@@ -93,19 +100,22 @@ describe("Netcode.syncTest", () => {
   })
 
   it("carries no saves unless asked", () => {
-    const { runtime, seats } = makeLeaky()
-    const test = valueOf(Netcode.syncTest(runtime, { simulate: leaky, seats, rewind: 1 }))
+    const { make, seats } = makeLeaky()
+    const test = valueOf(Netcode.syncTest(make, { simulate: leaky, seats, rewind: 1 }))
     const advanced = test.advance({ dx: 0, fire: true })
     expect(advanced.ok ? undefined : advanced.error).toMatchObject({ _tag: "RewindDiffers", tick: 1, snapshots: undefined })
   })
 
-  it("rejects a rewind deeper than the checkpoints the runtime keeps, and seats another session took", () => {
+  it("rejects a rewind deeper than the checkpoints the runtime keeps, and a runtime that does not provide the source", () => {
     const small = makePeer({ checkpoints: 4 })
-    const deep = Netcode.syncTest(small.runtime, { simulate, seats: small.seats, rewind: 5 })
+    const deep = Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 5 })
     expect(deep.ok ? undefined : deep.error).toMatchObject({ _tag: "InvalidOptions", field: "rewind" })
-    expect(Netcode.syncTest(small.runtime, { simulate, seats: small.seats, rewind: 0 }).ok).toBe(false)
-    expect(Netcode.syncTest(small.runtime, { simulate, seats: small.seats, rewind: 4 }).ok).toBe(true)
-    const taken = Netcode.syncTest(small.runtime, { simulate, seats: small.seats, rewind: 4 })
-    expect(taken.ok ? undefined : taken.error).toMatchObject({ _tag: "InvalidOptions", field: "seats" })
+    expect(Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 0 }).ok).toBe(false)
+    expect(Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 4 }).ok).toBe(true)
+    const ignored = Netcode.syncTest(
+      () => small.make({ snapshot: () => [idle, idle] }),
+      { simulate, seats: small.seats, rewind: 4 }
+    )
+    expect(ignored.ok ? undefined : ignored.error).toMatchObject({ _tag: "InvalidOptions", field: "seats" })
   })
 })

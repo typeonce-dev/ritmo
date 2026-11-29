@@ -78,11 +78,20 @@ import type * as Entity from "@typeonce/ritmo/Entity"
 import type { Relation } from "@typeonce/ritmo/Relation"
 import type { OptionalReadAccess, ReadAccess, ReadCell, ReadonlyValue } from "@typeonce/ritmo/Query"
 import type { Schema } from "@typeonce/ritmo/Schema"
-import type { NodeRegistry } from "./NodeRegistry.ts"
+import type { HierarchicalNodeRegistry, NodeRegistry } from "./NodeRegistry.ts"
 
-type RegistryService = Descriptor<"service", string, NodeRegistry<any>>
+type RegistryService = Descriptor<"service", string, any>
 type ServiceDescriptor = Descriptor<"service", string, any>
 type ResourceDescriptor = Descriptor<"resource", string, any>
+
+type CheckedRegistryForHierarchy<Registry extends RegistryService, Hierarchy> =
+  Descriptor.Value<Registry> extends NodeRegistry<any>
+    ? [Hierarchy] extends [undefined]
+      ? Registry
+      : Descriptor.Value<Registry> extends HierarchicalNodeRegistry<any>
+        ? Registry
+        : "RenderSync with a hierarchy requires a HierarchicalNodeRegistry service (pass attachChild(node, parent) to NodeRegistry.make, or use PixiNodeRegistry.make)"
+    : "registry must be a NodeRegistry service"
 
 /**
  * The `hierarchy` option: a `Descriptor.Hierarchy` relation of the game's
@@ -100,7 +109,7 @@ export type HierarchyOption<S extends Schema.Any, H> =
  * The node type held by a registry service.
  */
 export type NodeOf<R extends RegistryService> =
-  R extends Descriptor<"service", string, NodeRegistry<infer Node>> ? Node : never
+  Descriptor.Value<R> extends NodeRegistry<infer Node> ? Node : never
 
 /**
  * Extra read-only slots available to `create` and `apply`.
@@ -182,8 +191,8 @@ export interface Options<
    * changes only.
    */
   readonly transform?: Transform
-  /** The service providing the node registry. */
-  readonly registry: Registry
+  /** The service providing the node registry (requires a HierarchicalNodeRegistry when `hierarchy` is set). */
+  readonly registry: CheckedRegistryForHierarchy<Registry, Hierarchy>
   /** Extra read-only query slots passed to the callbacks as `data`. */
   readonly select?: Select
   /** Extra services passed to the callbacks as `services`. */
@@ -279,7 +288,7 @@ export const system = <
     ...(transform === undefined ? {} : { __transform: Game.Query.read(transform) }),
     ...(hierarchy === undefined ? {} : { __parent: Game.Query.optionalRelation(hierarchy) })
   }
-  const services: Record<string, unknown> = { __registry: Game.System.service(options.registry) }
+  const services: Record<string, unknown> = { __registry: Game.System.service(options.registry as Registry) }
   for (const [key, descriptor] of Object.entries(options.services ?? {})) {
     services[key] = Game.System.service(descriptor)
   }
@@ -438,7 +447,7 @@ export const system = <
     else options.apply(node, context)
   }
 
-  return System(options.name, {
+  const built = System(options.name, {
     queries,
     removed: removedReads,
     resources,
@@ -474,7 +483,9 @@ export const system = <
     for (const entity of queries["sync"].each()) sync(registry, sources, applies, entity, data, services, resources)
 
     if (hierarchy !== undefined) reattach(registry, queries["parented"], lookup, hierarchy)
-  }) as RenderSystem<S, Root, Registry | Services[keyof Services] | Resources[keyof Resources] | ConditionNeedsFromConditions<When>>
+  }) as Record<PropertyKey, unknown>
+  built[Symbol.for("ritmo/renderSyncRenderable")] = options.renderable.name
+  return built as unknown as RenderSystem<S, Root, Registry | Services[keyof Services] | Resources[keyof Resources] | ConditionNeedsFromConditions<When>>
 }
 
 // The lookups `reattach` uses, with the generic ids erased.
@@ -630,7 +641,7 @@ interface InterpolateBase<
   /** The system name. */
   readonly name: string
   /** The service providing the node registry (the same one `system` fills). */
-  readonly registry: Registry
+  readonly registry: Descriptor.Value<Registry> extends NodeRegistry<any> ? Registry : "registry must be a NodeRegistry service"
   /** The value at the start of the latest fixed step. */
   readonly previous: Previous
   /** The value after the latest fixed step. */
@@ -726,28 +737,42 @@ export const interpolate = <
       current: Game.Query.read(options.current)
     }
   })
-  return System(options.name, {
+  const blend = options.blend as Blend<unknown, unknown, Placed<Result>> | undefined
+  const place = options.place
+  const spec = {
     queries: { entities },
     services: {
-      registry: Game.System.service(options.registry),
+      registry: Game.System.service(options.registry as Registry),
       clock: Game.System.service(options.clock as ClockService)
     },
     when: options.when ?? []
-  }, ({ queries, services }) => {
+  }
+  if (blend !== undefined) {
+    return System(options.name, spec, ({ queries, services }) => {
+      const registry = services.registry as NodeRegistry<Node>
+      const alpha = (services.clock as { readonly alpha: number }).alpha
+      const { data } = queries.entities
+      const list = queries.entities.each()
+      for (let i = 0; i < list.length; i++) {
+        const entity = list[i]!
+        const node = registry.get(entity.id)
+        if (node === undefined) continue
+        place(node, blend(data.previous.get(entity), data.current.get(entity), alpha), entity.id)
+      }
+    }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>
+  }
+  return System(options.name, spec, ({ queries, services }) => {
     const registry = services.registry as NodeRegistry<Node>
     const alpha = (services.clock as { readonly alpha: number }).alpha
-    const blend = options.blend as Blend<unknown, unknown, Placed<Result>> | undefined
-    const place = options.place
-    const { data } = queries.entities
-    for (const entity of queries.entities.each()) {
+    const previous = queries.entities.data.previous
+    const current = queries.entities.data.current
+    const list = queries.entities.each()
+    for (let i = 0; i < list.length; i++) {
+      const entity = list[i]!
       const node = registry.get(entity.id)
       if (node === undefined) continue
-      if (blend !== undefined) {
-        place(node, blend(data.previous.get(entity), data.current.get(entity), alpha), entity.id)
-        continue
-      }
-      const from = data.previous.get(entity) as Planar
-      const to = data.current.get(entity) as Planar
+      const from = previous.get(entity) as Planar
+      const to = current.get(entity) as Planar
       place(node, { x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha } as Placed<Result>, entity.id)
     }
   }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>
