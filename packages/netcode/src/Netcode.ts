@@ -92,14 +92,14 @@
  *   (source) => Game.Runtime.make({
  *     services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
  *     resources: { Inputs: [] }
- *   }).value,
+ *   }),
  *   {
  *     simulate, seats: seats.value, seat: 0, links: [link],
  *     hostClock: BrowserHostClock.make(window), step,
  *     hidden: "none"
  *   }
  * )
- * if (!session.ok) throw new Error(session.error.reason)
+ * if (!session.ok) throw new Error(session.error._tag)
  *
  * FixedLoop.start({
  *   source: BrowserTickSource.make(window), step, maxFrameSeconds: 0.25, maxStepsPerFrame: 5,
@@ -335,6 +335,28 @@ export interface ProtocolMismatch {
   readonly version: unknown
 }
 
+/** Match-wide option that every peer must agree on. */
+export type AgreedOption = "inputDelay" | "adaptiveDelay.max" | "hidden.afterMS" | "hidden.policy"
+
+/**
+ * Another peer was configured with a different value for a match-wide option
+ * that every peer must agree on (`inputDelay` / `adaptiveDelay.max`,
+ * `hidden.afterMS`, or `hidden.policy`). Ends the session.
+ */
+export interface OptionsMismatch {
+  readonly _tag: "OptionsMismatch"
+  readonly option: AgreedOption
+  readonly seat: number
+  readonly mine: number | HiddenPolicy | null
+  readonly theirs: number | HiddenPolicy | null
+}
+
+/** The runtime factory handed to `rollback`, `lockstep`, or `syncTest` returned a failed `Result`. */
+export interface RuntimeFailed<Error> {
+  readonly _tag: "RuntimeFailed"
+  readonly error: Error
+}
+
 /** The local input handed to `advance` did not pass the seats' input schema. The session stays running. */
 export interface InvalidLocalInput {
   readonly _tag: "InvalidLocalInput"
@@ -361,7 +383,7 @@ export type ValidSeatNumber<N extends number> =
 export type Halted<TickError> = Desynced | CheckpointLost | TickFailed<TickError>
 
 /** Ends the session: every later `advance` fails with the same error. */
-export type Ended = SyncFailed | Disconnected | ProtocolMismatch
+export type Ended = SyncFailed | Disconnected | ProtocolMismatch | OptionsMismatch
 
 /** Why `advance` ran nothing: the session {@link Halted} until `resync()`, {@link Ended}, or the local input was {@link InvalidLocalInput}. */
 export type SessionError<TickError> = Halted<TickError> | Ended | InvalidLocalInput
@@ -674,7 +696,8 @@ export type HiddenPolicy = "stall" | "resync-on-return"
 
 /**
  * The `hidden` option: how this peer learns that its page hides, and what
- * the others do meanwhile. Every peer passes the same `afterMS` and `policy`.
+ * the others do meanwhile. Peers exchange `afterMS` and `policy` on match
+ * start and end with {@link OptionsMismatch} if they disagree.
  */
 export interface HiddenOptions {
   /** This peer's page: `BrowserVisibility.make(document)` in the browser, `MemoryVisibility.make()` in tests. */
@@ -739,9 +762,9 @@ export interface AdaptiveDelay {
  * for a little lag. Each seat's delay is its own: an adaptive delay moves
  * without any agreement between peers, since every input carries its tick.
  * A rise leaves the ticks it skips idle, and a fall drops this seat's input
- * for as many frames as it fell (`Advanced.input` is `undefined`). Every
- * peer must give the same `inputDelay`, or the same `adaptiveDelay.max`:
- * after a save, that many ticks are idle for every seat.
+ * for as many frames as it fell (`Advanced.input` is `undefined`). Peers
+ * exchange `inputDelay` / `adaptiveDelay.max` on match start and end with
+ * {@link OptionsMismatch} if they disagree.
  */
 export type Delay =
   | {
@@ -771,6 +794,10 @@ export interface RollbackOptions<Input> extends Options<Input> {
 
 type AnySchedule<S extends Schema.Any, Root> = ExecutableScheduleDefinition<S, any, Root, any, any>
 type AnyRuntime = Runtime.Runtime<any, any, any, any, any>
+type MakeSessionError<MakeError> =
+  [MakeError] extends [never]
+    ? InvalidOptions
+    : InvalidOptions | RuntimeFailed<MakeError>
 type SchemaOf<R> = R extends Runtime.Runtime<infer S, any, any, any, any> ? S : never
 type ServicesOf<R> = R extends Runtime.Runtime<any, infer Services, any, any, any> ? Services : never
 type ResourcesOf<R> = R extends Runtime.Runtime<any, any, infer Resources, any, any> ? Resources : never
@@ -781,7 +808,8 @@ type MachinesOf<R> = R extends Runtime.Runtime<any, any, any, any, infer Machine
 type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
 
 /**
- * A rollback session: owns its runtime created by `makeRuntime(source)`, ticks
+ * A rollback session: owns its runtime created by `makeRuntime(source)` (which
+ * may return a runtime directly or the `Result` from `Game.Runtime.make`), ticks
  * at once with guesses for missing input, and runs ticks again when real input
  * contradicts them. Checks at compile time that `simulate` is rewindable
  * (`runtime.checkpoint`'s rules), that the runtime can save and restore (every
@@ -791,18 +819,26 @@ type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
 export const rollback = <
   Input,
   R extends AnyRuntime,
-  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>,
+  MakeError = never
 >(
-  makeRuntime: (source: Source<Input>) => R,
+  makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
   options: RollbackOptions<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule every peer ticks the same way. */
     readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
-  Internal.make("rollback", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>
+): Result.Result<
+  Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+  MakeSessionError<MakeError>
+> =>
+  Internal.make("rollback", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven | Result.Result<Internal.Driven, unknown>, options as unknown as Internal.MakeOptions) as Result.Result<
+    Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+    MakeSessionError<MakeError>
+  >
 
 /**
- * A lockstep session: owns its runtime created by `makeRuntime(source)`, ticks
+ * A lockstep session: owns its runtime created by `makeRuntime(source)` (which
+ * may return a runtime directly or the `Result` from `Game.Runtime.make`), ticks
  * only with every seat's real input, so nothing runs twice. Checks at compile
  * time that the runtime can save and restore (for the first save and resyncs)
  * and provides every requirement of `simulate` (including `source`).
@@ -810,15 +846,22 @@ export const rollback = <
 export const lockstep = <
   Input,
   R extends AnyRuntime,
-  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>,
+  MakeError = never
 >(
-  makeRuntime: (source: Source<Input>) => R,
+  makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
   options: Options<Input> & Delay & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule every peer ticks the same way. */
     readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
-  Internal.make("lockstep", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as Internal.MakeOptions) as Result.Result<Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>
+): Result.Result<
+  Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+  MakeSessionError<MakeError>
+> =>
+  Internal.make("lockstep", makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven | Result.Result<Internal.Driven, unknown>, options as unknown as Internal.MakeOptions) as Result.Result<
+    Session<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+    MakeSessionError<MakeError>
+  >
 
 /** Options of {@link syncTest}: no links and no seat, since one peer plays every seat. */
 export interface SyncTestOptions<Input> {
@@ -909,18 +952,26 @@ export interface SyncTest<
 
 /**
  * A sync test: one peer with no network that owns its runtime via
- * `makeRuntime(source)`, forces a rollback of `rewind` ticks after every tick,
- * and checks the world comes out the same.
+ * `makeRuntime(source)` (which may return a runtime directly or the `Result`
+ * from `Game.Runtime.make`), forces a rollback of `rewind` ticks after every
+ * tick, and checks the world comes out the same.
  */
 export const syncTest = <
   Input,
   R extends AnyRuntime,
-  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>
+  const Simulate extends AnySchedule<SchemaOf<NoInfer<R>>, RootOf<NoInfer<R>>>,
+  MakeError = never
 >(
-  makeRuntime: (source: Source<Input>) => R,
+  makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
   options: SyncTestOptions<Input> & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
     /** The schedule the rollback game ticks. */
     readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }
-): Result.Result<SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions> =>
-  SyncTestInternal.make(makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven, options as unknown as SyncTestInternal.SyncTestMakeOptions) as Result.Result<SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>, InvalidOptions>
+): Result.Result<
+  SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+  MakeSessionError<MakeError>
+> =>
+  SyncTestInternal.make(makeRuntime as unknown as (source: Source<unknown>) => Internal.Driven | Result.Result<Internal.Driven, unknown>, options as unknown as SyncTestInternal.SyncTestMakeOptions) as Result.Result<
+    SyncTest<Input, FailureOf<Simulate>, SchemaOf<R>, ServicesOf<R>, ResourcesOf<R>, RootOf<R>, MachinesOf<R>>,
+    MakeSessionError<MakeError>
+  >

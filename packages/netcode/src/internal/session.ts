@@ -91,7 +91,7 @@ import type * as Clock from "@typeonce/ritmo/Clock"
 import * as Result from "@typeonce/ritmo/Result"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"
 
-import type { AdaptiveDelay, Advanced, Ended, Halted, HiddenOptions, InvalidOptions, InvalidSeat, Left, Seats, Session, SessionError, Source, Status } from "../Netcode.ts"
+import type { AdaptiveDelay, Advanced, Ended, Halted, HiddenOptions, InvalidOptions, InvalidSeat, Left, RuntimeFailed, Seats, Session, SessionError, Source, Status } from "../Netcode.ts"
 import * as Delay from "./delay.ts"
 import * as Events from "./events.ts"
 import { isHalted } from "./halted.ts"
@@ -145,15 +145,22 @@ const invalid = (field: string, value: unknown, reason: string): Result.Failure<
 
 const wholeNumber = (value: number, least: number): boolean => Number.isSafeInteger(value) && value >= least
 
+const isRuntimeResult = (value: Driven | Result.Result<Driven, unknown>): value is Result.Result<Driven, unknown> =>
+  typeof value === "object" && value !== null && "ok" in value && typeof (value as { readonly ok?: unknown }).ok === "boolean"
+
 export const make = (
   mode: Mode,
-  makeRuntime: (source: Source<unknown>) => Driven,
+  makeRuntime: (source: Source<unknown>) => Driven | Result.Result<Driven, unknown>,
   options: MakeOptions
-): Result.Result<Session<unknown, unknown>, InvalidOptions> => {
+): Result.Result<Session<unknown, unknown>, InvalidOptions | RuntimeFailed<unknown>> => {
   const seatsState = stateOf(options.seats)
   if (seatsState === undefined) return invalid("seats", options.seats, "make seats with Netcode.seats")
   const seatFeed = createSource(seatsState)
-  const runtime = makeRuntime(seatFeed.source)
+  const made = makeRuntime(seatFeed.source)
+  if (isRuntimeResult(made)) {
+    if (!made.ok) return Result.failure({ _tag: "RuntimeFailed", error: made.error })
+  }
+  const runtime = isRuntimeResult(made) ? made.value : made
   if (!Object.values(runtime.services).includes(seatFeed.source)) {
     return invalid("seats", options.seats, "the runtime does not provide the source handed to makeRuntime: give it to Game.Runtime.service(...) for the service the simulation captures")
   }
@@ -342,6 +349,46 @@ export const make = (
   // Hidden pages.
   const tracker = Hidden.make(count)
   const graceMS = hiddenOptions?.afterMS ?? 0
+  const myOpts: Wire.AgreedOptions = {
+    saveDelay,
+    hiddenAfterMS: hiddenOptions === undefined ? null : hiddenOptions.afterMS,
+    hiddenPolicy: hiddenOptions === undefined ? null : hiddenOptions.policy
+  }
+  const optsMatch = (a: Wire.AgreedOptions, b: Wire.AgreedOptions): boolean =>
+    a.saveDelay === b.saveDelay && a.hiddenAfterMS === b.hiddenAfterMS && a.hiddenPolicy === b.hiddenPolicy
+  const checkAgreedOptions = (other: number, theirs: Wire.AgreedOptions): boolean => {
+    if (theirs.saveDelay !== myOpts.saveDelay) {
+      end({
+        _tag: "OptionsMismatch",
+        option: options.adaptiveDelay !== undefined ? "adaptiveDelay.max" : "inputDelay",
+        seat: other,
+        mine: myOpts.saveDelay,
+        theirs: theirs.saveDelay
+      })
+      return false
+    }
+    if (theirs.hiddenPolicy !== myOpts.hiddenPolicy) {
+      end({
+        _tag: "OptionsMismatch",
+        option: "hidden.policy",
+        seat: other,
+        mine: myOpts.hiddenPolicy,
+        theirs: theirs.hiddenPolicy
+      })
+      return false
+    }
+    if (theirs.hiddenAfterMS !== myOpts.hiddenAfterMS) {
+      end({
+        _tag: "OptionsMismatch",
+        option: "hidden.afterMS",
+        seat: other,
+        mine: myOpts.hiddenAfterMS,
+        theirs: theirs.hiddenAfterMS
+      })
+      return false
+    }
+    return true
+  }
   /** Per seat, whether it was played around when last looked at. */
   const wasAway: Array<boolean> = Array.from({ length: count }, () => false)
   /** Per seat, the messages of its latest announced spell: this seat's own to repeat, the others' to pass on while they are hidden. */
@@ -779,7 +826,7 @@ export const make = (
     while (ranFrom > lowest && ranKeys.has(ranFrom - 1)) ranFrom -= 1
     const ran: Array<string> = []
     for (let at = ranFrom; at < next; at++) ran.push(ranKeys.get(at)!)
-    syncMessage = { k: "sync", from: seat, epoch: epoch + 1, tick: next, save, returned: tracker.shown.slice(), sessions: named, roster: roster + (seated > 0 ? 1 : 0), left, ahead, ranFrom, ran }
+    syncMessage = { k: "sync", from: seat, epoch: epoch + 1, tick: next, save, returned: tracker.shown.slice(), sessions: named, roster: roster + (seated > 0 ? 1 : 0), left, ahead, ranFrom, ran, opts: myOpts }
     applySync(syncMessage)
     broadcast(syncMessage)
     syncSentAt.fill(clock.now())
@@ -865,9 +912,10 @@ export const make = (
     if (isHost() && epoch > 0 && Hidden.returned(tracker, other)) pendingSync = true
   }
 
-  /** Before this peer's first save: a hello or ping names its session, and a peer already in a match shows there is one. */
+  /** Before this peer's first save: a hello checks option agreement and names its session, and a peer already in a match shows there is one. */
   const beforeMatch = (message: Wire.Message): void => {
     const other = message.from
+    if (message.k === "hello" && !checkAgreedOptions(other, message.opts)) return
     // Seat 0 starts a match: it names the session of every seat that is not in one yet.
     if (seat === 0 && (message.k === "hello" || message.k === "ping") && message.epoch === 0) {
       sessions = sessions.map((known, at) => at === other ? message.session : known)
@@ -1141,6 +1189,7 @@ export const make = (
   const heardSync = (message: Wire.Sync): void => {
     const from = message.from
     if (from === seat || message.left[from] !== null) return
+    if (!checkAgreedOptions(from, message.opts)) return
     // A newer epoch, or this one from a lower seat: two seats that both made a save settle on the lower seat's.
     if (!(message.epoch > epoch || (message.epoch === epoch && epoch > 0 && from < syncFrom))) return
     // A seat out of this peer's match makes saves of its own until it learns: only a later roster says it came back.
@@ -1204,6 +1253,11 @@ export const make = (
     // A session that left asks for nothing: a hello or ping of it that was on its way does not seat it again.
     if ((message.k === "hello" || message.k === "ping") && message.session === byes[other]) return
     if (epoch > 0 && message.k === "hello") {
+      if (!optsMatch(myOpts, message.opts)) {
+        // Tell the mismatched peer our current save so its `heardSync` ends with `OptionsMismatch` without disrupting the running match.
+        resendSync(other)
+        return
+      }
       const known = message.session === sessions[other]
       if (gone[other] !== undefined || !known) {
         // A session that is not in the match asks for its seat: the next save gives it, once the seat's earlier session is out.
@@ -1441,7 +1495,7 @@ export const make = (
     const pinged = lastPing === now
     // Not in a match: this session asks for its seat.
     if (epoch === 0 || out !== undefined) {
-      broadcast({ k: "hello", from: seat, epoch, session: sessionId })
+      broadcast({ k: "hello", from: seat, epoch, session: sessionId, opts: myOpts })
       return
     }
     // The seats this peer stopped waiting for, until they are out: at once, then with every ping. A peer played around has no say.

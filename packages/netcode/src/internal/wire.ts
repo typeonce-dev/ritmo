@@ -11,7 +11,14 @@
  */
 
 /** Bumped when a message changes shape; peers on another version fail with `ProtocolMismatch`. */
-export const version = 7
+export const version = 8
+
+/** Match-wide options every peer must agree on, exchanged on match start and in saves. */
+export interface AgreedOptions {
+  readonly saveDelay: number
+  readonly hiddenAfterMS: number | null
+  readonly hiddenPolicy: "stall" | "resync-on-return" | null
+}
 
 /**
  * Why a seat is out of the match: it sent nothing for too long, its link
@@ -46,6 +53,7 @@ interface Base {
 export interface Hello extends Base {
   readonly k: "hello"
   readonly session: number
+  readonly opts: AgreedOptions
 }
 
 /**
@@ -78,6 +86,7 @@ export interface Sync extends Base {
   readonly ahead: ReadonlyArray<ReadonlyArray<unknown>>
   readonly ranFrom: number
   readonly ran: ReadonlyArray<string>
+  readonly opts: AgreedOptions
 }
 
 /** Asks seat 0 for a new save. */
@@ -380,6 +389,21 @@ export const parse = (text: string, seats: number): Parsed => {
   return { _tag: "Bundle", messages: list as Array<Message>, malformed: dropped }
 }
 
+const readAgreedOptions = (raw: unknown): AgreedOptions | undefined => {
+  if (!isRecord(raw)) return undefined
+  const saveDelay = raw["saveDelay"]
+  const hiddenAfterMS = raw["hiddenAfterMS"]
+  const hiddenPolicy = raw["hiddenPolicy"]
+  if (!isCount(saveDelay)) return undefined
+  if (hiddenAfterMS === null && hiddenPolicy === null) {
+    return { saveDelay, hiddenAfterMS: null, hiddenPolicy: null }
+  }
+  if (isTime(hiddenAfterMS) && hiddenAfterMS >= 0 && (hiddenPolicy === "stall" || hiddenPolicy === "resync-on-return")) {
+    return { saveDelay, hiddenAfterMS, hiddenPolicy }
+  }
+  return undefined
+}
+
 /** One message of a bundle from `from`, whose epoch is the bundle's unless the message names its own (`undefined`: malformed). */
 const parseOne = (raw: unknown, from: number, bundleEpoch: number, seats: number): Message | undefined => {
   if (!isRecord(raw)) return undefined
@@ -387,9 +411,11 @@ const parseOne = (raw: unknown, from: number, bundleEpoch: number, seats: number
   const epoch = "epoch" in value ? value["epoch"] : bundleEpoch
   if (!isTick(epoch) || epoch < 0) return undefined
   switch (value["k"]) {
-    case "hello":
-      if (!isTime(value["session"])) return undefined
-      return { k: "hello", from, epoch, session: value["session"] }
+    case "hello": {
+      const opts = readAgreedOptions(value["opts"])
+      if (!isTime(value["session"]) || opts === undefined) return undefined
+      return { k: "hello", from, epoch, session: value["session"], opts }
+    }
     case "resync":
       return { k: "resync", from, epoch }
     case "bye":
@@ -398,7 +424,8 @@ const parseOne = (raw: unknown, from: number, bundleEpoch: number, seats: number
     case "sync": {
       const returned = value["returned"]
       const sessions = value["sessions"]
-      if (!isTick(value["tick"]) || value["tick"] < 0 || !("save" in value)) return undefined
+      const opts = readAgreedOptions(value["opts"])
+      if (!isTick(value["tick"]) || value["tick"] < 0 || !("save" in value) || opts === undefined) return undefined
       if (!Array.isArray(returned) || returned.length !== seats || !returned.every(isCount)) return undefined
       if (!Array.isArray(sessions) || sessions.length !== seats || !sessions.every(isTime)) return undefined
       const left = value["left"]
@@ -408,7 +435,7 @@ const parseOne = (raw: unknown, from: number, bundleEpoch: number, seats: number
       const ran = value["ran"]
       if (!isTick(value["ranFrom"]) || value["ranFrom"] < 0 || !Array.isArray(ran) || ran.length > maxInputsAhead || !ran.every((key) => typeof key === "string")) return undefined
       if (value["ranFrom"] + ran.length !== value["tick"]) return undefined
-      return { k: "sync", from, epoch, tick: value["tick"], save: value["save"], returned, sessions, roster: value["roster"], left, ahead, ranFrom: value["ranFrom"], ran }
+      return { k: "sync", from, epoch, tick: value["tick"], save: value["save"], returned, sessions, roster: value["roster"], left, ahead, ranFrom: value["ranFrom"], ran, opts }
     }
     case "inputs": {
       const inputs = readInputs(value, maxInputsPerMessage)

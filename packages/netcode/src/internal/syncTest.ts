@@ -14,7 +14,7 @@ import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import * as Result from "@typeonce/ritmo/Result"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"
 
-import type { Advanced, InvalidOptions, RewindDiffers, Seats, Source, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
+import type { Advanced, InvalidOptions, RewindDiffers, RuntimeFailed, Seats, Source, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
 import { createSource, send, stateOf } from "./seats.ts"
 import type { Driven } from "./session.ts"
 
@@ -34,14 +34,21 @@ interface Sum {
   readonly snapshot: Snapshot.WorldSnapshot | undefined
 }
 
+const isRuntimeResult = (value: Driven | Result.Result<Driven, unknown>): value is Result.Result<Driven, unknown> =>
+  typeof value === "object" && value !== null && "ok" in value && typeof (value as { readonly ok?: unknown }).ok === "boolean"
+
 export const make = (
-  makeRuntime: (source: Source<unknown>) => Driven,
+  makeRuntime: (source: Source<unknown>) => Driven | Result.Result<Driven, unknown>,
   options: SyncTestMakeOptions
-): Result.Result<SyncTest<unknown, unknown>, InvalidOptions> => {
+): Result.Result<SyncTest<unknown, unknown>, InvalidOptions | RuntimeFailed<unknown>> => {
   const seatsState = stateOf(options.seats)
   if (seatsState === undefined) return invalid("seats", options.seats, "make seats with Netcode.seats")
   const seatFeed = createSource(seatsState)
-  const runtime = makeRuntime(seatFeed.source)
+  const made = makeRuntime(seatFeed.source)
+  if (isRuntimeResult(made)) {
+    if (!made.ok) return Result.failure({ _tag: "RuntimeFailed", error: made.error })
+  }
+  const runtime = isRuntimeResult(made) ? made.value : made
   if (!Object.values(runtime.services).includes(seatFeed.source)) {
     return invalid("seats", options.seats, "the runtime does not provide the source handed to makeRuntime: give it to Game.Runtime.service(...) for the service the simulation captures")
   }

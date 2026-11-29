@@ -132,7 +132,14 @@ export const play = (plan: NetworkPlan, timeline: ReadonlyArray<ReadonlyArray<un
     }
     const session = (Netcode.rollback as unknown as (make: (source: Netcode.Source<unknown>) => unknown, options: unknown) => ReturnType<typeof Netcode.rollback>)(wrappedMake, opts)
     if (makeError !== undefined) return { kind: "invalid", message: makeError }
-    if (!session.ok) return { kind: "invalid", message: `network.${session.error.field}: ${session.error.reason}` }
+    if (!session.ok) {
+      return {
+        kind: "invalid",
+        message: session.error._tag === "RuntimeFailed"
+          ? `network.runtime: ${String(session.error.error)}`
+          : `network.${session.error.field}: ${session.error.reason}`
+      }
+    }
     peers.push({ session: session.value as Netcode.Session<unknown, unknown> })
   }
 

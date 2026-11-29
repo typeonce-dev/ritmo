@@ -36,15 +36,11 @@ const seats = Netcode.seats(PlayerInput, { count: 2, idle: { dx: 0, fire: false 
 if (!seats.ok) throw new Error(seats.error.reason)
 
 const session = Netcode.rollback(
-  (source) => {
-    const made = Game.Runtime.make({
-      services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
-      resources: { Time: Clock.start(step), Inputs: [] },
-      checkpoints: 16
-    })
-    if (!made.ok) throw new Error("runtime failed to start")
-    return made.value
-  },
+  (source) => Game.Runtime.make({
+    services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
+    resources: { Time: Clock.start(step), Inputs: [] },
+    checkpoints: 16
+  }),
   {
     simulate,
     seats: seats.value,
@@ -55,7 +51,7 @@ const session = Netcode.rollback(
     hidden: { visibility: BrowserVisibility.make(document), afterMS: 30_000, policy: "resync-on-return" }
   }
 )
-if (!session.ok) throw new Error(session.error.reason)
+if (!session.ok) throw new Error(session.error._tag)
 
 FixedLoop.start({
   source: BrowserTickSource.make(window), step, maxFrameSeconds: 0.25, maxStepsPerFrame: 5,
@@ -136,7 +132,7 @@ Netcode.rollback(makeRuntime, { ...options, adaptiveDelay: { min: 1, max: 4 } })
 session.status().inputDelay // the delay in use; status().delayChanges counts moves
 ```
 
-It starts at `max` and moves to `ceil(roundTripMS / 2 / step ms)` (the round trip to the slowest other seat, smoothed), clamped to the bounds, once that target held for 4 measurements in a row (one every 250 ms), so a noisy link does not move it back and forth. Each seat moves only its own delay: every input message names its tick, so peers never agree on a change and seats may run different delays. A rise leaves the ticks it skips idle (`seats.idle`); a fall drops the local input for as many frames (`Advanced.input` is `undefined`). Giving both `inputDelay` and `adaptiveDelay` does not compile. Every peer must give the same `inputDelay`, or the same `adaptiveDelay.max`: after a save, that many ticks are idle for every seat.
+It starts at `max` and moves to `ceil(roundTripMS / 2 / step ms)` (the round trip to the slowest other seat, smoothed), clamped to the bounds, once that target held for 4 measurements in a row (one every 250 ms), so a noisy link does not move it back and forth. Each seat moves only its own delay: every input message names its tick, so peers never agree on a change and seats may run different delays. A rise leaves the ticks it skips idle (`seats.idle`); a fall drops the local input for as many frames (`Advanced.input` is `undefined`). Giving both `inputDelay` and `adaptiveDelay` does not compile. Peers exchange `inputDelay` / `adaptiveDelay.max` on match start and end with `OptionsMismatch` if they disagree.
 
 In tests, `link.setLatency(ms)` on a `MemoryNetworkLink` changes a peer's latency mid-match.
 
@@ -203,7 +199,7 @@ The announcement carries the inputs the others still need, goes out several time
 - `"stall"`: the others wait for the hidden seat's input, as for a slow one (rollback runs `maxRollback` ticks on guesses, then stalls), and it goes on from where it stopped when it shows again.
 - `"resync-on-return"`: the others play on with idle input for the hidden seat after its last sent input. When it shows again, the host sends a save and it restores it, as in `resync()`; until then its `advance` is `Waiting`. The host (the lowest seat playing: seat 0 until it leaves) is never played around, since every save is its world: while it is hidden, the others wait for it.
 
-The bound: a hidden seat's silence counts only after `afterMS`, so a seat that hides and never returns (the tab was closed) is out of the match at most `afterMS + timeoutMS` after it hid: from then on the simulation reads `seats.left` for it, and `status().left` names it. If its page does show again later, a save seats it again. Every peer passes the same `afterMS` and `policy`; pass `hidden: "none"` for headless peers or bots. The session unsubscribes from the visibility once it ends, or leaves (`session.leave()`). On return, `FixedLoop` drops the hidden time beyond `maxFrameSeconds` and `maxStepsPerFrame`, so the loop does not burst through the missed frames. Pausing a single-player game on a hidden tab is the game's own policy (read `BrowserVisibility` in host code).
+The bound: a hidden seat's silence counts only after `afterMS`, so a seat that hides and never returns (the tab was closed) is out of the match at most `afterMS + timeoutMS` after it hid: from then on the simulation reads `seats.left` for it, and `status().left` names it. If its page does show again later, a save seats it again. Pass `hidden: "none"` for headless peers or bots; peers that disagree on `afterMS` or `policy` end with `OptionsMismatch` on match start. The session unsubscribes from the visibility once it ends, or leaves (`session.leave()`). On return, `FixedLoop` drops the hidden time beyond `maxFrameSeconds` and `maxStepsPerFrame`, so the loop does not burst through the missed frames. Pausing a single-player game on a hidden tab is the game's own policy (read `BrowserVisibility` in host code).
 
 ## Seats that leave
 

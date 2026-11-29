@@ -117,6 +117,35 @@ describe("Netcode.rollback", () => {
     expect(made).type.toBe<Result.Result<OwnedSession<SystemFailure<"NetTypes/Fail", "Overflow">>, Netcode.InvalidOptions>>()
   })
 
+  it("accepts a makeRuntime factory returning Game.Runtime.make's Result directly without .value or throw", () => {
+    const fromMake = Netcode.rollback(
+      (source) => Game.Runtime.make({
+        services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Sound, { play: () => {} })),
+        resources: { Inputs: [], Score: 0 }
+      }),
+      { ...options, simulate }
+    )
+    if (fromMake.ok) {
+      expect(fromMake.value).type.toBe<OwnedSession<SystemFailure<"NetTypes/Fail", "Overflow">>>()
+    } else if (fromMake.error._tag === "RuntimeFailed") {
+      expect(fromMake.error.error.resources.Score).type.toBe<Descriptor.SchemaIssues | undefined>()
+    } else {
+      expect(fromMake.error).type.toBe<Netcode.InvalidOptions>()
+    }
+
+    const fallible = Netcode.rollback(
+      (source): Result.Result<OwnedRuntime, "InitFailed"> => {
+        if (source) return Result.failure("InitFailed" as const)
+        return Result.success(makeRuntime(source))
+      },
+      { ...options, simulate }
+    )
+    expect(fallible).type.toBe<Result.Result<OwnedSession<SystemFailure<"NetTypes/Fail", "Overflow">>, Netcode.InvalidOptions | Netcode.RuntimeFailed<"InitFailed">>>()
+    if (!fallible.ok && fallible.error._tag === "RuntimeFailed") {
+      expect(fallible.error.error).type.toBe<"InitFailed">()
+    }
+  })
+
   it("narrows what advance did, and why it failed", () => {
     const session = Netcode.rollback(makeRuntime, { ...options, simulate })
     if (!session.ok) return
@@ -124,6 +153,10 @@ describe("Netcode.rollback", () => {
     if (advanced.ok && advanced.value._tag === "Ran") expect(advanced.value.input).type.toBe<number | undefined>()
     if (!advanced.ok && advanced.error._tag === "TickFailed") expect(advanced.error.error.error).type.toBe<"Overflow">()
     if (!advanced.ok && advanced.error._tag === "InvalidLocalInput") expect(advanced.error.reason).type.toBe<string>()
+    if (!advanced.ok && advanced.error._tag === "OptionsMismatch") {
+      expect(advanced.error.option).type.toBe<Netcode.AgreedOption>()
+      expect(advanced.error.seat).type.toBe<number>()
+    }
     expect(session.value.advance).type.not.toBeCallableWith({ dx: "left" })
   })
 

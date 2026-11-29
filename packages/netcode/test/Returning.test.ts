@@ -97,7 +97,7 @@ describe("a page that loads again mid-match", () => {
     const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
     playOn(match, 60)
     // Another tab of seat 1 says hello where seat 1's session hears it.
-    const asks = wire({ k: "hello", from: 1, epoch: 0, session: 123456 })
+    const asks = wire({ k: "hello", from: 1, epoch: 0, session: 123456, opts: { saveDelay: 2, hiddenAfterMS: null, hiddenPolicy: null } })
     const heard: Array<string> = [asks]
     const link = match.links[1]!
     const original = link.receive
