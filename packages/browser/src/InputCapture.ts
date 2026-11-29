@@ -10,10 +10,9 @@
  *
  * The source is any service with `snapshot()`: one device such as
  * `Keyboard.actions(...)`, a `Controls` merge of several, or a
- * `Controls.players(...)` pool. The resource's
- * value type must be exactly the snapshot type (declare it as
- * `InputCapture.SnapshotOf<typeof Source>`): not a wider type, and not one
- * with extra optional fields.
+ * `Controls.players(...)` pool. The resource's value type matches the snapshot
+ * type exactly (declare it as `InputCapture.SnapshotOf<typeof Source>`): not a
+ * wider type, and not one with extra optional fields.
  *
  * The system declares its access like any other: it writes the resource, so
  * a reader declared with `Game.System.thisTick(...)` placed before it does
@@ -128,9 +127,9 @@ export interface Options<
 > {
   /** The system name. */
   readonly name: Name
-  /** The service to read snapshots from; its value must be a snapshot-only Source (`InputCapture.SourceOf<typeof device>`). */
+  /** The service to read snapshots from; expects a snapshot-only Source (`InputCapture.SourceOf<typeof device>`). */
   readonly source: CheckedSource<Service>
-  /** The resource to write each snapshot into; its value type must be exactly the snapshot type. */
+  /** The resource to write each snapshot into; expects the exact snapshot type (`InputCapture.SnapshotOf<typeof Source>`). */
   readonly resource: MatchingResource<Resource, Service>
   /**
    * Run conditions, like a system's `when`. While they fail, snapshots are

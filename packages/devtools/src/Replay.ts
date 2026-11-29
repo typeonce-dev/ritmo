@@ -28,9 +28,9 @@
  * seen), so its checksums are not compared: such a replay is for reproducing
  * and inspecting a bug. `Determinism.check` verifies determinism.
  *
- * Every service the recorded schedule needs must be a `snapshot()` source of
- * plain data (input) or plain data itself (rules, config); anything else is
- * a compile error naming the service, because it could not be replayed.
+ * `recorder` accepts only `snapshot()` sources of plain data (input) or plain
+ * data itself (rules, config) as services of the recorded schedule; anything
+ * else is a compile error naming the service, because it could not be replayed.
  * Effects the simulation has on the host go out through the world (events,
  * resources) instead.
  *
@@ -183,8 +183,9 @@ export interface RecorderOptions<S extends Schema.Any, Root, Recorded extends An
   readonly sink: Sink
   /**
    * Wall time, for `savedAt` (milliseconds since the epoch): sinks name
-   * files from it, so use `HostClock.standard` (`HostClock.test()` in tests),
-   * never a page-relative clock like `BrowserHostClock`.
+   * files from it, so pass a `HostClock.WallClock` (`HostClock.standard`, or
+   * `HostClock.test()` in tests; page-relative clocks like `BrowserHostClock`
+   * do not compile).
    */
   readonly hostClock: HostClock.WallClock
   /** Saves by itself: when a tick fails or throws, and when an invariant breaks (once until it holds again). */
@@ -509,7 +510,7 @@ export interface Playback {
 
 /**
  * Extracts the payloads of one event descriptor sent during a recorded tick,
- * typed by the descriptor so callers never cast `record.sent`.
+ * typed by the descriptor.
  */
 export const sent = <D extends Descriptor<"event", string, any>>(
   record: TickRecord,
@@ -594,7 +595,7 @@ export interface PlayResult {
 export interface ReplaySession<S extends Schema.Any, Names extends string, R = unknown> {
   /** The devtools session the ticks run in: `why`, `journal`, `report` work as in any run. */
   readonly session: Session.Session<S, Names>
-  /** The live runtime returned by `make(playback)`, typed directly so callers never close over or cast it. */
+  /** The live runtime returned by `make(playback)`, typed directly. */
   readonly runtime: R
   readonly file: ReplayFile
   /** Replays the recorded ticks (up to `to`, the recorder's tick number) and compares checkpoints when the replay starts at tick 0. */

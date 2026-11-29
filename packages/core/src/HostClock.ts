@@ -8,8 +8,8 @@
  * in the browser package); `standard` works in every JavaScript engine, and
  * `test()` is a manual clock for deterministic tests.
  *
- * Host time is for measuring the host (how long a tick took), never for game
- * logic: simulation time is a resource the schedule advances.
+ * Host time is for measuring the host (how long a tick took); simulation
+ * time is a resource the schedule advances.
  *
  * @example
  * ```ts

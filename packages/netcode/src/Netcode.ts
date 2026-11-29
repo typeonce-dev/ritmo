@@ -21,8 +21,8 @@
  * The session owns the runtime it creates via `makeRuntime(source)` and hands
  * it a private input source (`Netcode.Source<Input>`) that only that session
  * fills before each tick. The session exposes `render`, `inspect`, `snapshot`,
- * `checksum`, and `events` — never `checkpoint`, `rewind`, `send`, `restore`,
- * or raw `runtime.events`. Host schedules and inspectors run through
+ * `checksum`, and `events` (keeping `checkpoint`, `rewind`, `send`, `restore`,
+ * and raw `runtime.events` internal). Host schedules and inspectors run through
  * `session.render` / `session.inspect` cannot read world events at compile
  * time: read them through `session.events(descriptor)` instead.
  *
@@ -532,7 +532,7 @@ type EventReadIssue<Sys> =
 /**
  * Rejects a host schedule run under a netcode session when any of its systems
  * reads world events (`Game.System.readEvent`). Rollbacks run ticks again and
- * withdraw predicted ones, so host code must read events through
+ * withdraw predicted ones, so host code reads events through
  * `session.events(descriptor)` instead.
  */
 export type ValidateNoEventReads<Selected> =
@@ -550,8 +550,8 @@ export type ValidateNoEventReadsInspector<Selected> =
 
 /**
  * A networked session that owns its runtime. Exposes `render`, `inspect`,
- * `snapshot`, `checksum`, and `events` — never `checkpoint`, `rewind`, `send`,
- * `restore`, or raw `runtime.events`.
+ * `snapshot`, `checksum`, and `events` (keeping `checkpoint`, `rewind`,
+ * `send`, `restore`, and raw `runtime.events` internal).
  */
 export interface Session<
   Input,
@@ -733,7 +733,7 @@ export interface AdaptiveDelay {
 /**
  * How a session picks its input delay, the ticks between pressing and the
  * tick the input is for: fixed with `inputDelay` (2 by default), or moved
- * with the connection with `adaptiveDelay`. Never both.
+ * with the connection with `adaptiveDelay` (giving both does not compile).
  *
  * More delay means fewer rollbacks (rollback) or less waiting (lockstep),
  * for a little lag. Each seat's delay is its own: an adaptive delay moves
@@ -783,10 +783,10 @@ type ValidateSaveable<S extends Schema.Any> = Snapshot.Gate<S, unknown>
 /**
  * A rollback session: owns its runtime created by `makeRuntime(source)`, ticks
  * at once with guesses for missing input, and runs ticks again when real input
- * contradicts them. `simulate` must be rewindable (`runtime.checkpoint`'s
- * rules), the runtime must save and restore (every component and resource
- * constructed or transient), and it must provide the `source` handed to
- * `makeRuntime`.
+ * contradicts them. Checks at compile time that `simulate` is rewindable
+ * (`runtime.checkpoint`'s rules), that the runtime can save and restore (every
+ * component and resource constructed or transient), and that it provides every
+ * requirement of `simulate` (including the `source` handed to `makeRuntime`).
  */
 export const rollback = <
   Input,
@@ -803,9 +803,9 @@ export const rollback = <
 
 /**
  * A lockstep session: owns its runtime created by `makeRuntime(source)`, ticks
- * only with every seat's real input, so nothing runs twice. The runtime must
- * save and restore (for the first save and resyncs), and provide the `source`
- * handed to `makeRuntime`.
+ * only with every seat's real input, so nothing runs twice. Checks at compile
+ * time that the runtime can save and restore (for the first save and resyncs)
+ * and provides every requirement of `simulate` (including `source`).
  */
 export const lockstep = <
   Input,

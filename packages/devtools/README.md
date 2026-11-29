@@ -390,9 +390,10 @@ import { defineConfig } from "vite"
 export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
 ```
 
-- The recorded schedule's services must be `snapshot()` sources of plain
-  data (input) or plain data (rules); anything else is a compile error that
-  names the service. Time and randomness live in the world, so the file holds
+- `Replay.recorder` accepts `snapshot()` sources of plain data (input) or
+  plain data (rules) as services of the recorded schedule; anything else is
+  a compile error that names the service. Time and randomness live in the
+  world, so the file holds
   everything the simulation read: periodic snapshots, each tick's source
   values (as changes), and every `runtime.send`. On a rollback peer a
   `runtime.rewind` undoes recorded ticks; the recorder forgets them, so the

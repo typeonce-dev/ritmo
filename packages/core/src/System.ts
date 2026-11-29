@@ -161,7 +161,7 @@ export interface ServiceRead<D extends Descriptor<"service", string, any>, Consu
  * Use this for host capabilities that should not live in ECS world storage:
  * render bridges, audio sinks, logs, persistence APIs, or network clients.
  * Simulation time is `Clock` and randomness is the `Random` resource, not
- * services. The matching implementation must be
+ * services. The matching implementation is
  * supplied when the runtime is created with `Game.Runtime.services(...)`.
  * Service effects (audio, network, storage) are not rolled back when the
  * system fails. The methods a {@link Consumes} mark names (an input
@@ -210,8 +210,8 @@ export type ResourceWrite<D extends Descriptor<"resource", string, any>> = {
 /**
  * Creates a resource-read declaration for a system spec.
  *
- * Use this for world-level singleton data the system needs to observe but must
- * not mutate, such as delta time, score snapshots, configuration, or
+ * Use this for world-level singleton data the system observes read-only,
+ * such as delta time, score snapshots, configuration, or
  * aggregated frame input. The resulting context slot is a read-only
  * `ReadCell`.
  */
@@ -409,9 +409,10 @@ export interface ThisTick {
  * writers are systems whose declared commands can change what it matches:
  * `spawns` covering every component it requires, or `inserts` / `removes` of
  * any component it names (selection slots, optional ones included, `with`,
- * `without`, filters). Each must run earlier with an `applyDeferred()` (or
- * `applyStateTransitions(...)`) between it and the reader, since commands
- * apply only there. `despawns` never count: a despawned entity stays visible
+ * `without`, filters). `runtime.tick` rejects any writer not placed earlier
+ * with an `applyDeferred()` (or `applyStateTransitions(...)`) between it and
+ * the reader, since commands apply only there. `despawns` do not count: a
+ * despawned entity stays visible
  * to queries until the next `applyDeferred()`. Nested schedules are
  * flattened, gated groups count by position, and a transition bundle counts
  * at its `applyStateTransitions(...)` step (which applies queued commands
@@ -645,11 +646,11 @@ export interface NextMachineWriteView<M extends Machine.StateMachine.Any = Machi
    * Queues a move from `from` to `to` if the machine's committed state is
    * `from`, with `to`'s fields from `data`: nothing carries over from
    * `from`. A state without fields takes no `data`. With a `transitions`
-   * graph, `to` must be one of the moves it allows from `from`; without
+   * graph, only moves it allows from `from` compile; without
    * one, any pair of states is accepted. Use it for every move a system
    * makes itself. For a move from whatever state the machine is in (back to
    * a menu), pass the state read from `machines.x.get()._tag` as `from`:
-   * with a union `from`, `to` must be a move every one of them allows.
+   * with a union `from`, only moves every member allows compile.
    *
    * Otherwise it queues nothing and returns `MachineStateMismatch` (or, for
    * a sub-state whose parent is in another state, `SubStateInactive`). The

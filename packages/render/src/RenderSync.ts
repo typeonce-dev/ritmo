@@ -191,7 +191,7 @@ export interface Options<
    * changes only.
    */
   readonly transform?: Transform
-  /** The service providing the node registry (must be a HierarchicalNodeRegistry when `hierarchy` is set). */
+  /** The service providing the node registry (requires a HierarchicalNodeRegistry when `hierarchy` is set). */
   readonly registry: CheckedRegistryForHierarchy<Registry, Hierarchy>
   /** Extra read-only query slots passed to the callbacks as `data`. */
   readonly select?: Select

@@ -80,9 +80,8 @@ export interface InvalidHz {
 }
 
 /**
- * The step of `hz` steps per second. `hz` must be a positive whole literal
- * (`Clock.hz(60)`); anything else is a compile error, and the same check
- * runs at runtime (it throws, which only a cast can reach). For a dynamic
+ * The step of `hz` steps per second. Accepts a positive whole literal
+ * (`Clock.hz(60)`); anything else is a compile error. For a dynamic
  * rate loaded from config or a replay, use {@link hzRaw}.
  */
 export const hz = <const N extends number>(hz: ValidHz<N>): Step<N> => {
@@ -399,9 +398,9 @@ declare const deadlineBrand: unique symbol
 /**
  * The step a duration ends on: an absolute step of one clock rate, stored as
  * a plain number. A cooldown, a respawn timer, or a buff's end is a deadline
- * kept in a component or resource and checked with `reached`, never a float
- * counted down by `dt` each tick (which drifts, and saves a number that
- * means nothing once the step length changes).
+ * kept in a component or resource and checked with `reached` (unlike a float
+ * counted down by `dt` each tick, which drifts and loses meaning when the
+ * step length changes).
  *
  * It is absolute rather than a count of steps left: it is written once, when
  * it is set, and stays valid through a save, a restore, and a rollback
@@ -423,7 +422,7 @@ export interface DeadlineBrand<Hz extends number> {
 
 /**
  * The step `duration` from now ends on: `time.step + steps(duration)`. Store
- * it, and check it each tick with `reached`. The duration must be of the
+ * it, and check it each tick with `reached`. Accepts a duration of the
  * clock's own rate.
  *
  * @example

@@ -204,9 +204,8 @@ export type Filter<D extends ComponentDescriptor> =
  * Declares read-only access to a component in a query selection.
  *
  * A required read slot is both a matching requirement and a typing decision:
- * the entity must have that component, and the resulting slot becomes a
- * `ReadCell`. Use this for data the system needs to inspect but must not
- * mutate.
+ * the entity has that component, and the resulting slot becomes a
+ * `ReadCell`. Use this for data the system inspects read-only.
  */
 export const read = <D extends ComponentDescriptor>(descriptor: D): ReadAccess<D> => ({
   mode: "read",
@@ -590,9 +589,9 @@ export interface WriteCell<T, Name extends string = string> extends ReadCell<T> 
    * Replaces the current value. Takes the readonly shape reads return, so a
    * value read from any slot or cell can be written back as it is.
    *
-   * The world owns `value` from here: never mutate it afterwards, build a new
-   * one. A runtime made with `debug` freezes it, so a later mutation throws
-   * where it happens.
+   * The world owns `value` from here (`debug` freezes it, and
+   * `ritmo/no-mutate-after-write` rejects mutations to it afterwards): build a
+   * new value to change it later.
    */
   set(value: ReadonlyValue<T>): void
   /**
@@ -790,9 +789,9 @@ export interface WriteSlot<T, D> extends ReadSlot<T, D> {
    * Replaces the entity's value. Takes the readonly shape reads return, so a
    * value read from any slot can be written back as it is.
    *
-   * The world owns `value` from here: never mutate it afterwards, build a new
-   * one. A runtime made with `debug` freezes it, so a later mutation throws
-   * where it happens.
+   * The world owns `value` from here (`debug` freezes it, and
+   * `ritmo/no-mutate-after-write` rejects mutations to it afterwards): build a
+   * new value to change it later.
    */
   set(entity: EntityProving<D>, value: ReadonlyValue<T>): void
   /**
@@ -867,8 +866,8 @@ export type UncheckedEntityStateWrite<States extends StateDefinitions, Transitio
  * `transition` enters a state with all of its fields, and `update` changes the
  * current state's fields. Both are a compare-and-set: they write only while
  * the component is in the expected state, and otherwise return
- * `EntityStateMismatch` without writing. With a transition graph, `to` must be
- * one of the moves the graph allows from `from`, and `set` does not compile;
+ * `EntityStateMismatch` without writing. With a transition graph, only moves
+ * the graph allows from `from` compile, and `set` does not compile;
  * without one, any pair of states is accepted and `set` writes any value.
  */
 export interface EntityStateWriteSlot<States extends StateDefinitions, Transitions, D>
