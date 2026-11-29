@@ -157,5 +157,8 @@ describe("ritmo-devtools lint: simulation coverage", () => {
     expect(status).toBe(1)
     expect(output).toContain("missing-oxlint-rule  ritmo/handle-runtime-result")
     expect(output).toContain("missing-oxlint-rule  ritmo/use-clock-for-time")
+    // Each says where the rule goes, from the plugin's ruleScopes.
+    expect(output).toContain(`Add "ritmo/handle-runtime-result": "error" to the top-level "rules" (it checks every file) in .oxlintrc.json.`)
+    expect(output).toContain(`Add "ritmo/use-clock-for-time": "error" to the "rules" of the overrides entry whose "files" list the game's simulation`)
   })
 })

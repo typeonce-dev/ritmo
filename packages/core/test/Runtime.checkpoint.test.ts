@@ -221,6 +221,15 @@ const makeGame = () => {
 const truth = (tick: number) => (tick * 7 + (tick >> 2)) % 11
 
 describe("Runtime checkpoints", () => {
+  it("accepts a computed window and throws when it is not a positive whole number", () => {
+    const window = (size: number) => size
+    const Root = Schema.defineRoot("Window")
+    const Game = Schema.bind(Schema.fragment({}), Root)
+    expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: window(4) }).ok).toBe(true)
+    expect(() => Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: window(0) }))
+      .toThrow("Game.Runtime.make: checkpoints must be a positive whole number, got 0")
+  })
+
   it("re-runs ticks after a rewind exactly like a runtime that never rewound", () => {
     // Both draw after every tick, so a reader's first run sees the same frames.
     const reference = makeGame()

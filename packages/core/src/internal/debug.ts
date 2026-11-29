@@ -684,12 +684,22 @@ export const describe = (input: DescribeInput): Debug.Description => {
   if (!fingerprinted.ok) {
     saveSchema = undefined
     if (hasSaved || declaredSaveSchema !== undefined) {
-      for (const bad of fingerprinted.error) {
+      for (const bad of fingerprinted.error.undescribable) {
         lints.push({
           severity: "warning",
           code: "save-schema-undescribable",
           subject: bad.name,
           message: `saved ${bad.kind} "${bad.name}" cannot describe its shape for save-schema checks: ${bad.reason}`
+        })
+      }
+      for (const hole of fingerprinted.error.unconstrained) {
+        const where = hole.path === "" ? "its whole value" : `field "${hole.path}"`
+        lints.push({
+          severity: "warning",
+          code: "save-schema-unconstrained",
+          subject: hole.name,
+          message: `saved ${hole.kind} "${hole.name}" describes ${where} as any value in JSON Schema, so a change to it never moves the save fingerprint (Schema.declare, z.custom, unknown, and any emit {})`,
+          fix: unconstrainedFix(hole.name, hole.path, hole.vendor)
         })
       }
     }
@@ -714,14 +724,17 @@ export const describe = (input: DescribeInput): Debug.Description => {
   }
 
   for (const descriptor of componentDescriptors) {
-    const fields = flatNumericRecordFields(descriptor)
-    if (fields === undefined) continue
+    const candidate = flatNumericRecordFields(descriptor)
+    if (candidate === undefined) continue
+    const { fields, nonFinite } = candidate
     lints.push({
       severity: "warning",
       code: "use-numeric-record",
       subject: descriptor.name,
       message: `${descriptor.name} is a ConstructedComponent of ${fields.length} required plain number ${fields.length === 1 ? "field" : "fields"} (${fields.join(", ")}): declare it with Descriptor.NumericRecord instead of a boxed object schema`,
-      fix: `replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
+      fix: `replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change${nonFinite
+        ? "; and NumericRecord saves finite numbers only, while this schema (Effect's Schema.Number) also admits NaN and Infinity: after the change a snapshot holding one fails instead of saving it"
+        : ""})`
     })
   }
 
@@ -838,26 +851,71 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
     case "use-numeric-record":
       return `replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
+    case "save-schema-unconstrained":
+      return unconstrainedFix(subject, "", "")
   }
+}
+
+/**
+ * The fix for a saved part that admits any value: describe it by its wire
+ * shape, refined by the guard, in the form `references/schemas.md` gives
+ * each library.
+ */
+const unconstrainedFix = (name: string, path: string, vendor: string): string => {
+  const field = path === "" ? name : `${path} in ${name}`
+  const forms = vendor === "effect"
+    ? `with Effect, a deadline is Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)), Schema.annotate({ description: "ritmo/Clock.Deadline" }), Schema.refine(Clock.isDeadline(step))) and a handle is Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.annotate({ description: "ritmo/Entity.Handle" }), Schema.refine(Entity.isHandle(Root)))`
+    : vendor === "zod"
+      ? `with Zod, a deadline is z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" }) and a handle is z.int().min(1).refine(Entity.isHandle(Root)).meta({ description: "ritmo/Entity.Handle" })`
+      : `a deadline is a non-negative integer schema refined by Clock.isDeadline(step) and a handle an integer >= 1 refined by Entity.isHandle(Root), each with a description annotation`
+  return `give ${field} a schema of its saved shape refined by the guard, not Schema.declare, z.custom, or unknown: ${forms} (references/schemas.md lists every library and the random state); data with no fixed shape takes a schema of its JSON form`
 }
 
 const allowedObjectSchemaKeys = new Set(["$schema", "type", "properties", "required", "additionalProperties"])
 
 /**
+ * Whether a property's JSON Schema is a plain number: `{ type: "number" }`
+ * (Zod's `z.number()`, Effect's `Schema.Finite`), or Effect's `Schema.Number`,
+ * which also admits `NaN` and the infinities as the strings it encodes them to.
+ */
+const plainNumberProperty = (prop: unknown): "finite" | "non-finite" | undefined => {
+  if (prop === null || typeof prop !== "object" || Array.isArray(prop)) return undefined
+  const record = prop as Record<string, unknown>
+  const keys = Object.keys(record).filter((key) => key !== "$schema")
+  if (keys.length === 1 && record.type === "number") return "finite"
+  if (keys.length !== 1 || !Array.isArray(record.anyOf) || record.anyOf.length !== 2) return undefined
+  const [number, special] = record.anyOf as ReadonlyArray<unknown>
+  if (plainNumberProperty(number) !== "finite") return undefined
+  if (special === null || typeof special !== "object" || Array.isArray(special)) return undefined
+  const specialRecord = special as Record<string, unknown>
+  if (Object.keys(specialRecord).length !== 2 || specialRecord.type !== "string" || !Array.isArray(specialRecord.enum)) return undefined
+  const names = new Set(specialRecord.enum)
+  return names.size === 3 && names.has("NaN") && names.has("Infinity") && names.has("-Infinity") ? "non-finite" : undefined
+}
+
+/**
  * Returns the declared field names when `descriptor` is a non-transient,
  * non-transforming `ConstructedComponent` (not already `NumericRecord` or
  * `EntityState`) whose Standard JSON Schema v1 describes a flat record of 1–8
- * required plain `number` properties and no other properties.
+ * required plain `number` properties and no other saved properties, and
+ * whether its schema also admits `NaN` and the infinities.
+ *
+ * Extra properties are allowed by an Effect struct (`additionalProperties:
+ * true`) and a Zod object (no `additionalProperties`), but neither saves them.
  */
-const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<string> | undefined => {
+const flatNumericRecordFields = (descriptor: Descriptor.Any): { readonly fields: ReadonlyArray<string>; readonly nonFinite: boolean } | undefined => {
   if (DescriptorModule.isTransient(descriptor) || !DescriptorModule.hasConstructor(descriptor)) return undefined
   if (numericRecordLayoutOf(descriptor) !== undefined) return undefined
   if ((descriptor as { readonly states?: unknown }).states !== undefined) return undefined
   const codec = constructionOf(descriptor)?.codec
-  if (codec === undefined || "~encode" in codec) return undefined
+  if (codec === undefined) return undefined
   const std = codec["~standard"] as {
+    readonly vendor?: string
     readonly jsonSchema?: { readonly input?: (options: { readonly target: string }) => unknown }
   } | undefined
+  // A codec that transforms on encode is a JSON form of another value; the
+  // Effect helper always adds `~encode`, so only its vendor tells it apart.
+  if ("~encode" in codec && std?.vendor !== "effect") return undefined
   const toJson = std?.jsonSchema?.input
   if (typeof toJson !== "function") return undefined
   let raw: unknown
@@ -872,7 +930,7 @@ const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<stri
   for (const key of Object.keys(schema)) {
     if (!allowedObjectSchemaKeys.has(key)) return undefined
   }
-  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) return undefined
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false && schema.additionalProperties !== true) return undefined
   const properties = schema.properties
   if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return undefined
   const propRecord = properties as Record<string, unknown>
@@ -880,17 +938,14 @@ const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<stri
   if (fields.length < 1 || fields.length > 8) return undefined
   if (!Array.isArray(schema.required) || schema.required.length !== fields.length) return undefined
   const required = new Set(schema.required)
+  let nonFinite = false
   for (const field of fields) {
     if (field.length === 0 || !required.has(field)) return undefined
-    const prop = propRecord[field]
-    if (prop === null || typeof prop !== "object" || Array.isArray(prop)) return undefined
-    const propObj = prop as Record<string, unknown>
-    if (propObj.type !== "number") return undefined
-    for (const key of Object.keys(propObj)) {
-      if (key !== "type" && key !== "$schema") return undefined
-    }
+    const kind = plainNumberProperty(propRecord[field])
+    if (kind === undefined) return undefined
+    if (kind === "non-finite") nonFinite = true
   }
-  return fields
+  return { fields, nonFinite }
 }
 
 type Accesses = { readonly reads: ReadonlyArray<string>; readonly writes: ReadonlyArray<string> }

@@ -78,6 +78,21 @@ describe("descriptor meta", () => {
     expect(other.snapshot()).toEqual(snapshot)
   })
 
+  it("accepts computed values and throws when one is wrong at run time", () => {
+    const speed = (value: number) => value
+    const Velocity = Descriptor.Component<{ readonly vx: number }>()("Meta/Velocity", {
+      meta: { vx: { range: [-speed(120), speed(120)] } }
+    })
+    expect(Velocity.name).toBe("Meta/Velocity")
+    expect(() => Descriptor.Component<{ readonly vx: number }>()("Meta/Inverted", {
+      meta: { vx: { range: [speed(120), -speed(120)] } }
+    })).toThrow("Meta/Inverted: meta.vx.range must be [min, max] with finite numbers and min <= max, got [120,-120]")
+    const unit = (text: string) => text
+    expect(() => Descriptor.Component<{ readonly vx: number }>()("Meta/EmptyUnit", {
+      meta: { vx: { unit: unit("") } }
+    })).toThrow("Meta/EmptyUnit: meta.vx.unit must be a non-empty string")
+  })
+
   it("throws, naming the descriptor, on a malformed option from an unchecked caller", () => {
     const make = Descriptor.Component<{ readonly hp: number }>() as (name: string, options?: unknown) => unknown
     expect(() => make("Meta/BadRange", { meta: { hp: { range: [10, 0] } } })).toThrow(

@@ -398,8 +398,10 @@ describe("hidden", () => {
   })
 
   it("requires an explicit hidden choice, naming hidden even with an inline Result-returning runtime factory", () => {
-    // @ts-expect-error hidden is required
+    // The first line of the error prints the expected `hidden` as the fix.
+    // @ts-expect-error readonly hidden?: "hidden is required: pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers
     Netcode.rollback(makeRuntime, { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate })
+    expect(Netcode.rollback(makeRuntime, { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate, hidden: "none" }).ok).type.toBe<boolean>()
     Netcode.rollback(
       (source) => Game.Runtime.make({
         services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Sound, { play: () => {} })),

@@ -198,7 +198,7 @@ type HasUnknown<T, Depth extends ReadonlyArray<0> = []> =
   : false
 
 type UnknownTypeRejection<Type> = true extends HasUnknown<Type>
-  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): narrow the value with z.unknown().refine(guard) or a typed schema"
+  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): give it a typed schema of the saved shape refined by the guard, such as z.int().min(0).refine(guard)"
   : never
 
 /** The message naming what is wrong with schema `S`, or `never` when Ritmo can validate and save with it. */
@@ -301,6 +301,11 @@ export interface ResourceOptions {
  *   only on number fields.
  * - `hint`: one sentence on what the field is for, read by an agent.
  *
+ * A literal that breaks these rules (an empty `unit`, a `range` with min
+ * above max) does not compile. A computed value (`range: [-SPEED, SPEED]`,
+ * a `unit` from a table) is accepted, and the constructor throws if it is
+ * wrong when it runs.
+ *
  * Metadata never replaces validation: the schema (or the value's type)
  * decides what is valid, and `range` is advisory. A devtools session reports
  * every write outside it as an `out-of-range` warning; production runtimes
@@ -335,23 +340,21 @@ export type MetaField<Value> = [Value] extends [ReadonlyArray<unknown>] ? never
   : never
 
 // Rejections are objects: a message string would intersect with the given literal to `never`.
+// A literal that is wrong does not compile; a computed value (`number`,
+// `string`) is checked when the constructor runs, which throws on a wrong one.
 type CheckedRange<Given> =
   Given extends readonly [infer Min extends number, infer Max extends number]
     ? CompareNum<Min, Max> extends "1"
       ? { readonly __fixMeta__: "`range` must be [min, max] with min <= max" }
-      : CompareNum<Min, Max> extends "unknown"
-        ? { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
-        : readonly [min: number, max: number]
-    : { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
+      : readonly [min: number, max: number]
+    : { readonly __fixMeta__: "`range` must be a pair [min, max] of finite numbers with min <= max" }
 
 type CheckedFieldMeta<Field, Given> = {
   readonly [Key in keyof Given]: Key extends "unit" | "hint"
     ? Given[Key] extends ""
       ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty strings" }
       : Given[Key] extends string
-        ? string extends Given[Key]
-          ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty literal strings" }
-          : string
+        ? string
         : { readonly __fixMeta__: "`unit` and `hint` are strings" }
     : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? CheckedRange<Given[Key]>
       : { readonly __fixMeta__: "`range` is only for number fields: describe this field with `unit` or `hint`" }

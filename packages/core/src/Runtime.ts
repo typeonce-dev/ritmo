@@ -76,7 +76,7 @@ import { sameValue } from "./internal/equal.ts"
 import { construction, constructionOf } from "./internal/schema.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { ExtraFields } from "./internal/exact.ts"
-import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
+import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
 import { emptyStates, stateCodec } from "./internal/states.ts"
 import * as DebugInternal from "./internal/debug.ts"
 import { makeQueryEngine } from "./internal/queries.ts"
@@ -4447,14 +4447,12 @@ export const make = <
   readonly debug?: Enabled
   /** The game's save migrations (`Snapshot.migrations`), applied by `restore`. */
   readonly saves?: Snapshot.Migrations
-  /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number ({@link Checkpoint.defaultWindow} by default) or a {@link Checkpoint.window} result. */
-  readonly checkpoints?: [Checkpoints] extends [Checkpoint.Window]
-    ? Checkpoints
-    : ValidLiteralPositiveWhole<
-        Checkpoints,
-        "checkpoints must be a positive whole number (1 or more)",
-        "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
-      >
+  /**
+   * How many checkpoints `runtime.checkpoint` keeps, a positive whole number
+   * ({@link Checkpoint.defaultWindow} by default). An invalid literal does not
+   * compile; a computed value that is not a positive safe integer throws.
+   */
+  readonly checkpoints?: ValidPositiveSafeWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
 }): MakeRuntimeResult<S, Simplify<RuntimeServicesOf<ProvidedServices>>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled> => {
   const validated = collectConstructedRegistryValues(options.schema.resources, options.resources)
   if (!validated.ok) {

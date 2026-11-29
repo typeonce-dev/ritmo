@@ -55,8 +55,7 @@ import type * as Entity from "./Entity.ts"
 import type * as EntityScope from "./EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
-import type * as Checkpoint from "./Checkpoint.ts"
-import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
+import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
 import type * as Condition from "./Condition.ts"
 import type * as Inspector from "./Inspector.ts"
 import type * as Machine from "./Machine.ts"
@@ -1194,15 +1193,14 @@ export namespace Schema {
         readonly debug?: Enabled
         /** The game's save migrations (`Snapshot.migrations`): `restore` upgrades older saves with them. */
         readonly saves?: Snapshot.Migrations
-        /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number (`Checkpoint.defaultWindow` by default) or a `Checkpoint.window(n)` result. */
+        /**
+         * How many checkpoints `runtime.checkpoint` keeps, a positive whole
+         * number (`Checkpoint.defaultWindow` by default). An invalid literal
+         * does not compile; a computed value that is not a positive safe
+         * integer throws.
+         */
         readonly checkpoints?: [Checkpoints] extends [never] ? number
-          : [Checkpoints] extends [Checkpoint.Window]
-            ? Checkpoints
-            : ValidLiteralPositiveWhole<
-                Checkpoints,
-                "checkpoints must be a positive whole number (1 or more)",
-                "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
-              >
+          : ValidPositiveSafeWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
       }) => Runtime.MakeRuntimeResult<S, RuntimeServicesOf<ProvidedServices>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled>
       service: typeof Runtime.service
       services: typeof Runtime.services

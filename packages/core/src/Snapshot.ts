@@ -392,6 +392,15 @@ type ValidFingerprint<F extends string> =
  * fails with `save-schema-changed` whenever a saved shape changes until you
  * add the next migration step and pin the new fingerprint.
  *
+ * A game with no migrations yet passes the fingerprint alone. Saves written
+ * before it did, which carry no `schema` stamp, load as before.
+ *
+ * @example
+ * ```ts
+ * // A game with no migrations yet: only the fingerprint ritmo-devtools lint printed.
+ * const first = Game.Runtime.make({ services, saves: Snapshot.migrations("b22481156a534140") }).value
+ * ```
+ *
  * @example
  * ```ts
  * declare const renameGold: (save: Snapshot.WorldSnapshot) => Snapshot.WorldSnapshot

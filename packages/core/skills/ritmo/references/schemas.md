@@ -2,7 +2,7 @@
 
 Ritmo has no validators of its own. Every value it checks or saves is a [Standard Schema](https://standardschema.dev) from the game's schema library, and the game uses that one library for all of them. With Zod or Effect, use the helper in [`zod.md`](zod.md) or [`effect.md`](effect.md); the `Descriptor` module's `Codec` JSDoc says when a schema needs a `"~encode"` and how to write one by hand with any other library.
 
-Ritmo's own types come with a guard to build a schema from (`Entity.isHandle`, `Clock.isDeadline`, `Random.is`; a random state alone takes `Random.codec`). All three save as non-negative safe integers (`>= 1` for handles, `>= 0` for deadlines, `0..0xffffffff` for random state). Refine from the library's integer schema rather than `unknown` / `Schema.declare` (which emit `{}` in JSON Schema and hide field changes from save-schema fingerprinting), and attach a description annotation so the fingerprint distinguishes them from plain integers:
+Ritmo's own types come with a guard to build a schema from (`Entity.isHandle`, `Clock.isDeadline`, `Random.is`; a random state alone takes `Random.codec`). All three save as non-negative safe integers (`>= 1` for handles, `>= 0` for deadlines, `0..0xffffffff` for random state). Refine from the library's integer schema and attach a description annotation so the fingerprint distinguishes them from plain integers:
 
 | Library | Guard (integer wire type) | Brand |
 |---|---|---|

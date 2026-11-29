@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import { Schema as EffectSchema } from "effect"
 import { z } from "zod"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint } from "@typeonce/ritmo-devtools"
@@ -21,6 +22,15 @@ const Count = Game.System("LintTest/Count", {
   const { data } = queries.scores
   for (const entity of queries.scores.each()) data.score.update(entity, (score) => score + 1)
 })
+/** Exact helper from `packages/core/skills/ritmo/references/effect.md`. */
+const effectCodec = <S extends EffectSchema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S) => {
+  const json = EffectSchema.toCodecJson(schema)
+  return {
+    "~standard": EffectSchema.toStandardJSONSchemaV1(EffectSchema.toStandardSchemaV1(json))["~standard"],
+    "~encode": EffectSchema.toStandardSchemaV1(EffectSchema.flip(json))
+  }
+}
+
 const runtime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
@@ -105,6 +115,28 @@ describe("Lint.run", () => {
     const cleanReport = Lint.run({ runtime: cleanRuntime, schedules: { update: CleanGame.Schedule() } })
     expect(cleanReport.data.lints.filter((lint) => lint.code === "use-numeric-record")).toEqual([])
   })
+
+  it("warns on Effect structs of Number or Finite fields, and says when NaN and Infinity stop saving", () => {
+    const NumberPos = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ x: EffectSchema.Number, y: EffectSchema.Number })))("EffNum/NumberPos")
+    const FinitePos = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ x: EffectSchema.Finite, y: EffectSchema.Finite })))("EffNum/FinitePos")
+    const Bounded = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({
+      x: EffectSchema.Finite.pipe(EffectSchema.check(EffectSchema.isGreaterThanOrEqualTo(0)))
+    })))("EffNum/Bounded")
+    const Ints = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ col: EffectSchema.Int, row: EffectSchema.Int })))("EffNum/Ints")
+    const Optional = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ x: EffectSchema.Finite, y: EffectSchema.optionalKey(EffectSchema.Finite) })))("EffNum/Optional")
+    class Vec extends EffectSchema.Class<Vec>("Vec")({ x: EffectSchema.Finite, y: EffectSchema.Finite }) {}
+    const Classed = Descriptor.ConstructedComponent(effectCodec(Vec))("EffNum/Classed")
+    const EffRoot = Schema.defineRoot("EffNum")
+    const EffGame = Schema.bind(Schema.fragment({ components: { NumberPos, FinitePos, Bounded, Ints, Optional, Classed } }), EffRoot)
+    const effRuntime = EffGame.Runtime.make({ services: EffGame.Runtime.services(), debug: { hostClock } }).value
+    const numericLints = Lint.run({ runtime: effRuntime, schedules: { update: EffGame.Schedule() } }).data.lints
+      .filter((lint) => lint.code === "use-numeric-record")
+    expect(numericLints.map((lint) => lint.subject)).toEqual(["EffNum/NumberPos", "EffNum/FinitePos"])
+    expect(numericLints[0]!.fix).toContain('Descriptor.NumericRecord("EffNum/NumberPos", ["x","y"])')
+    expect(numericLints[0]!.fix).toContain("NumericRecord saves finite numbers only, while this schema (Effect's Schema.Number) also admits NaN and Infinity")
+    expect(numericLints[1]!.fix).toContain('Descriptor.NumericRecord("EffNum/FinitePos", ["x","y"])')
+    expect(numericLints[1]!.fix).not.toContain("finite numbers only")
+  })
 })
 
 describe("ritmo-devtools lint", () => {
@@ -123,6 +155,7 @@ describe("ritmo-devtools lint", () => {
     ["save-shape-change-without-migration.ts", "warning save-schema-changed"],
     ["save-shape-unpinned.ts", "warning save-schema-unpinned"],
     ["save-shape-undescribable-schema.ts", "warning save-schema-undescribable"],
+    ["save-schema-declare-field.ts", "warning save-schema-unconstrained Game/Weapon"],
     ["upgrade-023-snapshot-queued-commands.ts", "warning queued-commands-unapplied"],
     ["upgrade-023-rendersync-written-renderable.ts", "warning rendersync-written-renderable"],
     ["core-render-writes-saved-world.ts", "warning render-writes-saved-world"],

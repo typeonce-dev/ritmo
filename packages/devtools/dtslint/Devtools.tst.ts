@@ -220,8 +220,9 @@ describe("Replay.recorder", () => {
   it("requires a wall clock (HostClock.standard or HostClock.test()), rejecting page-relative clocks", () => {
     const update = Saved.Schedule(Saved.System("DevtoolsTypes/WallClockCheck", {}, () => {}))
     const pageClock: HostClock.HostClock = { now: () => 0 }
-    // @ts-expect-error WallClock
+    // @ts-expect-error pass hostClock: HostClock.standard (or HostClock.test() in tests)
     Replay.recorder(runtime, { ...base, schedule: update, hostClock: pageClock })
+    expect(Replay.recorder(runtime, { ...base, schedule: update, hostClock: HostClock.standard })).type.toBe<Replay.Recorder>()
   })
 
   it("tells plain data from the rest", () => {

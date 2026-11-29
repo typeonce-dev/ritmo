@@ -73,6 +73,29 @@
  * input.dispose()
  * ```
  *
+ * An action is `pressed` once per press: the keyboard's auto-repeat presses
+ * nothing, so holding a key steps a menu cursor or fires once. To repeat an
+ * action while its key is held, repeat it in the simulation from `held`,
+ * against a `Clock` deadline saved with the state it moves (a resource or a
+ * component), so it repeats at the same rate on every machine and in
+ * replays:
+ *
+ * ```ts
+ * declare const action: Controls.ActionState
+ * declare const time: Clock.Time<60>
+ * declare const repeat: { get: () => Clock.Deadline<60> | null; set: (next: Clock.Deadline<60> | null) => void }
+ * declare const moveCursor: () => void
+ * // ---cut---
+ * const firstRepeat = Clock.duration(step, 0.4)
+ * const repeatEvery = Clock.duration(step, 0.1)
+ * // In the system that reads the actions, once per tick:
+ * const due = repeat.get()
+ * if (action.pressed || (action.held && due !== null && Clock.reached(time, due))) {
+ *   moveCursor()
+ *   repeat.set(Clock.deadline(time, action.pressed ? firstRepeat : repeatEvery))
+ * }
+ * ```
+ *
  * Movement is one vector action: `move: Keyboard.vector({ up, down, left,
  * right })` reports `vectors.move` with length at most 1 (opposite keys
  * cancel, diagonals are not faster). Timelines name it by direction,

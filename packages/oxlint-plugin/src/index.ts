@@ -17,14 +17,7 @@
  * `overrides`), so host, render, tool, and unrelated files keep using the
  * platform freely:
  *
- * - Simulation files: `ritmo/use-clock-for-time`,
- *   `ritmo/use-random-for-randomness`, `ritmo/use-ops-for-math`,
- *   `ritmo/keep-simulation-headless`, `ritmo/no-infinity-in-simulation-data`,
- *   `ritmo/no-float-timers`, `ritmo/no-brand-cast`,
- *   `ritmo/no-locale-in-simulation`.
- * - Every file: `ritmo/handle-runtime-result`,
- *   `ritmo/prefix-descriptor-and-system-names`, `ritmo/no-state-spread`,
- *   `ritmo/no-kept-query-values`, `ritmo/use-keyboard-for-game-keys`.
+ * {@link ruleScopes} says which rules go where.
  *
  * @module oxlint-plugin-ritmo
  */
@@ -37,7 +30,6 @@ import noBrandCast from "./rules/no-brand-cast.ts"
 import noDuplicateName from "./rules/no-duplicate-name.ts"
 import noFloatTimers from "./rules/no-float-timers.ts"
 import noInfinityInSimulationData from "./rules/no-infinity-in-simulation-data.ts"
-import noIntlInFunction from "./rules/no-intl-in-function.ts"
 import noKeptQueryValues from "./rules/no-kept-query-values.ts"
 import noLocaleInSimulation from "./rules/no-locale-in-simulation.ts"
 import noModuleStateInSimulation from "./rules/no-module-state-in-simulation.ts"
@@ -52,29 +44,59 @@ import useKeyboardForGameKeys from "./rules/use-keyboard-for-game-keys.ts"
 import useOpsForMath from "./rules/use-ops-for-math.ts"
 import useRandomForRandomness from "./rules/use-random-for-randomness.ts"
 
-export default definePlugin({
-  meta: { name: "ritmo" },
-  rules: {
-    "use-clock-for-time": useClockForTime,
-    "use-random-for-randomness": useRandomForRandomness,
-    "use-ops-for-math": useOpsForMath,
-    "keep-simulation-headless": keepSimulationHeadless,
-    "no-infinity-in-simulation-data": noInfinityInSimulationData,
-    "no-float-timers": noFloatTimers,
-    "no-brand-cast": noBrandCast,
-    "no-locale-in-simulation": noLocaleInSimulation,
-    "no-module-state-in-simulation": noModuleStateInSimulation,
-    "no-mutate-after-write": noMutateAfterWrite,
-    "no-rows-in-system": noRowsInSystem,
-    "check-stream-lagged": checkStreamLagged,
-    "handle-runtime-result": handleRuntimeResult,
-    "prefix-descriptor-and-system-names": prefixDescriptorAndSystemNames,
-    "no-duplicate-name": noDuplicateName,
-    "no-state-spread": noStateSpread,
-    "no-kept-query-values": noKeptQueryValues,
-    "no-runtime-call-in-system": noRuntimeCallInSystem,
-    "no-object-values-on-input-snapshot": noObjectValuesOnInputSnapshot,
-    "no-intl-in-function": noIntlInFunction,
-    "use-keyboard-for-game-keys": useKeyboardForGameKeys
-  }
-})
+const rules = {
+  "use-clock-for-time": useClockForTime,
+  "use-random-for-randomness": useRandomForRandomness,
+  "use-ops-for-math": useOpsForMath,
+  "keep-simulation-headless": keepSimulationHeadless,
+  "no-infinity-in-simulation-data": noInfinityInSimulationData,
+  "no-float-timers": noFloatTimers,
+  "no-brand-cast": noBrandCast,
+  "no-locale-in-simulation": noLocaleInSimulation,
+  "no-module-state-in-simulation": noModuleStateInSimulation,
+  "no-mutate-after-write": noMutateAfterWrite,
+  "no-rows-in-system": noRowsInSystem,
+  "check-stream-lagged": checkStreamLagged,
+  "handle-runtime-result": handleRuntimeResult,
+  "prefix-descriptor-and-system-names": prefixDescriptorAndSystemNames,
+  "no-duplicate-name": noDuplicateName,
+  "no-state-spread": noStateSpread,
+  "no-kept-query-values": noKeptQueryValues,
+  "no-runtime-call-in-system": noRuntimeCallInSystem,
+  "no-object-values-on-input-snapshot": noObjectValuesOnInputSnapshot,
+  "use-keyboard-for-game-keys": useKeyboardForGameKeys
+}
+
+/** A rule of this plugin, without the `ritmo/` prefix. */
+export type RuleName = keyof typeof rules
+
+/**
+ * Where each rule is turned on in `.oxlintrc.json`: `"simulation"` rules in
+ * the `overrides` entry that lists the game's simulation files, `"everywhere"`
+ * rules in the top-level `rules`. `ritmo-devtools lint` reads it to say
+ * where a rule missing from the config goes.
+ */
+export const ruleScopes: { readonly [Name in RuleName]: "simulation" | "everywhere" } = {
+  "use-clock-for-time": "simulation",
+  "use-random-for-randomness": "simulation",
+  "use-ops-for-math": "simulation",
+  "keep-simulation-headless": "simulation",
+  "no-infinity-in-simulation-data": "simulation",
+  "no-float-timers": "simulation",
+  "no-brand-cast": "simulation",
+  "no-locale-in-simulation": "simulation",
+  "no-module-state-in-simulation": "simulation",
+  "no-mutate-after-write": "simulation",
+  "no-rows-in-system": "simulation",
+  "check-stream-lagged": "simulation",
+  "handle-runtime-result": "everywhere",
+  "prefix-descriptor-and-system-names": "everywhere",
+  "no-duplicate-name": "everywhere",
+  "no-state-spread": "everywhere",
+  "no-kept-query-values": "everywhere",
+  "no-runtime-call-in-system": "everywhere",
+  "no-object-values-on-input-snapshot": "everywhere",
+  "use-keyboard-for-game-keys": "everywhere"
+}
+
+export default definePlugin({ meta: { name: "ritmo" }, rules })

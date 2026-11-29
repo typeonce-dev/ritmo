@@ -387,7 +387,18 @@ export interface ScheduleDescription {
  *   {@link serviceLints}, with the service's severity.
  * - `use-numeric-record`: a `Descriptor.ConstructedComponent` whose Standard
  *   JSON Schema describes a flat record of 1–8 required plain numbers and no
- *   other properties, where `Descriptor.NumericRecord` should be used instead.
+ *   other saved properties (Zod's `z.number()`, Effect's `Schema.Number` or
+ *   `Schema.Finite`), where `Descriptor.NumericRecord` should be used instead.
+ *
+ * Read from the saved schema (when the game has saved state, or pins a
+ * fingerprint in `Snapshot.migrations`):
+ * - `save-schema-undescribable`: a saved schema with no Standard JSON Schema.
+ * - `save-schema-unconstrained`: a part of a saved schema that admits any
+ *   value (`Schema.declare`, `z.custom`), whose changes the fingerprint
+ *   cannot see; the message names the field's path.
+ * - `save-schema-unpinned` / `save-schema-changed`: no fingerprint pinned,
+ *   or a pinned one the shape no longer has. Both appear only once every
+ *   saved schema is describable and constrained.
  */
 export interface Lint {
   readonly severity: "warning" | "info"
@@ -411,6 +422,7 @@ export interface Lint {
     | "save-schema-changed"
     | "save-schema-unpinned"
     | "save-schema-undescribable"
+    | "save-schema-unconstrained"
     | "queued-commands-unapplied"
     | "rendersync-written-renderable"
     | "render-writes-saved-world"

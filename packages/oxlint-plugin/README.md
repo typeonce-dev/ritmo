@@ -37,7 +37,6 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
     "ritmo/no-kept-query-values": "error",
     "ritmo/no-runtime-call-in-system": "error",
     "ritmo/no-object-values-on-input-snapshot": "error",
-    "ritmo/no-intl-in-function": "error",
     "ritmo/use-keyboard-for-game-keys": "error"
   },
   "overrides": [
@@ -93,7 +92,6 @@ const started = performance.now()
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.target = queries.x.each()[0]`, `local.slots = queries.x.data` | `entity.id` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
 | [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
 | [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
-| [`no-intl-in-function`](#ritmono-intl-in-function) | everywhere | `new Intl.NumberFormat(...)` inside a message or render function | create each `Intl` formatter once at module level |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
 
 ## Simulation rules
@@ -509,22 +507,6 @@ const used = snap.used
 ```
 
 Catches `Object.values`, `Object.keys`, and `Object.entries` given a `.snapshot()` call (or a variable assigned from one) whose receiver is not a runtime or netcode session.
-
-### `ritmo/no-intl-in-function`
-
-Constructing `new Intl.NumberFormat(...)` (or any other `Intl.*` formatter) on every call is expensive compared to reusing one formatter and calling `.format(...)`.
-
-<!-- example-check: skip oxlint before/after illustration -->
-```ts
-const coinsLabel = (n: number) =>
-  new Intl.NumberFormat("en").format(n)              // reported
-
-// instead: create the formatter once at module level (or in a one-time locale factory)
-const numberFormat = new Intl.NumberFormat("en")
-const coinsLabelFast = (n: number) => numberFormat.format(n)
-```
-
-Catches `new Intl.NumberFormat`, `DateTimeFormat`, `Collator`, `PluralRules`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`, and `DurationFormat` inside functions, while allowing one-time locale factories that construct a formatter and return closures referencing it.
 
 ### `ritmo/use-keyboard-for-game-keys`
 

@@ -10,7 +10,7 @@
    - host state: a service or host code.
    A value with a mode, or fields used by only one kind, is states, not a flat record.
 2. Give every saved value a schema from the game's one schema library: [`../references/schemas.md`](../references/schemas.md) (with [`zod.md`](../references/zod.md) or [`effect.md`](../references/effect.md) for those libraries).
-3. Pin the saved schema fingerprint in `Snapshot.migrations("<hash>", ...)` (shown in `ritmo-devtools lint`); `ritmo-devtools lint` fails with `save-schema-changed` when any saved shape changes without adding the next migration step and updating the fingerprint.
+3. Pin the saved schema fingerprint in `Snapshot.migrations("<hash>", ...)` (shown in `ritmo-devtools lint`; a game with no migrations yet passes the fingerprint alone, `Snapshot.migrations("<hash>")`); `ritmo-devtools lint` fails with `save-schema-changed` when any saved shape changes without adding the next migration step and updating the fingerprint. Saves written before the fingerprint was pinned carry no `schema` stamp and load as before.
 4. To upgrade Ritmo, read each package's `CHANGELOG.md` from the installed version up, apply each breaking entry's fix, then fix the remaining compile errors as their messages say.
    Compile errors and lints find most breaks. These behavioral/external-format changes still compile, so check each one the upgrade crosses:
    - 0.13: saves of snapshot format 2 are rejected before migrations run; the `Snapshot.version` JSDoc says how to rewrite one.
@@ -21,5 +21,7 @@
    - 0.23: a key pressed with Ctrl or Cmd presses no action unless the bindings hold `"Control"` or `"Meta"`; a gamepad without the standard mapping reads its buttons only (`standard: false`).
    - 0.28: snapshots written by a runtime with `Snapshot.migrations` carry a `schema` fingerprint stamp, and `restore` rejects a latest-version save whose stamp differs (`SaveSchemaMismatch`); a test that fakes a save of the latest version from another shape by editing a new snapshot removes its `schema` field, as a save written before 0.28 has none.
    - 0.28: `session.drop(seat)` returns `Result<void, InvalidSeat>` instead of throwing: check `.ok` (also flagged by `ritmo/handle-runtime-result`).
+   - 0.28: a test that hashes or compares a whole snapshot (`JSON.stringify(saved)`, a stored hash, `toEqual` against a snapshot written before) sees the `schema` stamp a runtime given `saves` now writes: leave it out (`const { schema, ...world } = saved.value`) or compare what the test is about.
+   - 0.28: `ritmo-devtools lint` fails with `missing-oxlint-rule` until `.oxlintrc.json` lists every rule the installed `@typeonce/oxlint-plugin-ritmo` has; each finding says whether the rule goes in the top-level `rules` or the simulation override.
 
 **Check:** a test takes a snapshot, round-trips it through `JSON.stringify` and `JSON.parse`, restores it, and asserts each new value; a snapshot taken before the change restores after it; the game's check passes.

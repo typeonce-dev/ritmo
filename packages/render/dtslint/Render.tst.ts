@@ -293,6 +293,13 @@ describe("@typeonce/ritmo-render", () => {
     expect(flat).type.toBe<NodeRegistry.NodeRegistry<Node>>()
   })
 
+  it("names attachChild when attach is given the earlier two parameters", () => {
+    expect(NodeRegistry.make({ attach: (_node: Node) => {}, detach: (_node: Node) => {} })).type.toBe<NodeRegistry.NodeRegistry<Node>>()
+    // The fix is in the last overload's error, which TSTyche does not match;
+    // integration/holes/render-attach-two-params.ts checks its words.
+    expect(NodeRegistry.make).type.not.toBeCallableWith({ attach: (_node: Node, _parent: Node) => {}, detach: (_node: Node) => {} })
+  })
+
   it("accepts a hierarchy of the bound schema with a HierarchicalNodeRegistry and rejects flat registries, plain relations, and foreign hierarchies", () => {
     const { relation: Attached } = Descriptor.Hierarchy("RenderTypes/Attached", "RenderTypes/Attachments")
     const { relation: Targeting } = Descriptor.Relation("RenderTypes/Targeting", "RenderTypes/TargetedBy")

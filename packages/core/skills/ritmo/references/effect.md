@@ -16,7 +16,7 @@ export const codec = <S extends Schema.Top & { readonly DecodingServices: never;
 ```
 
 - Components, resources, and states with data take `codec(...)`: `Descriptor.ConstructedResource(codec(Schema.ReadonlyMap(Schema.String, Schema.Int)))("Game/Stock")`. `Schema.toCodecJson` gives every Effect type (`Option`, `ReadonlyMap`, `Date`, classes) a JSON form, so snapshots save them, and `Schema.toStandardJSONSchemaV1(...)` exposes `~standard.jsonSchema` so `ritmo-devtools lint` can fingerprint saved shapes. A schema that needs services cannot be used: Ritmo validates synchronously.
-- Ritmo's own types enter by refining their underlying integer wire schema (never `Schema.declare`, which emits `{}` in JSON Schema and hides field changes from the save-schema fingerprint):
+- Ritmo's own types enter by refining their underlying integer wire schema:
   - Deadline: `Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)), Schema.annotate({ description: "ritmo/Clock.Deadline" }), Schema.refine(Clock.isDeadline(step)))`
   - Handle: `Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.annotate({ description: "ritmo/Entity.Handle" }), Schema.refine(Entity.isHandle(Root)))`
   - Random state (field inside a struct): `Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })), Schema.annotate({ description: "ritmo/Random.State" }), Schema.refine(Random.is))` (a standalone random resource uses `Random.codec` directly).

@@ -1,7 +1,7 @@
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
 import type { InputCapture } from "@typeonce/ritmo-browser"
 
-import { finite, guard, integer, nonNegative, nullable, string, struct } from "./codecs.ts"
+import { finite, integer, nonNegative, nullable, refine, string, struct } from "./codecs.ts"
 import type { ControlsValue, FrameContextValue } from "./types.ts"
 
 export const Root = Schema.defineRoot("TopDown")
@@ -23,7 +23,7 @@ export type FocusedCollectableValue = {
 
 export const DeltaTime = Descriptor.ConstructedResource(finite)("TopDown/DeltaTime")
 export const FocusedCollectable = Descriptor.ConstructedResource(struct({
-  current: nullable(guard("a collectable handle", Entity.isHandle(Root, Collectable))),
+  current: nullable(refine(integer, "a collectable handle", Entity.isHandle(Root, Collectable))),
   label: nullable(string),
   distance: nullable(finite)
 }))("TopDown/FocusedCollectable")

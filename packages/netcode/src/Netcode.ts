@@ -813,10 +813,16 @@ type MachinesOf<R> = R extends Runtime.Runtime<any, any, any, any, infer Machine
 /** Resolves to `unknown` when the runtime can save and restore, otherwise to the fix (as `snapshot` does). */
 type ValidateSaveable<S extends Schema.Any> = 0 extends 1 & S ? unknown : Snapshot.Gate<S, unknown>
 
+/**
+ * The `hidden` a session was not given. Its text is the fix, so the first
+ * line of the error, which prints the expected options, already says it.
+ */
+type MissingHidden = "hidden is required: pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests and bots"
+
 /** Reports a missing `hidden` option by name without breaking `Input` or `makeRuntime` inference. */
 type ValidateHidden<H> =
-  [H] extends [never]
-    ? { readonly "hidden is required": "pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests/bots" }
+  [H] extends [MissingHidden]
+    ? { readonly "hidden is required": "pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests and bots" }
     : unknown
 
 /**
@@ -832,7 +838,7 @@ export const rollback = <
   Input,
   Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
   const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
-  const Hidden extends HiddenOptions | "none" = never
+  const Hidden extends HiddenOptions | "none" | MissingHidden = MissingHidden
 >(
   makeRuntime: (source: Source<Input>) => Made,
   options: Omit<RollbackOptions<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {
@@ -860,7 +866,7 @@ export const lockstep = <
   Input,
   Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
   const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
-  const Hidden extends HiddenOptions | "none" = never
+  const Hidden extends HiddenOptions | "none" | MissingHidden = MissingHidden
 >(
   makeRuntime: (source: Source<Input>) => Made,
   options: Omit<Options<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {

@@ -97,6 +97,11 @@ tester.run("use-keyboard-for-game-keys", rule, {
     { code: "globalThis.addEventListener(\"keyup\", (e) => e.preventDefault())", errors: [error("keyup")] },
     { code: "window.document.addEventListener(\"keypress\", (e) => e.preventDefault())", errors: [error("keypress")] },
     { code: "document.body.addEventListener(\"keydown\", function (e) { e.preventDefault() })", errors: [error()] },
-    { code: "document.documentElement.addEventListener(\"keydown\", (e) => { e.preventDefault() })", errors: [error()] }
+    { code: "document.documentElement.addEventListener(\"keydown\", (e) => { e.preventDefault() })", errors: [error()] },
+    // The message says that a listener moved to an element needs that element focused.
+    {
+      code: "window.addEventListener(\"keydown\", (e) => { if (e.key === \"Escape\") e.preventDefault() })",
+      errors: [{ message: /listens on that element instead, and an element gets keys only while it has focus: .*`tabIndex = 0`.*`focus\(\)`/ }]
+    }
   ]
 })
