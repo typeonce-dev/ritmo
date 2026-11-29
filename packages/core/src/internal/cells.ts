@@ -10,7 +10,7 @@ import type { Construction } from "./schema.ts"
 import { deepFreeze } from "./freeze.ts"
 import { emptyStates } from "./states.ts"
 import type { EntityRecord, Page, StructLayout, World } from "./world.ts"
-import { ABSENT, beforeNumbersOf, hasOrdinal, matchesStructLayout, numbersOf, PAGE_BITS, PAGE_MASK, PAGE_SIZE, PRESENT, readStructSlot, slotPresent, writeStructSlot } from "./world.ts"
+import { ABSENT, beforeNumbersOf, hasOrdinal, numbersOf, PAGE_BITS, PAGE_MASK, PAGE_SIZE, PRESENT, readStructSlot, slotPresent, writeStructSlot } from "./world.ts"
 
 const rawAsyncFailure = Object.freeze(Result.failure({
   _tag: "SchemaIssues",
@@ -153,19 +153,6 @@ const replaceNumber = (page: Page, slot: number): void => {
  * A number goes unboxed into the page's `numbers`, so writing one allocates nothing.
  */
 const write = (world: World, page: Page, slot: number, value: unknown, record: EntityRecord, ordinal: number, stamp: Stamp): void => {
-  if (page.structData !== undefined) {
-    if (!slotPresent(page, slot)) staleEntity(record.nameAt(ordinal), record)
-    if (!stamp.live) staleRun(record.nameAt(ordinal))
-    const layout = world.structLayoutOf(ordinal)!
-    if (matchesStructLayout(value, layout)) {
-      const transaction = world.transactionState
-      if (!transaction.active) return world.writeOutsideTransaction(page, slot, value)
-      if (page.savedIn !== transaction.id) world.touchStructPage(page)
-      writeStructSlot(page.structData, slot, value, layout)
-      return
-    }
-    world.demoteStruct(ordinal)
-  }
   const values = page.values
   const current = values[slot]
   if (current === ABSENT || !stamp.live) invalid(record, ordinal, current)
@@ -200,15 +187,9 @@ const write = (world: World, page: Page, slot: number, value: unknown, record: E
 
 /**
  * A slot read off the hot path: the slot holds a marker (`PRESENT` for a number
- * in `numbers`, `ABSENT`) or a symbol value, or the number is NaN, or the page
- * promoted to struct storage after this accessor was created.
+ * in `numbers`, `ABSENT`) or a symbol value, or the number is NaN.
  */
 const readMarked = (world: World, page: Page, slot: number, record: EntityRecord, ordinal: number, stamp: Stamp): unknown => {
-  if (page.structData !== undefined) {
-    if (!slotPresent(page, slot)) staleEntity(record.nameAt(ordinal), record)
-    if (!stamp.live) staleRun(record.nameAt(ordinal))
-    return readStructSlot(page.structData, slot, world.structLayoutOf(ordinal)!)
-  }
   const value = page.values[slot]
   if (value === ABSENT || !stamp.live) return invalid(record, ordinal, value)
   return value === PRESENT ? page.numbers[slot] : value
@@ -471,14 +452,14 @@ const P_SIZE = 256
 const P_MASK = 255
 
 /**
- * Accessors for components stored in hidden planar `Float64Array` struct pages.
+ * Accessors for `Descriptor.NumericRecord` components stored in planar
+ * `Float64Array` struct pages (identical in debug and release runtimes).
  *
  * `StructXY*` and `StructXYZ*` materialize plain object literals with minimal
  * bytecode so V8 TurboFan inlines `get`/`set`/`update` + `enterWrite` and
  * Escape Analysis scalar-replaces both read values and the object returned by
  * `update((p) => ({ x: ..., y: ... }))` when they do not escape. First write
- * to a page saves the whole page as one `Float64Array.set` copy. Any
- * non-matching write demotes the store transparently to boxed storage.
+ * to a page saves the whole page as one `Float64Array.set` copy.
  */
 class StructXYReadAccessor {
   readonly world: World
@@ -505,23 +486,21 @@ class StructXYReadAccessor {
     if ((page!.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
   }
 
-  slowGet(record: EntityRecord, index: number): unknown {
+  slowGet(record: EntityRecord, index: number): { readonly x: number; readonly y: number } {
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = record.id & P_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      return readStructSlot(page.structData, slot, this.world.structLayoutOf(this.ordinal)!)
-    }
-    return readMarked(this.world, page, slot, record, this.ordinal, this.stamp)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    const data = page.structData!
+    return { x: data[slot]!, y: data[P_SIZE + slot]! }
   }
 
-  get(record: EntityRecord): unknown {
+  get(record: EntityRecord): { readonly x: number; readonly y: number } {
     const id = record.id
     const index = id >>> P_BITS
     if (index !== this.pageIndex) {
       const page = this.pages[index]
-      if (page === undefined || !this.stamp.live || page.structData === undefined) return this.slowGet(record, index)
-      this.data = page.structData
+      if (page === undefined || !this.stamp.live) return this.slowGet(record, index)
+      this.data = page.structData!
       this.pageIndex = index
     }
     const slot = id & P_MASK
@@ -532,9 +511,16 @@ class StructXYReadAccessor {
   }
 }
 
+class FreezingStructXYReadAccessor extends StructXYReadAccessor {
+  override get(record: EntityRecord): { readonly x: number; readonly y: number } {
+    return Object.freeze(super.get(record))
+  }
+}
+
 class StructXYWriteAccessor extends StructXYReadAccessor {
   writeIndex = -1
   wdata: Float64Array = noStruct2
+  wsaved: Uint32Array = noSaved
 
   override reset(): void {
     this.pageIndex = -1
@@ -544,14 +530,16 @@ class StructXYWriteAccessor extends StructXYReadAccessor {
   enterWrite(index: number): void {
     const page = this.pages[index]
     const transaction = this.world.transactionState
-    if (page === undefined || !this.stamp.live || page.structData === undefined || !transaction.active) {
+    if (page === undefined || !this.stamp.live || !transaction.active) {
       this.wdata = noStruct2
+      this.wsaved = noSaved
       this.writeIndex = -1
       return
     }
     if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
     this.writeIndex = index
-    this.wdata = page.structData
+    this.wdata = page.structData!
+    this.wsaved = page.saved
   }
 
   slowSet(record: EntityRecord, value: unknown): void {
@@ -559,23 +547,16 @@ class StructXYWriteAccessor extends StructXYReadAccessor {
     const index = id >>> P_BITS
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = id & P_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      const layout = this.world.structLayoutOf(this.ordinal)!
-      if (matchesStructLayout(value, layout)) {
-        const transaction = this.world.transactionState
-        if (!transaction.active) {
-          this.world.writeOutsideTransaction(page, slot, value)
-        } else {
-          if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
-          writeStructSlot(page.structData, slot, value, layout)
-        }
-        return
-      }
-      this.world.demoteStruct(this.ordinal)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    const layout = this.world.structLayoutOf(this.ordinal)!
+    const transaction = this.world.transactionState
+    if (!transaction.active) {
+      this.world.writeOutsideTransaction(page, slot, value)
+      return
     }
-    write(this.world, page, slot, value, record, this.ordinal, this.stamp)
-    this.reset()
+    if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
+    page.saved[slot >>> 5] = page.saved[slot >>> 5]! | (1 << (slot & 31))
+    writeStructSlot(page.structData!, slot, value, layout)
   }
 
   set(record: EntityRecord, value: unknown): void {
@@ -584,14 +565,13 @@ class StructXYWriteAccessor extends StructXYReadAccessor {
     if (index !== this.writeIndex) this.enterWrite(index)
     const slot = id & P_MASK
     const data = this.wdata
-    if (value !== null && typeof value === "object" && (value as { constructor?: unknown }).constructor === Object) {
-      const x = (value as { readonly x?: unknown }).x
-      const y = (value as { readonly y?: unknown }).y
-      if (data[slot]! === data[slot]! && typeof x === "number" && typeof y === "number") {
-        data[slot] = x
-        data[P_SIZE + slot] = y
-        return
-      }
+    if (data[slot]! === data[slot]!) {
+      const rec = value as { readonly x: number; readonly y: number }
+      data[slot] = rec.x
+      data[P_SIZE + slot] = rec.y
+      const word = slot >>> 5
+      this.wsaved[word] = this.wsaved[word]! | (1 << (slot & 31))
+      return
     }
     this.slowSet(record, value)
   }
@@ -632,6 +612,17 @@ class ConstructedStructXYWriteAccessor extends StructXYWriteAccessor {
   }
 }
 
+class FreezingConstructedStructXYWriteAccessor extends ConstructedStructXYWriteAccessor {
+  override get(record: EntityRecord): { readonly x: number; readonly y: number } {
+    return Object.freeze(super.get(record))
+  }
+
+  override set(record: EntityRecord, value: unknown): void {
+    deepFreeze(value)
+    super.set(record, value)
+  }
+}
+
 class StructXYZReadAccessor {
   readonly world: World
   readonly pages: Array<Page | undefined>
@@ -657,23 +648,21 @@ class StructXYZReadAccessor {
     if ((page!.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
   }
 
-  slowGet(record: EntityRecord, index: number): unknown {
+  slowGet(record: EntityRecord, index: number): { readonly x: number; readonly y: number; readonly z: number } {
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = record.id & PAGE_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      return readStructSlot(page.structData, slot, this.world.structLayoutOf(this.ordinal)!)
-    }
-    return readMarked(this.world, page, slot, record, this.ordinal, this.stamp)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    const data = page.structData!
+    return { x: data[slot]!, y: data[P_SIZE + slot]!, z: data[(P_SIZE << 1) + slot]! }
   }
 
-  get(record: EntityRecord): unknown {
+  get(record: EntityRecord): { readonly x: number; readonly y: number; readonly z: number } {
     const id = record.id
     const index = id >>> P_BITS
     if (index !== this.pageIndex) {
       const page = this.pages[index]
-      if (page === undefined || !this.stamp.live || page.structData === undefined) return this.slowGet(record, index)
-      this.data = page.structData
+      if (page === undefined || !this.stamp.live) return this.slowGet(record, index)
+      this.data = page.structData!
       this.pageIndex = index
     }
     const slot = id & P_MASK
@@ -684,9 +673,16 @@ class StructXYZReadAccessor {
   }
 }
 
+class FreezingStructXYZReadAccessor extends StructXYZReadAccessor {
+  override get(record: EntityRecord): { readonly x: number; readonly y: number; readonly z: number } {
+    return Object.freeze(super.get(record))
+  }
+}
+
 class StructXYZWriteAccessor extends StructXYZReadAccessor {
   writeIndex = -1
   wdata: Float64Array = noStruct3
+  wsaved: Uint32Array = noSaved
 
   override reset(): void {
     this.pageIndex = -1
@@ -696,14 +692,16 @@ class StructXYZWriteAccessor extends StructXYZReadAccessor {
   enterWrite(index: number): void {
     const page = this.pages[index]
     const transaction = this.world.transactionState
-    if (page === undefined || !this.stamp.live || page.structData === undefined || !transaction.active) {
+    if (page === undefined || !this.stamp.live || !transaction.active) {
       this.wdata = noStruct3
+      this.wsaved = noSaved
       this.writeIndex = -1
       return
     }
     if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
     this.writeIndex = index
-    this.wdata = page.structData
+    this.wdata = page.structData!
+    this.wsaved = page.saved
   }
 
   slowSet(record: EntityRecord, value: unknown): void {
@@ -711,23 +709,16 @@ class StructXYZWriteAccessor extends StructXYZReadAccessor {
     const index = id >>> P_BITS
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = id & P_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      const layout = this.world.structLayoutOf(this.ordinal)!
-      if (matchesStructLayout(value, layout)) {
-        const transaction = this.world.transactionState
-        if (!transaction.active) {
-          this.world.writeOutsideTransaction(page, slot, value)
-        } else {
-          if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
-          writeStructSlot(page.structData, slot, value, layout)
-        }
-        return
-      }
-      this.world.demoteStruct(this.ordinal)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    const layout = this.world.structLayoutOf(this.ordinal)!
+    const transaction = this.world.transactionState
+    if (!transaction.active) {
+      this.world.writeOutsideTransaction(page, slot, value)
+      return
     }
-    write(this.world, page, slot, value, record, this.ordinal, this.stamp)
-    this.reset()
+    if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
+    page.saved[slot >>> 5] = page.saved[slot >>> 5]! | (1 << (slot & 31))
+    writeStructSlot(page.structData!, slot, value, layout)
   }
 
   set(record: EntityRecord, value: unknown): void {
@@ -736,22 +727,31 @@ class StructXYZWriteAccessor extends StructXYZReadAccessor {
     if (index !== this.writeIndex) this.enterWrite(index)
     const slot = id & P_MASK
     const data = this.wdata
-    if (value !== null && typeof value === "object" && (value as { constructor?: unknown }).constructor === Object) {
-      const x = (value as { readonly x?: unknown }).x
-      const y = (value as { readonly y?: unknown }).y
-      const z = (value as { readonly z?: unknown }).z
-      if (data[slot]! === data[slot]! && typeof x === "number" && typeof y === "number" && typeof z === "number") {
-        data[slot] = x
-        data[P_SIZE + slot] = y
-        data[(P_SIZE << 1) + slot] = z
-        return
-      }
+    if (data[slot]! === data[slot]!) {
+      const rec = value as { readonly x: number; readonly y: number; readonly z: number }
+      data[slot] = rec.x
+      data[P_SIZE + slot] = rec.y
+      data[(P_SIZE << 1) + slot] = rec.z
+      const word = slot >>> 5
+      this.wsaved[word] = this.wsaved[word]! | (1 << (slot & 31))
+      return
     }
     this.slowSet(record, value)
   }
 
   update(record: EntityRecord, f: (current: unknown) => unknown): void {
     this.set(record, f(this.get(record)))
+  }
+}
+
+class FreezingStructXYZWriteAccessor extends StructXYZWriteAccessor {
+  override get(record: EntityRecord): { readonly x: number; readonly y: number; readonly z: number } {
+    return Object.freeze(super.get(record))
+  }
+
+  override set(record: EntityRecord, value: unknown): void {
+    deepFreeze(value)
+    super.set(record, value)
   }
 }
 
@@ -776,23 +776,20 @@ class StructGenericReadAccessor {
     this.pageIndex = -1
   }
 
-  slowGet(record: EntityRecord, index: number): unknown {
+  slowGet(record: EntityRecord, index: number): Record<string, number> {
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = record.id & PAGE_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      return readStructSlot(page.structData, slot, this.layout)
-    }
-    return readMarked(this.world, page, slot, record, this.ordinal, this.stamp)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    return readStructSlot(page.structData!, slot, this.layout)
   }
 
-  get(record: EntityRecord): unknown {
+  get(record: EntityRecord): Record<string, number> {
     const id = record.id
     const index = id >>> PAGE_BITS
     if (index !== this.pageIndex) {
       const page = this.pages[index]
-      if (page === undefined || !this.stamp.live || page.structData === undefined) return this.slowGet(record, index)
-      this.data = page.structData
+      if (page === undefined || !this.stamp.live) return this.slowGet(record, index)
+      this.data = page.structData!
       this.pageIndex = index
     }
     const slot = id & PAGE_MASK
@@ -803,23 +800,31 @@ class StructGenericReadAccessor {
   }
 }
 
+class FreezingStructGenericReadAccessor extends StructGenericReadAccessor {
+  override get(record: EntityRecord): Record<string, number> {
+    return Object.freeze(super.get(record))
+  }
+}
+
 class StructGenericWriteAccessor extends StructGenericReadAccessor {
   writeIndex = -1
   wdata: Float64Array | undefined = undefined
+  wsaved: Uint32Array = noSaved
 
   override reset(): void {
     this.pageIndex = -1
     this.writeIndex = -1
   }
 
-  enterWrite(index: number, _record: EntityRecord): boolean {
+  enterWrite(index: number): boolean {
     const page = this.pages[index]
-    if (page === undefined || !this.stamp.live || page.structData === undefined) return false
+    if (page === undefined || !this.stamp.live) return false
     const transaction = this.world.transactionState
     if (!transaction.active) return false
     if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
     this.writeIndex = index
-    this.wdata = page.structData
+    this.wdata = page.structData!
+    this.wsaved = page.saved
     return true
   }
 
@@ -828,32 +833,27 @@ class StructGenericWriteAccessor extends StructGenericReadAccessor {
     const index = id >>> PAGE_BITS
     const page = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp)
     const slot = id & PAGE_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
-      if (matchesStructLayout(value, this.layout)) {
-        const transaction = this.world.transactionState
-        if (!transaction.active) {
-          this.world.writeOutsideTransaction(page, slot, value)
-        } else {
-          if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
-          writeStructSlot(page.structData, slot, value, this.layout)
-        }
-        return
-      }
-      this.world.demoteStruct(this.ordinal)
+    if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) staleEntity(record.nameAt(this.ordinal), record)
+    const transaction = this.world.transactionState
+    if (!transaction.active) {
+      this.world.writeOutsideTransaction(page, slot, value)
+      return
     }
-    write(this.world, page, slot, value, record, this.ordinal, this.stamp)
-    this.reset()
+    if (page.savedIn !== transaction.id) this.world.touchStructPage(page)
+    page.saved[slot >>> 5] = page.saved[slot >>> 5]! | (1 << (slot & 31))
+    writeStructSlot(page.structData!, slot, value, this.layout)
   }
 
   set(record: EntityRecord, value: unknown): void {
     const id = record.id
     const index = id >>> PAGE_BITS
-    if (index !== this.writeIndex && !this.enterWrite(index, record)) return this.slowSet(record, value)
+    if (index !== this.writeIndex && !this.enterWrite(index)) return this.slowSet(record, value)
     const slot = id & PAGE_MASK
     const data = this.wdata!
-    if (data[slot]! === data[slot]! && matchesStructLayout(value, this.layout)) {
+    if (data[slot]! === data[slot]!) {
       writeStructSlot(data, slot, value, this.layout)
+      const word = slot >>> 5
+      this.wsaved[word] = this.wsaved[word]! | (1 << (slot & 31))
       return
     }
     this.slowSet(record, value)
@@ -864,14 +864,29 @@ class StructGenericWriteAccessor extends StructGenericReadAccessor {
   }
 }
 
+class FreezingStructGenericWriteAccessor extends StructGenericWriteAccessor {
+  override get(record: EntityRecord): Record<string, number> {
+    return Object.freeze(super.get(record))
+  }
+
+  override set(record: EntityRecord, value: unknown): void {
+    deepFreeze(value)
+    super.set(record, value)
+  }
+}
+
 type AnyWriteAccessor = WriteAccessor | NumberWriteAccessor | StructXYWriteAccessor | StructXYZWriteAccessor | StructGenericWriteAccessor
 
 /** The read accessor of a required slot. */
 export const readAccessor = (world: World, ordinal: number, stamp: Stamp, numeric: boolean, structLayout: StructLayout | undefined): { reset(): void } => {
   if (structLayout !== undefined) {
-    if (structLayout.kind === "xy") return new StructXYReadAccessor(world, ordinal, stamp)
-    if (structLayout.kind === "xyz") return new StructXYZReadAccessor(world, ordinal, stamp)
-    return new StructGenericReadAccessor(world, ordinal, stamp, structLayout)
+    if (structLayout.kind === "xy") {
+      return world.freezesValues ? new FreezingStructXYReadAccessor(world, ordinal, stamp) : new StructXYReadAccessor(world, ordinal, stamp)
+    }
+    if (structLayout.kind === "xyz") {
+      return world.freezesValues ? new FreezingStructXYZReadAccessor(world, ordinal, stamp) : new StructXYZReadAccessor(world, ordinal, stamp)
+    }
+    return world.freezesValues ? new FreezingStructGenericReadAccessor(world, ordinal, stamp, structLayout) : new StructGenericReadAccessor(world, ordinal, stamp, structLayout)
   }
   return new (numeric ? NumberReadAccessor : ReadAccessor)(world, ordinal, stamp)
 }
@@ -979,23 +994,23 @@ export const writeAccessor = (
       ? new FreezingEntityStateAccessor(world, ordinal, stamp, constructor, entityState)
       : new EntityStateAccessor(world, ordinal, stamp, constructor, entityState)
   }
-  if (structLayout !== undefined && !world.freezesValues) {
+  if (structLayout !== undefined) {
     if (structLayout.kind === "xy") {
-      return constructor === undefined
-        ? new StructXYWriteAccessor(world, ordinal, stamp)
-        : new ConstructedStructXYWriteAccessor(world, ordinal, stamp, constructor)
+      return world.freezesValues
+        ? new FreezingConstructedStructXYWriteAccessor(world, ordinal, stamp, constructor!)
+        : new ConstructedStructXYWriteAccessor(world, ordinal, stamp, constructor!)
     }
     const accessor = structLayout.kind === "xyz"
-      ? new StructXYZWriteAccessor(world, ordinal, stamp)
-      : new StructGenericWriteAccessor(world, ordinal, stamp, structLayout)
-    return constructor === undefined ? accessor : withRawWrites(accessor, constructor)
+      ? (world.freezesValues ? new FreezingStructXYZWriteAccessor(world, ordinal, stamp) : new StructXYZWriteAccessor(world, ordinal, stamp))
+      : (world.freezesValues ? new FreezingStructGenericWriteAccessor(world, ordinal, stamp, structLayout) : new StructGenericWriteAccessor(world, ordinal, stamp, structLayout))
+    return withRawWrites(accessor, constructor!)
   }
   const accessor = plainWrite(world, ordinal, stamp, numeric)
   return constructor === undefined ? accessor : withRawWrites(accessor, constructor)
 }
 
 /**
- * Monomorphic page-cached optional slot accessor for `{ x, y }` struct stores.
+ * Monomorphic page-cached optional slot accessor for `{ x, y }` `NumericRecord` stores.
  */
 class StructXYOptionalReadAccessor {
   readonly world: World
@@ -1017,22 +1032,7 @@ class StructXYOptionalReadAccessor {
     this.pageIndex = -1
   }
 
-  slowGet(record: EntityRecord, index: number): unknown {
-    if (!this.stamp.live) staleRun(record.nameAt(this.ordinal))
-    const page = this.pages[index]
-    if (page === undefined) return undefined
-    const slot = record.id & P_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) return undefined
-      return { x: page.structData[slot]!, y: page.structData[P_SIZE + slot]! }
-    }
-    const value = page.values[slot]
-    if (value === ABSENT) return undefined
-    if (value === PRESENT) return page.numbers[slot]
-    return value
-  }
-
-  get(record: EntityRecord): unknown {
+  get(record: EntityRecord): { readonly x: number; readonly y: number } | undefined {
     const id = record.id
     const index = id >>> P_BITS
     if (index !== this.pageIndex) {
@@ -1044,8 +1044,7 @@ class StructXYOptionalReadAccessor {
         this.pageIndex = index
         return undefined
       }
-      if (page.structData === undefined) return this.slowGet(record, index)
-      this.data = page.structData
+      this.data = page.structData!
       this.present = page.present
       this.pageIndex = index
     }
@@ -1059,6 +1058,13 @@ class StructXYOptionalReadAccessor {
     if (!this.stamp.live) staleRun(record.nameAt(this.ordinal))
     const page = this.pages[record.id >>> P_BITS]
     return page !== undefined && slotPresent(page, record.id & P_MASK)
+  }
+}
+
+class FreezingStructXYOptionalReadAccessor extends StructXYOptionalReadAccessor {
+  override get(record: EntityRecord): { readonly x: number; readonly y: number } | undefined {
+    const out = super.get(record)
+    return out === undefined ? undefined : Object.freeze(out)
   }
 }
 
@@ -1114,7 +1120,8 @@ class OptionalReadAccessor {
     const slot = id & PAGE_MASK
     if (this.structData !== undefined) {
       if ((this.present![slot >>> 5]! & (1 << (slot & 31))) === 0) return undefined
-      return readStructSlot(this.structData, slot, this.world.structLayoutOf(this.ordinal)!)
+      const out = readStructSlot(this.structData, slot, this.world.structLayoutOf(this.ordinal)!)
+      return this.world.freezesValues ? Object.freeze(out) : out
     }
     const value = this.values[slot]
     if (typeof value !== "symbol") return value
@@ -1143,7 +1150,7 @@ export const optionalAccessor = (
   structLayout: StructLayout | undefined
 ): { reset(): void; get(record: EntityRecord): unknown; has(record: EntityRecord): boolean } =>
   structLayout?.kind === "xy"
-    ? new StructXYOptionalReadAccessor(world, ordinal, stamp)
+    ? (world.freezesValues ? new FreezingStructXYOptionalReadAccessor(world, ordinal, stamp) : new StructXYOptionalReadAccessor(world, ordinal, stamp))
     : new OptionalReadAccessor(world, ordinal, stamp)
 
 /**

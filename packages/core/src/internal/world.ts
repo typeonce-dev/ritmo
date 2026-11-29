@@ -35,10 +35,13 @@
 import type { Descriptor } from "../Descriptor.ts"
 import * as Entity from "../Entity.ts"
 import { makeEntityId } from "./entity.ts"
+import { numericRecordLayoutOf, type StructKind, type StructLayout } from "./schema.ts"
 import * as Relation from "../Relation.ts"
 import * as RelationErrors from "./relations.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
+
+export type { StructKind, StructLayout }
 
 /**
  * Marks a component slot that the entity does not currently have.
@@ -50,81 +53,7 @@ export const PAGE_BITS = 8
 export const PAGE_SIZE = 1 << PAGE_BITS
 export const PAGE_MASK = PAGE_SIZE - 1
 
-/** Maximum number of numeric fields for hidden typed-array struct storage. */
-const MAX_STRUCT_FIELDS = 8
-
-/** Specialized layout kind for flat numeric record components. */
-export type StructKind = "xy" | "xyz" | "generic"
-
-/** Layout descriptor for a component stored in hidden planar Float64Array columns. */
-export interface StructLayout {
-  readonly keys: ReadonlyArray<string>
-  readonly fieldCount: number
-  readonly kind: StructKind
-}
-
 const emptyPresent = new Uint32Array(PAGE_SIZE >>> 5)
-
-/** Detects whether `value` is a plain flat record of 1..8 numbers eligible for typed-array SoA storage. */
-export const detectStructLayout = (value: unknown): StructLayout | undefined => {
-  if (typeof value !== "object" || value === null) return undefined
-  if (Object.getPrototypeOf(value) !== Object.prototype) return undefined
-  if (Object.getOwnPropertySymbols(value).length !== 0) return undefined
-  const keys = Object.keys(value)
-  const fieldCount = keys.length
-  if (fieldCount === 0 || fieldCount > MAX_STRUCT_FIELDS) return undefined
-  for (let i = 0; i < fieldCount; i++) {
-    const desc = Object.getOwnPropertyDescriptor(value, keys[i]!)
-    if (desc === undefined || desc.get !== undefined || desc.set !== undefined || typeof desc.value !== "number") {
-      return undefined
-    }
-  }
-  const kind: StructKind =
-    fieldCount === 2 && keys[0] === "x" && keys[1] === "y"
-      ? "xy"
-      : fieldCount === 3 && keys[0] === "x" && keys[1] === "y" && keys[2] === "z"
-        ? "xyz"
-        : "generic"
-  return { keys, fieldCount, kind }
-}
-
-/** Exact runtime check that `value` matches `layout` (plain object, exact keys, all numeric data values). */
-export const matchesStructLayout = (value: unknown, layout: StructLayout): boolean => {
-  if (typeof value !== "object" || value === null) return false
-  if (Object.getPrototypeOf(value) !== Object.prototype) return false
-  const record = value as Record<string, unknown>
-  if (layout.kind === "xy") {
-    if (typeof record["x"] !== "number" || typeof record["y"] !== "number") return false
-    let count = 0
-    for (const key in record) {
-      if (key !== "x" && key !== "y") return false
-      count += 1
-    }
-    return count === 2
-  }
-  if (layout.kind === "xyz") {
-    if (typeof record["x"] !== "number" || typeof record["y"] !== "number" || typeof record["z"] !== "number") return false
-    let count = 0
-    for (const key in record) {
-      if (key !== "x" && key !== "y" && key !== "z") return false
-      count += 1
-    }
-    return count === 3
-  }
-  const keys = layout.keys
-  const expected = keys.length
-  let count = 0
-  for (const _ in record) {
-    if (++count > expected) return false
-  }
-  if (count !== expected) return false
-  for (let i = 0; i < expected; i++) {
-    const k = keys[i]!
-    if (!Object.prototype.hasOwnProperty.call(record, k)) return false
-    if (typeof record[k] !== "number") return false
-  }
-  return true
-}
 
 /** Materializes one slot of a planar `Float64Array` struct page into a plain object. */
 export const readStructSlot = (data: Float64Array, slot: number, layout: StructLayout): Record<string, number> => {
@@ -138,7 +67,7 @@ export const readStructSlot = (data: Float64Array, slot: number, layout: StructL
   return out
 }
 
-/** Unpacks a validated flat numeric struct into planar `Float64Array` columns at `slot`. */
+/** Unpacks a `Descriptor.NumericRecord` value into planar `Float64Array` columns at `slot`. */
 export const writeStructSlot = (data: Float64Array, slot: number, value: unknown, layout: StructLayout): void => {
   const record = value as Record<string, number>
   if (layout.kind === "xy") {
@@ -835,12 +764,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const freeNumbers: Array<Float64Array> = []
   const freeTicks: Array<Float64Array> = []
   const componentVersions: Array<number> = []
-  /** Per-ordinal flat numeric struct layout (`undefined` until detected or when disabled). */
+  /** Per-ordinal immutable planar layout for `Descriptor.NumericRecord` components (`undefined` for all others). */
   const structLayouts: Array<StructLayout | undefined> = []
-  /** Per-ordinal flag: `true` disables struct storage (debug freezing, non-struct values, or demotion). */
-  const structDisabled: Array<boolean> = []
-  /** Bumped when an ordinal promotes to or demotes from struct storage so queries refresh accessors. */
-  const layoutVersions: Array<number> = []
   /**
    * Bumped on every spawn and despawn, for queries without required components.
    */
@@ -926,9 +851,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     membershipFrom.push(0)
     frameVersions.push(0)
     changedCaches.push(undefined)
-    structLayouts.push(undefined)
-    structDisabled.push(freezesValues)
-    layoutVersions.push(0)
+    structLayouts.push(numericRecordLayoutOf(descriptor))
     return ordinal
   }
 
@@ -975,75 +898,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return page
   }
 
-  /**
-   * Demotes `ordinal` from hidden typed-array struct storage back to boxed
-   * storage, converting every live page (and any active transaction or phase
-   * backup) without losing values or fabricating false change events.
-   */
-  const demoteStruct = (ordinal: number): void => {
-    const layout = structLayouts[ordinal]
-    if (layout === undefined) {
-      structDisabled[ordinal] = true
-      return
-    }
-    structLayouts[ordinal] = undefined
-    structDisabled[ordinal] = true
-    layoutVersions[ordinal] = layoutVersions[ordinal]! + 1
-    const fieldCount = layout.fieldCount
-    const pages = stores[ordinal]!.pages
-    for (let p = 0; p < pages.length; p++) {
-      const page = pages[p]
-      if (page === undefined || page.structData === undefined) continue
-      const data = page.structData
-      const present = page.present
-      const values = freeValues.length > 0 ? freeValues.pop()! : filled(ABSENT)
-      const inTx = inTransaction && page.savedIn === transaction
-      const beforeStruct = inTx ? page.beforeStruct! : undefined
-      let before: Array<unknown> | undefined
-      if (inTx) {
-        before = page.before ?? (page.before = filled(PRESENT))
-        page.savedObjects = true
-      }
-      const inPh = inPhase && page.phaseIn === phase && page.phaseStruct !== undefined
-      const phaseStruct = inPh ? page.phaseStruct! : undefined
-      const phaseValues = inPh ? filled(ABSENT) : undefined
-      for (let word = 0; word < present.length; word++) {
-        let bits = present[word]! | 0
-        if (bits === 0) continue
-        const base = word << 5
-        while (bits !== 0) {
-          const lowest = bits & -bits
-          const slot = base + 31 - Math.clz32(lowest)
-          bits ^= lowest
-          const currentObj = readStructSlot(data, slot, layout)
-          values[slot] = currentObj
-          if (beforeStruct !== undefined) {
-            if (structSlotDiffers(beforeStruct, data, slot, fieldCount)) {
-              page.saved[word] = page.saved[word]! | lowest
-              before![slot] = readStructSlot(beforeStruct, slot, layout)
-            }
-          }
-          if (phaseStruct !== undefined) {
-            phaseValues![slot] = structSlotDiffers(phaseStruct, data, slot, fieldCount)
-              ? readStructSlot(phaseStruct, slot, layout)
-              : currentObj
-          }
-        }
-      }
-      page.values = values
-      page.structData = undefined
-      page.present = emptyPresent
-      page.beforeStruct = undefined
-      if (inPh) {
-        page.phaseValues = phaseValues
-        page.phaseNumbers = undefined
-        page.phaseStruct = undefined
-      }
-    }
-    for (let index = 0; index < handedOutCount; index++) {
-      const accessors = handedOut[index]!.accessors
-      if (accessors !== undefined) for (let at = 0; at < accessors.length; at++) accessors[at]!.reset()
-    }
+  const readStructValue = (data: Float64Array, slot: number, layout: StructLayout): Record<string, number> => {
+    const out = readStructSlot(data, slot, layout)
+    return freezesValues ? Object.freeze(out) : out
   }
 
   const holdBit = (record: EntityRecord, ordinal: number): void => {
@@ -1077,7 +934,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const slot = record.id & PAGE_MASK
     if (page.structData !== undefined) {
       if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) return ABSENT
-      return readStructSlot(page.structData, slot, structLayouts[ordinal]!)
+      return readStructValue(page.structData, slot, structLayouts[ordinal]!)
     }
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
@@ -1286,13 +1143,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (newestMark !== undefined) keepPage(page)
     if (page.structData !== undefined) {
       const layout = structLayouts[page.ordinal]!
-      if (!matchesStructLayout(value, layout)) {
-        demoteStruct(page.ordinal)
-        const before = slotValue(page, slot)
-        writeSlot(page, slot, value)
-        if (differs(before, value)) stampChanged(page, slot)
-        return
-      }
       const data = page.structData
       const keys = layout.keys
       const record = value as Record<string, number>
@@ -1349,7 +1199,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const slotValue = (page: Page, slot: number): unknown => {
     if (page.structData !== undefined) {
       if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) return ABSENT
-      return readStructSlot(page.structData, slot, structLayouts[page.ordinal]!)
+      return readStructValue(page.structData, slot, structLayouts[page.ordinal]!)
     }
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
@@ -1398,6 +1248,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       const needsStamp = hasMark || trackingPhase || changedLogFrom[page.ordinal] !== undefined
       if (page.structData !== undefined) {
         if (needsStamp) commitStruct(page)
+        else page.saved.fill(0)
         continue
       }
       if (page.savedObjects) {
@@ -1412,11 +1263,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     savedCount = 0
   }
 
-  /** Stamps present slots on a struct page whose numeric fields differ from `beforeStruct`. */
+  /** Stamps written slots on a struct page whose numeric fields differ from `beforeStruct`. */
   const commitStruct = (page: Page): void => {
     const data = page.structData!
     const before = page.beforeStruct!
-    const present = page.present
+    const saved = page.saved
     const fieldCount = structLayouts[page.ordinal]!.fieldCount
     const changed = ensureChangedTicks(page)
     const now = tick
@@ -1424,26 +1275,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const log = logged ? logFor(changedLogs, page.ordinal, false) : undefined
     const pageBase = page.base
     if (fieldCount === 2) {
-      if (page.count === PAGE_SIZE) {
-        for (let slot = 0; slot < PAGE_SIZE; slot++) {
-          const a0 = before[slot]!
-          const b0 = data[slot]!
-          const a1 = before[PAGE_SIZE + slot]!
-          const b1 = data[PAGE_SIZE + slot]!
-          if (a0 !== b0 || a1 !== b1) {
-            if ((a0 !== b0 && (a0 === a0 || b0 === b0)) || (a1 !== b1 && (a1 === a1 || b1 === b1))) {
-              if (changed[slot] !== now) {
-                changed[slot] = now
-                if (log !== undefined) appendLog(log, pageBase + slot, now)
-              }
-            }
-          }
-        }
-        return
-      }
-      for (let word = 0; word < present.length; word++) {
-        let bits = present[word]! | 0
+      for (let word = 0; word < saved.length; word++) {
+        let bits = saved[word]! | 0
         if (bits === 0) continue
+        saved[word] = 0
         const base = word << 5
         if (bits === -1) {
           for (let slot = base, end = base + 32; slot < end; slot++) {
@@ -1482,9 +1317,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       return
     }
-    for (let word = 0; word < present.length; word++) {
-      let bits = present[word]! | 0
+    for (let word = 0; word < saved.length; word++) {
+      let bits = saved[word]! | 0
       if (bits === 0) continue
+      saved[word] = 0
       const base = word << 5
       while (bits !== 0) {
         const lowest = bits & -bits
@@ -1607,6 +1443,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       const page = savedPages[index]!
       if (page.structData !== undefined) {
         page.structData.set(page.beforeStruct!)
+        page.saved.fill(0)
         continue
       }
       const values = page.values
@@ -2001,33 +1838,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
           }
         }
         if (copy.structData !== undefined) {
-          const copyLayout = copy.structLayout!
-          if (!structDisabled[ordinal] && structLayouts[ordinal] === copyLayout) {
-            page.values = emptyValues
-            page.numbers = emptyNumbers
-            page.structData = copy.structData.slice()
-            page.present = copy.present!.slice()
-          } else {
-            // Store was demoted after the mark was taken: materialize back into boxed values.
-            const values = filled(ABSENT)
-            const present = copy.present!
-            const data = copy.structData
-            for (let word = 0; word < present.length; word++) {
-              let bits = present[word]! | 0
-              if (bits === 0) continue
-              const base = word << 5
-              while (bits !== 0) {
-                const lowest = bits & -bits
-                const slot = base + 31 - Math.clz32(lowest)
-                bits ^= lowest
-                values[slot] = readStructSlot(data, slot, copyLayout)
-              }
-            }
-            page.values = values
-            page.numbers = emptyNumbers
-            page.structData = undefined
-            page.present = emptyPresent
-          }
+          page.values = emptyValues
+          page.numbers = emptyNumbers
+          page.structData = copy.structData.slice()
+          page.present = copy.present!.slice()
         } else {
           page.values = copy.values
           page.numbers = copy.numbers
@@ -2252,22 +2066,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const writeRecord = (record: EntityRecord, ordinal: number, value: unknown): void => {
-    let layout = structLayouts[ordinal]
-    if (!structDisabled[ordinal]) {
-      if (layout === undefined) {
-        const detected = detectStructLayout(value)
-        if (detected !== undefined) {
-          structLayouts[ordinal] = detected
-          layout = detected
-          layoutVersions[ordinal] = layoutVersions[ordinal]! + 1
-        } else {
-          structDisabled[ordinal] = true
-        }
-      } else if (!matchesStructLayout(value, layout)) {
-        demoteStruct(ordinal)
-        layout = undefined
-      }
-    }
+    const layout = structLayouts[ordinal]
     const page = ensurePage(ordinal, record.id)
     const slot = record.id & PAGE_MASK
     if (layout !== undefined && page.structData !== undefined) {
@@ -2285,7 +2084,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         page.added[slot] = tick
         if (hooks !== undefined && hookDepth === 0) hooks.inserted(record.id, ordinal, value)
       } else if (hooks !== undefined && hookDepth === 0) {
-        hooks.overwritten(record.id, ordinal, readStructSlot(page.structData, slot, layout), value)
+        hooks.overwritten(record.id, ordinal, readStructValue(page.structData, slot, layout), value)
       }
       writeStructSlot(page.structData, slot, value, layout)
       stampChanged(page, slot)
@@ -2708,11 +2507,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       membershipFrom[ordinal] = version
       frameVersions[ordinal] = version
       changedCaches[ordinal] = undefined
-      if (structLayouts[ordinal] !== undefined || (!freezesValues && structDisabled[ordinal])) {
-        structLayouts[ordinal] = undefined
-        structDisabled[ordinal] = freezesValues
-        layoutVersions[ordinal] = layoutVersions[ordinal]! + 1
-      }
     }
     anyMembershipDirty = false
     if (activeRelations > 0) {
@@ -2736,11 +2530,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (page.structData !== undefined) {
         const data = page.structData
         const before = page.beforeStruct!
-        const present = page.present
+        const saved = page.saved
         const layout = structLayouts[page.ordinal]!
         const fieldCount = layout.fieldCount
-        for (let word = 0; word < present.length; word++) {
-          let bits = present[word]! | 0
+        for (let word = 0; word < saved.length; word++) {
+          let bits = saved[word]! | 0
           if (bits === 0) continue
           const base = word << 5
           while (bits !== 0) {
@@ -2748,7 +2542,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             const slot = base + 31 - Math.clz32(lowest)
             bits ^= lowest
             if (structSlotDiffers(before, data, slot, fieldCount)) {
-              visit(page.base + slot, page.ordinal, readStructSlot(before, slot, layout), readStructSlot(data, slot, layout))
+              visit(page.base + slot, page.ordinal, readStructValue(before, slot, layout), readStructValue(data, slot, layout))
             }
           }
         }
@@ -2802,9 +2596,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     },
     touchPage,
     touchStructPage,
-    demoteStruct,
     structLayoutOf: (ordinal: number): StructLayout | undefined => structLayouts[ordinal],
-    layoutVersion: (ordinal: number): number => layoutVersions[ordinal]!,
     writeOutsideTransaction,
     writeComponent,
     removeComponent,

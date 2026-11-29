@@ -40,8 +40,8 @@ const Tags = {
   TagZ: Descriptor.Component<{}>()("Bench/TagZ"),
 }
 
-const Position = Descriptor.Component<{ readonly x: number; readonly y: number }>()("Bench/Position")
-const Velocity = Descriptor.Component<{ readonly x: number; readonly y: number }>()("Bench/Velocity")
+const Position = Descriptor.NumericRecord("Bench/Position", ["x", "y"])
+const Velocity = Descriptor.NumericRecord("Bench/Velocity", ["x", "y"])
 
 const Root = Schema.defineRoot("Bench")
 const Game = Schema.bind(Schema.fragment({ components: { A, B, C, D, E, Data, Position, Velocity, ...Tags } }), Root)

@@ -17,11 +17,8 @@ import { worldOf } from "../test/saved.ts"
 
 const N = 10_000
 
-// Validators exist so snapshots can be restored; the round-trip case measures them.
-const vec = Codecs.struct({ x: Codecs.number, y: Codecs.number })
-
-const Position = Descriptor.ConstructedComponent(vec)("Bench/Position")
-const Velocity = Descriptor.ConstructedComponent(vec)("Bench/Velocity")
+const Position = Descriptor.NumericRecord("Bench/Position", ["x", "y"])
+const Velocity = Descriptor.NumericRecord("Bench/Velocity", ["x", "y"])
 const Health = Descriptor.ConstructedComponent(Codecs.number)("Bench/Health")
 const Static = Descriptor.Tag("Bench/Static")
 const Player = Descriptor.Tag("Bench/Player")

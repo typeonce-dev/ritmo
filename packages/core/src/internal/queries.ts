@@ -107,9 +107,6 @@ interface QueryState {
   data: Record<string, unknown> | undefined
   /** Whether `data` was made with entities to choose its accessors' classes from. */
   dataChosen: boolean
-  /** `world.layoutVersion(ordinal)` seen when `data` was built, per component slot. */
-  slotOrdinals: ReadonlyArray<number>
-  layoutSeen: Array<number>
   rowBuilder: RowBuilder | undefined
 }
 
@@ -428,14 +425,6 @@ export const makeQueryEngine = (world: World) => {
       }
     }
 
-    const slotOrdinals: Array<number> = []
-    for (let i = 0; i < slots.length; i++) {
-      const plan = slots[i]!
-      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") {
-        slotOrdinals.push(plan.ordinal)
-      }
-    }
-
     return {
       ordinal: nextOrdinal++,
       cache,
@@ -446,8 +435,6 @@ export const makeQueryEngine = (world: World) => {
       handout,
       data: undefined,
       dataChosen: false,
-      slotOrdinals,
-      layoutSeen: slotOrdinals.map(() => -1),
       rowBuilder: undefined
     }
   }
@@ -965,31 +952,18 @@ export const makeQueryEngine = (world: World) => {
   const data = (query: AnyQuery): Record<string, unknown> => {
     const state = stateOf(query)
     world.handOut(state.handout)
-    if (state.data !== undefined && state.dataChosen) {
-      let layoutStale = false
-      const slotOrdinals = state.slotOrdinals
-      const layoutSeen = state.layoutSeen
-      for (let i = 0; i < slotOrdinals.length; i++) {
-        if (layoutSeen[i] !== world.layoutVersion(slotOrdinals[i]!)) {
-          layoutStale = true
-          break
-        }
-      }
-      if (!layoutStale) return state.data
-    }
+    if (state.data !== undefined && state.dataChosen) return state.data
     refresh(state.cache)
     const first = state.cache.records[0]
     if (state.data !== undefined && first === undefined) return state.data
     state.dataChosen = first !== undefined
     const made: Record<string, unknown> = {}
     const accessors: Array<{ reset(): void }> = []
-    let layoutIdx = 0
     for (const plan of state.slots) {
-      let structLayout: StructLayout | undefined
-      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") {
-        structLayout = world.structLayoutOf(plan.ordinal)
-        state.layoutSeen[layoutIdx++] = world.layoutVersion(plan.ordinal)
-      }
+      const structLayout =
+        plan.mode === "read" || plan.mode === "write" || plan.mode === "optional"
+          ? world.structLayoutOf(plan.ordinal)
+          : undefined
       const numeric =
         structLayout === undefined &&
         (plan.mode === "read" || plan.mode === "write") &&
