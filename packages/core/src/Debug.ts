@@ -86,7 +86,9 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * named appear as `schedule#N` in traces (and in observed lints, as
    * `System (schedule#N, step K, unnamed)`) and are not described. Transition
    * schedules are named after their transition, for example
-   * `onEnter(Game/Flow=Playing)`. Naming again replaces earlier names.
+   * `onEnter(Game/Flow=Playing)`. Each call adds names: a name given again
+   * moves to the new schedule, and every other name stays (so a devtools
+   * session or lint target naming its schedules keeps the game's).
    */
   readonly nameSchedules: (
     schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>,
@@ -95,15 +97,22 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
   /**
    * Declares the events the host publishes with `runtime.send`, so
    * `describe()` counts them as written (`event-never-written`) before the
-   * first send happens. Events actually sent count as well. Declaring again
-   * replaces the list.
+   * first send happens. Events actually sent count as well. Each call adds
+   * to the earlier ones; nothing is undeclared.
+   *
+   * A game does not call this: it passes `hostEvents` to `Session.make` or
+   * to its lint target (`@typeonce/ritmo-devtools`), which call it.
    */
   readonly declareHostEvents: (events: ReadonlyArray<Schema.EventDescriptor<S>>) => void
   /**
    * Declares the events the host reads (`runtime.events(...)`, or a netcode
    * session's `session.events(...)`), so `describe()` counts them as read
    * (`event-never-read`): the lint target or devtools session does not run
-   * the host code that makes the readers. Declaring again replaces the list.
+   * the host code that makes the readers. Each call adds to the earlier
+   * ones; nothing is undeclared.
+   *
+   * A game does not call this: it passes `hostReads` to `Session.make` or to
+   * its lint target (`@typeonce/ritmo-devtools`), which call it.
    */
   readonly declareHostReads: (events: ReadonlyArray<Schema.EventDescriptor<S>>) => void
   /** The static description of the schema and the named schedules. */
@@ -353,8 +362,9 @@ export interface ScheduleDescription {
  * Read from declarations of the named schedules:
  * - `event-never-read` / `event-never-written`: an event with writers and no
  *   reader, or readers and no writer. Events declared with
- *   `declareHostEvents` or sent with `runtime.send(...)` count as written,
- *   and events declared with `declareHostReads` count as read.
+ *   `hostEvents` (a devtools session or lint target) or sent with
+ *   `runtime.send(...)` count as written, and events declared in `hostReads`
+ *   count as read.
  * - `next-state-never-applied`: next states are queued, but no schedule has
  *   an `applyStateTransitions(...)` marker.
  * - `resource-changed-never-written`: a `changedResource` read nobody writes.

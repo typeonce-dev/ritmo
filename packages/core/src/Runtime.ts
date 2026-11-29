@@ -831,8 +831,8 @@ export interface Runtime<
    * every rollback (`"rewind"`), while the session's reader hands out each
    * tick once, as it finally ran. On a debug runtime, the devtools lints
    * count an event as read only when a system reads it or it is declared
-   * as read by the host (`debug.declareHostReads`, or `hostReads` in a lint
-   * target or devtools session).
+   * as read by the host (`hostReads` in a lint target or devtools
+   * session).
    *
    * Throws for an event outside the schema, like `send`.
    *
@@ -3196,9 +3196,9 @@ const makeValidatedRuntime = <
   const emitHost = (event: Debug.HostEvent<S, Root>): void => {
     for (const listener of hostListeners) listener(event)
   }
-  /** Events declared as sent by the host (`debug.declareHostEvents`). */
+  /** Events declared as sent by the host (`hostEvents` of a devtools session or lint target); calls only add. */
   let hostEvents = new Set<string>()
-  /** Events declared as read by the host (`debug.declareHostReads`). */
+  /** Events declared as read by the host (`hostReads` of a devtools session or lint target); calls only add. */
   let hostReads = new Set<string>()
 
   const send = (descriptor: Descriptor<"event", string, any>, value: unknown): void => {
@@ -4323,16 +4323,24 @@ const makeValidatedRuntime = <
   let describeOnlySchedules = new Set<string>()
   const handle: Debug.Handle<S, Root> = {
     beginFrame: beginFrame as Debug.Handle<S, Root>["beginFrame"],
+    // Each call adds to what earlier calls declared: a session or lint target
+    // that names its own schedules or events never drops the game's.
     nameSchedules(named, opts) {
-      scheduleNames.clear()
-      for (const [name, schedule] of Object.entries(named)) scheduleNames.set(schedule, name)
-      describeOnlySchedules = new Set(opts?.describeOnly ?? [])
+      const describeOnly = new Set(opts?.describeOnly ?? [])
+      for (const [name, schedule] of Object.entries(named)) {
+        for (const [earlier, earlierName] of scheduleNames) {
+          if (earlierName === name || earlier === schedule) scheduleNames.delete(earlier)
+        }
+        scheduleNames.set(schedule, name)
+        if (describeOnly.has(name)) describeOnlySchedules.add(name)
+        else describeOnlySchedules.delete(name)
+      }
     },
     declareHostEvents(declared) {
-      hostEvents = new Set(declared.map((descriptor) => descriptor.name))
+      for (const descriptor of declared) hostEvents.add(descriptor.name)
     },
     declareHostReads(declared) {
-      hostReads = new Set(declared.map((descriptor) => descriptor.name))
+      for (const descriptor of declared) hostReads.add(descriptor.name)
     },
     describe: () => DebugInternal.describe({
       schema: options.schema,

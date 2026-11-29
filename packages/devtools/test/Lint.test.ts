@@ -51,14 +51,24 @@ describe("Lint.run", () => {
   it("counts declared host events as written", () => {
     const loud = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Read) } })
     expect(loud.data.lints.map((lint) => lint.code)).toEqual(["event-never-written"])
-    expect(loud.text).toContain("declare it (debug.declareHostEvents, or hostEvents in a Session or lint target)")
+    expect(loud.text).toContain("list it in hostEvents of the devtools Session or lint target")
     const quiet = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Read) }, hostEvents: [Ping] })
     expect(quiet.data.ok).toBe(true)
   })
 
+  it("keeps earlier declarations and schedule names: a later run without the option clears nothing", () => {
+    const shared = runtime()
+    expect(Lint.run({ runtime: shared, schedules: { update: Game.Schedule(Read) }, hostEvents: [Ping] }).data.ok).toBe(true)
+    expect(Lint.run({ runtime: shared, schedules: { update: Game.Schedule(Read) } }).data.ok).toBe(true)
+    const extra = Game.Schedule(Count)
+    shared.debug.nameSchedules({ extra })
+    Lint.run({ runtime: shared, schedules: { update: Game.Schedule(Read) } })
+    expect(shared.debug.describe().schedules.map((schedule) => schedule.name).sort()).toEqual(["extra", "update"])
+  })
+
   it("counts declared host reads as read", () => {
     const loud = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Emit) } })
-    expect(loud.text).toContain("declare it (debug.declareHostReads, or hostReads in a Session or lint target)")
+    expect(loud.text).toContain("list it in hostReads of the devtools Session or lint target")
     const quiet = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Emit) }, hostReads: [Ping] })
     expect(quiet.data.ok).toBe(true)
     // A host reader alone does not write the event.

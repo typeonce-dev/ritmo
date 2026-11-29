@@ -159,9 +159,9 @@ export interface Options<
   readonly describe?: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>> & {
     readonly [Name in NoInfer<Names>]?: "already a runnable schedule in schedules: give the described-only schedule another name"
   }
-  /** Events the host publishes with `runtime.send`: written, for the lints (see `Debug.Handle.declareHostEvents`). */
+  /** Events the host publishes with `runtime.send`: written, for the lints added to what the runtime already counts, never replacing it. */
   readonly hostEvents?: ReadonlyArray<Schema.EventDescriptor<S>>
-  /** Events the host reads (`runtime.events`, or a netcode session's `events`): read, for the lints (see `Debug.Handle.declareHostReads`). */
+  /** Events the host reads (`runtime.events`, or a netcode session's `events`): read, for the lints added to what the runtime already counts, never replacing it. */
   readonly hostReads?: ReadonlyArray<Schema.EventDescriptor<S>>
   /**
    * Checked after every frame of every run, in order; the first violation

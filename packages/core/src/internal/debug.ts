@@ -292,7 +292,7 @@ export interface DescribeInput {
   /** Findings provided services report through `Debug.serviceLints`, by service name. */
   readonly serviceLints: ReadonlyArray<readonly [string, ReadonlyArray<Debug.ServiceLint>]>
   readonly externallyWrittenEvents: ReadonlySet<string>
-  /** Events the host reads (`debug.declareHostReads`): read, for `event-never-read`. */
+  /** Events the host reads (`hostReads` of a devtools session or lint target): read, for `event-never-read`. */
   readonly hostReadEvents: ReadonlySet<string>
   /** Relations commands have tried to relate or reorder, by the queuing systems. */
   readonly relationMutations: ReadonlyMap<string, ReadonlySet<string>>
@@ -787,9 +787,9 @@ const queuedWithParents = (machine: Machine.StateMachine.Any, nextStates: Readon
 const fixFor = (code: Debug.Lint["code"], subject: string): string => {
   switch (code) {
     case "event-never-read":
-      return `read ${subject} in a system with Game.System.readEvent, or stop emitting it; if only a render schedule reads it, pass that schedule as describe-only; if the host reads it (runtime.events, or a netcode session's events), declare it (debug.declareHostReads, or hostReads in a Session or lint target)`
+      return `read ${subject} in a system with Game.System.readEvent, or stop emitting it; if only a render schedule reads it, pass that schedule as describe-only; if the host reads it (runtime.events, or a netcode session's events), list it in hostReads of the devtools Session or lint target`
     case "event-never-written":
-      return `emit ${subject} from a system with Game.System.writeEvent, or stop reading it; if the host sends it with runtime.send, declare it (debug.declareHostEvents, or hostEvents in a Session or lint target)`
+      return `emit ${subject} from a system with Game.System.writeEvent, or stop reading it; if the host sends it with runtime.send, list it in hostEvents of the devtools Session or lint target`
     case "next-state-never-applied":
       return `add Game.Schedule.applyStateTransitions(...) to a schedule that runs after the system that queues ${subject}`
     case "resource-changed-never-written":
