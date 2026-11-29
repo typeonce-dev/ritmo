@@ -96,11 +96,11 @@ export const defaultSkin = 0.01
 /**
  * Entry time in [0, 1] of the ray from (`ox`, `oy`) along (`dx`, `dy`) into
  * the circle at (`cx`, `cy`) of radius `r`, or `undefined` on a miss (or when
- * the ray starts inside or does not move).
- *
- * @category Queries
+ * the ray starts inside or does not move). Internal: games use
+ * {@link sweepCircleCircle}, which takes points and answers 0 for a start
+ * inside.
  */
-export const rayCircle = (ox: number, oy: number, dx: number, dy: number, cx: number, cy: number, r: number): number | undefined => {
+const rayCircle = (ox: number, oy: number, dx: number, dy: number, cx: number, cy: number, r: number): number | undefined => {
   const fx = ox - cx
   const fy = oy - cy
   const a = dx * dx + dy * dy
