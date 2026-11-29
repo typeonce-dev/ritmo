@@ -21,10 +21,12 @@ interface Log<T> {
   /** Batches are never mutated after `append`, so single-batch reads return them uncopied. */
   readonly batches: Array<ReadonlyArray<T>>
   readonly surviveRestore: Array<boolean>
+  /** Index of the first active batch in `ticks`/`batches`/`surviveRestore` (avoids front `splice`). */
+  head: number
   size: number
   /** Newest tick of any dropped batch. */
   droppedThrough: number
-  /** How many batches were ever dropped from the front: the position of `batches[0]` among all batches. */
+  /** How many batches were ever dropped from the front: the position of `batches[head]` among all batches. */
   base: number
   /** While a checkpoint is held: the dropped batches a rewind can put back. */
   grave: Grave<T> | undefined
@@ -69,8 +71,10 @@ const graveIndexOf = (grave: Grave<unknown>, position: number): number => {
 
 /** Where each stream's log stood when a checkpoint was taken. */
 export interface StreamMark {
-  readonly logs: ReadonlyMap<symbol, { readonly base: number; readonly end: number; readonly droppedThrough: number }>
+  readonly logs: ReadonlyMap<symbol, { readonly base: number; readonly end: number; readonly droppedThrough: number }> | undefined
 }
+
+const emptyStreamMark: StreamMark = { logs: undefined }
 
 /**
  * A registered reader's position: the tick of its previous completed run.
@@ -141,8 +145,8 @@ export const make = <T>(capacity: number): Streams<T> => {
   /** The tick of the last `clear`: a reader that ran before it missed what it dropped. */
   let clearedAt = 0
 
-  const firstAfter = (ticks: ReadonlyArray<number>, since: number): number => {
-    let low = 0
+  const firstAfter = (ticks: ReadonlyArray<number>, head: number, since: number): number => {
+    let low = head
     let high = ticks.length
     while (low < high) {
       const middle = (low + high) >>> 1
@@ -155,29 +159,47 @@ export const make = <T>(capacity: number): Streams<T> => {
   const logFor = (key: symbol): Log<T> => {
     let log = logs.get(key)
     if (log === undefined) {
-      log = { ticks: [], batches: [], surviveRestore: [], size: 0, droppedThrough: 0, base: 0, grave: undefined }
+      log = { ticks: [], batches: [], surviveRestore: [], head: 0, size: 0, droppedThrough: 0, base: 0, grave: undefined }
       logs.set(key, log)
     }
     return log
   }
 
+  const compact = (log: Log<T>): void => {
+    const head = log.head
+    if (head === 0) return
+    if (head === log.ticks.length) {
+      log.ticks.length = 0
+      log.batches.length = 0
+      log.surviveRestore.length = 0
+      log.head = 0
+      return
+    }
+    if (head >= 64 && head * 2 >= log.ticks.length) {
+      log.ticks.splice(0, head)
+      log.batches.splice(0, head)
+      log.surviveRestore.splice(0, head)
+      log.head = 0
+    }
+  }
+
   const dropFront = (log: Log<T>, count: number): void => {
     if (count === 0) return
-    for (let index = 0; index < count; index++) log.size -= log.batches[index]!.length
-    log.droppedThrough = Math.max(log.droppedThrough, log.ticks[count - 1]!)
+    const head = log.head
+    for (let index = 0; index < count; index++) log.size -= log.batches[head + index]!.length
+    log.droppedThrough = Math.max(log.droppedThrough, log.ticks[head + count - 1]!)
     const grave = log.grave
     if (grave !== undefined) {
       for (let index = 0; index < count && log.base + index < grave.end; index++) {
         grave.positions.push(log.base + index)
-        grave.ticks.push(log.ticks[index]!)
-        grave.batches.push(log.batches[index]!)
-        grave.surviveRestore.push(log.surviveRestore[index]!)
+        grave.ticks.push(log.ticks[head + index]!)
+        grave.batches.push(log.batches[head + index]!)
+        grave.surviveRestore.push(log.surviveRestore[head + index]!)
       }
     }
-    log.ticks.splice(0, count)
-    log.batches.splice(0, count)
-    log.surviveRestore.splice(0, count)
+    log.head = head + count
     log.base += count
+    compact(log)
   }
 
   return {
@@ -202,8 +224,8 @@ export const make = <T>(capacity: number): Streams<T> => {
     },
     since(key, since) {
       const log = logs.get(key)
-      if (log === undefined) return noValues
-      const start = firstAfter(log.ticks, since)
+      if (log === undefined || log.head === log.batches.length) return noValues
+      const start = firstAfter(log.ticks, log.head, since)
       const count = log.batches.length - start
       if (count === 0) return noValues
       if (count === 1) return log.batches[start]!
@@ -216,8 +238,8 @@ export const make = <T>(capacity: number): Streams<T> => {
     },
     eachBatch(key, since, visit) {
       const log = logs.get(key)
-      if (log === undefined) return
-      for (let index = firstAfter(log.ticks, since); index < log.batches.length; index++) {
+      if (log === undefined || log.head === log.batches.length) return
+      for (let index = firstAfter(log.ticks, log.head, since); index < log.batches.length; index++) {
         visit(log.batches[index]!, log.surviveRestore[index]!)
       }
     },
@@ -225,43 +247,63 @@ export const make = <T>(capacity: number): Streams<T> => {
       return Math.max(logs.get(key)?.droppedThrough ?? 0, clearedAt) > Math.max(since, registeredAt)
     },
     trim(windowBoundary) {
+      if (logs.size === 0) return
       for (const [key, log] of logs) {
+        const head = log.head
+        if (head === log.batches.length) continue
         let boundary = windowBoundary
         const cursors = readers.get(key)
         if (cursors !== undefined) {
           for (const cursor of cursors) boundary = Math.min(boundary, cursor.streamLastRun)
         }
-        let count = firstAfter(log.ticks, boundary)
+        let count = firstAfter(log.ticks, head, boundary) - head
         // No reader has run yet: a host message waits for the first one.
-        if (cursors === undefined || cursors.size === 0) {
-          const host = log.surviveRestore.indexOf(true)
-          if (host !== -1) count = Math.min(count, host)
+        if (count > 0 && (cursors === undefined || cursors.size === 0)) {
+          for (let index = 0; index < count; index++) {
+            if (log.surviveRestore[head + index]) {
+              count = index
+              break
+            }
+          }
         }
-        dropFront(log, count)
-        let overflow = 0
-        let size = log.size
-        while (size > capacity && overflow < log.batches.length) {
-          size -= log.batches[overflow]!.length
-          overflow++
+        if (count > 0) dropFront(log, count)
+        if (log.size > capacity) {
+          let overflow = 0
+          let size = log.size
+          const nextHead = log.head
+          const activeLen = log.batches.length - nextHead
+          while (size > capacity && overflow < activeLen) {
+            size -= log.batches[nextHead + overflow]!.length
+            overflow++
+          }
+          dropFront(log, overflow)
         }
-        dropFront(log, overflow)
       }
     },
     retract(tick) {
+      if (logs.size === 0) return
       for (const log of logs.values()) {
-        const start = firstAfter(log.ticks, tick)
+        if (log.head === log.batches.length) continue
+        const start = firstAfter(log.ticks, log.head, tick)
         for (let index = start; index < log.batches.length; index++) log.size -= log.batches[index]!.length
         log.ticks.length = start
         log.batches.length = start
         log.surviveRestore.length = start
+        if (log.head === log.ticks.length) {
+          log.ticks.length = 0
+          log.batches.length = 0
+          log.surviveRestore.length = 0
+          log.head = 0
+        }
       }
     },
     clear(tick) {
       clearedAt = tick
+      if (logs.size === 0) return
       for (const [key, log] of logs) {
         const ticks: Array<number> = []
         const batches: Array<ReadonlyArray<T>> = []
-        for (let index = 0; index < log.ticks.length; index++) {
+        for (let index = log.head; index < log.ticks.length; index++) {
           if (!log.surviveRestore[index]) continue
           ticks.push(log.ticks[index]!)
           batches.push(log.batches[index]!)
@@ -271,6 +313,7 @@ export const make = <T>(capacity: number): Streams<T> => {
           ticks,
           batches,
           surviveRestore: ticks.map(() => true),
+          head: 0,
           size: batches.reduce((size, batch) => size + batch.length, 0),
           droppedThrough: log.droppedThrough,
           base: 0,
@@ -279,9 +322,10 @@ export const make = <T>(capacity: number): Streams<T> => {
       }
     },
     mark() {
+      if (logs.size === 0) return emptyStreamMark
       const marked = new Map<symbol, { readonly base: number; readonly end: number; readonly droppedThrough: number }>()
       for (const [key, log] of logs) {
-        const end = log.base + log.batches.length
+        const end = log.base + (log.batches.length - log.head)
         log.grave ??= makeGrave(end)
         log.grave.end = end
         marked.set(key, { base: log.base, end, droppedThrough: log.droppedThrough })
@@ -289,8 +333,11 @@ export const make = <T>(capacity: number): Streams<T> => {
       return { logs: marked }
     },
     rewind(mark, tick) {
+      if (logs.size === 0) return
       for (const [key, log] of logs) {
-        const kept = mark.logs.get(key)
+        const kept = mark.logs?.get(key)
+        const head = log.head
+        const activeLen = log.batches.length - head
         const ticks: Array<number> = []
         const batches: Array<ReadonlyArray<T>> = []
         const surviveRestore: Array<boolean> = []
@@ -305,12 +352,12 @@ export const make = <T>(capacity: number): Streams<T> => {
             }
           }
           for (let index = Math.max(kept.base, log.base) - log.base; index < kept.end - log.base; index++) {
-            ticks.push(log.ticks[index]!)
-            batches.push(log.batches[index]!)
-            surviveRestore.push(log.surviveRestore[index]!)
+            ticks.push(log.ticks[head + index]!)
+            batches.push(log.batches[head + index]!)
+            surviveRestore.push(log.surviveRestore[head + index]!)
           }
         }
-        const from = firstAfter(log.ticks, tick)
+        const from = firstAfter(log.ticks, head, tick)
         for (let index = from; index < log.ticks.length; index++) {
           if (!log.surviveRestore[index]) continue
           ticks.push(log.ticks[index]!)
@@ -325,6 +372,7 @@ export const make = <T>(capacity: number): Streams<T> => {
         log.ticks.length = 0
         log.batches.length = 0
         log.surviveRestore.length = 0
+        log.head = 0
         for (let index = 0; index < ticks.length; index++) {
           log.ticks.push(ticks[index]!)
           log.batches.push(batches[index]!)
@@ -336,7 +384,7 @@ export const make = <T>(capacity: number): Streams<T> => {
           log.droppedThrough = kept.droppedThrough
         } else {
           // Every batch of a log made after the mark was published after it.
-          log.base += log.batches.length
+          log.base += activeLen
           if (log.grave !== undefined) {
             truncateGrave(log.grave, 0)
             log.grave.end = log.base
@@ -345,6 +393,7 @@ export const make = <T>(capacity: number): Streams<T> => {
       }
     },
     release(held) {
+      if (logs.size === 0) return
       for (const [key, log] of logs) {
         const grave = log.grave
         if (grave === undefined) continue
@@ -352,7 +401,7 @@ export const make = <T>(capacity: number): Streams<T> => {
         let end = 0
         let marked = false
         for (const mark of held) {
-          const kept = mark.logs.get(key)
+          const kept = mark.logs?.get(key)
           if (kept === undefined) continue
           marked = true
           from = Math.min(from, kept.base)
@@ -379,7 +428,7 @@ export const make = <T>(capacity: number): Streams<T> => {
         return {
           key,
           size: log?.size ?? 0,
-          oldestTick: log?.ticks[0],
+          oldestTick: log !== undefined && log.head < log.ticks.length ? log.ticks[log.head] : undefined,
           readers: [...(readers.get(key) ?? [])]
         }
       })

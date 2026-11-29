@@ -249,10 +249,13 @@ class CellRandom extends Mulberry32 {
 
   override next(): number {
     // Read the cell each time, so two generators over one cell share one sequence.
-    this.state = this.#cell.get()
-    const value = super.next()
-    this.#cell.set(this.state as State)
-    return value
+    const nextState = (this.#cell.get() + 0x6d2b79f5) >>> 0
+    this.state = nextState
+    this.#cell.set(nextState as State)
+    let t = nextState
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
 

@@ -179,15 +179,17 @@ export const system = <
   options: { readonly name: Name; readonly resource: R; readonly hold?: Hold }
 ): ClockSchedule<S, Root, R, Name, Hold> => {
   // Internally the descriptors are erased; the result type above carries the exact access.
-  const Sys = Game.System as unknown as (name: string, spec: object, run: (context: { readonly resources: { readonly clock: { update: (f: (time: Time) => Time) => void } } }) => void) => unknown
+  const Sys = Game.System as unknown as (name: string, spec: object, run: (context: { readonly resources: { readonly clock: { get: () => Time; set: (time: Time) => void } } }) => void) => unknown
   const Build = Game.Schedule as unknown as (...entries: ReadonlyArray<unknown>) => unknown
   const held = Game.Condition.or(...(options.hold ?? []))
   const write = { clock: Game.System.writeResource(options.resource) }
   const Hold = Sys(`${options.name}/Hold`, { resources: write, when: [held] }, ({ resources }) => {
-    resources.clock.update((time) => time.dt === 0 ? time : { step: time.step, hz: time.hz, dt: 0 })
+    const time = resources.clock.get()
+    if (time.dt !== 0) resources.clock.set({ step: time.step, hz: time.hz, dt: 0 })
   })
   const Advance = Sys(options.name, { resources: write, when: [Game.Condition.not(held)] }, ({ resources }) => {
-    resources.clock.update((time) => ({ step: time.step + 1, hz: time.hz, dt: 1 / time.hz }))
+    const time = resources.clock.get()
+    resources.clock.set({ step: time.step + 1, hz: time.hz, dt: 1 / time.hz })
   })
   return Build(Hold, Advance) as ClockSchedule<S, Root, R, Name, Hold>
 }
