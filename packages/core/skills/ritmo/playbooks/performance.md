@@ -8,6 +8,7 @@
 2. Name the system. Run the same scene in a `Session` over a runtime made with `debug: { hostClock }`, giving both the same real clock (`HostClock.test()`, which the debugging loop uses, makes every timing 0); `session.report()` lists the systems by total time. A `debug` runtime adds its own cost (the devtools README), so its timings rank the systems but are not the number to compare: that stays the step 1 measurement.
 3. Fix the cause in that system. The usual ones:
    - It calls `queries.x.rows()`, an object per entity each step: loop over `each()` and read `queries.x.data` (the `rows()` JSDoc).
+   - A hot per-frame flat numeric record (position, velocity, bounds) allocates on every write: declare it with `Descriptor.NumericRecord("Game/Position", ["x", "y"])` so it lives unboxed in planar `Float64Array` columns (note `Game.Query.changed` then compares fields by value, so writing an equal value is not a change).
    - It tests every body against every other: a broad phase ([`../references/spatial-grid.md`](../references/spatial-grid.md)).
    - It redoes work on entities that did not change: a `Game.Query.changed(...)` or `Game.Query.added(...)` filter visits only those written or added since its previous run. Work that may run less often runs when `Clock.every(time, duration)` is true; that changes results, so it is a mechanic change ([`mechanic.md`](mechanic.md)).
    - The report warns `population-growing`: entities that are never despawned, so every query that matches them grows.

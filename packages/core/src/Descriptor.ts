@@ -497,11 +497,18 @@ type NameInSecondCall<Constructor extends string> =
  * every other descriptor constructor). Use `unknown` for a value no system
  * reads, and `Descriptor.Tag` for a marker.
  *
+ * For a flat record of 1–8 required `number` fields (such as positions,
+ * velocities, or bounds), use {@link NumericRecord} instead: it stores fields
+ * unboxed in planar `Float64Array` columns (identically in debug and release)
+ * and `Game.Query.changed` compares each field by value so an equal value
+ * written again is not a change. Use `Component` for unsaved primitives,
+ * unions, or records with non-numeric/optional/nested fields.
+ *
  * @example
  * ```ts
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
  * // What an entity is, replaced with commands.insert and never written by a query:
  * const EnemyKind = Descriptor.Component<"grunt" | "boss">()("Game/EnemyKind", { immutable: true })
+ * const Label = Descriptor.Component<{ readonly text: string }>()("Game/Label")
  * ```
  */
 export const Component = <Value>(_name?: NameInSecondCall<"Component">): CheckedValue<"component", Value, <const Name extends string, const Options extends ComponentOptions = {}>(
@@ -516,19 +523,25 @@ export const Component = <Value>(_name?: NameInSecondCall<"Component">): Checked
  * (`setRaw`, `Game.Command.entryRaw`) and saved values are decoded by it,
  * and snapshots save its values through its `"~encode"`.
  *
- * Use this for every component a snapshot saves, and for values that should
- * never exist in the world in an unvalidated shape (vectors, sizes, ids).
- * `Raw` (what the raw APIs take) is the schema's saved form. The options
- * are {@link ComponentOptions}: `immutable`, and `meta` for each field's
- * unit, range, and hint ({@link FieldMeta}).
+ * Use {@link NumericRecord} instead when the component is a flat record of 1–8
+ * required plain numbers with no custom refinements (positions, velocities,
+ * sizes): `NumericRecord` is saveable out of the box, stores fields unboxed in
+ * planar `Float64Array` columns, and compares fields by value on
+ * `Game.Query.changed` (an equal value written again is not a change). Use
+ * `ConstructedComponent` for records with non-numeric, optional, or nested
+ * fields, or custom schema refinements (bounds, integers, brands). `Raw` (what
+ * the raw APIs take) is the schema's saved form. The options are
+ * {@link ComponentOptions}: `immutable`, and `meta` for each field's unit,
+ * range, and hint ({@link FieldMeta}).
  *
  * @example
  * ```ts
- * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
+ * // A record with a non-numeric field or schema refinement:
+ * const Loot = Descriptor.ConstructedComponent(z.object({ label: z.string(), amount: z.number().min(0) }))("Game/Loot")
  * // A tuning value that says what its number means:
- * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Game/Health", {
+ * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Game/Health", {
  *   meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left; 0 despawns the entity." } }
  * })
  * ```

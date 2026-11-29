@@ -10,6 +10,10 @@ import { number as finiteNumber, struct } from "./codecs.ts"
  * a single storage-agnostic reference model (with zero mode-specific branches)
  * after every step.
  *
+ * Soak without editing this file via environment variables:
+ *   RITMO_FUZZ_SEEDS=2000 RITMO_FUZZ_STEPS=120 pnpm --filter @typeonce/ritmo exec vitest run test/Runtime.storage-model.test.ts
+ *   RITMO_FUZZ_START=108 RITMO_FUZZ_SEEDS=1 RITMO_FUZZ_STEPS=120 pnpm --filter @typeonce/ritmo exec vitest run test/Runtime.storage-model.test.ts
+ *
  * Covers:
  * - `Descriptor.Component` (mixed primitives, boxed objects, optional/extra
  *   fields, non-plain class instances, arrays, symbols, null, undefined, NaN, -0)
@@ -756,10 +760,18 @@ const makeHarness = (debug: boolean) => {
   }
 }
 
+const envInt = (name: string, fallback: number): number => {
+  const raw = process.env[name]
+  if (raw === undefined || raw === "") return fallback
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
+}
+
 const INITIAL = 320
 const MAX_ENTITIES = 520
-const SEEDS = 4
-const STEPS = 80
+const SEED_START = envInt("RITMO_FUZZ_START", 1)
+const SEEDS = envInt("RITMO_FUZZ_SEEDS", 36)
+const STEPS = envInt("RITMO_FUZZ_STEPS", 120)
 
 const simulateDifferential = (seed: number, steps: number) => {
   const rng = random(seed)
@@ -907,6 +919,11 @@ const simulateDifferential = (seed: number, steps: number) => {
     for (const [id, before] of savedPlainC) if (refDiffers(before, plainCs.get(id))) pendingChangedPlainC.add(id)
 
     if (!applyDeferred) return
+    // Commands are queued while the system queries the pre-command world: a
+    // `removeCell(id)` followed by `despawn(id)` in the same run both queue
+    // because `queries.holders.get(id)` still sees `Cell` before `applyDeferred()`.
+    const heldCellBefore = new Set(cells.keys())
+    const aliveBefore = new Set(sides.keys())
     let spawnIdx = 0
     for (const cmd of plan.commands) {
       if (cmd.kind === "spawn") {
@@ -940,7 +957,7 @@ const simulateDifferential = (seed: number, steps: number) => {
           pendingAddedNumXY.add(id)
         }
       } else if (cmd.kind === "despawn") {
-        if (!cells.has(cmd.id)) continue
+        if (!heldCellBefore.has(cmd.id) || !sides.has(cmd.id)) continue
         sides.delete(cmd.id)
         cells.delete(cmd.id)
         wides.delete(cmd.id)
@@ -958,7 +975,7 @@ const simulateDifferential = (seed: number, steps: number) => {
         pendingChangedPlainC.delete(cmd.id)
         pendingAddedCell.delete(cmd.id)
         pendingAddedNumXY.delete(cmd.id)
-      } else if (sides.has(cmd.id)) {
+      } else if (aliveBefore.has(cmd.id) && sides.has(cmd.id)) {
         if (cmd.kind === "insertCell") {
           if (!cells.has(cmd.id)) pendingAddedCell.add(cmd.id)
           cells.set(cmd.id, mCell(cmd.spec, undefined))
@@ -1301,7 +1318,18 @@ const simulateDifferential = (seed: number, steps: number) => {
   applyModelPlan(setupPlan, setupIds, true)
   checkBoth(`seed ${seed}, setup`, true)
 
+  const CHECKPOINT_WINDOW = 16
+  let cpSeq = 0
+  const liveWindow: Array<number> = []
+  const recordCheckpoint = (): number => {
+    const id = ++cpSeq
+    liveWindow.push(id)
+    if (liveWindow.length > CHECKPOINT_WINDOW) liveWindow.shift()
+    return id
+  }
+
   const marks: Array<{
+    readonly cpId: number
     readonly relCp: ReturnType<typeof rel.runtime.checkpoint>
     readonly dbgCp: ReturnType<typeof dbg.runtime.checkpoint>
     readonly sides: typeof sides
@@ -1321,6 +1349,7 @@ const simulateDifferential = (seed: number, steps: number) => {
     const roll = rng.next()
     if (roll < 0.36) {
       if (rng.next() < 0.18) {
+        const preId = recordCheckpoint()
         const preRel = rel.runtime.checkpoint(rel.readers)
         const preDbg = dbg.runtime.checkpoint(dbg.readers)
         const p = writesPlan("ok")
@@ -1330,6 +1359,7 @@ const simulateDifferential = (seed: number, steps: number) => {
         dbg.runtime.tick(Game.Schedule(dbg.Run, dbg.Reader, dbg.PeerReader))
         expect(rel.runtime.rewind(preRel).ok, `${where} rel pre-write rewind`).toBe(true)
         expect(dbg.runtime.rewind(preDbg).ok, `${where} dbg pre-write rewind`).toBe(true)
+        liveWindow.length = liveWindow.indexOf(preId) + 1
       } else {
         const p = writesPlan("ok")
         rel.setPlan(p)
@@ -1398,6 +1428,7 @@ const simulateDifferential = (seed: number, steps: number) => {
       applyModelPlan(p, spawnedRel, true)
     } else if (roll < 0.92) {
       marks.push({
+        cpId: recordCheckpoint(),
         relCp: rel.runtime.checkpoint(rel.readers),
         dbgCp: dbg.runtime.checkpoint(dbg.readers),
         sides: new Map(sides),
@@ -1415,29 +1446,40 @@ const simulateDifferential = (seed: number, steps: number) => {
     } else if (marks.length > 0) {
       const at = rng.below(marks.length)
       const mark = marks[at]!
-      expect(rel.runtime.rewind(mark.relCp).ok, where).toBe(true)
-      expect(dbg.runtime.rewind(mark.dbgCp).ok, where).toBe(true)
-      marks.length = at + 1
-      sides = new Map(mark.sides)
-      cells = new Map(mark.cells)
-      wides = new Map(mark.wides)
-      numXYs = new Map(mark.numXYs)
-      numQuads = new Map(mark.numQuads)
-      optRecs = new Map(mark.optRecs)
-      plainCs = new Map(mark.plainCs)
-      highs = new Map(mark.highs)
-      highExcls = new Set(mark.highExcls)
-      flow = mark.flow
-      rel.setFlow(flow)
-      dbg.setFlow(flow)
-      pendingChangedCell = new Set()
-      pendingChangedWide = new Set()
-      pendingChangedNumXY = new Set()
-      pendingChangedNumQuad = new Set()
-      pendingChangedOptRec = new Set()
-      pendingChangedPlainC = new Set()
-      pendingAddedCell = new Set()
-      pendingAddedNumXY = new Set()
+      const windowIdx = liveWindow.indexOf(mark.cpId)
+      const expectOk = windowIdx !== -1
+      const relRw = rel.runtime.rewind(mark.relCp)
+      const dbgRw = dbg.runtime.rewind(mark.dbgCp)
+      expect(relRw.ok, `${where} rel rewind`).toBe(expectOk)
+      expect(dbgRw.ok, `${where} dbg rewind`).toBe(expectOk)
+      if (!expectOk) {
+        expect(relRw.ok ? undefined : relRw.error, where).toEqual({ _tag: "Released", reason: "window" })
+        expect(dbgRw.ok ? undefined : dbgRw.error, where).toEqual({ _tag: "Released", reason: "window" })
+        marks.splice(at, 1)
+      } else {
+        liveWindow.length = windowIdx + 1
+        marks.length = at + 1
+        sides = new Map(mark.sides)
+        cells = new Map(mark.cells)
+        wides = new Map(mark.wides)
+        numXYs = new Map(mark.numXYs)
+        numQuads = new Map(mark.numQuads)
+        optRecs = new Map(mark.optRecs)
+        plainCs = new Map(mark.plainCs)
+        highs = new Map(mark.highs)
+        highExcls = new Set(mark.highExcls)
+        flow = mark.flow
+        rel.setFlow(flow)
+        dbg.setFlow(flow)
+        pendingChangedCell = new Set()
+        pendingChangedWide = new Set()
+        pendingChangedNumXY = new Set()
+        pendingChangedNumQuad = new Set()
+        pendingChangedOptRec = new Set()
+        pendingChangedPlainC = new Set()
+        pendingAddedCell = new Set()
+        pendingAddedNumXY = new Set()
+      }
     }
 
     checkBoth(where, step % 15 === 0)
@@ -1445,12 +1487,14 @@ const simulateDifferential = (seed: number, steps: number) => {
 }
 
 describe("differential storage fuzz (debug vs release vs unified model)", () => {
-  it.each(Array.from({ length: SEEDS }, (_, i) => i + 1))(
-    "debug and release runtimes agree with each other and the model on seed %i",
-    (seed) => {
-      simulateDifferential(seed, STEPS)
+  it(
+    `debug and release runtimes agree with each other and the model across ${SEEDS} seeds (${STEPS} steps each, starting at ${SEED_START})`,
+    () => {
+      for (let seed = SEED_START; seed < SEED_START + SEEDS; seed++) {
+        simulateDifferential(seed, STEPS)
+      }
     },
-    60_000
+    Math.max(120_000, SEEDS * 5_000)
   )
 
   it("stamps changes when a commit writes whole words, with no change log yet", () => {
