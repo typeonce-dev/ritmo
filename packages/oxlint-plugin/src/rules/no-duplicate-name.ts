@@ -43,7 +43,8 @@ export default defineRule({
         const name = stringValue(info.nameArg)
         if (name === undefined) return
         const scope = context.sourceCode.getScope(node)
-        const key = `${info.category}:${name}`
+        const owner = node.callee.type === "MemberExpression" ? context.sourceCode.getText(node.callee.object) : ""
+        const key = `${owner}:${info.category}:${name}`
         let seen = seenByScope.get(scope)
         if (seen === undefined) {
           seen = new Map()

@@ -4,15 +4,7 @@ import type { ESTree } from "@oxlint/plugins"
 import { calledMethod, docsUrl, propertyName } from "../internal/ast.ts"
 import { createSystemTracker, isFunction } from "../internal/system.ts"
 
-const interactiveTag = /<(?:button|input|select|textarea|a|details|summary|dialog)\b|tabindex\b/i
 const renderFunctionName = /^(?:render|draw|update|sync|refresh|paint)/i
-
-const staticText = (node: ESTree.Node): string => {
-  if (node.type === "Literal" && typeof node.value === "string") return node.value
-  if (node.type === "TemplateLiteral") return node.quasis.map((q) => q.value.raw).join("")
-  if (node.type === "BinaryExpression" && node.operator === "+") return staticText(node.left) + staticText(node.right)
-  return ""
-}
 
 const enclosingFunctionName = (node: ESTree.Node): string | undefined => {
   for (let current = node.parent; current; current = current.parent) {
@@ -57,7 +49,7 @@ export default defineRule({
         if (node.left.type !== "MemberExpression") return
         const prop = propertyName(node.left)
         if (prop !== "innerHTML" && prop !== "outerHTML") return
-        if (!inRenderContext(node) && !interactiveTag.test(staticText(node.right))) return
+        if (!inRenderContext(node)) return
         context.report({ node, messageId: "rewrite", data: { op: `${context.sourceCode.getText(node.left)} = ...` } })
       },
       CallExpression(node) {

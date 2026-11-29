@@ -16,17 +16,26 @@ const intlConstructors = new Set([
   "Intl.DurationFormat"
 ])
 
-const isInsideFunction = (node: ESTree.Node): boolean => {
+const enclosingFunction = (node: ESTree.Node): ESTree.Node | undefined => {
   for (let current = node.parent; current; current = current.parent) {
-    if (isFunction(current)) return true
+    if (isFunction(current)) return current
+  }
+  return undefined
+}
+
+const insideReturn = (fn: ESTree.Node, outer: ESTree.Node): boolean => {
+  for (let current = fn.parent; current && current !== outer; current = current.parent) {
+    if (current.type === "CallExpression") return false
+    if (current.type === "ReturnStatement") return true
   }
   return false
 }
 
 /**
  * Constructing an `Intl.*` formatter is expensive compared to calling `.format()`.
- * Create each formatter once at module level rather than inside a message or
- * render function.
+ * Create each formatter once at module level (or inside a one-time factory that
+ * captures it for returned functions) rather than constructing and calling it
+ * inside a message or render function.
  */
 export default defineRule({
   meta: {
@@ -46,7 +55,21 @@ export default defineRule({
       NewExpression(node) {
         const name = globalPath(context, node.callee)
         if (name === undefined || !intlConstructors.has(name)) return
-        if (!isInsideFunction(node)) return
+        const fn = enclosingFunction(node)
+        if (fn === undefined) return
+        // Allow one-time locale factories: `const make = (loc) => { const fmt = new Intl.NumberFormat(loc); return (n) => fmt.format(n) }`
+        // where the constructed formatter is stored in a variable and only referenced inside inner functions (not used directly in `fn`).
+        const decl = node.parent
+        if (decl?.type === "VariableDeclarator" && decl.init === node) {
+          const vars = context.sourceCode.getDeclaredVariables(decl)
+          const refs = vars.flatMap((v) => v.references.filter((r) => r.identifier !== decl.id))
+          if (refs.length > 0 && refs.every((r) => {
+            const refFn = enclosingFunction(r.identifier)
+            return refFn !== undefined && refFn !== fn && insideReturn(refFn, fn)
+          })) {
+            return
+          }
+        }
         context.report({ node, messageId: "insideFunction", data: { name } })
       }
     }

@@ -31,10 +31,19 @@ export default defineRule({
     schema: []
   },
   create(context) {
-    const { variableOf, systemOf } = createSystemTracker(context, true)
-    // Maps variable -> earliest end-offset where it was handed to a world write.
-    const handedAt = new Map<unknown, number>()
+    const { variableOf, systemOf, contextPath } = createSystemTracker(context, true)
+    // Maps variable -> list of intervals [handedEnd, nextReassignStart] where the variable holds a world-owned value.
+    const events = new Map<unknown, Array<{ readonly kind: "hand" | "reassign"; readonly at: number }>>()
     const pendingMutations: Array<{ readonly variable: unknown; readonly name: string; readonly node: ESTree.Node }> = []
+
+    const pushEvent = (variable: unknown, kind: "hand" | "reassign", at: number): void => {
+      let list = events.get(variable)
+      if (list === undefined) {
+        list = []
+        events.set(variable, list)
+      }
+      list.push({ kind, at })
+    }
 
     const markHanded = (expr: ESTree.Node | undefined, endOffset: number): void => {
       if (expr === undefined || expr.type === "SpreadElement") return
@@ -42,8 +51,16 @@ export default defineRule({
       if (node.type !== "Identifier") return
       const variable = variableOf(node)
       if (variable === undefined) return
-      const prev = handedAt.get(variable)
-      if (prev === undefined || endOffset < prev) handedAt.set(variable, endOffset)
+      pushEvent(variable, "hand", endOffset)
+    }
+
+    const isWorldWriteReceiver = (receiver: ESTree.Node): boolean => {
+      const path = contextPath(receiver)
+      if (path === undefined) return false
+      const head = path[0]
+      if (head === "resources" || head === "events") return path.length >= 2
+      if (head === "queries") return path.length >= 4 && path[2] === "data"
+      return false
     }
 
     const recordMutation = (target: ESTree.Node, reportNode: ESTree.Node): void => {
@@ -62,8 +79,7 @@ export default defineRule({
         if (systemOf(node) === undefined) return
         const method = calledMethod(node)
         if (method === undefined) return
-        if (writeMethods.has(method) && node.callee.type === "MemberExpression") {
-          // `data.pos.set(entity, next)` (2 args) or `resources.x.set(next)` / `events.x.emit(next)` (1 arg).
+        if (writeMethods.has(method) && node.callee.type === "MemberExpression" && isWorldWriteReceiver(node.callee.object)) {
           const valueArg = method === "emit" ? node.arguments[0]
             : node.arguments.length >= 2 ? node.arguments[1]
             : node.arguments[0]
@@ -76,11 +92,17 @@ export default defineRule({
             }
           }
         }
-        if (mutatingMethods.has(method) && node.callee.type === "MemberExpression") {
+        if (mutatingMethods.has(method) && node.callee.type === "MemberExpression" && !isWorldWriteReceiver(node.callee.object)) {
           recordMutation(node.callee.object, node)
         }
       },
       AssignmentExpression(node) {
+        if (systemOf(node) === undefined) return
+        if (node.left.type === "Identifier") {
+          const variable = variableOf(node.left)
+          if (variable !== undefined) pushEvent(variable, "reassign", node.range[1])
+          return
+        }
         if (node.left.type === "MemberExpression") {
           recordMutation(node.left, node)
         }
@@ -92,8 +114,15 @@ export default defineRule({
       },
       "Program:exit"() {
         for (const { variable, name, node } of pendingMutations) {
-          const at = handedAt.get(variable)
-          if (at !== undefined && node.range[0] > at) {
+          const list = events.get(variable)
+          if (list === undefined) continue
+          const sorted = list.slice().sort((a, b) => a.at - b.at)
+          let handed = false
+          for (const ev of sorted) {
+            if (ev.at >= node.range[0]) break
+            handed = ev.kind === "hand"
+          }
+          if (handed) {
             context.report({ node, messageId: "mutatedAfterWrite", data: { name } })
           }
         }

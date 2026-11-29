@@ -83,4 +83,28 @@ describe("ritmo-devtools lint", () => {
   it("exits 0 when there is no warning", () => {
     expect(runCli({ LINT_QUIET: "1" })).toMatchObject({ status: 0 })
   })
+
+  it.each([
+    ["save-shape-change-without-migration.ts", "warning save-schema-changed"],
+    ["save-shape-unpinned.ts", "warning save-schema-unpinned"],
+    ["save-shape-undescribable-schema.ts", "warning save-schema-undescribable"],
+    ["upgrade-023-snapshot-queued-commands.ts", "warning queued-commands-unapplied"],
+    ["upgrade-023-rendersync-written-renderable.ts", "warning rendersync-written-renderable"],
+    ["core-render-writes-saved-world.ts", "warning render-writes-saved-world"],
+    ["upgrade-023-transient-read-before-write.ts", "warning read-before-write"]
+  ])("exits non-zero for new warning-level lint fixture %s (%s)", (fixture, expected) => {
+    const fixturePath = fileURLToPath(new URL(`../../../integration/holes/${fixture}`, import.meta.url))
+    let status = 0
+    let output = ""
+    try {
+      output = execFileSync(process.execPath, [cli, "lint", fixturePath], { encoding: "utf8" })
+    } catch (error) {
+      const failed = error instanceof Error && "status" in error && "stdout" in error ? error : undefined
+      status = typeof failed?.status === "number" ? failed.status : -1
+      output = typeof failed?.stdout === "string" ? failed.stdout : ""
+    }
+    expect(status, output).toBe(1)
+    expect(output).toContain(expected)
+    expect(output).toContain("fix:")
+  })
 })
