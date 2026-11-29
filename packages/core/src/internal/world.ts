@@ -5,13 +5,16 @@
  *
  * - every component ordinal has a store: its values in pages of
  *   `PAGE_SIZE` entities indexed by entity id (`ABSENT` marks an entity
- *   without it), next to the tick each value was added and last changed at.
- *   A page exists while one of its entities holds the component: one left
- *   empty leaves its store, so ids no entity holds any more cost nothing
- * - every live entity is one `EntityRecord`: its id, the ordinals it holds,
- *   and its cached query matches
- * - every component ordinal keeps the set of records that currently have it,
- *   so a query only visits entities that carry its rarest required component
+ *   without it), next to the tick each value was added and (when tracked or
+ *   checkpointed) last changed at. A page exists while one of its entities
+ *   holds the component: one left empty leaves its store, so ids no entity
+ *   holds any more cost nothing
+ * - every live entity is one `EntityRecord` stored in paged arrays indexed by
+ *   id (`recordPages`), holding a 32-bit `heldMask` for ordinals 0..31 (and
+ *   an overflow `heldExtra` array only when an entity holds ordinal >= 32)
+ * - every component ordinal keeps a live `memberCount` and walks its own
+ *   sorted store pages on full query rebuilds, eliminating per-component `Set`
+ *   maintenance on spawn and despawn
  * - every component ordinal and relation keeps a membership version, bumped on
  *   structural change, so queries know when their cached match set is stale
  * - `added`/`changed` filters compare a value's ticks with the tick of the
@@ -19,10 +22,11 @@
  *
  * A system run is a transaction. The first write to a slot keeps its old
  * value on the page (`saved`, `before`); commit compares each such slot with
- * its old value and stamps the changed tick of every value that differs (so
- * writing an equal value is not a change); rollback puts the old values back.
- * Ticks move only at commit, so a running system never sees its own writes as
- * changes.
+ * its old value and stamps the changed tick of every value that differs (or
+ * skips change-tick stamping entirely when no reader tracks changes on that
+ * ordinal and no checkpoint/phase is active); rollback puts the old values
+ * back. Ticks move only at commit, so a running system never sees its own
+ * writes as changes.
  *
  * Ordinals are assigned per world from the schema, in schema order. Component
  * identity is the descriptor key, which is derived from `(kind, name)`; a bound
@@ -68,6 +72,8 @@ export interface Page {
   values: Array<unknown>
   numbers: Float64Array
   added: Float64Array
+  /** Whether `added` is shared with a checkpoint mark and must be copied before structural mutation. */
+  addedShared: boolean
   changed: Float64Array
   /** Entities on the page that hold the component. */
   count: number
@@ -116,9 +122,9 @@ const filled = (value: unknown): Array<unknown> => {
   return array
 }
 
-const emptyValues: Array<unknown> = filled(ABSENT)
-const emptyTicks = new Float64Array(PAGE_SIZE)
-const emptyNumbers = new Float64Array(PAGE_SIZE).fill(NaN)
+export const emptyValues: Array<unknown> = filled(ABSENT)
+export const emptyTicks = new Float64Array(PAGE_SIZE)
+export const emptyNumbers = new Float64Array(PAGE_SIZE).fill(NaN)
 
 /** The page's `numbers`, created on its first number. */
 export const numbersOf = (page: Page): Float64Array =>
@@ -146,25 +152,43 @@ export interface EntityRecord {
    */
   readonly entityId: Entity.EntityId<any, any>
   /**
-   * Ordinals of the components the entity holds, ascending.
+   * Bitmask of held component ordinals 0..31.
    */
-  readonly held: Array<number>
+  heldMask: number
   /**
-   * The same set as bits (ordinal `n` is bit `n & 31` of word `n >>> 5`), so
-   * a query's structure check is one load per component. Missing words read
-   * as `undefined`, which `&` turns into 0.
+   * Overflow 32-bit words for ordinals >= 32 (word 0 holds ordinals 32..63, etc.).
+   * `undefined` whenever the entity holds no ordinal >= 32.
    */
-  readonly heldBits: Array<number>
+  heldExtra: Array<number> | undefined
   /** The name of the component at an ordinal, for error messages (shared by the world's records). */
   readonly nameAt: (ordinal: number) => string
   alive: boolean
 }
 
-/** Inserts `ordinal` into an ascending list (an entity's held components, a handful). */
-const insertSorted = (list: Array<number>, ordinal: number): void => {
-  let index = list.length
-  while (index > 0 && list[index - 1]! > ordinal) index--
-  list.splice(index, 0, ordinal)
+export const hasOrdinal = (record: EntityRecord, ordinal: number): boolean =>
+  ordinal < 32
+    ? (record.heldMask & (1 << ordinal)) !== 0
+    : record.heldExtra !== undefined && ((record.heldExtra[(ordinal >>> 5) - 1]! & (1 << (ordinal & 31))) !== 0)
+
+export const forEachHeld = (record: EntityRecord, visit: (ordinal: number) => void): void => {
+  let bits = record.heldMask | 0
+  while (bits !== 0) {
+    const lowest = bits & -bits
+    visit(31 - Math.clz32(lowest))
+    bits ^= lowest
+  }
+  const extra = record.heldExtra
+  if (extra !== undefined) {
+    for (let word = 0; word < extra.length; word++) {
+      let ebits = extra[word]! | 0
+      const base = (word + 1) << 5
+      while (ebits !== 0) {
+        const lowest = ebits & -ebits
+        visit(base + 31 - Math.clz32(lowest))
+        ebits ^= lowest
+      }
+    }
+  }
 }
 
 /** Whether a write replaced a value with a different one; `NaN` equals itself. */
@@ -172,16 +196,24 @@ const differs = (before: unknown, after: unknown): boolean =>
   before !== after && (before === before || after === after)
 
 /**
- * An append-only list of entity ids with the change tick each entry was
- * recorded at. Ticks are non-decreasing, so readers binary-search their start.
+ * An append-only list of entity ids with per-tick runs (`runTicks`, `runEnds`
+ * in absolute log positions) and a `head` cursor so front trims are O(1)
+ * amortized and never push a tick per entity.
  */
 interface TickLog {
   readonly ids: Array<number>
-  readonly ticks: Array<number>
+  /** Index in `ids` of the first active entry (at absolute position `base`). */
+  head: number
+  /** Per-tick runs: `runTicks[i]` covers positions `[prevEnd, runEnds[i])`. */
+  readonly runTicks: Array<number>
+  readonly runEnds: Array<number>
+  runHead: number
   /** Newest tick of any dropped entry. */
   droppedThrough: number
-  /** How many entries were ever dropped from the front: the position of `ids[0]` among all entries. */
+  /** Absolute position of `ids[head]` among all entries ever appended. */
   base: number
+  /** Absolute position of the next appended entry (`base + (ids.length - head)`). */
+  tailPos: number
   /** While a checkpoint is held: the dropped entries a rewind can put back. */
   grave: Grave | undefined
 }
@@ -189,10 +221,7 @@ interface TickLog {
 /**
  * Entries dropped since the oldest held mark was taken, with their
  * positions, oldest first. Only those before `end`, where the log stood when
- * the newest mark was taken, are kept: no rewind brings back an entry made
- * after every held mark, so one mark held for long keeps no more than the
- * log held when it was taken. (A reader outside the rewound schedule had
- * read every such entry before it was dropped, or lagged.)
+ * the newest mark was taken, are kept.
  */
 interface Grave {
   readonly positions: Array<number>
@@ -201,7 +230,17 @@ interface Grave {
   end: number
 }
 
-const makeLog = (): TickLog => ({ ids: [], ticks: [], droppedThrough: 0, base: 0, grave: undefined })
+const makeLog = (): TickLog => ({
+  ids: [],
+  head: 0,
+  runTicks: [],
+  runEnds: [],
+  runHead: 0,
+  droppedThrough: 0,
+  base: 0,
+  tailPos: 0,
+  grave: undefined
+})
 
 /** Forgets the entries of `grave` from `index` on. */
 const truncateGrave = (grave: Grave, index: number): void => {
@@ -223,54 +262,109 @@ const graveIndexOf = (grave: Grave, position: number): number => {
 }
 
 const appendLog = (log: TickLog, id: number, tick: number): void => {
+  const nextEnd = log.tailPos + 1
+  log.tailPos = nextEnd
   log.ids.push(id)
-  log.ticks.push(tick)
+  const runLen = log.runTicks.length
+  if (runLen > log.runHead && log.runTicks[runLen - 1] === tick) {
+    log.runEnds[runLen - 1] = nextEnd
+  } else {
+    log.runTicks.push(tick)
+    log.runEnds.push(nextEnd)
+  }
 }
 
 /** Drops every entry of `log` with no mark held: nothing can bring them back. */
 const forgetLog = (log: TickLog): void => {
-  log.base += log.ids.length
+  log.base = log.tailPos
   log.ids.length = 0
-  log.ticks.length = 0
+  log.head = 0
+  log.runTicks.length = 0
+  log.runEnds.length = 0
+  log.runHead = 0
   log.grave = undefined
 }
 
-/**
- * Index of the first entry recorded after `since`.
- */
-const firstAfter = (log: TickLog, since: number): number => {
-  let low = 0
-  let high = log.ticks.length
+/** Absolute position of the first active entry recorded after `since`. */
+const firstAfterPos = (log: TickLog, since: number): number => {
+  let low = log.runHead
+  const len = log.runTicks.length
+  if (low === len) return log.tailPos
+  // Fast check: newest tick is <= since -> nothing after `since`.
+  if (log.runTicks[len - 1]! <= since) return log.tailPos
+  // Fast check: oldest tick is > since -> everything from `base`.
+  if (log.runTicks[low]! > since) return log.base
+  let high = len
   while (low < high) {
     const middle = (low + high) >>> 1
-    if (log.ticks[middle]! > since) high = middle
+    if (log.runTicks[middle]! > since) high = middle
     else low = middle + 1
   }
-  return low
+  return low === log.runHead ? log.base : log.runEnds[low - 1]!
+}
+
+/** Tick of the active entry at absolute position `pos`. */
+const tickAtPos = (log: TickLog, pos: number): number => {
+  let low = log.runHead
+  let high = log.runEnds.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (log.runEnds[middle]! > pos) high = middle
+    else low = middle + 1
+  }
+  return log.runTicks[low]!
+}
+
+const compactLog = (log: TickLog): void => {
+  const head = log.head
+  if (head === 0) return
+  if (head === log.ids.length) {
+    log.ids.length = 0
+    log.head = 0
+    log.runTicks.length = 0
+    log.runEnds.length = 0
+    log.runHead = 0
+    return
+  }
+  if (head >= 512 && head * 2 >= log.ids.length) {
+    log.ids.splice(0, head)
+    log.head = 0
+  }
+  if (log.runHead >= 64 && log.runHead * 2 >= log.runTicks.length) {
+    log.runTicks.splice(0, log.runHead)
+    log.runEnds.splice(0, log.runHead)
+    log.runHead = 0
+  }
 }
 
 const dropFront = (log: TickLog, count: number): void => {
-  if (count > 0) {
-    log.droppedThrough = Math.max(log.droppedThrough, log.ticks[count - 1]!)
-    const grave = log.grave
-    if (grave !== undefined) {
-      for (let index = 0; index < count && log.base + index < grave.end; index++) {
-        grave.positions.push(log.base + index)
-        grave.ids.push(log.ids[index]!)
-        grave.ticks.push(log.ticks[index]!)
-      }
+  if (count <= 0) return
+  const oldBase = log.base
+  const newBase = oldBase + count
+  const lastDroppedTick = tickAtPos(log, newBase - 1)
+  if (lastDroppedTick > log.droppedThrough) log.droppedThrough = lastDroppedTick
+  const grave = log.grave
+  if (grave !== undefined) {
+    let run = log.runHead
+    const head = log.head
+    for (let index = 0; index < count && oldBase + index < grave.end; index++) {
+      const pos = oldBase + index
+      while (log.runEnds[run]! <= pos) run++
+      grave.positions.push(pos)
+      grave.ids.push(log.ids[head + index]!)
+      grave.ticks.push(log.runTicks[run]!)
     }
-    log.ids.splice(0, count)
-    log.ticks.splice(0, count)
-    log.base += count
   }
+  log.head += count
+  log.base = newBase
+  while (log.runHead < log.runEnds.length && log.runEnds[log.runHead]! <= newBase) log.runHead++
+  compactLog(log)
 }
 
-/**
- * Drops entries recorded at or before `boundary`.
- */
+/** Drops entries recorded at or before `boundary`. */
 const trimLog = (log: TickLog, boundary: number): void => {
-  dropFront(log, firstAfter(log, boundary))
+  const after = firstAfterPos(log, boundary)
+  if (after > log.base) dropFront(log, after - log.base)
 }
 
 /**
@@ -291,12 +385,14 @@ const trimHeldLog = (
   readers: ReadonlySet<LifecycleCursor> | undefined,
   capacity: number
 ): void => {
+  if (log.base === log.tailPos) return
   let boundary = windowBoundary
   if (readers !== undefined) {
     for (const reader of readers) boundary = Math.min(boundary, reader.lastRun)
   }
   trimLog(log, boundary)
-  if (log.ids.length > capacity) dropFront(log, log.ids.length - capacity)
+  const active = log.tailPos - log.base
+  if (active > capacity) dropFront(log, active - capacity)
 }
 
 /** A page as it was when a checkpoint mark was taken. Empty pages keep the shared empty arrays. */
@@ -311,8 +407,8 @@ interface KeptPage {
 /** An entity as it was when a mark was taken: its record, or `undefined` when the id was not alive then. */
 interface KeptRecord {
   readonly record: EntityRecord | undefined
-  readonly held: ReadonlyArray<number>
-  readonly heldBits: ReadonlyArray<number>
+  readonly heldMask: number
+  readonly heldExtra: ReadonlyArray<number> | undefined
 }
 
 /** Where a removed or despawned log stood when a mark was taken: entries at positions `base` to `end`. */
@@ -323,10 +419,8 @@ interface KeptLog {
 }
 
 /**
- * A checkpoint's hold on the world. From the moment it is taken until the
- * next mark, the first change to a page, an entity's components, a
- * relation, or a scope keeps what it replaced here; rewinding to a mark
- * puts back what it and every newer mark kept, oldest last.
+ * A checkpoint's hold on the world. Maps are allocated lazily on first change
+ * after the mark so taking a checkpoint allocates nothing for untouched areas.
  */
 export interface WorldMark {
   readonly id: number
@@ -335,26 +429,22 @@ export interface WorldMark {
   /** The tick the frame it was taken in started at: the next frame's trim boundary. */
   readonly frameStart: number
   readonly nextEntity: number
-  readonly pages: Map<Page, KeptPage>
-  readonly records: Map<number, KeptRecord>
+  pages: Map<Page, KeptPage> | undefined
+  records: Map<number, KeptRecord> | undefined
   /** Per relation key, each source's target then (`undefined`: none). */
-  readonly targets: Map<symbol, Map<number, number | undefined>>
+  targets: Map<symbol, Map<number, number | undefined>> | undefined
   /** Per relation key, each target's sources then (`undefined`: none). */
-  readonly sources: Map<symbol, Map<number, ReadonlyArray<number> | undefined>>
+  sources: Map<symbol, Map<number, ReadonlyArray<number> | undefined>> | undefined
   /** Per scope key, its members then (`undefined`: no members). */
-  readonly scopes: Map<symbol, ReadonlySet<number> | undefined>
+  scopes: Map<symbol, ReadonlySet<number> | undefined> | undefined
   /** Per entity, its scope then (`undefined`: none). */
-  readonly entityScopes: Map<number, symbol | undefined>
-  readonly removedLogs: ReadonlyArray<KeptLog | undefined>
+  entityScopes: Map<number, symbol | undefined> | undefined
+  readonly removedLogs: ReadonlyArray<KeptLog | undefined> | undefined
   readonly despawnedLog: KeptLog
 }
 
 /**
- * What a rewind changed, for readers that did not rewind: per component
- * ordinal, the entities whose value was written after the mark, gained the
- * component back, or lost it (with the tick it had been added at); entities
- * that stopped existing; and the removed and despawned records made after
- * the mark, which the rewind took back, with their ticks.
+ * What a rewind changed, for readers that did not rewind.
  */
 export interface WorldRewind {
   readonly tick: number
@@ -366,10 +456,13 @@ export interface WorldRewind {
   readonly despawnedAfter: ReadonlyArray<readonly [id: number, tick: number]>
 }
 
-const absentRecord: KeptRecord = { record: undefined, held: [], heldBits: [] }
+const emptyMap = new Map<never, never>()
+const emptySet = new Set<never>()
+const emptyArray: ReadonlyArray<never> = []
+const absentRecord: KeptRecord = { record: undefined, heldMask: 0, heldExtra: undefined }
 
 const keptLog = (log: TickLog): KeptLog => {
-  const end = log.base + log.ids.length
+  const end = log.tailPos
   log.grave ??= { positions: [], ids: [], ticks: [], end }
   log.grave.end = end
   return { base: log.base, end, droppedThrough: log.droppedThrough }
@@ -379,9 +472,8 @@ const keptLog = (log: TickLog): KeptLog => {
  * Puts a removed or despawned log back to what it held at `kept` (empty when
  * the log did not exist then), and returns the entries made after it.
  */
-const rewindLog = (log: TickLog, kept: KeptLog | undefined): Array<readonly [id: number, tick: number]> => {
+const rewindLog = (log: TickLog, kept: KeptLog | undefined, collectAfter: boolean): Array<readonly [id: number, tick: number]> => {
   const after: Array<readonly [number, number]> = []
-  // Without a kept position every entry was made after the mark.
   const end = kept === undefined ? -1 : kept.end
   const grave = log.grave
   const ids: Array<number> = []
@@ -392,25 +484,33 @@ const rewindLog = (log: TickLog, kept: KeptLog | undefined): Array<readonly [id:
       if (kept !== undefined && position >= kept.base && position < end) {
         ids.push(grave.ids[index]!)
         ticks.push(grave.ticks[index]!)
-      } else if (position >= end) after.push([grave.ids[index]!, grave.ticks[index]!])
+      } else if (collectAfter && position >= end) {
+        after.push([grave.ids[index]!, grave.ticks[index]!])
+      }
     }
   }
-  for (let index = 0; index < log.ids.length; index++) {
+  const activeLen = log.tailPos - log.base
+  let run = log.runHead
+  const head = log.head
+  for (let index = 0; index < activeLen; index++) {
     const position = log.base + index
+    while (log.runEnds[run]! <= position) run++
+    const t = log.runTicks[run]!
     if (position < end) {
-      ids.push(log.ids[index]!)
-      ticks.push(log.ticks[index]!)
-    } else after.push([log.ids[index]!, log.ticks[index]!])
+      ids.push(log.ids[head + index]!)
+      ticks.push(t)
+    } else if (collectAfter) {
+      after.push([log.ids[head + index]!, t])
+    }
   }
   if (kept === undefined) {
-    log.base += log.ids.length
+    log.base = log.tailPos
     if (grave !== undefined) {
       truncateGrave(grave, 0)
       grave.end = log.base
     }
   } else {
     if (grave !== undefined) {
-      // What comes back is in the log again, and the mark is the newest held.
       truncateGrave(grave, graveIndexOf(grave, kept.base))
       grave.end = kept.end
     }
@@ -418,10 +518,13 @@ const rewindLog = (log: TickLog, kept: KeptLog | undefined): Array<readonly [id:
     log.droppedThrough = kept.droppedThrough
   }
   log.ids.length = 0
-  log.ticks.length = 0
+  log.head = 0
+  log.runTicks.length = 0
+  log.runEnds.length = 0
+  log.runHead = 0
+  log.tailPos = log.base
   for (let index = 0; index < ids.length; index++) {
-    log.ids.push(ids[index]!)
-    log.ticks.push(ticks[index]!)
+    appendLog(log, ids[index]!, ticks[index]!)
   }
   return after
 }
@@ -441,7 +544,6 @@ const releaseLog = (log: TickLog, kept: ReadonlyArray<KeptLog | undefined>, held
     from = Math.min(from, entry.base)
     end = Math.max(end, entry.end)
   }
-  // Past the newest mark still held: released with the newer ones.
   truncateGrave(grave, graveIndexOf(grave, end))
   grave.end = end
   const drop = graveIndexOf(grave, from)
@@ -463,12 +565,25 @@ type ComponentDescriptor = Descriptor<"component", string, any>
 
 const noSources: ReadonlyArray<number> = Object.freeze([])
 
+/** Zero-allocation view into a tick log slice. */
+export interface CandidateSlice {
+  readonly ids: ReadonlyArray<number>
+  readonly start: number
+  readonly end: number
+}
+
+/** Per-ordinal cache for pure single-component `changed(X)` query results. */
+export interface ChangedQueryCache {
+  version: number
+  fromPos: number
+  toPos: number
+  records: ReadonlyArray<EntityRecord>
+}
+
 export type World = ReturnType<typeof makeWorld>
 
 /**
- * Structural-change callbacks used by the debug tracer. Installed only while
- * a trace listener is registered; component writes made through system
- * transactions are reported from the journal instead.
+ * Structural-change callbacks used by the debug tracer.
  */
 export interface WorldHooks {
   spawned(id: number, components: Readonly<Record<string, unknown>>): void
@@ -488,12 +603,98 @@ export interface WorldHooks {
  */
 export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: number, freezesValues = false) => {
   let nextEntity = 1
-  const records = new Map<number, EntityRecord>()
+  const recordPages: Array<Array<EntityRecord | undefined> | undefined> = []
+  const recordPageCounts: Array<number> = []
+  const freeRecordPages: Array<Array<EntityRecord | undefined>> = []
+  let firstRecordPage = Infinity
+  let lastRecordPage = -1
+  let liveEntityCount = 0
+
+  const recordAt = (id: number): EntityRecord | undefined => {
+    if (id < 0) return undefined
+    const page = recordPages[id >>> PAGE_BITS]
+    if (page === undefined) return undefined
+    const record = page[id & PAGE_MASK]
+    return record !== undefined && record.id === id ? record : undefined
+  }
+
+  const hasRecord = (id: number): boolean => recordAt(id) !== undefined
+
+  const setRecord = (id: number, record: EntityRecord): void => {
+    const pIdx = id >>> PAGE_BITS
+    let page = recordPages[pIdx]
+    if (page === undefined) {
+      page = freeRecordPages.length > 0 ? freeRecordPages.pop()! : new Array<EntityRecord | undefined>(PAGE_SIZE)
+      while (recordPages.length < pIdx) {
+        recordPages.push(undefined)
+        recordPageCounts.push(0)
+      }
+      recordPages[pIdx] = page
+      recordPageCounts[pIdx] = 0
+      if (pIdx < firstRecordPage) firstRecordPage = pIdx
+      if (pIdx > lastRecordPage) lastRecordPage = pIdx
+    }
+    const slot = id & PAGE_MASK
+    if (page[slot] === undefined) {
+      recordPageCounts[pIdx] = recordPageCounts[pIdx]! + 1
+      liveEntityCount += 1
+    }
+    page[slot] = record
+  }
+
+  const deleteRecord = (id: number): void => {
+    const pIdx = id >>> PAGE_BITS
+    const page = recordPages[pIdx]
+    if (page === undefined) return
+    const slot = id & PAGE_MASK
+    if (page[slot] !== undefined) {
+      page[slot] = undefined
+      liveEntityCount -= 1
+      const nextCount = recordPageCounts[pIdx]! - 1
+      recordPageCounts[pIdx] = nextCount
+      if (nextCount === 0) {
+        recordPages[pIdx] = undefined
+        if (freeRecordPages.length < 64) freeRecordPages.push(page)
+        if (liveEntityCount === 0) {
+          firstRecordPage = Infinity
+          lastRecordPage = -1
+        } else {
+          if (pIdx === firstRecordPage) {
+            let p = pIdx + 1
+            while (p <= lastRecordPage && recordPages[p] === undefined) p += 1
+            firstRecordPage = p <= lastRecordPage ? p : Infinity
+          }
+          if (pIdx === lastRecordPage) {
+            let p = pIdx - 1
+            while (p >= firstRecordPage && recordPages[p] === undefined) p -= 1
+            lastRecordPage = p >= firstRecordPage ? p : -1
+          }
+        }
+      }
+    }
+  }
+
+  const forEachRecord = (visit: (record: EntityRecord) => void): void => {
+    if (liveEntityCount === 0) return
+    for (let p = firstRecordPage; p <= lastRecordPage; p++) {
+      const page = recordPages[p]
+      if (page === undefined) continue
+      for (let slot = 0; slot < PAGE_SIZE; slot++) {
+        const record = page[slot]
+        if (record !== undefined) visit(record)
+      }
+    }
+  }
 
   const ordinals = new Map<symbol, number>()
   const descriptors: Array<ComponentDescriptor> = []
-  const members: Array<Set<EntityRecord>> = []
+  const memberCounts: Array<number> = []
   const stores: Array<Store> = []
+  const firstLivePage: Array<number> = []
+  const lastLivePage: Array<number> = []
+  const freeValues: Array<Array<unknown>> = []
+  const freeNumbers: Array<Float64Array> = []
+  const freeTicks: Array<Float64Array> = []
   const componentVersions: Array<number> = []
   /**
    * Bumped on every spawn and despawn, for queries without required components.
@@ -504,96 +705,59 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const relatedSources = new Map<symbol, Map<number, Array<number>>>()
   const relationVersions = new Map<symbol, number>()
   const relationDefinitions = Object.values(schema.relations) as ReadonlyArray<Relation.Relation.Any>
+  /** Number of live relation edges in the world; skips relation scans on despawn when 0. */
+  let activeRelations = 0
 
   /**
    * The world change tick. It advances for every system run and every command
    * flush; all writes in that span are stamped with it.
    */
   let tick = 0
-  /**
-   * Logs of changed components per ordinal. They back sparse `changed`
-   * iteration and keep entries from the current and previous frame only (see
-   * `advanceFrame`); older changes are found by scanning slot ticks instead.
-   * `retainedAfter` is the tick up to which entries may already have been
-   * dropped.
-   */
   const changedLogs: Array<TickLog | undefined> = []
-  /**
-   * Per ordinal, the records whose membership changed, with the component
-   * version after the change. Queries replay it to update their cached match
-   * set incrementally. `membershipFrom[ordinal]` is the version after which
-   * the log is complete.
-   */
+  const changedCaches: Array<ChangedQueryCache | undefined> = []
+  /** Whether any query tracks membership incrementally on this ordinal. */
+  const querySubscribed: Array<boolean> = []
   const membershipRecords: Array<Array<EntityRecord>> = []
   const membershipVersions: Array<Array<number>> = []
   const membershipFrom: Array<number> = []
   const frameVersions: Array<number> = []
+  let anyMembershipDirty = false
   /**
    * Per ordinal, the tick from which the changed log is complete, or
    * `undefined` while no query filters on the component (writes then skip the
-   * log entirely).
+   * log and `page.changed` stamping entirely when no checkpoint/phase is open).
    */
   const changedLogFrom: Array<number | undefined> = []
-  /**
-   * Logs of removed components per ordinal, and of despawned entities. They
-   * back removed/despawned reads, which have no slot to scan, so an entry is
-   * kept for the current and previous frame and beyond that until every
-   * registered reader has read it (up to `lifecycleCapacity` entries per log).
-   * Schedules ticked at a lower rate than the ones that despawn (rendering
-   * after several fixed updates) therefore see every removal.
-   */
+  let anyChangedLog = false
+  let anyRemovedLog = false
+
   const removedLogs: Array<TickLog | undefined> = []
   const despawnedLog = makeLog()
   const removedReaders: Array<Set<LifecycleCursor> | undefined> = []
   const despawnedReaders = new Set<LifecycleCursor>()
-  /**
-   * The tick of the last {@link replaceAll}: every removal and despawn
-   * record before it was dropped, so a reader that ran before it is lagged.
-   */
   let replacedAt = 0
-  /** Whether despawns and removals are recorded: not while {@link replaceAll} clears the world. */
   let recording = true
   let retainedAfter = 0
   let frameStart = 0
 
-  /**
-   * The running system transaction, and the pages it wrote to.
-   */
   let transaction = 0
   let inTransaction = false
-  // Reused, with an explicit count: resetting an array's `length` is a runtime call.
   const savedPages: Array<Page> = []
   let savedCount = 0
-  /**
-   * Whether a run is going on (a system body, an inspector read, or a
-   * condition check), and the hand-outs of the queries it used: their
-   * data is valid until it ends.
-   */
   let inRun = false
-  // Reused, with an explicit count: resetting an array's `length` is a runtime call.
   const handedOut: Array<{ live: boolean; accessors?: ReadonlyArray<{ reset(): void }> }> = []
   let handedOutCount = 0
-  /** The running transaction, shared with write cells so their hot path stays inline. */
   const transactionState: TransactionState = { id: 0, active: false }
-  /**
-   * A phase: several system transactions undone together (a transition's
-   * exit schedules). Each page a committed transaction wrote keeps its values
-   * and changed ticks from before the phase.
-   */
+
   let phase = 0
   let inPhase = false
   const phasePages: Array<Page> = []
 
-  /**
-   * Entity ownership used by scene and level lifetime scopes.
-   */
   const scopeByEntity = new Map<number, symbol>()
   const scopeMembers = new Map<symbol, Set<number>>()
 
   let hooks: WorldHooks | undefined
-  /** Told of each edge removed because its target despawned (the runtime's dropped-relation stream). */
   let droppedEdge: ((sourceId: number, relation: Relation.Relation.Any, targetId: number) => void) | undefined
-  /** Suppresses per-component and relation hooks inside spawns and despawns. */
   let hookDepth = 0
 
   const nameAt = (ordinal: number): string => descriptors[ordinal]?.name ?? `component #${ordinal}`
@@ -606,13 +770,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const ordinal = descriptors.length
     ordinals.set(descriptor.key, ordinal)
     descriptors.push(descriptor)
-    members.push(new Set())
+    memberCounts.push(0)
     stores.push({ pages: [] })
+    firstLivePage.push(Infinity)
+    lastLivePage.push(-1)
     componentVersions.push(0)
+    querySubscribed.push(false)
     membershipRecords.push([])
     membershipVersions.push([])
     membershipFrom.push(0)
     frameVersions.push(0)
+    changedCaches.push(undefined)
     return ordinal
   }
 
@@ -622,7 +790,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const pageAt = (ordinal: number, id: number): Page | undefined => stores[ordinal]!.pages[id >>> PAGE_BITS]
 
-  /** The page holding `id`'s slot, created (empty) when missing. */
   const pageFor = (ordinal: number, id: number): Page => {
     const pages = stores[ordinal]!.pages
     const index = id >>> PAGE_BITS
@@ -634,6 +801,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         values: emptyValues,
         numbers: emptyNumbers,
         added: emptyTicks,
+        addedShared: false,
         changed: emptyTicks,
         count: 0,
         savedIn: 0,
@@ -649,23 +817,34 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       while (pages.length < index) pages.push(undefined)
       pages[index] = page
+      if (index < firstLivePage[ordinal]!) firstLivePage[ordinal] = index
+      if (index > lastLivePage[ordinal]!) lastLivePage[ordinal] = index
     }
     return page
   }
 
-  const has = (record: EntityRecord, ordinal: number): boolean =>
-    (record.heldBits[ordinal >>> 5]! & (1 << (ordinal & 31))) !== 0
-
   const holdBit = (record: EntityRecord, ordinal: number): void => {
-    const bits = record.heldBits
-    const word = ordinal >>> 5
-    while (bits.length <= word) bits.push(0)
-    bits[word] = bits[word]! | (1 << (ordinal & 31))
+    if (ordinal < 32) {
+      record.heldMask |= 1 << ordinal
+    } else {
+      const word = (ordinal >>> 5) - 1
+      let extra = record.heldExtra
+      if (extra === undefined) {
+        extra = []
+        record.heldExtra = extra
+      }
+      while (extra.length <= word) extra.push(0)
+      extra[word] = extra[word]! | (1 << (ordinal & 31))
+    }
   }
 
   const dropBit = (record: EntityRecord, ordinal: number): void => {
-    const word = ordinal >>> 5
-    record.heldBits[word] = record.heldBits[word]! & ~(1 << (ordinal & 31))
+    if (ordinal < 32) {
+      record.heldMask &= ~(1 << ordinal)
+    } else if (record.heldExtra !== undefined) {
+      const word = (ordinal >>> 5) - 1
+      record.heldExtra[word] = record.heldExtra[word]! & ~(1 << (ordinal & 31))
+    }
   }
 
   /** The value of a component the entity holds (`ABSENT` when it does not). */
@@ -677,39 +856,66 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return value === PRESENT ? page.numbers[slot] : value
   }
 
+  /** Ensures `page.changed` is writable (materializing from `added` when lazy). */
+  const ensureChangedTicks = (page: Page): Float64Array => {
+    if (page.changed === emptyTicks) {
+      page.changed = page.added === emptyTicks ? new Float64Array(PAGE_SIZE) : page.added.slice()
+    }
+    return page.changed
+  }
+
   /** The page holding `id`'s slot, with storage to write into. */
   const ensurePage = (ordinal: number, id: number): Page => {
     const page = pageFor(ordinal, id)
     if (newestMark !== undefined) keepPage(page)
     if (page.values === emptyValues) {
-      page.values = filled(ABSENT)
-      page.added = new Float64Array(PAGE_SIZE)
-      page.changed = new Float64Array(PAGE_SIZE)
+      page.values = freeValues.length > 0 ? freeValues.pop()! : filled(ABSENT)
+      page.added = freeTicks.length > 0 ? freeTicks.pop()! : new Float64Array(PAGE_SIZE)
+      page.addedShared = false
+      page.changed = changedLogFrom[ordinal] !== undefined || newestMark !== undefined || inPhase
+        ? (freeTicks.length > 0 ? freeTicks.pop()! : new Float64Array(PAGE_SIZE))
+        : emptyTicks
+    } else if (page.addedShared) {
+      page.added = page.added.slice()
+      page.addedShared = false
     }
     return page
   }
 
-  /**
-   * Lets go of an empty page: its storage, and its place in the store. Ids are
-   * never given out twice, so a page of ids no entity holds any more would
-   * otherwise stay for good. A mark that kept the page puts it back on rewind.
-   */
-  const releasePage = (page: Page): void => {
+  const releasePage = (page: Page, recycle = true): void => {
+    if (recycle) {
+      if (page.values !== emptyValues && freeValues.length < 64) freeValues.push(page.values)
+      if (page.numbers !== emptyNumbers && freeNumbers.length < 64) freeNumbers.push(page.numbers)
+      if (page.added !== emptyTicks && !page.addedShared && freeTicks.length < 64) freeTicks.push(page.added)
+      if (page.changed !== emptyTicks && freeTicks.length < 64) freeTicks.push(page.changed)
+    }
     page.values = emptyValues
     page.numbers = emptyNumbers
     page.added = emptyTicks
+    page.addedShared = false
     page.changed = emptyTicks
     page.before = undefined
     page.beforeNumbers = undefined
-    const pages = stores[page.ordinal]!.pages
+    const ord = page.ordinal
+    const pages = stores[ord]!.pages
     const index = page.base >>> PAGE_BITS
-    if (pages[index] === page) pages[index] = undefined
+    if (pages[index] === page) {
+      pages[index] = undefined
+      if (index === firstLivePage[ord]) {
+        let p = index + 1
+        const last = lastLivePage[ord]!
+        while (p <= last && pages[p] === undefined) p += 1
+        firstLivePage[ord] = p <= last ? p : Infinity
+      }
+      if (index === lastLivePage[ord]) {
+        let p = index - 1
+        const first = firstLivePage[ord]!
+        while (p >= first && pages[p] === undefined) p -= 1
+        lastLivePage[ord] = p >= first ? p : -1
+      }
+    }
   }
 
-  /**
-   * Clears one slot, leaving `record.held` to the caller; a page left empty
-   * is released, except while a transaction or phase may still restore it.
-   */
   const clearSlot = (record: EntityRecord, ordinal: number): void => {
     const page = pageAt(ordinal, record.id)!
     if (newestMark !== undefined) keepPage(page)
@@ -717,25 +923,43 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     page.values[slot] = ABSENT
     if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
     page.count -= 1
-    // Structural changes apply at markers, never inside a transaction or phase: this only guards that.
     if (page.count === 0 && !inTransaction && !inPhase) releasePage(page)
   }
 
-  /**
-   * Records a membership change of `record` for one component.
-   */
   const bumpMembership = (record: EntityRecord, ordinal: number): void => {
     const version = componentVersions[ordinal]! + 1
     componentVersions[ordinal] = version
-    membershipRecords[ordinal]!.push(record)
+    if (!querySubscribed[ordinal]) {
+      membershipFrom[ordinal] = version
+      return
+    }
+    // Once incremental tracking overflowed this frame, stay overflowed until advanceFrame resets frameVersions.
+    if (membershipFrom[ordinal]! > frameVersions[ordinal]!) {
+      membershipFrom[ordinal] = version
+      return
+    }
+    const recordsList = membershipRecords[ordinal]!
+    const limit = Math.min(512, (memberCounts[ordinal]! >>> 2) + 64)
+    if (recordsList.length >= limit) {
+      if (recordsList.length > 0) {
+        recordsList.length = 0
+        membershipVersions[ordinal]!.length = 0
+      }
+      membershipFrom[ordinal] = version
+      return
+    }
+    recordsList.push(record)
     membershipVersions[ordinal]!.push(version)
+    anyMembershipDirty = true
   }
 
-  const logFor = (logs: Array<TickLog | undefined>, ordinal: number): TickLog => {
+  const logFor = (logs: Array<TickLog | undefined>, ordinal: number, isRemoved: boolean): TickLog => {
     let log = logs[ordinal]
     if (log === undefined) {
       log = makeLog()
       logs[ordinal] = log
+      if (isRemoved) anyRemovedLog = true
+      else anyChangedLog = true
     }
     return log
   }
@@ -744,12 +968,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
    * Stamps a slot as changed at the current tick, logging it once per tick.
    */
   const stampChanged = (page: Page, slot: number): void => {
-    if (page.changed[slot] === tick) {
-      return
-    }
-    page.changed[slot] = tick
-    if (changedLogFrom[page.ordinal] !== undefined) {
-      appendLog(logFor(changedLogs, page.ordinal), page.base + slot, tick)
+    const ordinal = page.ordinal
+    const logged = changedLogFrom[ordinal] !== undefined
+    if (!logged && newestMark === undefined && !inPhase && page.changed === emptyTicks) return
+    const changed = ensureChangedTicks(page)
+    if (changed[slot] === tick) return
+    changed[slot] = tick
+    if (logged) {
+      appendLog(logFor(changedLogs, ordinal, false), page.base + slot, tick)
     }
   }
 
@@ -765,26 +991,23 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return id
   }
 
-  /**
-   * Creates the record for a reserved id and writes its initial components.
-   */
   const spawnEntity = (
     entityId: Entity.EntityId<any, any>,
     components: ReadonlyArray<Entity.StagedComponent>
   ): void => {
     if (newestMark !== undefined) keepRecord(entityId)
-    let record = records.get(entityId)
-    if (!record) {
+    let record = recordAt(entityId)
+    if (record === undefined) {
       record = {
         kind: "EntityRef",
         id: entityId,
         entityId,
-        held: [],
-        heldBits: [],
+        heldMask: 0,
+        heldExtra: undefined,
         nameAt,
         alive: true
       }
-      records.set(record.id, record)
+      setRecord(record.id, record)
       entitiesVersion += 1
     }
     if (hooks !== undefined) {
@@ -805,11 +1028,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
   }
 
-  /**
-   * Writes a slot that holds a value, outside any transaction: a different
-   * value is stamped as changed at once. Write cells handle the transaction
-   * path themselves (`transactionState`, `touchPage`).
-   */
   const writeOutsideTransaction = (page: Page, slot: number, value: unknown): void => {
     if (newestMark !== undefined) keepPage(page)
     const before = slotValue(page, slot)
@@ -817,21 +1035,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (differs(before, value)) stampChanged(page, slot)
   }
 
-  /**
-   * Registers a page the running transaction is about to write to for the
-   * first time. Write cells then save each slot's old value before its first
-   * write (`saved`, `before`); commit and rollback visit only those slots.
-   */
   const touchPage = (page: Page): void => {
-    // `saved` is all zero here: commit and rollback clear every word they visit.
     page.savedIn = transaction
     page.before ??= filled(PRESENT)
-    // A slot that holds a number and is not saved yet held it now: its first write can save into `beforeNumbers`.
     if (page.numbers !== emptyNumbers) page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
     savedPages[savedCount++] = page
   }
 
-  /** Visits the slots the running transaction saved on a page, lowest first. */
   const forEachSaved = (page: Page, visit: (slot: number) => void): void => {
     const saved = page.saved
     for (let word = 0; word < saved.length; word++) {
@@ -844,23 +1054,22 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
   }
 
-  /** The current value in a page's slot (the page holds it). */
   const slotValue = (page: Page, slot: number): unknown => {
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
   }
 
-  /** Whether a saved slot held a number before the running transaction (in `beforeNumbers`). */
   const savedNumber = (page: Page, slot: number): boolean => page.before![slot] === PRESENT
 
-  /** A saved slot's value from before the running transaction. */
   const savedValue = (page: Page, slot: number): unknown =>
     savedNumber(page, slot) ? page.beforeNumbers![slot] : page.before![slot]
 
-  /** Puts a value in a slot: a number goes unboxed into `numbers`. */
   const writeSlot = (page: Page, slot: number, value: unknown): void => {
     if (typeof value === "number") {
-      numbersOf(page)[slot] = value
+      const nums = page.numbers === emptyNumbers
+        ? (page.numbers = freeNumbers.length > 0 ? freeNumbers.pop()! : new Float64Array(PAGE_SIZE).fill(NaN))
+        : page.numbers
+      nums[slot] = value
       page.values[slot] = PRESENT
     } else {
       page.values[slot] = value
@@ -868,16 +1077,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
   }
 
-  /** Whether a saved slot's value differs from the one it had before the running transaction. */
   const savedDiffers = (page: Page, slot: number): boolean => {
     if (savedNumber(page, slot)) return differs(page.beforeNumbers![slot], page.numbers[slot])
     const after = page.values[slot]
     return differs(page.before![slot], after === PRESENT ? page.numbers[slot] : after)
   }
 
-  /**
-   * Starts a transaction for one system run.
-   */
   const beginTransaction = (): void => {
     transaction += 1
     inTransaction = true
@@ -885,21 +1090,48 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     transactionState.active = true
   }
 
-  /**
-   * Keeps the transaction's writes: every value that differs from the copy
-   * is stamped as changed now.
-   */
   const commitTransaction = (): void => {
     inTransaction = false
     transactionState.active = false
+    const hasMark = newestMark !== undefined
+    const trackingPhase = inPhase
     for (let index = 0; index < savedCount; index++) {
       const page = savedPages[index]!
-      if (newestMark !== undefined && page.keptIn !== newestMark.id) keepCommittedPage(page)
-      if (inPhase && page.phaseIn !== phase) savePhasePage(page)
-      if (page.savedObjects) commitMixed(page)
-      else commitNumbers(page)
+      if (hasMark && page.keptIn !== newestMark!.id) keepCommittedPage(page)
+      if (trackingPhase && page.phaseIn !== phase) savePhasePage(page)
+      const needsStamp = hasMark || trackingPhase || changedLogFrom[page.ordinal] !== undefined
+      if (page.savedObjects) {
+        if (needsStamp) commitMixed(page)
+        else commitMixedFast(page)
+      } else if (needsStamp) {
+        commitNumbers(page)
+      } else {
+        page.saved.fill(0)
+      }
     }
     savedCount = 0
+  }
+
+  /** Fast commit when nothing tracks changes on this ordinal and no checkpoint/phase is open. */
+  const commitMixedFast = (page: Page): void => {
+    const saved = page.saved
+    const before = page.before!
+    for (let word = 0; word < saved.length; word++) {
+      let bits = saved[word]! | 0
+      if (bits === 0) continue
+      saved[word] = 0
+      const base = word << 5
+      if (bits === -1) {
+        for (let s = base, end = base + 32; s < end; s++) before[s] = PRESENT
+        continue
+      }
+      while (bits !== 0) {
+        const lowest = bits & -bits
+        before[base + 31 - Math.clz32(lowest)] = PRESENT
+        bits ^= lowest
+      }
+    }
+    page.savedObjects = false
   }
 
   /** Stamps a saved slot whose number differs; `NaN` equals itself. Dense pages take the all-set word path. */
@@ -907,9 +1139,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const saved = page.saved
     const beforeNumbers = page.beforeNumbers!
     const numbers = page.numbers
-    const changed = page.changed
+    const changed = ensureChangedTicks(page)
     const now = tick
     const logged = changedLogFrom[page.ordinal] !== undefined
+    const log = logged ? logFor(changedLogs, page.ordinal, false) : undefined
+    const pageBase = page.base
     for (let word = 0; word < saved.length; word++) {
       let bits = saved[word]! | 0
       if (bits === 0) continue
@@ -929,8 +1163,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const a = beforeNumbers[slot]!
         const b = numbers[slot]!
         if (a !== b && (a === a || b === b)) {
-          if (logged) stampChanged(page, slot)
-          else changed[slot] = now
+          if (changed[slot] !== now) {
+            changed[slot] = now
+            if (log !== undefined) appendLog(log, pageBase + slot, now)
+          }
         }
         bits ^= lowest
       }
@@ -942,9 +1178,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const saved = page.saved
     const before = page.before!
     const values = page.values
-    const changed = page.changed
+    const changed = ensureChangedTicks(page)
     const now = tick
     const logged = changedLogFrom[page.ordinal] !== undefined
+    const log = logged ? logFor(changedLogs, page.ordinal, false) : undefined
+    const pageBase = page.base
     for (let word = 0; word < saved.length; word++) {
       let bits = saved[word]! | 0
       if (bits === 0) continue
@@ -961,22 +1199,19 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         } else {
           const after = values[slot]
           differ = differs(old, typeof after === "symbol" && after === PRESENT ? page.numbers[slot] : after)
-          // Old values do not outlive the transaction.
           before[slot] = PRESENT
         }
         if (differ) {
-          if (logged) stampChanged(page, slot)
-          else changed[slot] = now
+          if (changed[slot] !== now) {
+            changed[slot] = now
+            if (log !== undefined) appendLog(log, pageBase + slot, now)
+          }
         }
       }
     }
     page.savedObjects = false
   }
 
-  /**
-   * Restores every page the transaction wrote; no tick moved, so values are
-   * all there is to restore.
-   */
   const rollbackTransaction = (): void => {
     inTransaction = false
     transactionState.active = false
@@ -999,11 +1234,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     savedCount = 0
   }
 
-  /**
-   * Keeps a page's values and ticks from before the phase, the first time a
-   * transaction in it commits writes to the page: the slots it saved get
-   * their old values back, and commit is about to stamp the ticks.
-   */
   const savePhasePage = (page: Page): void => {
     page.phaseIn = phase
     const values = page.values.slice()
@@ -1026,7 +1256,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     })
     page.phaseValues = values
     page.phaseNumbers = numbers
-    page.phaseChanged = page.changed.slice()
+    page.phaseChanged = page.changed === emptyTicks ? emptyTicks : page.changed.slice()
     phasePages.push(page)
   }
 
@@ -1040,60 +1270,56 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     phasePages.length = 0
   }
 
-  /** Starts a phase: the transactions committed until it ends can be undone together. */
   const beginPhase = (): void => {
     phase += 1
     inPhase = true
   }
 
-  /** Restores every page written in the phase, with its change ticks. */
   const rollbackPhase = (): void => {
     for (const page of phasePages) {
       const values = page.values
       const saved = page.phaseValues!
       for (let slot = 0; slot < PAGE_SIZE; slot++) values[slot] = saved[slot]
-      // A page without numbers before the phase goes back to holding none, or a number from the phase would read as a value.
       if (page.phaseNumbers !== undefined) page.numbers.set(page.phaseNumbers)
       else page.numbers = emptyNumbers
-      page.changed.set(page.phaseChanged!)
+      if (page.phaseChanged === emptyTicks) page.changed = emptyTicks
+      else ensureChangedTicks(page).set(page.phaseChanged!)
     }
     clearPhase()
+    changedCaches.fill(undefined)
   }
 
-  /**
-   * Checkpoint marks, oldest first. While one is held, the first change to
-   * a page, an entity's held components, a relation, or a scope after the
-   * newest mark keeps what it replaced in that mark (`keep*`), so a rewind
-   * restores exactly what changed and nothing else.
-   */
   const marks: Array<WorldMark> = []
   let newestMark: WorldMark | undefined
   let markCount = 0
 
-  const keptPage = (page: Page): KeptPage => ({
-    values: page.values === emptyValues ? emptyValues : page.values.slice(),
-    numbers: page.numbers === emptyNumbers ? emptyNumbers : page.numbers.slice(),
-    added: page.added === emptyTicks ? emptyTicks : page.added.slice(),
-    changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
-    count: page.count
-  })
+  const keptPage = (page: Page, shareAdded: boolean): KeptPage => {
+    if (shareAdded && page.added !== emptyTicks) page.addedShared = true
+    return {
+      values: page.values === emptyValues ? emptyValues : page.values.slice(),
+      numbers: page.numbers === emptyNumbers ? emptyNumbers : page.numbers.slice(),
+      added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
+      changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
+      count: page.count
+    }
+  }
 
-  /** Keeps a page before its first change after the newest mark. */
   const keepPage = (page: Page): void => {
     const mark = newestMark
     if (mark === undefined || page.keptIn === mark.id) return
     page.keptIn = mark.id
-    mark.pages.set(page, keptPage(page))
+    let pagesMap = mark.pages
+    if (pagesMap === undefined) {
+      pagesMap = new Map()
+      mark.pages = pagesMap
+    }
+    pagesMap.set(page, keptPage(page, false))
   }
 
-  /**
-   * Keeps a page a committing transaction wrote, as it was before the
-   * transaction: its saved slots get their old values back in the copy.
-   */
   const keepCommittedPage = (page: Page): void => {
     const mark = newestMark!
     page.keptIn = mark.id
-    const kept = keptPage(page)
+    const kept = keptPage(page, true)
     const values = kept.values
     let numbers = kept.numbers
     const before = page.before!
@@ -1106,7 +1332,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         bits ^= lowest
         const value = before[slot]
         if (typeof value === "symbol" && value === PRESENT) {
-          // Saved as a number (`beforeNumbers`).
           values[slot] = PRESENT
           numbers[slot] = page.beforeNumbers![slot]!
         } else if (typeof value === "number") {
@@ -1119,24 +1344,45 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         }
       }
     }
-    mark.pages.set(page, numbers === kept.numbers ? kept : { ...kept, numbers })
+    let pagesMap = mark.pages
+    if (pagesMap === undefined) {
+      pagesMap = new Map()
+      mark.pages = pagesMap
+    }
+    pagesMap.set(page, numbers === kept.numbers ? kept : { ...kept, numbers })
   }
 
-  /** Keeps an entity's record and held components before their first change after the newest mark. */
   const keepRecord = (id: number): void => {
     const mark = newestMark
-    if (mark === undefined || mark.records.has(id)) return
-    const record = records.get(id)
-    mark.records.set(id, record === undefined ? absentRecord : { record, held: record.held.slice(), heldBits: record.heldBits.slice() })
+    if (mark === undefined) return
+    let recordsMap = mark.records
+    if (recordsMap === undefined) {
+      recordsMap = new Map()
+      mark.records = recordsMap
+    } else if (recordsMap.has(id)) {
+      return
+    }
+    const record = recordAt(id)
+    recordsMap.set(
+      id,
+      record === undefined
+        ? absentRecord
+        : { record, heldMask: record.heldMask, heldExtra: record.heldExtra === undefined ? undefined : record.heldExtra.slice() }
+    )
   }
 
   const keepTarget = (key: symbol, sourceId: number): void => {
     const mark = newestMark
     if (mark === undefined) return
-    let kept = mark.targets.get(key)
+    let targetsMap = mark.targets
+    if (targetsMap === undefined) {
+      targetsMap = new Map()
+      mark.targets = targetsMap
+    }
+    let kept = targetsMap.get(key)
     if (kept === undefined) {
       kept = new Map()
-      mark.targets.set(key, kept)
+      targetsMap.set(key, kept)
     }
     if (!kept.has(sourceId)) kept.set(sourceId, relationTargets.get(key)?.get(sourceId))
   }
@@ -1144,44 +1390,62 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const keepSources = (key: symbol, targetId: number): void => {
     const mark = newestMark
     if (mark === undefined) return
-    let kept = mark.sources.get(key)
+    let sourcesMap = mark.sources
+    if (sourcesMap === undefined) {
+      sourcesMap = new Map()
+      mark.sources = sourcesMap
+    }
+    let kept = sourcesMap.get(key)
     if (kept === undefined) {
       kept = new Map()
-      mark.sources.set(key, kept)
+      sourcesMap.set(key, kept)
     }
     if (!kept.has(targetId)) kept.set(targetId, relatedSources.get(key)?.get(targetId)?.slice())
   }
 
-  /** Keeps an entity's scope, and the members of `scopeKey`, before their first change after the newest mark. */
   const keepScope = (id: number, scopeKey: symbol): void => {
     const mark = newestMark
     if (mark === undefined) return
-    if (!mark.entityScopes.has(id)) mark.entityScopes.set(id, scopeByEntity.get(id))
-    if (!mark.scopes.has(scopeKey)) {
+    let entityScopesMap = mark.entityScopes
+    if (entityScopesMap === undefined) {
+      entityScopesMap = new Map()
+      mark.entityScopes = entityScopesMap
+    }
+    if (!entityScopesMap.has(id)) entityScopesMap.set(id, scopeByEntity.get(id))
+    let scopesMap = mark.scopes
+    if (scopesMap === undefined) {
+      scopesMap = new Map()
+      mark.scopes = scopesMap
+    }
+    if (!scopesMap.has(scopeKey)) {
       const members = scopeMembers.get(scopeKey)
-      mark.scopes.set(scopeKey, members === undefined ? undefined : new Set(members))
+      scopesMap.set(scopeKey, members === undefined ? undefined : new Set(members))
     }
   }
 
-  /**
-   * Takes a mark at a fresh change tick. Call it between system runs (no
-   * transaction or phase open).
-   */
   const takeMark = (): WorldMark => {
     tick += 1
     markCount += 1
+    let keptRemoved: Array<KeptLog | undefined> | undefined
+    if (anyRemovedLog) {
+      keptRemoved = new Array<KeptLog | undefined>(removedLogs.length)
+      for (let i = 0; i < removedLogs.length; i++) {
+        const log = removedLogs[i]
+        keptRemoved[i] = log === undefined ? undefined : keptLog(log)
+      }
+    }
     const mark: WorldMark = {
       id: markCount,
       tick,
       frameStart,
       nextEntity,
-      pages: new Map(),
-      records: new Map(),
-      targets: new Map(),
-      sources: new Map(),
-      scopes: new Map(),
-      entityScopes: new Map(),
-      removedLogs: removedLogs.map((log) => log === undefined ? undefined : keptLog(log)),
+      pages: undefined,
+      records: undefined,
+      targets: undefined,
+      sources: undefined,
+      scopes: undefined,
+      entityScopes: undefined,
+      removedLogs: keptRemoved,
       despawnedLog: keptLog(despawnedLog)
     }
     marks.push(mark)
@@ -1189,195 +1453,296 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return mark
   }
 
-  /** Whether `mark` is still held: a rewind to an older one, a release, or `dropMarks` lets go of it. */
   const holdsMark = (mark: WorldMark): boolean => marks.includes(mark)
 
   const releaseLogs = (): void => {
     const held = marks.length > 0
-    removedLogs.forEach((log, ordinal) => {
-      if (log !== undefined) releaseLog(log, marks.map((mark) => mark.removedLogs[ordinal]), held)
-    })
+    if (anyRemovedLog) {
+      for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
+        const log = removedLogs[ordinal]
+        if (log !== undefined) releaseLog(log, marks.map((mark) => mark.removedLogs?.[ordinal]), held)
+      }
+    }
     releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
   }
 
-  /** Lets go of the oldest mark: nothing can rewind to it any more. */
   const releaseOldestMark = (): void => {
     marks.shift()
     if (marks.length === 0) newestMark = undefined
     releaseLogs()
   }
 
-  /** Lets go of every mark (the world was replaced). */
   const dropMarks = (): void => {
     marks.length = 0
     newestMark = undefined
     releaseLogs()
   }
 
-  /**
-   * Puts the world back to `mark` (a held mark): pages, entities, relations,
-   * scopes, the next entity id, the removed and despawned logs, and the
-   * frame window (so the frames that run again trim as they did). Newer
-   * marks are let go of; `mark` stays held, now with nothing kept. Query
-   * caches see the membership changes like any other. The change tick does
-   * not move back: restored values keep the ticks they had at the mark.
-   */
-  const rewindToMark = (mark: WorldMark): WorldRewind => {
+  const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
     const index = marks.indexOf(mark)
-    const pages = new Map<Page, KeptPage>()
-    const kept = new Map<number, KeptRecord>()
-    const targets = new Map<symbol, Map<number, number | undefined>>()
-    const sources = new Map<symbol, Map<number, ReadonlyArray<number> | undefined>>()
-    const scopes = new Map<symbol, ReadonlySet<number> | undefined>()
-    const entityScopes = new Map<number, symbol | undefined>()
-    // Newest first, so the oldest copy of each thing is the one that stays.
+    let pages: Map<Page, KeptPage> | undefined
+    let kept: Map<number, KeptRecord> | undefined
+    let targets: Map<symbol, Map<number, number | undefined>> | undefined
+    let sources: Map<symbol, Map<number, ReadonlyArray<number> | undefined>> | undefined
+    let scopes: Map<symbol, ReadonlySet<number> | undefined> | undefined
+    let entityScopes: Map<number, symbol | undefined> | undefined
+
     for (let at = marks.length - 1; at >= index; at--) {
       const held = marks[at]!
-      for (const [page, copy] of held.pages) pages.set(page, copy)
-      for (const [id, record] of held.records) kept.set(id, record)
-      for (const [key, entries] of held.targets) {
-        let into = targets.get(key)
-        if (into === undefined) targets.set(key, into = new Map())
-        for (const [id, target] of entries) into.set(id, target)
+      if (held.pages !== undefined) {
+        pages ??= new Map()
+        for (const [page, copy] of held.pages) pages.set(page, copy)
       }
-      for (const [key, entries] of held.sources) {
-        let into = sources.get(key)
-        if (into === undefined) sources.set(key, into = new Map())
-        for (const [id, list] of entries) into.set(id, list)
+      if (held.records !== undefined) {
+        kept ??= new Map()
+        for (const [id, record] of held.records) kept.set(id, record)
       }
-      for (const [key, members] of held.scopes) scopes.set(key, members)
-      for (const [id, key] of held.entityScopes) entityScopes.set(id, key)
+      if (held.targets !== undefined) {
+        targets ??= new Map()
+        for (const [key, entries] of held.targets) {
+          let into = targets.get(key)
+          if (into === undefined) targets.set(key, into = new Map())
+          for (const [id, target] of entries) into.set(id, target)
+        }
+      }
+      if (held.sources !== undefined) {
+        sources ??= new Map()
+        for (const [key, entries] of held.sources) {
+          let into = sources.get(key)
+          if (into === undefined) sources.set(key, into = new Map())
+          for (const [id, list] of entries) into.set(id, list)
+        }
+      }
+      if (held.scopes !== undefined) {
+        scopes ??= new Map()
+        for (const [key, members] of held.scopes) scopes.set(key, members)
+      }
+      if (held.entityScopes !== undefined) {
+        entityScopes ??= new Map()
+        for (const [id, key] of held.entityScopes) entityScopes.set(id, key)
+      }
     }
 
-    const written = new Map<number, Set<number>>()
-    const back = new Map<number, Set<number>>()
-    const gone = new Map<number, Map<number, number>>()
-    const despawned = new Set<number>()
-    for (const [page, copy] of pages) {
-      const ordinal = page.ordinal
-      for (let slot = 0; slot < PAGE_SIZE; slot++) {
-        const before = page.values[slot] !== ABSENT
-        const after = copy.values[slot] !== ABSENT
-        const id = page.base + slot
-        if (before && page.changed[slot]! > mark.tick) addTo(written, ordinal, id)
-        if (before && !after) {
-          let ids = gone.get(ordinal)
-          if (ids === undefined) gone.set(ordinal, ids = new Map())
-          ids.set(id, page.added[slot]!)
+    const written = collectDiff ? new Map<number, Set<number>>() : undefined
+    const back = collectDiff ? new Map<number, Set<number>>() : undefined
+    const gone = collectDiff ? new Map<number, Map<number, number>>() : undefined
+    const despawned = collectDiff ? new Set<number>() : undefined
+
+    if (pages !== undefined) {
+      for (const [page, copy] of pages) {
+        const ordinal = page.ordinal
+        if (collectDiff) {
+          const curValues = page.values
+          const copyValues = copy.values
+          const curChanged = page.changed
+          const curAdded = page.added
+          const markTick = mark.tick
+          const base = page.base
+          for (let slot = 0; slot < PAGE_SIZE; slot++) {
+            const before = curValues[slot] !== ABSENT
+            const after = copyValues[slot] !== ABSENT
+            const id = base + slot
+            if (before && (curChanged === emptyTicks ? curAdded[slot]! : curChanged[slot]!) > markTick) {
+              addTo(written!, ordinal, id)
+            }
+            if (before && !after) {
+              let ids = gone!.get(ordinal)
+              if (ids === undefined) gone!.set(ordinal, ids = new Map())
+              ids.set(id, curAdded[slot]!)
+            } else if (!before && after) {
+              addTo(back!, ordinal, id)
+            }
+          }
         }
-        else if (!before && after) addTo(back, ordinal, id)
+        page.values = copy.values
+        page.numbers = copy.numbers
+        page.added = copy.added
+        page.addedShared = index > 0 && copy.added !== emptyTicks
+        page.changed = copy.changed
+        page.count = copy.count
+        page.keptIn = 0
+        const store = stores[ordinal]!.pages
+        const at = page.base >>> PAGE_BITS
+        if (copy.count > 0) {
+          store[at] = page
+          if (at < firstLivePage[ordinal]!) firstLivePage[ordinal] = at
+          if (at > lastLivePage[ordinal]!) lastLivePage[ordinal] = at
+        } else if (store[at] === page) {
+          store[at] = undefined
+          if (at === firstLivePage[ordinal]) {
+            let p = at + 1
+            const last = lastLivePage[ordinal]!
+            while (p <= last && store[p] === undefined) p += 1
+            firstLivePage[ordinal] = p <= last ? p : Infinity
+          }
+          if (at === lastLivePage[ordinal]) {
+            let p = at - 1
+            const first = firstLivePage[ordinal]!
+            while (p >= first && store[p] === undefined) p -= 1
+            lastLivePage[ordinal] = p >= first ? p : -1
+          }
+        }
       }
-      page.values = copy.values
-      page.numbers = copy.numbers
-      page.added = copy.added
-      page.changed = copy.changed
-      page.count = copy.count
-      page.keptIn = 0
-      // A page released after the mark comes back to its store; one made after
-      // it (empty then) leaves. Either order leaves the page the mark knew.
-      const store = stores[ordinal]!.pages
-      const at = page.base >>> PAGE_BITS
-      if (copy.count > 0) store[at] = page
-      else if (store[at] === page) store[at] = undefined
+      changedCaches.fill(undefined)
     }
 
-    for (const [id, then] of kept) {
-      const current = records.get(id)
-      const record = then.record
-      if (record === undefined) {
-        if (current === undefined) continue
-        for (const ordinal of current.held) {
-          members[ordinal]!.delete(current)
-          bumpMembership(current, ordinal)
+    if (kept !== undefined) {
+      for (const [id, then] of kept) {
+        const current = recordAt(id)
+        const record = then.record
+        if (record === undefined) {
+          if (current === undefined) continue
+          forEachHeld(current, (ordinal) => {
+            memberCounts[ordinal] = memberCounts[ordinal]! - 1
+            bumpMembership(current, ordinal)
+          })
+          current.alive = false
+          deleteRecord(id)
+          entitiesVersion += 1
+          if (despawned !== undefined) despawned.add(id)
+          continue
         }
-        current.alive = false
-        records.delete(id)
-        entitiesVersion += 1
-        despawned.add(id)
-        continue
-      }
-      const before = current === undefined ? [] : record.held
-      if (current === undefined) {
-        record.alive = true
-        records.set(id, record)
-        entitiesVersion += 1
-      }
-      for (const ordinal of before) {
-        if (!then.held.includes(ordinal)) {
-          members[ordinal]!.delete(record)
+        const beforeMask = current === undefined ? 0 : record.heldMask
+        const beforeExtra = current === undefined ? undefined : record.heldExtra
+        if (current === undefined) {
+          record.alive = true
+          setRecord(id, record)
+          entitiesVersion += 1
+        }
+        // Diff ordinals 0..31 via bitwise XOR.
+        let removedBits = beforeMask & ~then.heldMask
+        while (removedBits !== 0) {
+          const lowest = removedBits & -removedBits
+          const ordinal = 31 - Math.clz32(lowest)
+          memberCounts[ordinal] = memberCounts[ordinal]! - 1
           bumpMembership(record, ordinal)
+          removedBits ^= lowest
         }
-      }
-      for (const ordinal of then.held) {
-        if (!before.includes(ordinal)) {
-          members[ordinal]!.add(record)
+        let addedBits = ~beforeMask & then.heldMask
+        while (addedBits !== 0) {
+          const lowest = addedBits & -addedBits
+          const ordinal = 31 - Math.clz32(lowest)
+          memberCounts[ordinal] = memberCounts[ordinal]! + 1
           bumpMembership(record, ordinal)
+          addedBits ^= lowest
         }
+        // Diff overflow ordinals >= 32 if any.
+        const maxExtra = Math.max(beforeExtra?.length ?? 0, then.heldExtra?.length ?? 0)
+        for (let w = 0; w < maxExtra; w++) {
+          const b = beforeExtra?.[w] ?? 0
+          const t = then.heldExtra?.[w] ?? 0
+          const base = (w + 1) << 5
+          let rem = b & ~t
+          while (rem !== 0) {
+            const lowest = rem & -rem
+            const ordinal = base + 31 - Math.clz32(lowest)
+            memberCounts[ordinal] = memberCounts[ordinal]! - 1
+            bumpMembership(record, ordinal)
+            rem ^= lowest
+          }
+          let add = ~b & t
+          while (add !== 0) {
+            const lowest = add & -add
+            const ordinal = base + 31 - Math.clz32(lowest)
+            memberCounts[ordinal] = memberCounts[ordinal]! + 1
+            bumpMembership(record, ordinal)
+            add ^= lowest
+          }
+        }
+        record.heldMask = then.heldMask
+        record.heldExtra = then.heldExtra === undefined ? undefined : then.heldExtra.slice()
       }
-      record.held.length = 0
-      for (const ordinal of then.held) record.held.push(ordinal)
-      record.heldBits.length = 0
-      for (const word of then.heldBits) record.heldBits.push(word)
     }
 
-    for (const [key, entries] of targets) {
-      let live = relationTargets.get(key)
-      for (const [id, target] of entries) {
-        if (target === undefined) live?.delete(id)
-        else {
-          if (live === undefined) relationTargets.set(key, live = new Map())
-          live.set(id, target)
+    if (targets !== undefined) {
+      for (const [key, entries] of targets) {
+        let live = relationTargets.get(key)
+        for (const [id, target] of entries) {
+          const had = live?.has(id) === true
+          if (target === undefined) {
+            if (had) {
+              live!.delete(id)
+              activeRelations -= 1
+            }
+          } else {
+            if (live === undefined) relationTargets.set(key, live = new Map())
+            if (!had) activeRelations += 1
+            live.set(id, target)
+          }
         }
+        bumpRelation(key)
       }
-      bumpRelation(key)
     }
-    for (const [key, entries] of sources) {
-      let live = relatedSources.get(key)
-      for (const [id, list] of entries) {
-        if (list === undefined) live?.delete(id)
-        else {
-          if (live === undefined) relatedSources.set(key, live = new Map())
-          live.set(id, list as Array<number>)
+    if (sources !== undefined) {
+      for (const [key, entries] of sources) {
+        let live = relatedSources.get(key)
+        for (const [id, list] of entries) {
+          if (list === undefined) live?.delete(id)
+          else {
+            if (live === undefined) relatedSources.set(key, live = new Map())
+            live.set(id, list as Array<number>)
+          }
         }
+        bumpRelation(key)
       }
-      bumpRelation(key)
     }
-    for (const [key, list] of scopes) {
-      if (list === undefined) scopeMembers.delete(key)
-      else scopeMembers.set(key, list as Set<number>)
+    if (scopes !== undefined) {
+      for (const [key, list] of scopes) {
+        if (list === undefined) scopeMembers.delete(key)
+        else scopeMembers.set(key, list as Set<number>)
+      }
     }
-    for (const [id, key] of entityScopes) {
-      if (key === undefined) scopeByEntity.delete(id)
-      else scopeByEntity.set(id, key)
+    if (entityScopes !== undefined) {
+      for (const [id, key] of entityScopes) {
+        if (key === undefined) scopeByEntity.delete(id)
+        else scopeByEntity.set(id, key)
+      }
     }
 
     nextEntity = mark.nextEntity
-    // The frames that run again trim what they trimmed the first time.
     frameStart = mark.frameStart
     const removedAfter: Array<readonly [number, number, number]> = []
-    removedLogs.forEach((log, ordinal) => {
-      if (log === undefined) return
-      for (const [id, at] of rewindLog(log, mark.removedLogs[ordinal])) removedAfter.push([ordinal, id, at])
-    })
-    const despawnedAfter = rewindLog(despawnedLog, mark.despawnedLog)
+    if (anyRemovedLog) {
+      for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
+        const log = removedLogs[ordinal]
+        if (log === undefined) continue
+        const entries = rewindLog(log, mark.removedLogs?.[ordinal], collectDiff)
+        if (collectDiff) {
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i]!
+            removedAfter.push([ordinal, entry[0], entry[1]])
+          }
+        }
+      }
+    }
+    const despawnedAfter = rewindLog(despawnedLog, mark.despawnedLog, collectDiff)
 
     marks.length = index + 1
-    // V8 allocates a new table on every clear(), even of an empty map.
-    if (mark.pages.size > 0) mark.pages.clear()
-    if (mark.records.size > 0) mark.records.clear()
-    if (mark.targets.size > 0) mark.targets.clear()
-    if (mark.sources.size > 0) mark.sources.clear()
-    if (mark.scopes.size > 0) mark.scopes.clear()
-    if (mark.entityScopes.size > 0) mark.entityScopes.clear()
+    mark.pages = undefined
+    mark.records = undefined
+    mark.targets = undefined
+    mark.sources = undefined
+    mark.scopes = undefined
+    mark.entityScopes = undefined
     newestMark = mark
-    return { tick: mark.tick, written, back, gone, despawned, removedAfter, despawnedAfter }
+    if (!collectDiff) {
+      return {
+        tick: mark.tick,
+        written: emptyMap,
+        back: emptyMap,
+        gone: emptyMap,
+        despawned: emptySet,
+        removedAfter: emptyArray,
+        despawnedAfter: emptyArray
+      }
+    }
+    return { tick: mark.tick, written: written!, back: back!, gone: gone!, despawned: despawned!, removedAfter, despawnedAfter }
   }
 
   const clearEntityScope = (id: number): void => {
+    if (scopeByEntity.size === 0) return
     const scopeKey = scopeByEntity.get(id)
-    if (scopeKey === undefined) {
-      return
-    }
+    if (scopeKey === undefined) return
     if (newestMark !== undefined) keepScope(id, scopeKey)
     scopeByEntity.delete(id)
     const members = scopeMembers.get(scopeKey)
@@ -1388,9 +1753,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const assignEntityScope = (id: number, scopeKey: symbol): void => {
-    if (!records.has(id)) {
-      return
-    }
+    if (!hasRecord(id)) return
     clearEntityScope(id)
     if (newestMark !== undefined) keepScope(id, scopeKey)
     let members = scopeMembers.get(scopeKey)
@@ -1403,7 +1766,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const destroyEntityScope = (scopeKey: symbol): void => {
-    for (const id of [...(scopeMembers.get(scopeKey) ?? [])]) {
+    const members = scopeMembers.get(scopeKey)
+    if (members === undefined) return
+    for (const id of [...members]) {
       destroyEntity(id)
     }
   }
@@ -1414,9 +1779,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (page.values[slot] === ABSENT) {
       if (newestMark !== undefined) keepRecord(record.id)
       page.count += 1
-      insertSorted(record.held, ordinal)
       holdBit(record, ordinal)
-      members[ordinal]!.add(record)
+      memberCounts[ordinal] = memberCounts[ordinal]! + 1
       bumpMembership(record, ordinal)
       page.added[slot] = tick
       if (hooks !== undefined && hookDepth === 0) hooks.inserted(record.id, ordinal, value)
@@ -1428,33 +1792,31 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const writeComponent = (id: number, descriptor: ComponentDescriptor, value: unknown): void => {
-    const record = records.get(id)
-    if (record) {
+    const record = recordAt(id)
+    if (record !== undefined) {
       writeRecord(record, ordinalOf(descriptor), value)
     }
   }
 
   const removeComponent = (id: number, descriptor: ComponentDescriptor): void => {
-    const record = records.get(id)
-    if (!record) {
-      return
-    }
+    const record = recordAt(id)
+    if (record === undefined) return
     const ordinal = ordinalOf(descriptor)
-    if (!has(record, ordinal)) {
-      return
-    }
+    if (!hasOrdinal(record, ordinal)) return
     if (newestMark !== undefined) keepRecord(id)
     clearSlot(record, ordinal)
-    record.held.splice(record.held.indexOf(ordinal), 1)
     dropBit(record, ordinal)
-    members[ordinal]!.delete(record)
+    memberCounts[ordinal] = memberCounts[ordinal]! - 1
     bumpMembership(record, ordinal)
-    appendLog(logFor(removedLogs, ordinal), id, tick)
+    appendLog(logFor(removedLogs, ordinal, true), id, tick)
     if (hooks !== undefined) hooks.removed(id, ordinal)
   }
 
   const relatedSourceIds = (relation: Relation.Relation.Any, targetId: number): ReadonlyArray<number> =>
     relatedSources.get(relation.key)?.get(targetId) ?? noSources
+
+  const relatedSourcesMap = (relation: Relation.Relation.Any): ReadonlyMap<number, ReadonlyArray<number>> | undefined =>
+    relatedSources.get(relation.key)
 
   const relationTarget = (relation: Relation.Relation.Any, sourceId: number): number | undefined =>
     relationTargets.get(relation.key)?.get(sourceId)
@@ -1478,9 +1840,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (newestMark !== undefined) keepSources(relation.key, targetId)
     const store = relatedSources.get(relation.key)
     const entries = store?.get(targetId)
-    if (!store || !entries) {
-      return
-    }
+    if (!store || !entries) return
     const next = entries.filter((entry) => entry !== sourceId)
     if (next.length === 0) {
       store.delete(targetId)
@@ -1492,11 +1852,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const unrelate = (sourceId: number, relation: Relation.Relation.Any): void => {
     const targets = relationTargets.get(relation.key)
     const previousTarget = targets?.get(sourceId)
-    if (previousTarget === undefined) {
-      return
-    }
+    if (previousTarget === undefined) return
     if (newestMark !== undefined) keepTarget(relation.key, sourceId)
     targets!.delete(sourceId)
+    activeRelations -= 1
     removeRelatedSource(relation, previousTarget, sourceId)
     bumpRelation(relation.key)
     if (hooks !== undefined && hookDepth === 0) hooks.unrelated(sourceId, relation)
@@ -1505,9 +1864,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const wouldCreateHierarchyCycle = (relation: Relation.Relation.Any, sourceId: number, targetId: number): boolean => {
     let current: number | undefined = targetId
     while (current !== undefined) {
-      if (current === sourceId) {
-        return true
-      }
+      if (current === sourceId) return true
       current = relationTarget(relation, current)
     }
     return false
@@ -1518,12 +1875,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     relation: Relation.Relation.Any,
     targetId: number
   ): Result.Result<void, Relation.Relation.MutationError> => {
-    if (!records.has(sourceId)) {
-      return Result.failure(RelationErrors.missingEntityError(sourceId))
-    }
-    if (!records.has(targetId)) {
-      return Result.failure(RelationErrors.missingTargetEntityError(sourceId, targetId, relation.name))
-    }
+    if (!hasRecord(sourceId)) return Result.failure(RelationErrors.missingEntityError(sourceId))
+    if (!hasRecord(targetId)) return Result.failure(RelationErrors.missingTargetEntityError(sourceId, targetId, relation.name))
     if (!relation.allowSelf && sourceId === targetId) {
       return Result.failure(RelationErrors.selfRelationNotAllowedError(sourceId, relation.name))
     }
@@ -1541,9 +1894,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       removeRelatedSource(relation, previousTarget, sourceId)
     }
     if (newestMark !== undefined) keepTarget(relation.key, sourceId)
+    if (previousTarget === undefined) activeRelations += 1
     targets.set(sourceId, targetId)
-    // A source is in a target's list exactly when that target is its own, so the list is not searched for it:
-    // a search for each child made relating many children to one parent slower with the square of their number.
     if (previousTarget !== targetId) addRelatedSource(relation, targetId, sourceId)
     bumpRelation(relation.key)
     if (hooks !== undefined) hooks.related(sourceId, relation, targetId)
@@ -1555,20 +1907,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     relation: Relation.Relation.Any,
     childIds: ReadonlyArray<number>
   ): Result.Result<void, Relation.Relation.MutationError> => {
-    if (!records.has(parentId)) {
-      return Result.failure(RelationErrors.missingEntityError(parentId))
-    }
+    if (!hasRecord(parentId)) return Result.failure(RelationErrors.missingEntityError(parentId))
 
     const currentChildren = relatedSourceIds(relation, parentId)
     const seenChildren = new Set<number>()
 
     for (const childId of childIds) {
-      if (!records.has(childId)) {
-        return Result.failure(RelationErrors.missingChildEntityError(parentId, childId, relation.name))
-      }
-      if (seenChildren.has(childId)) {
-        return Result.failure(RelationErrors.duplicateChildError(parentId, childId, relation.name))
-      }
+      if (!hasRecord(childId)) return Result.failure(RelationErrors.missingChildEntityError(parentId, childId, relation.name))
+      if (seenChildren.has(childId)) return Result.failure(RelationErrors.duplicateChildError(parentId, childId, relation.name))
       seenChildren.add(childId)
       if (relationTarget(relation, childId) !== parentId) {
         return Result.failure(RelationErrors.childNotRelatedToParentError(parentId, childId, relation.name))
@@ -1593,90 +1939,113 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const destroyEntity = (id: number): void => {
-    const record = records.get(id)
-    if (!record) {
-      return
-    }
+    const record = recordAt(id)
+    if (record === undefined) return
     if (newestMark !== undefined) keepRecord(id)
     if (hooks !== undefined) {
       hooks.despawned(id)
       hookDepth += 1
     }
-    for (const relation of relationDefinitions) {
-      const sources = relatedSourceIds(relation, id)
-      if (sources.length > 0) {
-        // The list goes with its target, so it is dropped whole before its sources are let go: each of them
-        // would otherwise search it and remake it without itself, slower with the square of their number.
-        if (newestMark !== undefined) keepSources(relation.key, id)
-        relatedSources.get(relation.key)!.delete(id)
-      }
-      if (relation.linkedDespawn) {
-        for (const sourceId of sources) {
-          destroyEntity(sourceId)
+    if (activeRelations > 0) {
+      for (let i = 0; i < relationDefinitions.length; i++) {
+        const relation = relationDefinitions[i]!
+        const sources = relatedSourceIds(relation, id)
+        if (sources.length > 0) {
+          if (newestMark !== undefined) keepSources(relation.key, id)
+          relatedSources.get(relation.key)!.delete(id)
         }
-      } else {
-        for (const sourceId of sources) {
-          unrelate(sourceId, relation)
-          if (droppedEdge !== undefined) droppedEdge(sourceId, relation, id)
+        if (relation.linkedDespawn) {
+          for (let s = 0; s < sources.length; s++) destroyEntity(sources[s]!)
+        } else {
+          for (let s = 0; s < sources.length; s++) {
+            const sourceId = sources[s]!
+            unrelate(sourceId, relation)
+            if (droppedEdge !== undefined) droppedEdge(sourceId, relation, id)
+          }
         }
+        unrelate(id, relation)
       }
-      unrelate(id, relation)
     }
-    const held = record.held
-    for (let index = 0; index < held.length; index++) {
-      const ordinal = held[index]!
+    // Inline bit-scan over heldMask (ordinals 0..31) + heldExtra (>= 32).
+    let bits = record.heldMask | 0
+    while (bits !== 0) {
+      const lowest = bits & -bits
+      const ordinal = 31 - Math.clz32(lowest)
+      bits ^= lowest
       clearSlot(record, ordinal)
-      members[ordinal]!.delete(record)
+      memberCounts[ordinal] = memberCounts[ordinal]! - 1
       bumpMembership(record, ordinal)
-      if (recording) appendLog(logFor(removedLogs, ordinal), id, tick)
+      if (recording) appendLog(logFor(removedLogs, ordinal, true), id, tick)
     }
-    // `held` and `heldBits` stay as they were: the record is dead from here
-    // (`alive` is false, and it leaves `records`), and resetting an array's
-    // length is a runtime call per entity.
-    clearEntityScope(id)
+    const extra = record.heldExtra
+    if (extra !== undefined) {
+      for (let w = 0; w < extra.length; w++) {
+        let ebits = extra[w]! | 0
+        const base = (w + 1) << 5
+        while (ebits !== 0) {
+          const lowest = ebits & -ebits
+          const ordinal = base + 31 - Math.clz32(lowest)
+          ebits ^= lowest
+          clearSlot(record, ordinal)
+          memberCounts[ordinal] = memberCounts[ordinal]! - 1
+          bumpMembership(record, ordinal)
+          if (recording) appendLog(logFor(removedLogs, ordinal, true), id, tick)
+        }
+      }
+    }
+    if (scopeByEntity.size > 0) clearEntityScope(id)
     if (recording) appendLog(despawnedLog, id, tick)
     record.alive = false
-    records.delete(id)
+    deleteRecord(id)
     entitiesVersion += 1
     if (hooks !== undefined) hookDepth -= 1
   }
 
-  /**
-   * Advances the change tick and returns it.
-   */
   const advanceTick = (): number => {
     tick += 1
     return tick
   }
 
-  /**
-   * Starts a new frame (one `runtime.tick(...)` call): log entries older than
-   * the previous frame are dropped. Returns that boundary tick (entries at or
-   * before it are gone), or `0` when nothing was dropped yet.
-   */
   const advanceFrame = (): number => {
-    for (let ordinal = 0; ordinal < descriptors.length; ordinal++) {
-      // Keep membership changes from the current and previous frame.
-      const boundary = frameVersions[ordinal]!
-      const versions = membershipVersions[ordinal]!
-      let count = 0
-      while (count < versions.length && versions[count]! <= boundary) count++
-      if (count > 0) {
-        versions.splice(0, count)
-        membershipRecords[ordinal]!.splice(0, count)
-        membershipFrom[ordinal] = boundary
+    if (anyMembershipDirty) {
+      let stillDirty = false
+      for (let ordinal = 0; ordinal < descriptors.length; ordinal++) {
+        const boundary = frameVersions[ordinal]!
+        const versions = membershipVersions[ordinal]!
+        if (versions.length > 0) {
+          let count = 0
+          while (count < versions.length && versions[count]! <= boundary) count++
+          if (count > 0) {
+            if (count === versions.length) {
+              versions.length = 0
+              membershipRecords[ordinal]!.length = 0
+            } else {
+              versions.splice(0, count)
+              membershipRecords[ordinal]!.splice(0, count)
+            }
+            membershipFrom[ordinal] = boundary
+          }
+          if (versions.length > 0) stillDirty = true
+        }
+        frameVersions[ordinal] = componentVersions[ordinal]!
       }
-      frameVersions[ordinal] = componentVersions[ordinal]!
+      anyMembershipDirty = stillDirty
     }
     const boundary = frameStart
     if (frameStart > 0) {
-      for (const log of changedLogs) if (log) trimLog(log, frameStart)
-      removedLogs.forEach((log, ordinal) => {
-        if (log) trimHeldLog(log, frameStart, removedReaders[ordinal], lifecycleCapacity)
-      })
+      if (anyChangedLog) {
+        for (let i = 0; i < changedLogs.length; i++) {
+          const log = changedLogs[i]
+          if (log !== undefined) trimLog(log, frameStart)
+        }
+      }
+      if (anyRemovedLog) {
+        for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
+          const log = removedLogs[ordinal]
+          if (log !== undefined) trimHeldLog(log, frameStart, removedReaders[ordinal], lifecycleCapacity)
+        }
+      }
       trimHeldLog(despawnedLog, frameStart, despawnedReaders, lifecycleCapacity)
-      // After a rewind the boundary is the checkpoint's again, but what the
-      // changed logs dropped since stays dropped.
       retainedAfter = Math.max(retainedAfter, frameStart)
     }
     frameStart = tick
@@ -1684,80 +2053,148 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const entriesSince = (log: TickLog | undefined, since: number): ReadonlyArray<number> => {
-    if (log === undefined) return noSources
-    const start = firstAfter(log, since)
-    return start === log.ids.length ? noSources : log.ids.slice(start)
+    if (log === undefined || log.base === log.tailPos) return noSources
+    const startPos = firstAfterPos(log, since)
+    if (startPos >= log.tailPos) return noSources
+    const startIdx = log.head + (startPos - log.base)
+    return log.ids.slice(startIdx)
+  }
+
+  /** Visits every live entity holding `ordinal`, in strictly ascending entity-id order. */
+  const forEachMember = (ordinal: number, visit: (record: EntityRecord) => void): void => {
+    const first = firstLivePage[ordinal]!
+    const last = lastLivePage[ordinal]!
+    if (first > last) return
+    const pages = stores[ordinal]!.pages
+    for (let p = first; p <= last; p++) {
+      const page = pages[p]
+      if (page === undefined || page.count === 0) continue
+      const values = page.values
+      const recPage = recordPages[p]
+      if (recPage === undefined) continue
+      for (let slot = 0; slot < PAGE_SIZE; slot++) {
+        if (values[slot] !== ABSENT) {
+          const record = recPage[slot]
+          if (record !== undefined) visit(record)
+        }
+      }
+    }
   }
 
   /**
    * Plain export of every live entity: id and component values by
-   * descriptor name, in spawn order, leaving out `skip`ped descriptors.
+   * descriptor name, in spawn order (already ascending across `recordPages`),
+   * leaving out `skip`ped descriptors.
    */
   const exportEntities = (
     skip: (descriptor: ComponentDescriptor) => boolean
-  ): Array<{ readonly id: number; readonly components: Record<string, unknown> }> =>
-    [...records.values()]
-      .sort((left, right) => left.id - right.id)
-      .map((record) => {
-        const components: Record<string, unknown> = {}
-        for (const ordinal of record.held) {
-          const descriptor = descriptors[ordinal]!
-          if (!skip(descriptor)) components[descriptor.name] = valueAt(record, ordinal)
-        }
-        return { id: record.id, components }
+  ): Array<{ readonly id: number; readonly components: Record<string, unknown> }> => {
+    const out: Array<{ readonly id: number; readonly components: Record<string, unknown> }> = []
+    forEachRecord((record) => {
+      const components: Record<string, unknown> = {}
+      forEachHeld(record, (ordinal) => {
+        const descriptor = descriptors[ordinal]!
+        if (!skip(descriptor)) components[descriptor.name] = valueAt(record, ordinal)
       })
+      out.push({ id: record.id, components })
+    })
+    return out
+  }
 
-  /**
-   * Relation edges grouped by target in target id order, preserving the
-   * stored source order. The order depends on the world alone, not on how
-   * it got there, so equal worlds export equal data.
-   */
   const exportRelations = (): Record<string, Array<readonly [number, ReadonlyArray<number>]>> => {
     const exported: Record<string, Array<readonly [number, ReadonlyArray<number>]>> = {}
     for (const relation of relationDefinitions) {
-      exported[relation.name] = [...(relatedSources.get(relation.key)?.entries() ?? [])]
-        .sort(([left], [right]) => left - right)
-        .map(([target, sources]) => [target, [...sources]] as const)
+      const map = relatedSources.get(relation.key)
+      exported[relation.name] = map === undefined || map.size === 0
+        ? []
+        : [...map.entries()]
+            .sort(([left], [right]) => left - right)
+            .map(([target, sources]) => [target, [...sources]] as const)
     }
     return exported
   }
 
-  /**
-   * Scope membership by scope storage key, in key order, members in id
-   * order. Every member is a live entity: despawns leave their scope.
-   */
   const exportScopes = (): Array<readonly [symbol, ReadonlyArray<number>]> =>
-    [...scopeMembers]
-      .sort(([left], [right]) => (left.description ?? "") < (right.description ?? "") ? -1 : (left.description ?? "") > (right.description ?? "") ? 1 : 0)
-      .map(([key, members]) => [key, [...members].sort((left, right) => left - right)] as const)
+    scopeMembers.size === 0
+      ? []
+      : [...scopeMembers]
+          .sort(([left], [right]) => (left.description ?? "") < (right.description ?? "") ? -1 : (left.description ?? "") > (right.description ?? "") ? 1 : 0)
+          .map(([key, members]) => [key, [...members].sort((left, right) => left - right)] as const)
 
   /**
-   * Despawns every live entity for `restore`, and drops every removal and
-   * despawn record, those of these despawns too: nothing of the replaced
-   * world reaches a reader, and every reader that ran before reports lagged.
-   * Hold no mark across it.
+   * Clears every live entity for `restore` in O(pages), dropping every removal
+   * and despawn record.
    */
   const replaceAll = (): void => {
-    // Clearing the whole world drops no edge a system should react to.
-    const listener = droppedEdge
-    droppedEdge = undefined
-    for (const log of removedLogs) if (log !== undefined) forgetLog(log)
-    forgetLog(despawnedLog)
-    recording = false
-    for (const id of [...records.keys()]) {
-      destroyEntity(id)
+    if (hooks !== undefined) {
+      // Debug tracing active: fire per-entity despawn hooks cleanly.
+      const listener = droppedEdge
+      droppedEdge = undefined
+      for (let i = 0; i < removedLogs.length; i++) if (removedLogs[i] !== undefined) forgetLog(removedLogs[i]!)
+      forgetLog(despawnedLog)
+      recording = false
+      const ids: Array<number> = []
+      forEachRecord((r) => ids.push(r.id))
+      for (let i = 0; i < ids.length; i++) destroyEntity(ids[i]!)
+      recording = true
+      droppedEdge = listener
+      replacedAt = tick
+      return
     }
-    recording = true
-    droppedEdge = listener
+    for (let i = 0; i < removedLogs.length; i++) if (removedLogs[i] !== undefined) forgetLog(removedLogs[i]!)
+    forgetLog(despawnedLog)
+    // Mark every live record dead and drop all record pages.
+    for (let p = 0; p < recordPages.length; p++) {
+      const page = recordPages[p]
+      if (page === undefined) continue
+      for (let slot = 0; slot < PAGE_SIZE; slot++) {
+        const record = page[slot]
+        if (record !== undefined) record.alive = false
+      }
+      recordPages[p] = undefined
+      recordPageCounts[p] = 0
+    }
+    recordPages.length = 0
+    recordPageCounts.length = 0
+    firstRecordPage = Infinity
+    lastRecordPage = -1
+    liveEntityCount = 0
+    entitiesVersion += 1
+    // Clear every component store and bump versions so queries rebuild.
+    for (let ordinal = 0; ordinal < descriptors.length; ordinal++) {
+      const pages = stores[ordinal]!.pages
+      for (let p = 0; p < pages.length; p++) {
+        const page = pages[p]
+        if (page !== undefined) releasePage(page, false)
+      }
+      pages.length = 0
+      firstLivePage[ordinal] = Infinity
+      lastLivePage[ordinal] = -1
+      memberCounts[ordinal] = 0
+      const version = componentVersions[ordinal]! + 1
+      componentVersions[ordinal] = version
+      membershipRecords[ordinal]!.length = 0
+      membershipVersions[ordinal]!.length = 0
+      membershipFrom[ordinal] = version
+      frameVersions[ordinal] = version
+      changedCaches[ordinal] = undefined
+    }
+    anyMembershipDirty = false
+    if (activeRelations > 0) {
+      for (const key of relationTargets.keys()) bumpRelation(key)
+      relationTargets.clear()
+      relatedSources.clear()
+      activeRelations = 0
+    }
+    if (scopeByEntity.size > 0) {
+      scopeByEntity.clear()
+      scopeMembers.clear()
+    }
     replacedAt = tick
   }
 
   const nextEntityValue = (): number => nextEntity
 
-  /**
-   * Visits the component values the running system transaction changed,
-   * with the value before the transaction and the current one.
-   */
   const forEachJournaled = (visit: (id: number, ordinal: number, before: unknown, after: unknown) => void): void => {
     for (let index = 0; index < savedCount; index++) {
       const page = savedPages[index]!
@@ -1767,30 +2204,30 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
   }
 
-  /** Sets the next id exactly, for `restore`: a restored world allocates the ids the saved one would have. */
   const setNextEntity = (value: number): void => {
     nextEntity = value
   }
 
   return {
-    records,
+    recordAt,
+    hasRecord,
+    recordCount: (): number => liveEntityCount,
+    forEachRecord,
     relationDefinitions,
     ordinalOf,
     nameAt,
-    has,
+    has: hasOrdinal,
+    forEachHeld,
     valueAt,
-    /** A component's pages by page index, for slot accessors. */
     pagesOf: (ordinal: number): Array<Page | undefined> => stores[ordinal]!.pages,
     entityIdOf,
     allocateEntity,
     spawnEntity,
     transactionState: transactionState as Readonly<TransactionState>,
     freezesValues,
-    /** Starts a run: query data handed out from now on is valid until `endRun`. */
     beginRun: (): void => {
       inRun = true
     },
-    /** Ends the run: all query data handed out in it stops being usable. */
     endRun: (): void => {
       inRun = false
       for (let index = 0; index < handedOutCount; index++) {
@@ -1801,7 +2238,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       handedOutCount = 0
     },
-    /** Makes a query's data usable until the running run ends. */
     handOut: (stamp: { live: boolean; accessors?: ReadonlyArray<{ reset(): void }> }): void => {
       if (inRun && !stamp.live) {
         stamp.live = true
@@ -1826,9 +2262,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     rewindToMark,
     releaseOldestMark,
     dropMarks,
-    /** How many marks are held. */
     markCount: (): number => marks.length,
-    /** How many dropped removal and despawn records are kept for a rewind to a held mark. */
     keptLifecycleEntries: (): number =>
       removedLogs.reduce((count, log) => count + (log?.grave?.positions.length ?? 0), despawnedLog.grave?.positions.length ?? 0),
     tryRelate,
@@ -1836,6 +2270,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     reorderChildren,
     relationTarget,
     relatedSourceIds,
+    relatedSourcesMap,
     advanceTick,
     advanceFrame,
     exportEntities,
@@ -1845,7 +2280,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     nextEntityValue,
     setNextEntity,
     forEachJournaled,
-    /** Installs the callback told of each edge a target's despawn removes. */
     setDroppedEdge: (next: (sourceId: number, relation: Relation.Relation.Any, targetId: number) => void): void => {
       droppedEdge = next
     },
@@ -1853,17 +2287,21 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       hooks = next
       hookDepth = 0
     },
-    /** Tick at or before which changed-log entries may have been dropped. */
     retainedAfter: (): number => retainedAfter,
     descriptorAt: (ordinal: number): ComponentDescriptor => descriptors[ordinal]!,
-    membersOf: (ordinal: number): ReadonlySet<EntityRecord> => members[ordinal]!,
-    /**
-     * Records whose membership of `ordinal` changed after `version`, or
-     * `undefined` when the log no longer covers that range. May repeat.
-     */
+    memberCount: (ordinal: number): number => memberCounts[ordinal]!,
+    forEachMember,
+    subscribeMembership: (ordinal: number): void => {
+      if (!querySubscribed[ordinal]) {
+        querySubscribed[ordinal] = true
+        frameVersions[ordinal] = componentVersions[ordinal]!
+        membershipFrom[ordinal] = componentVersions[ordinal]!
+      }
+    },
     membershipChangesSince: (ordinal: number, version: number): ReadonlyArray<EntityRecord> | undefined => {
       if (version < membershipFrom[ordinal]!) return undefined
       const versions = membershipVersions[ordinal]!
+      if (versions.length === 0) return emptyArray
       let low = 0
       let high = versions.length
       while (low < high) {
@@ -1871,50 +2309,61 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         if (versions[middle]! > version) high = middle
         else low = middle + 1
       }
-      return membershipRecords[ordinal]!.slice(low)
+      return low === versions.length ? emptyArray : membershipRecords[ordinal]!.slice(low)
     },
     componentVersion: (ordinal: number): number => componentVersions[ordinal]!,
     relationVersion: (key: symbol): number => relationVersions.get(key) ?? 0,
     entitiesVersion: (): number => entitiesVersion,
     currentTick: (): number => tick,
-    /**
-     * Whether the component was added after `since`.
-     */
     addedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
       const page = pageAt(ordinal, record.id)
       const slot = record.id & PAGE_MASK
       return page !== undefined && page.values[slot] !== ABSENT && page.added[slot]! > since
     },
-    /**
-     * Whether the component was added or changed after `since`.
-     */
     changedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
       const page = pageAt(ordinal, record.id)
+      if (page === undefined) return false
       const slot = record.id & PAGE_MASK
-      return page !== undefined && page.values[slot] !== ABSENT && page.changed[slot]! > since
+      if (page.values[slot] === ABSENT) return false
+      const ticks = page.changed === emptyTicks ? page.added : page.changed
+      return ticks[slot]! > since
     },
-    /**
-     * Candidate ids for a `changed`/`added` filter on `ordinal` after `since`,
-     * or `undefined` when the log no longer covers that range. Ids may repeat.
-     */
-    changedCandidates: (ordinal: number, since: number): ReadonlyArray<number> | undefined => {
+    changedCandidatesView: (ordinal: number, since: number): CandidateSlice | undefined => {
       const from = changedLogFrom[ordinal]
-      return from === undefined || since < from || since < retainedAfter
-        ? undefined
-        : entriesSince(changedLogs[ordinal], since)
+      if (from === undefined || since < from || since < retainedAfter) return undefined
+      const log = changedLogs[ordinal]
+      if (log === undefined || log.base === log.tailPos) return { ids: emptyArray, start: 0, end: 0 }
+      const startPos = firstAfterPos(log, since)
+      if (startPos >= log.tailPos) return { ids: emptyArray, start: 0, end: 0 }
+      return { ids: log.ids, start: log.head + (startPos - log.base), end: log.ids.length }
     },
-    /**
-     * Starts logging changes of one component, for sparse `added`/`changed`
-     * queries. Changes before this point are found by scanning instead.
-     */
+    /** Range `[fromPos, toPos)` of changes to `ordinal` after `since`, or `undefined` if not covered by the log. */
+    changedRange: (ordinal: number, since: number): readonly [fromPos: number, toPos: number] | undefined => {
+      const from = changedLogFrom[ordinal]
+      if (from === undefined || since < from || since < retainedAfter) return undefined
+      const log = changedLogs[ordinal]
+      if (log === undefined) return [0, 0]
+      return [firstAfterPos(log, since), log.tailPos]
+    },
+    changedCache: (ordinal: number): ChangedQueryCache | undefined => changedCaches[ordinal],
+    setChangedCache: (ordinal: number, cache: ChangedQueryCache): void => {
+      changedCaches[ordinal] = cache
+    },
     trackChanges: (ordinal: number): void => {
       if (changedLogFrom[ordinal] === undefined) {
         changedLogFrom[ordinal] = tick
+        // Materialize lazy `changed` arrays for existing pages so future stamps record cleanly.
+        const pages = stores[ordinal]!.pages
+        for (let p = 0; p < pages.length; p++) {
+          const page = pages[p]
+          if (page !== undefined && page.changed === emptyTicks && page.added !== emptyTicks) {
+            page.changed = page.added.slice()
+          }
+        }
       }
     },
     removedSince: (ordinal: number, since: number): ReadonlyArray<number> => entriesSince(removedLogs[ordinal], since),
     despawnedSince: (since: number): ReadonlyArray<number> => entriesSince(despawnedLog, since),
-    /** Makes `reader` hold removal records of `ordinal` until it has read them. */
     registerRemovedReader: (ordinal: number, reader: LifecycleCursor): void => {
       let readers = removedReaders[ordinal]
       if (readers === undefined) {
@@ -1923,24 +2372,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       readers.add(reader)
     },
-    /** Makes `reader` hold despawn records until it has read them. */
     registerDespawnedReader: (reader: LifecycleCursor): void => {
       despawnedReaders.add(reader)
     },
-    /** Stops `reader` holding removal and despawn records: a rewind took back the run that registered it. */
     unregisterLifecycleReader: (reader: LifecycleCursor): void => {
       for (const readers of removedReaders) readers?.delete(reader)
       despawnedReaders.delete(reader)
     },
-    /**
-     * Whether removal records of `ordinal` after `since` (and after
-     * `registeredAt`, when the reader started) were dropped before being read.
-     */
     removedLagged: (ordinal: number, since: number, registeredAt: number): boolean => {
       const log = removedLogs[ordinal]
       return Math.max(log?.droppedThrough ?? 0, replacedAt) > Math.max(since, registeredAt)
     },
-    /** Like `removedLagged`, for despawn records. */
     despawnedLagged: (since: number, registeredAt: number): boolean =>
       Math.max(despawnedLog.droppedThrough, replacedAt) > Math.max(since, registeredAt)
   }

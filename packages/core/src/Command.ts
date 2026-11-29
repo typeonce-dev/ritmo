@@ -446,7 +446,10 @@ export const extend = <
   draft: Entity.EntityDraft<S, P, Root, Relates>,
   ...entries: ExactEntries<S, Entries>
 ): DraftFor<S, Entries, P, Root, Relates> =>
-  build(draft.id, { ...draft.proof }, [...draft.components], draft.relations, entries) as DraftFor<S, Entries, P, Root, Relates>
+  build(draft.id, draft.components.slice(), draft.relations, entries) as DraftFor<S, Entries, P, Root, Relates>
+
+/** Shared phantom proof object: `draft.proof` is type-level only and never read at runtime. */
+const emptyProof: Record<string, unknown> = Object.freeze({})
 
 /**
  * Shared draft builder. Plain entries take a fast path; the first `Result`
@@ -454,7 +457,6 @@ export const extend = <
  */
 const build = (
   id: Entity.EntityId<any, any>,
-  proof: Record<string, unknown>,
   components: Array<Entity.StagedComponent>,
   relations: ReadonlyArray<Relation.StagedRelation<any, any>>,
   entries: ReadonlyArray<SpawnEntry<any>>
@@ -478,13 +480,12 @@ const build = (
       errors.push(null)
       resolved = result.value
     }
-    proof[resolved[0].name] = resolved[1]
     components.push(resolved)
   }
   if (errors === undefined) {
-    return makeDraft(id, proof, components, relations)
+    return makeDraft(id, emptyProof, components, relations)
   }
-  return failed ? Result.failure(errors) : Result.success(makeDraft(id, proof, components, relations))
+  return failed ? Result.failure(errors) : Result.success(makeDraft(id, emptyProof, components, relations))
 }
 
 /**
@@ -514,8 +515,14 @@ export const spawn = <
   const Entries extends ReadonlyArray<SpawnEntry<S> | UncheckedEntry> = readonly []
 >(
   ...entries: ExactEntries<S, Entries>
-): DraftFor<S, Entries, {}, Root> =>
-  build(unspawnedId, {}, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
+): DraftFor<S, Entries, {}, Root> => {
+  for (let i = 0; i < entries.length; i++) {
+    if (!Array.isArray(entries[i])) {
+      return build(unspawnedId, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
+    }
+  }
+  return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+}
 
 const noRelations: ReadonlyArray<Relation.StagedRelation<any, any>> = []
 

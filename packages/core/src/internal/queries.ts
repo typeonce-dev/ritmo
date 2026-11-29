@@ -23,6 +23,7 @@ import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { EntityRecord, World } from "./world.ts"
+import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -63,38 +64,168 @@ interface LifecycleFilterPlan {
 /** A query filter: one lifecycle filter, or `anyOf` several (passes when one does). */
 type FilterPlan = ReadonlyArray<LifecycleFilterPlan>
 
-interface QueryState {
-  readonly ordinal: number
+type RowBuilder = (entities: ReadonlyArray<EntityRecord>) => Array<{ readonly id: number; readonly values: Record<string, unknown> }>
+
+/**
+ * Shared structural match cache for queries with identical component
+ * `(required, without)` masks and no relation filters: multiple systems
+ * querying the same shape refresh and store one id-ordered array instead of
+ * duplicating work per system.
+ */
+interface StructuralCache {
   readonly required: ReadonlyArray<number>
   readonly without: ReadonlyArray<number>
+  readonly reqMask0: number
+  readonly withoutMask0: number
+  readonly reqExtra: ReadonlyArray<number> | undefined
+  readonly withoutExtra: ReadonlyArray<number> | undefined
+  readonly simpleMask: boolean
+  readonly pureSingleOrdinal: number
+  readonly hasRelations: boolean
   readonly withRelations: ReadonlyArray<Relation.Relation.Any>
   readonly withoutRelations: ReadonlyArray<Relation.Relation.Any>
   readonly withRelated: ReadonlyArray<Relation.Relation.Any>
   readonly withoutRelated: ReadonlyArray<Relation.Relation.Any>
-  readonly filters: ReadonlyArray<FilterPlan>
-  readonly slots: ReadonlyArray<SlotPlan>
   readonly componentDeps: ReadonlyArray<number>
   readonly relationDeps: ReadonlyArray<symbol>
   readonly componentSeen: Array<number>
   readonly relationSeen: Array<number>
   entitiesSeen: number
+  records: ReadonlyArray<EntityRecord>
+  built: boolean
+}
+
+interface QueryState {
+  readonly ordinal: number
+  readonly cache: StructuralCache
+  readonly filters: ReadonlyArray<FilterPlan>
+  readonly singleFilter: LifecycleFilterPlan | undefined
+  readonly singleFilterRequired: boolean
+  readonly slots: ReadonlyArray<SlotPlan>
   /** The run the query last handed its `data` out in, shared by every accessor it made. */
   readonly handout: Cells.Stamp
-  records: ReadonlyArray<EntityRecord>
-  /** Whether `records` was ever computed. */
-  built: boolean
   data: Record<string, unknown> | undefined
   /** Whether `data` was made with entities to choose its accessors' classes from. */
   dataChosen: boolean
+  rowBuilder: RowBuilder | undefined
 }
 
 const unique = <T>(values: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(values)]
 
+const emptyRecords: ReadonlyArray<EntityRecord> = []
+
+interface GetterSlot {
+  get(record: EntityRecord): unknown
+}
+
+const makeRowBuilder = (slots: ReadonlyArray<SlotPlan>, made: Record<string, unknown>): RowBuilder => {
+  const count = slots.length
+  if (count === 0) {
+    return (entities) => {
+      const len = entities.length
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+      for (let i = 0; i < len; i++) out[i] = { id: entities[i]!.id, values: {} }
+      return out
+    }
+  }
+  if (count === 1) {
+    const k0 = slots[0]!.slot
+    const s0 = made[k0] as GetterSlot
+    return (entities) => {
+      const len = entities.length
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+      for (let i = 0; i < len; i++) {
+        const e = entities[i]!
+        const v: Record<string, unknown> = {}
+        v[k0] = s0.get(e)
+        out[i] = { id: e.id, values: v }
+      }
+      return out
+    }
+  }
+  if (count === 2) {
+    const k0 = slots[0]!.slot
+    const k1 = slots[1]!.slot
+    const s0 = made[k0] as GetterSlot
+    const s1 = made[k1] as GetterSlot
+    return (entities) => {
+      const len = entities.length
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+      for (let i = 0; i < len; i++) {
+        const e = entities[i]!
+        const v: Record<string, unknown> = {}
+        v[k0] = s0.get(e)
+        v[k1] = s1.get(e)
+        out[i] = { id: e.id, values: v }
+      }
+      return out
+    }
+  }
+  if (count === 3) {
+    const k0 = slots[0]!.slot
+    const k1 = slots[1]!.slot
+    const k2 = slots[2]!.slot
+    const s0 = made[k0] as GetterSlot
+    const s1 = made[k1] as GetterSlot
+    const s2 = made[k2] as GetterSlot
+    return (entities) => {
+      const len = entities.length
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+      for (let i = 0; i < len; i++) {
+        const e = entities[i]!
+        const v: Record<string, unknown> = {}
+        v[k0] = s0.get(e)
+        v[k1] = s1.get(e)
+        v[k2] = s2.get(e)
+        out[i] = { id: e.id, values: v }
+      }
+      return out
+    }
+  }
+  if (count === 4) {
+    const k0 = slots[0]!.slot
+    const k1 = slots[1]!.slot
+    const k2 = slots[2]!.slot
+    const k3 = slots[3]!.slot
+    const s0 = made[k0] as GetterSlot
+    const s1 = made[k1] as GetterSlot
+    const s2 = made[k2] as GetterSlot
+    const s3 = made[k3] as GetterSlot
+    return (entities) => {
+      const len = entities.length
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+      for (let i = 0; i < len; i++) {
+        const e = entities[i]!
+        const v: Record<string, unknown> = {}
+        v[k0] = s0.get(e)
+        v[k1] = s1.get(e)
+        v[k2] = s2.get(e)
+        v[k3] = s3.get(e)
+        out[i] = { id: e.id, values: v }
+      }
+      return out
+    }
+  }
+  const names = slots.map((plan) => plan.slot)
+  const getters = names.map((name) => made[name] as GetterSlot)
+  return (entities) => {
+    const len = entities.length
+    const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
+    for (let i = 0; i < len; i++) {
+      const e = entities[i]!
+      const v: Record<string, unknown> = {}
+      for (let s = 0; s < count; s++) v[names[s]!] = getters[s]!.get(e)
+      out[i] = { id: e.id, values: v }
+    }
+    return out
+  }
+}
 
 export type QueryEngine = ReturnType<typeof makeQueryEngine>
 
 export const makeQueryEngine = (world: World) => {
   const states = new WeakMap<AnyQuery, QueryState>()
+  const structuralCaches = new Map<string, StructuralCache>()
   let nextOrdinal = 0
 
   /**
@@ -120,6 +251,21 @@ export const makeQueryEngine = (world: World) => {
       throw new Error(`${descriptor.name} is ${expected} in this schema, but this query names a descriptor that is ${actual}: use the descriptor the schema registers`)
     }
     return ordinal
+  }
+
+  /** Eagerly enables change tracking for any lifecycle filters declared on `query`. */
+  const trackFilters = (query: AnyQuery): void => {
+    const filters = query.filters
+    for (let i = 0; i < filters.length; i++) {
+      const filter = filters[i]!
+      if (filter.kind === "anyOf") {
+        for (let j = 0; j < filter.filters.length; j++) {
+          world.trackChanges(world.ordinalOf(filter.filters[j]!.descriptor))
+        }
+      } else {
+        world.trackChanges(world.ordinalOf(filter.descriptor))
+      }
+    }
   }
 
   const compile = (query: AnyQuery): QueryState => {
@@ -166,41 +312,130 @@ export const makeQueryEngine = (world: World) => {
       }
     }
 
-    const without = query.without.map((descriptor) => world.ordinalOf(descriptor))
-    const componentDeps = unique([...required, ...without])
+    const uniqueRequired = unique(required)
+    const uniqueWithout = unique(query.without.map((descriptor) => world.ordinalOf(descriptor)))
+    const uniqueWithRelations = unique(withRelations)
+    const uniqueWithRelated = unique(withRelated)
+    const componentDeps = unique([...uniqueRequired, ...uniqueWithout])
+    for (let i = 0; i < componentDeps.length; i++) {
+      world.subscribeMembership(componentDeps[i]!)
+    }
+
     const relationDeps = unique([
-      ...withRelations,
+      ...uniqueWithRelations,
       ...query.withoutRelations,
-      ...withRelated,
+      ...uniqueWithRelated,
       ...query.withoutRelated
     ].map((relation) => relation.key))
 
+    let reqMask0 = 0
+    let withoutMask0 = 0
+    let reqExtra: Array<number> | undefined
+    let withoutExtra: Array<number> | undefined
+    for (const ordinal of uniqueRequired) {
+      if (ordinal < 32) reqMask0 |= 1 << ordinal
+      else {
+        const w = (ordinal >>> 5) - 1
+        reqExtra ??= []
+        while (reqExtra.length <= w) reqExtra.push(0)
+        reqExtra[w]! |= 1 << (ordinal & 31)
+      }
+    }
+    for (const ordinal of uniqueWithout) {
+      if (ordinal < 32) withoutMask0 |= 1 << ordinal
+      else {
+        const w = (ordinal >>> 5) - 1
+        withoutExtra ??= []
+        while (withoutExtra.length <= w) withoutExtra.push(0)
+        withoutExtra[w]! |= 1 << (ordinal & 31)
+      }
+    }
+
+    const hasRelations =
+      uniqueWithRelations.length + query.withoutRelations.length + uniqueWithRelated.length + query.withoutRelated.length > 0
+    const simpleMask = !hasRelations && reqExtra === undefined && withoutExtra === undefined
+    const pureSingleOrdinal =
+      simpleMask && uniqueRequired.length === 1 && uniqueWithout.length === 0 ? uniqueRequired[0]! : -1
+
+    const filters = query.filters.map((filter) =>
+      (filter.kind === "anyOf" ? filter.filters : [filter]).map((member) => {
+        const ordinal = world.ordinalOf(member.descriptor)
+        world.trackChanges(ordinal)
+        return { kind: member.kind, ordinal }
+      })
+    )
+    const singleFilter = filters.length === 1 && filters[0]!.length === 1 ? filters[0]![0]! : undefined
+    const singleFilterRequired = singleFilter !== undefined && uniqueRequired.includes(singleFilter.ordinal)
+
+    let cache: StructuralCache
+    if (!hasRelations) {
+      const key = simpleMask
+        ? `${reqMask0}|${withoutMask0}`
+        : `${reqMask0}|${withoutMask0}|${reqExtra?.join(",") ?? ""}|${withoutExtra?.join(",") ?? ""}`
+      const existing = structuralCaches.get(key)
+      if (existing !== undefined) {
+        cache = existing
+      } else {
+        cache = {
+          required: uniqueRequired,
+          without: uniqueWithout,
+          reqMask0,
+          withoutMask0,
+          reqExtra,
+          withoutExtra,
+          simpleMask,
+          pureSingleOrdinal,
+          hasRelations: false,
+          withRelations: uniqueWithRelations,
+          withoutRelations: query.withoutRelations,
+          withRelated: uniqueWithRelated,
+          withoutRelated: query.withoutRelated,
+          componentDeps,
+          relationDeps,
+          componentSeen: componentDeps.map(() => -1),
+          relationSeen: relationDeps.map(() => -1),
+          entitiesSeen: -1,
+          records: emptyRecords,
+          built: false
+        }
+        structuralCaches.set(key, cache)
+      }
+    } else {
+      cache = {
+        required: uniqueRequired,
+        without: uniqueWithout,
+        reqMask0,
+        withoutMask0,
+        reqExtra,
+        withoutExtra,
+        simpleMask,
+        pureSingleOrdinal,
+        hasRelations: true,
+        withRelations: uniqueWithRelations,
+        withoutRelations: query.withoutRelations,
+        withRelated: uniqueWithRelated,
+        withoutRelated: query.withoutRelated,
+        componentDeps,
+        relationDeps,
+        componentSeen: componentDeps.map(() => -1),
+        relationSeen: relationDeps.map(() => -1),
+        entitiesSeen: -1,
+        records: emptyRecords,
+        built: false
+      }
+    }
+
     return {
       ordinal: nextOrdinal++,
-      required: unique(required),
-      without: unique(without),
-      withRelations: unique(withRelations),
-      withoutRelations: query.withoutRelations,
-      withRelated: unique(withRelated),
-      withoutRelated: query.withoutRelated,
-      filters: query.filters.map((filter) =>
-        (filter.kind === "anyOf" ? filter.filters : [filter]).map((member) => {
-          const ordinal = world.ordinalOf(member.descriptor)
-          world.trackChanges(ordinal)
-          return { kind: member.kind, ordinal }
-        })
-      ),
+      cache,
+      filters,
+      singleFilter,
+      singleFilterRequired,
       slots,
-      componentDeps,
-      relationDeps,
-      componentSeen: componentDeps.map(() => -1),
-      relationSeen: relationDeps.map(() => -1),
-      entitiesSeen: -1,
       handout,
-      records: [],
-      built: false,
       data: undefined,
-      dataChosen: false
+      dataChosen: false,
+      rowBuilder: undefined
     }
   }
 
@@ -215,24 +450,42 @@ export const makeQueryEngine = (world: World) => {
 
   /**
    * Structural match: components and relations, without lifecycle filters.
+   * Fast path checks ordinals 0..31 with a single bitwise AND/zero check.
    */
-  const matchesStructure = (state: QueryState, record: EntityRecord): boolean => {
-    for (const ordinal of state.required) {
-      if (!world.has(record, ordinal)) return false
+  const matchesStructure = (cache: StructuralCache, record: EntityRecord): boolean => {
+    const mask = record.heldMask
+    if ((mask & cache.reqMask0) !== cache.reqMask0 || (mask & cache.withoutMask0) !== 0) return false
+    if (cache.simpleMask) return true
+    const reqExtra = cache.reqExtra
+    if (reqExtra !== undefined) {
+      const extra = record.heldExtra
+      if (extra === undefined || extra.length < reqExtra.length) return false
+      for (let w = 0; w < reqExtra.length; w++) {
+        const need = reqExtra[w]!
+        if ((extra[w]! & need) !== need) return false
+      }
     }
-    for (const ordinal of state.without) {
-      if (world.has(record, ordinal)) return false
+    const withoutExtra = cache.withoutExtra
+    if (withoutExtra !== undefined) {
+      const extra = record.heldExtra
+      if (extra !== undefined) {
+        const len = Math.min(withoutExtra.length, extra.length)
+        for (let w = 0; w < len; w++) {
+          if ((extra[w]! & withoutExtra[w]!) !== 0) return false
+        }
+      }
     }
-    for (const relation of state.withRelations) {
+    if (!cache.hasRelations) return true
+    for (const relation of cache.withRelations) {
       if (world.relationTarget(relation, record.id) === undefined) return false
     }
-    for (const relation of state.withoutRelations) {
+    for (const relation of cache.withoutRelations) {
       if (world.relationTarget(relation, record.id) !== undefined) return false
     }
-    for (const relation of state.withRelated) {
+    for (const relation of cache.withRelated) {
       if (world.relatedSourceIds(relation, record.id).length === 0) return false
     }
-    for (const relation of state.withoutRelated) {
+    for (const relation of cache.withoutRelated) {
       if (world.relatedSourceIds(relation, record.id).length > 0) return false
     }
     return true
@@ -263,21 +516,6 @@ export const makeQueryEngine = (world: World) => {
       if (!matched) return false
     }
     return true
-  }
-
-  /**
-   * Ids that may pass one filter (may repeat), or `undefined` when a change
-   * log no longer covers `since`. An `anyOf` is the union of its members' logs.
-   */
-  const filterCandidates = (filter: FilterPlan, since: number): ReadonlyArray<number> | undefined => {
-    if (filter.length === 1) return world.changedCandidates(filter[0]!.ordinal, since)
-    const union: Array<number> = []
-    for (const member of filter) {
-      const logged = world.changedCandidates(member.ordinal, since)
-      if (logged === undefined) return undefined
-      for (const id of logged) union.push(id)
-    }
-    return union
   }
 
   const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any, any>> =>
@@ -312,30 +550,34 @@ export const makeQueryEngine = (world: World) => {
     }
   }
 
-  const isStale = (state: QueryState): boolean => {
-    if (!state.built) return true
-    if (state.required.length === 0 && state.entitiesSeen !== world.entitiesVersion()) return true
-    const componentDeps = state.componentDeps
+  const isStale = (cache: StructuralCache): boolean => {
+    if (!cache.built) return true
+    if (cache.required.length === 0 && cache.entitiesSeen !== world.entitiesVersion()) return true
+    const componentDeps = cache.componentDeps
     for (let index = 0; index < componentDeps.length; index++) {
-      if (state.componentSeen[index] !== world.componentVersion(componentDeps[index]!)) return true
+      if (cache.componentSeen[index] !== world.componentVersion(componentDeps[index]!)) return true
     }
-    const relationDeps = state.relationDeps
+    const relationDeps = cache.relationDeps
     for (let index = 0; index < relationDeps.length; index++) {
-      if (state.relationSeen[index] !== world.relationVersion(relationDeps[index]!)) return true
+      if (cache.relationSeen[index] !== world.relationVersion(relationDeps[index]!)) return true
     }
     return false
   }
 
   const byId = (left: EntityRecord, right: EntityRecord): number => left.id - right.id
 
-  const markSeen = (state: QueryState): void => {
-    state.entitiesSeen = world.entitiesVersion()
-    state.componentDeps.forEach((ordinal, index) => {
-      state.componentSeen[index] = world.componentVersion(ordinal)
-    })
-    state.relationDeps.forEach((key, index) => {
-      state.relationSeen[index] = world.relationVersion(key)
-    })
+  const markSeen = (cache: StructuralCache): void => {
+    cache.entitiesSeen = world.entitiesVersion()
+    const cDeps = cache.componentDeps
+    const cSeen = cache.componentSeen
+    for (let index = 0; index < cDeps.length; index++) {
+      cSeen[index] = world.componentVersion(cDeps[index]!)
+    }
+    const rDeps = cache.relationDeps
+    const rSeen = cache.relationSeen
+    for (let index = 0; index < rDeps.length; index++) {
+      rSeen[index] = world.relationVersion(rDeps[index]!)
+    }
   }
 
   const indexOf = (records: ReadonlyArray<EntityRecord>, id: number): number => {
@@ -354,17 +596,19 @@ export const makeQueryEngine = (world: World) => {
    * the cache was built, or `undefined` when an incremental update is not
    * possible or not worth it.
    */
-  const affectedRecords = (state: QueryState): ReadonlyArray<EntityRecord> | undefined => {
-    if (!state.built || state.required.length === 0) return undefined
-    for (let index = 0; index < state.relationDeps.length; index++) {
-      if (state.relationSeen[index] !== world.relationVersion(state.relationDeps[index]!)) return undefined
+  const affectedRecords = (cache: StructuralCache): ReadonlyArray<EntityRecord> | undefined => {
+    if (!cache.built || cache.required.length === 0) return undefined
+    const rDeps = cache.relationDeps
+    for (let index = 0; index < rDeps.length; index++) {
+      if (cache.relationSeen[index] !== world.relationVersion(rDeps[index]!)) return undefined
     }
     const affected: Array<EntityRecord> = []
-    const limit = state.records.length / 2
-    for (let index = 0; index < state.componentDeps.length; index++) {
-      const changes = world.membershipChangesSince(state.componentDeps[index]!, state.componentSeen[index]!)
+    const limit = Math.min(512, cache.records.length >>> 2)
+    const cDeps = cache.componentDeps
+    for (let index = 0; index < cDeps.length; index++) {
+      const changes = world.membershipChangesSince(cDeps[index]!, cache.componentSeen[index]!)
       if (changes === undefined) return undefined
-      for (const record of changes) affected.push(record)
+      for (let c = 0; c < changes.length; c++) affected.push(changes[c]!)
       if (affected.length > limit) return undefined
     }
     return affected
@@ -374,58 +618,125 @@ export const makeQueryEngine = (world: World) => {
    * Applies membership changes to the cached, id-ordered entity set. A new
    * array is built so arrays handed out earlier never change.
    */
-  const refreshIncrementally = (state: QueryState, affected: ReadonlyArray<EntityRecord>): void => {
-    const records = state.records.slice()
-    const visited = new Set<EntityRecord>()
-    for (const record of affected) {
-      if (visited.has(record)) continue
-      visited.add(record)
+  const refreshIncrementally = (cache: StructuralCache, affected: ReadonlyArray<EntityRecord>): void => {
+    const records = cache.records.slice()
+    const visited = affected.length > 1 ? new Set<EntityRecord>() : undefined
+    for (let i = 0; i < affected.length; i++) {
+      const record = affected[i]!
+      if (visited !== undefined) {
+        if (visited.has(record)) continue
+        visited.add(record)
+      }
       const index = indexOf(records, record.id)
       const present = records[index] === record
-      const belongs = record.alive && matchesStructure(state, record)
+      const belongs = record.alive && matchesStructure(cache, record)
       if (belongs && !present) {
-        records.splice(index, 0, record)
+        if (index === records.length) records.push(record)
+        else records.splice(index, 0, record)
       } else if (!belongs && present) {
-        records.splice(index, 1)
+        if (index === records.length - 1) records.pop()
+        else records.splice(index, 1)
       }
     }
-    state.records = records
+    cache.records = records
   }
 
-  const refresh = (state: QueryState): void => {
-    if (!isStale(state)) return
+  const refresh = (cache: StructuralCache): void => {
+    if (!isStale(cache)) return
 
-    const affected = affectedRecords(state)
+    const affected = affectedRecords(cache)
     if (affected !== undefined) {
-      refreshIncrementally(state, affected)
-      markSeen(state)
+      refreshIncrementally(cache, affected)
+      markSeen(cache)
       return
     }
 
-    let candidates: Iterable<EntityRecord> = world.records.values()
-    let candidateCount = Infinity
-    for (const ordinal of state.required) {
-      const members = world.membersOf(ordinal)
-      if (members.size < candidateCount) {
-        candidates = members
-        candidateCount = members.size
+    const records: Array<EntityRecord> = []
+    const required = cache.required
+    if (required.length === 0) {
+      world.forEachRecord((record) => {
+        if (matchesStructure(cache, record)) records.push(record)
+      })
+    } else if (cache.pureSingleOrdinal !== -1) {
+      // Every member of this single ordinal matches unconditionally, already in id order.
+      world.forEachMember(cache.pureSingleOrdinal, (record) => {
+        records.push(record)
+      })
+    } else {
+      let bestOrdinal = required[0]!
+      let bestCount = world.memberCount(bestOrdinal)
+      for (let i = 1; i < required.length; i++) {
+        const ordinal = required[i]!
+        const count = world.memberCount(ordinal)
+        if (count < bestCount) {
+          bestCount = count
+          bestOrdinal = ordinal
+        }
+      }
+      if (bestCount > 0) {
+        if (cache.simpleMask) {
+          const reqMask0 = cache.reqMask0
+          const withoutMask0 = cache.withoutMask0
+          world.forEachMember(bestOrdinal, (record) => {
+            const mask = record.heldMask
+            if ((mask & reqMask0) === reqMask0 && (mask & withoutMask0) === 0) records.push(record)
+          })
+        } else {
+          world.forEachMember(bestOrdinal, (record) => {
+            if (matchesStructure(cache, record)) records.push(record)
+          })
+        }
       }
     }
 
-    const records: Array<EntityRecord> = []
-    let sorted = true
-    let previous = -1
-    for (const record of candidates) {
-      if (!matchesStructure(state, record)) continue
-      if (record.id < previous) sorted = false
-      previous = record.id
-      records.push(record)
-    }
-    if (!sorted) records.sort(byId)
+    cache.records = records
+    cache.built = true
+    markSeen(cache)
+  }
 
-    state.records = records
-    state.built = true
-    markSeen(state)
+  /** Page-cached scan over `state.cache.records` for a single lifecycle filter without reverts. */
+  const scanSingleFilter = (state: QueryState, filter: LifecycleFilterPlan, since: number): Array<EntityRecord> => {
+    const pages = world.pagesOf(filter.ordinal)
+    const isAdded = filter.kind === "added"
+    const baseRecords = state.cache.records
+    const len = baseRecords.length
+    const result: Array<EntityRecord> = []
+    let pageIdx = -1
+    let ticks: Float64Array | undefined
+    if (state.singleFilterRequired) {
+      for (let i = 0; i < len; i++) {
+        const record = baseRecords[i]!
+        const id = record.id
+        const idx = id >>> PAGE_BITS
+        if (idx !== pageIdx) {
+          pageIdx = idx
+          const page = pages[idx]
+          ticks = page === undefined ? undefined : (isAdded || page.changed === emptyTicks ? page.added : page.changed)
+        }
+        if (ticks !== undefined && ticks[id & PAGE_MASK]! > since) result.push(record)
+      }
+    } else {
+      let values: Array<unknown> | undefined
+      for (let i = 0; i < len; i++) {
+        const record = baseRecords[i]!
+        const id = record.id
+        const idx = id >>> PAGE_BITS
+        if (idx !== pageIdx) {
+          pageIdx = idx
+          const page = pages[idx]
+          if (page === undefined) {
+            values = undefined
+            ticks = undefined
+          } else {
+            values = page.values
+            ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
+          }
+        }
+        const slot = id & PAGE_MASK
+        if (values !== undefined && values[slot] !== ABSENT && ticks![slot]! > since) result.push(record)
+      }
+    }
+    return result
   }
 
   /**
@@ -433,46 +744,165 @@ export const makeQueryEngine = (world: World) => {
    * system's previous run; `added`/`changed` filters match changes made after it.
    */
   const filteredRecords = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
+    const cache = state.cache
     // A reader with changes from a rewind scans: change logs do not hold them.
     if (reverts !== undefined) {
       const result: Array<EntityRecord> = []
-      for (const record of state.records) {
+      const baseRecords = cache.records
+      for (let i = 0; i < baseRecords.length; i++) {
+        const record = baseRecords[i]!
         if (matchesFilters(state, record, since, reverts)) result.push(record)
       }
       return result
     }
 
-    // Every added component is also logged as changed, so the changed log
-    // bounds the candidates for either filter.
-    let candidates: ReadonlyArray<number> | undefined
-    for (const filter of state.filters) {
-      const logged = filterCandidates(filter, since)
-      if (logged === undefined) continue
-      if (logged.length === 0) return []
-      if (candidates === undefined || logged.length < candidates.length) candidates = logged
+    const single = state.singleFilter
+    if (single !== undefined) {
+      const ordinal = single.ordinal
+      // Cross-system cache for pure single-component `changed(X)` queries.
+      if (single.kind === "changed" && cache.pureSingleOrdinal === ordinal) {
+        const range = world.changedRange(ordinal, since)
+        if (range !== undefined) {
+          const fromPos = range[0]
+          const toPos = range[1]
+          if (fromPos === toPos) return emptyRecords
+          const compVer = world.componentVersion(ordinal)
+          const cached = world.changedCache(ordinal)
+          if (cached !== undefined && cached.version === compVer && cached.fromPos === fromPos && cached.toPos === toPos) {
+            return cached.records
+          }
+          const view = world.changedCandidatesView(ordinal, since)!
+          const count = view.end - view.start
+          let result: Array<EntityRecord>
+          if (count * 4 >= cache.records.length) {
+            result = scanSingleFilter(state, single, since)
+          } else {
+            result = collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
+          }
+          world.setChangedCache(ordinal, { version: compVer, fromPos, toPos, records: result })
+          return result
+        }
+        return scanSingleFilter(state, single, since)
+      }
+
+      const view = world.changedCandidatesView(ordinal, since)
+      if (view !== undefined) {
+        const count = view.end - view.start
+        if (count === 0) return emptyRecords
+        if (count * 4 < cache.records.length) {
+          return collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
+        }
+      }
+      return scanSingleFilter(state, single, since)
     }
 
-    // When changes cover a large share of the matches, an in-order scan of the
-    // cached set is cheaper than deduplicating and sorting the candidates.
-    if (candidates === undefined || candidates.length * 4 >= state.records.length) {
+    // General multi-filter / anyOf path.
+    let bestIds: ReadonlyArray<number> | undefined
+    let bestStart = 0
+    let bestEnd = 0
+    let bestLen = Infinity
+    for (let f = 0; f < state.filters.length; f++) {
+      const filter = state.filters[f]!
+      if (filter.length === 1) {
+        const view = world.changedCandidatesView(filter[0]!.ordinal, since)
+        if (view === undefined) continue
+        const len = view.end - view.start
+        if (len === 0) return emptyRecords
+        if (len < bestLen) {
+          bestIds = view.ids
+          bestStart = view.start
+          bestEnd = view.end
+          bestLen = len
+        }
+      } else {
+        let union: Array<number> | undefined = []
+        for (let m = 0; m < filter.length; m++) {
+          const view = world.changedCandidatesView(filter[m]!.ordinal, since)
+          if (view === undefined) {
+            union = undefined
+            break
+          }
+          for (let i = view.start; i < view.end; i++) union.push(view.ids[i]!)
+        }
+        if (union === undefined) continue
+        if (union.length === 0) return emptyRecords
+        if (union.length < bestLen) {
+          bestIds = union
+          bestStart = 0
+          bestEnd = union.length
+          bestLen = union.length
+        }
+      }
+    }
+
+    if (bestIds === undefined || bestLen * 4 >= cache.records.length) {
       const result: Array<EntityRecord> = []
-      for (const record of state.records) {
+      const baseRecords = cache.records
+      for (let i = 0; i < baseRecords.length; i++) {
+        const record = baseRecords[i]!
         if (matchesFilters(state, record, since, undefined)) result.push(record)
       }
       return result
     }
 
     const records: Array<EntityRecord> = []
-    const seen = new Set<number>()
-    for (const id of candidates) {
-      if (seen.has(id)) continue
-      seen.add(id)
-      const record = world.records.get(id)
-      if (record && matchesStructure(state, record) && matchesFilters(state, record, since, undefined)) {
+    const seen = bestLen > 1 ? new Set<number>() : undefined
+    let sorted = true
+    let prev = -1
+    for (let i = bestStart; i < bestEnd; i++) {
+      const id = bestIds[i]!
+      if (seen !== undefined) {
+        if (seen.has(id)) continue
+        seen.add(id)
+      }
+      const record = world.recordAt(id)
+      if (record !== undefined && matchesStructure(cache, record) && matchesFilters(state, record, since, undefined)) {
+        if (id < prev) sorted = false
+        prev = id
         records.push(record)
       }
     }
-    records.sort(byId)
+    if (!sorted) records.sort(byId)
+    return records
+  }
+
+  /** Collects matching records from a small candidate slice for a single lifecycle filter. */
+  const collectSingleCandidates = (
+    cache: StructuralCache,
+    filter: LifecycleFilterPlan,
+    ids: ReadonlyArray<number>,
+    start: number,
+    end: number,
+    since: number
+  ): Array<EntityRecord> => {
+    const pages = world.pagesOf(filter.ordinal)
+    const isAdded = filter.kind === "added"
+    const count = end - start
+    const seen = count > 1 ? new Set<number>() : undefined
+    const records: Array<EntityRecord> = []
+    let sorted = true
+    let prev = -1
+    const pureSingle = cache.pureSingleOrdinal === filter.ordinal
+    for (let i = start; i < end; i++) {
+      const id = ids[i]!
+      if (seen !== undefined) {
+        if (seen.has(id)) continue
+        seen.add(id)
+      }
+      const record = world.recordAt(id)
+      if (record === undefined) continue
+      if (!pureSingle && !matchesStructure(cache, record)) continue
+      const page = pages[id >>> PAGE_BITS]
+      if (page === undefined) continue
+      const slot = id & PAGE_MASK
+      if (page.values[slot] === ABSENT) continue
+      const ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
+      if (ticks[slot]! <= since) continue
+      if (id < prev) sorted = false
+      prev = id
+      records.push(record)
+    }
+    if (!sorted) records.sort(byId)
     return records
   }
 
@@ -482,11 +912,11 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Result.Result<EntityRecord, Query.Query.LookupError> => {
-    const record = world.records.get(id)
-    if (!record) {
+    const record = world.recordAt(id)
+    if (record === undefined) {
       return Result.failure(Query.missingEntityError(id))
     }
-    if (!matchesStructure(state, record) || !matchesFilters(state, record, since, reverts)) {
+    if (!matchesStructure(state.cache, record) || (state.filters.length > 0 && !matchesFilters(state, record, since, reverts))) {
       return Result.failure(Query.queryMismatchError(id))
     }
     return Result.success(record)
@@ -495,8 +925,8 @@ export const makeQueryEngine = (world: World) => {
   /** The entities of a query: their records, in id order. */
   const each = (query: AnyQuery, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
     const state = stateOf(query)
-    refresh(state)
-    return state.filters.length === 0 ? state.records : filteredRecords(state, since, reverts)
+    refresh(state.cache)
+    return state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
   }
 
   const get = (id: number, query: AnyQuery, since: number, reverts: Reverts | undefined): Result.Result<EntityRecord, Query.Query.LookupError> =>
@@ -511,8 +941,8 @@ export const makeQueryEngine = (world: World) => {
     const state = stateOf(query)
     world.handOut(state.handout)
     if (state.data !== undefined && state.dataChosen) return state.data
-    refresh(state)
-    const first = state.records[0]
+    refresh(state.cache)
+    const first = state.cache.records[0]
     if (state.data !== undefined && first === undefined) return state.data
     state.dataChosen = first !== undefined
     const made: Record<string, unknown> = {}
@@ -521,52 +951,46 @@ export const makeQueryEngine = (world: World) => {
       const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
       const accessor = makeAccessor(plan, state.handout, numeric)
       made[plan.slot] = accessor
-      if (plan.mode === "read" || plan.mode === "write") accessors.push(accessor as { reset(): void })
+      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") accessors.push(accessor as { reset(): void })
     }
     state.data = made
+    state.rowBuilder = makeRowBuilder(state.slots, made)
     // Accessors made while the query was empty may be kept: they keep forgetting their page with the end of a run.
     state.handout.accessors = [...(state.handout.accessors ?? []), ...accessors]
     return made
   }
 
-  /**
-   * The query's `data` for a system of a debug runtime: each slot checks the
-   * entity it is given before using it. An entity that still holds the slot's
-   * component but matches none of the system's queries was kept from an
-   * earlier run and has left its query since (through `without`, `with`, or a
-   * relation filter): reading it would return a value the query no longer
-   * proves, so it throws. So does a despawned entity: its id may belong to
-   * another entity since (after a restore, or a rewind and a spawn), whose slot
-   * the accessor would use. One that lost the component, and one from another
-   * runtime go on to the slot, whose own error names the cause.
-   */
+  /** Plain `{ id, values }` snapshot rows using the query's specialized monomorphic row builder. */
+  const rows = (query: AnyQuery, since: number, reverts: Reverts | undefined): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
+    const state = stateOf(query)
+    refresh(state.cache)
+    const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
+    if (entities.length === 0) return []
+    data(query)
+    return state.rowBuilder!(entities)
+  }
+
   /**
    * `matchesStructure` for one query, made once: the components it requires
    * and excludes as bit masks over an entity's held bits, so a check is one
    * test per word. A query with relation filters checks them too.
    */
-  const structureMatcher = (state: QueryState): ((record: EntityRecord) => boolean) => {
-    const relational = state.withRelations.length + state.withoutRelations.length + state.withRelated.length + state.withoutRelated.length > 0
-    if (relational) return (record) => matchesStructure(state, record)
-    const words = Math.max(0, ...state.required.map((ordinal) => (ordinal >>> 5) + 1), ...state.without.map((ordinal) => (ordinal >>> 5) + 1))
-    const required = new Array<number>(words).fill(0)
-    const without = new Array<number>(words).fill(0)
-    for (const ordinal of state.required) required[ordinal >>> 5]! |= 1 << (ordinal & 31)
-    for (const ordinal of state.without) without[ordinal >>> 5]! |= 1 << (ordinal & 31)
-    return (record) => {
-      const held = record.heldBits
-      for (let word = 0; word < words; word++) {
-        const bits = held[word]! & -1
-        if ((bits & required[word]!) !== required[word]! || (bits & without[word]!) !== 0) return false
+  const structureMatcher = (cache: StructuralCache): ((record: EntityRecord) => boolean) => {
+    if (cache.simpleMask) {
+      const reqMask0 = cache.reqMask0
+      const withoutMask0 = cache.withoutMask0
+      return (record) => {
+        const mask = record.heldMask
+        return (mask & reqMask0) === reqMask0 && (mask & withoutMask0) === 0
       }
-      return true
     }
+    return (record) => matchesStructure(cache, record)
   }
 
   const guardedData = (query: AnyQuery, made: Record<string, unknown>, systemQueries: ReadonlyArray<AnyQuery>, system: string): Record<string, unknown> => {
     const own = stateOf(query)
-    const matchesOwn = structureMatcher(own)
-    const others = systemQueries.filter((other) => other !== query).map((other) => structureMatcher(stateOf(other)))
+    const matchesOwn = structureMatcher(own.cache)
+    const others = systemQueries.filter((other) => other !== query).map((other) => structureMatcher(stateOf(other).cache))
     const guarded: Record<string, unknown> = {}
     for (const plan of own.slots) {
       const accessor = made[plan.slot] as Record<string, unknown>
@@ -579,7 +1003,7 @@ export const makeQueryEngine = (world: World) => {
         for (const other of others) {
           if (other(record)) return
         }
-        if (world.records.get(record.id) !== record) return
+        if (world.recordAt(record.id) !== record) return
         throw new Error(
           `${system} used ${used} of entity ${record.id}, which matches none of its queries: an entity kept from an earlier run is not checked against its query again. `
           + "Keep entity.id and resolve it with queries.x.get(id) in each run, which is fallible"
@@ -595,7 +1019,7 @@ export const makeQueryEngine = (world: World) => {
     return guarded
   }
 
-  return { each, get, data, guardedData }
+  return { each, get, data, rows, guardedData, trackFilters }
 }
 
 /** The slot methods that take an entity first: what a debug runtime's `data` checks. */
