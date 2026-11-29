@@ -92,7 +92,13 @@ export const makePlayers = (devices: {
 /** The device the first player is seated on: the arrows, or the on-screen buttons on a touch screen. */
 export type HostValue = "right" | "touch"
 
-export const PlayersInput = Descriptor.Service<ReturnType<typeof makePlayers>>()("Town/Players")
+type PlayersPool = ReturnType<typeof makePlayers>
+
+/** What `CaptureInput` reads each step: the pool's `snapshot()` and nothing else, so a replay or a script can stand in for it. */
+export const PlayersInput = Descriptor.Service<InputCapture.SourceOf<PlayersPool>>()("Town/Players")
+
+/** Seating and joining, the part of the pool the rules drive. The host provides the same pool for both services. */
+export const PlayerSeats = Descriptor.Service<Pick<PlayersPool, "seat" | "setJoining">>()("Town/PlayerSeats")
 
 // ── Components ──────────────────────────────────────────────────────────
 

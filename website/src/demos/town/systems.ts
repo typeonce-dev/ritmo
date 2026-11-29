@@ -19,7 +19,7 @@ import {
   Patrol,
   Player,
   Players,
-  PlayersInput,
+  PlayerSeats,
   Position,
   Rng,
   Seat,
@@ -84,7 +84,7 @@ export const SpawnTown = Game.System(
 export const SeatFirstPlayer = Game.System(
   "Town/SeatFirstPlayer",
   {
-    services: { players: Game.System.service(PlayersInput) },
+    services: { players: Game.System.service(PlayerSeats) },
     resources: { host: Game.System.readResource(Host) }
   },
   ({ services, resources }) => {
@@ -105,7 +105,7 @@ export const SeatFirstPlayer = Game.System(
 export const JoinWhileExploring = Game.System(
   "Town/JoinWhileExploring",
   {
-    services: { players: Game.System.service(PlayersInput) },
+    services: { players: Game.System.service(PlayerSeats) },
     machines: { mode: Game.System.machine(Mode) }
   },
   ({ services, machines }) => services.players.setJoining(machines.mode.is("Exploring"))
