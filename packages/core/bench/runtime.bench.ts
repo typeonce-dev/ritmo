@@ -17,8 +17,11 @@ import { worldOf } from "../test/saved.ts"
 
 const N = 10_000
 
-const Position = Descriptor.NumericRecord("Bench/Position", ["x", "y"])
-const Velocity = Descriptor.NumericRecord("Bench/Velocity", ["x", "y"])
+// Validators exist so snapshots can be restored; the round-trip case measures them.
+const vec = Codecs.struct({ x: Codecs.number, y: Codecs.number })
+
+const Position = Descriptor.ConstructedComponent(vec)("Bench/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Bench/Velocity")
 const Health = Descriptor.ConstructedComponent(Codecs.number)("Bench/Health")
 const Static = Descriptor.Tag("Bench/Static")
 const Player = Descriptor.Tag("Bench/Player")
@@ -218,6 +221,8 @@ const iterateWrite: BenchCase = {
 const numberWrite: BenchCase = {
   name: "query/number-write-10k",
   description: "Write a number component (Health) on 10k entities",
+  // A process settles on one of two speeds about 35% apart here (0.056 or 0.075 ms on an M1), on identical code.
+  timeTolerance: 0.5,
   setup: () => {
     const runtime = makeRuntime()
     populate(runtime, N, 0)
@@ -783,6 +788,156 @@ const rollback: BenchCase = {
   }
 }
 
+// ── Descriptor.NumericRecord ────────────────────────────────────────────
+//
+// The cases above keep the components they have always had, so each one
+// measures the same game code from commit to commit. These repeat the ones
+// whose cost depends on how a flat record of numbers is stored, with the
+// components declared as `Descriptor.NumericRecord`: writes and rollback get
+// cheaper, an optional read and `rows()` build an object per entity.
+
+const NumPosition = Descriptor.NumericRecord("BenchNumeric/Position", ["x", "y"])
+const NumVelocity = Descriptor.NumericRecord("BenchNumeric/Velocity", ["x", "y"])
+const NumStatic = Descriptor.Tag("BenchNumeric/Static")
+const NumSum = Descriptor.TransientResource<number>()("BenchNumeric/Sum")
+
+const NumericRoot = Schema.defineRoot("BenchNumeric")
+const Numeric = Schema.bind(Schema.fragment({
+  components: { NumPosition, NumVelocity, NumStatic },
+  resources: { NumSum }
+}), NumericRoot)
+
+const makeNumericRuntime = () => Numeric.Runtime.make({
+  services: Numeric.Runtime.services(),
+  resources: { NumSum: 0 }
+}).value
+
+const populateNumeric = (runtime: ReturnType<typeof makeNumericRuntime>, movers: number, statics: number): void => {
+  const Spawn = Numeric.System("BenchNumeric/Spawn", {
+    commands: Numeric.System.commands(Numeric.System.spawns(NumPosition, NumVelocity, NumStatic))
+  }, ({ commands }) => {
+    for (let index = 0; index < movers; index++) {
+      commands.spawn(Numeric.Command.spawn([NumPosition, { x: index, y: index }], [NumVelocity, { x: 1, y: 1 }]))
+    }
+    for (let index = 0; index < statics; index++) {
+      commands.spawn(Numeric.Command.spawn([NumPosition, { x: index, y: 0 }], [NumStatic, {}]))
+    }
+  })
+  runtime.tick(Numeric.Schedule(Spawn, Numeric.Schedule.applyDeferred()))
+}
+
+const NumericMove = Numeric.System("BenchNumeric/Move", {
+  queries: { movers: Numeric.Query({ selection: { position: Numeric.Query.write(NumPosition), velocity: Numeric.Query.read(NumVelocity) } }) }
+}, ({ queries }) => {
+  const { data } = queries.movers
+  for (const entity of queries.movers.each()) {
+    const velocity = data.velocity.get(entity)
+    data.position.update(entity, (position) => ({ x: position.x + velocity.x, y: position.y + velocity.y }))
+  }
+})
+
+const numericIterateRead: BenchCase = {
+  name: "numeric/iterate-read-10k-of-20k",
+  description: "Read 2 NumericRecord components on 10k matching entities in a 20k-entity world",
+  critical: true,
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N, N)
+    const SumPositions = Numeric.System("BenchNumeric/SumPositions", {
+      queries: { movers: Numeric.Query({ selection: { position: Numeric.Query.read(NumPosition), velocity: Numeric.Query.read(NumVelocity) } }) },
+      resources: { sum: Numeric.System.writeResource(NumSum) }
+    }, ({ queries, resources }) => {
+      let total = 0
+      const { data } = queries.movers
+      for (const entity of queries.movers.each()) {
+        total += data.position.get(entity).x + data.velocity.get(entity).x
+      }
+      resources.sum.set(total)
+    })
+    const schedule = Numeric.Schedule(SumPositions)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const numericIterateOptional: BenchCase = {
+  name: "numeric/optional-read-20k",
+  description: "Read a required and an optional NumericRecord component on 20k entities, half of which hold the optional one",
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N, N)
+    const SumOptional = Numeric.System("BenchNumeric/SumOptional", {
+      queries: { all: Numeric.Query({ selection: { position: Numeric.Query.read(NumPosition), velocity: Numeric.Query.optional(NumVelocity) } }) },
+      resources: { sum: Numeric.System.writeResource(NumSum) }
+    }, ({ queries, resources }) => {
+      let total = 0
+      const { data } = queries.all
+      for (const entity of queries.all.each()) {
+        total += data.position.get(entity).x + (data.velocity.get(entity)?.x ?? 0)
+      }
+      resources.sum.set(total)
+    })
+    const schedule = Numeric.Schedule(SumOptional)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const numericRows: BenchCase = {
+  name: "numeric/rows-10k",
+  description: "Read 10k entities with NumericRecord components into plain rows (a required and an optional slot each)",
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N, N)
+    const Rows = Numeric.System("BenchNumeric/Rows", {
+      queries: { movers: Numeric.Query({ selection: { position: Numeric.Query.read(NumPosition), velocity: Numeric.Query.optional(NumVelocity) }, without: [NumStatic] }) },
+      resources: { sum: Numeric.System.writeResource(NumSum) }
+    }, ({ queries, resources }) => {
+      let total = 0
+      for (const row of queries.movers.rows()) total += row.values.position.x + (row.values.velocity?.x ?? 0)
+      resources.sum.set(total)
+    })
+    const schedule = Numeric.Schedule(Rows)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const numericIterateWrite: BenchCase = {
+  name: "numeric/iterate-write-10k",
+  description: "Integrate velocity into position on 10k entities, both NumericRecord components",
+  critical: true,
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N, 0)
+    const schedule = Numeric.Schedule(NumericMove)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const numericRollback: BenchCase = {
+  name: "numeric/rollback-8-of-5k",
+  description: "Tick 8 times with a checkpoint each, rewind to the first, and tick the 8 again: 5k NumericRecord movers among 5k statics",
+  critical: true,
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N / 2, N / 2)
+    const schedule = Numeric.Schedule(NumericMove)
+    const ahead = () => {
+      const first = runtime.checkpoint(schedule)
+      runtime.tick(schedule)
+      for (let tick = 1; tick < 8; tick++) {
+        runtime.checkpoint(schedule)
+        runtime.tick(schedule)
+      }
+      return first
+    }
+    return {
+      run: () => {
+        if (!runtime.rewind(ahead()).ok) throw new Error("the first checkpoint must still be held")
+        ahead()
+      }
+    }
+  }
+}
+
 export const cases: ReadonlyArray<BenchCase> = [
   clockAdvance,
   spawn,
@@ -807,5 +962,10 @@ export const cases: ReadonlyArray<BenchCase> = [
   snapshotRoundTrip,
   frame,
   checkpointTick,
-  rollback
+  rollback,
+  numericIterateRead,
+  numericIterateOptional,
+  numericRows,
+  numericIterateWrite,
+  numericRollback
 ]
