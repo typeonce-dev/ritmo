@@ -95,5 +95,28 @@ export type ValidPositiveWhole<N extends number, Message extends string> =
   : `${N}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}` | `${string}E${string}` ? Message
   : N
 
+/** Rejects non-literal `number`, unions, `0`, negative, fractional, scientific, and unsafe (> MAX_SAFE_INTEGER) literals. */
+export type ValidLiteralPositiveWhole<N extends number, Message extends string, DynamicMessage extends string = Message> =
+  number extends N ? DynamicMessage
+  : true extends IsUnion<N> ? DynamicMessage
+  : `${N}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}` | `${string}E${string}` ? Message
+  : CompareNonNegInt<`${N}`, "9007199254740991"> extends "1" ? Message
+  : N
+
+/** `true` when `N` is a single literal finite decimal number (not `number`, union, or scientific notation). */
+export type IsLiteralDecimal<N extends number> =
+  number extends N ? false
+  : true extends IsUnion<N> ? false
+  : IsScientific<`${N}`> extends true ? false
+  : true
+
+/** `true` when `N` is a literal integer with |N| <= 4503599627370495 (so any pair's span fits in MAX_SAFE_INTEGER). */
+export type IsSafeSpanInteger<N extends number> =
+  IsWhole<N> extends true
+    ? (`${N}` extends `-${infer Abs}` ? CompareNonNegInt<Abs, "4503599627370495"> : CompareNonNegInt<`${N}`, "4503599627370495">) extends "1"
+      ? false
+      : true
+    : false
+
 // Keep Digit referenced for clarity.
 export type _Digit = Digit

@@ -313,6 +313,7 @@ export interface DescribeInput {
   readonly describeOnlySchedules?: ReadonlySet<string>
   /** The literal schema fingerprint declared in `Game.Runtime.make({ saves })`, if any. */
   readonly declaredSaveSchema: string | undefined
+  readonly declaredSaveVersion?: number | undefined
 }
 
 export const describe = (input: DescribeInput): Debug.Description => {
@@ -671,14 +672,39 @@ export const describe = (input: DescribeInput): Debug.Description => {
     }
   }
 
-  const saveSchema = SaveSchema.fingerprint(input.schema, input.machines)
-  if (input.declaredSaveSchema !== undefined && input.declaredSaveSchema !== saveSchema) {
-    lints.push({
-      severity: "warning",
-      code: "save-schema-changed",
-      subject: saveSchema,
-      message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": a saved component, resource, relation, or machine shape changed without updating Snapshot.migrations`
-    })
+  const hasSaved = SaveSchema.hasSavedState(input.schema, input.machines)
+  const fingerprinted = SaveSchema.fingerprint(input.schema, input.machines)
+  let saveSchema: string | undefined
+  if (!fingerprinted.ok) {
+    saveSchema = undefined
+    if (hasSaved || input.declaredSaveSchema !== undefined) {
+      for (const bad of fingerprinted.error) {
+        lints.push({
+          severity: "warning",
+          code: "save-schema-undescribable",
+          subject: bad.name,
+          message: `saved ${bad.kind} "${bad.name}" cannot describe its shape for save-schema checks: ${bad.reason}`
+        })
+      }
+    }
+  } else {
+    saveSchema = fingerprinted.value
+    if (input.declaredSaveSchema !== undefined && input.declaredSaveSchema !== saveSchema) {
+      const nextStep = (input.declaredSaveVersion ?? 0) + 1
+      lints.push({
+        severity: "warning",
+        code: "save-schema-changed",
+        subject: `${nextStep}:${saveSchema}`,
+        message: `saved schema fingerprint changed from "${input.declaredSaveSchema}" to "${saveSchema}": add Snapshot.migration(${nextStep}, "${saveSchema}", ...) while keeping earlier steps' fingerprints`
+      })
+    } else if (hasSaved && input.declaredSaveSchema === undefined) {
+      lints.push({
+        severity: "warning",
+        code: "save-schema-unpinned",
+        subject: saveSchema,
+        message: `game has saved state (fingerprint "${saveSchema}") without pinned Snapshot.migrations: shape changes will break existing saves silently`
+      })
+    }
   }
 
   return {
@@ -777,8 +803,14 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return "follow the fix the service reports"
     case "read-before-write":
       return "fine when a one-run lag is intended (input before movement); otherwise move the reader after the writer, or read with Game.System.thisTick to make it an error"
-    case "save-schema-changed":
-      return `add the next Snapshot.migration(...) step so older saves still load, and update the fingerprint in Snapshot.migrations("${subject}", ...)`
+    case "save-schema-changed": {
+      const [nextStep, hash] = subject.split(":")
+      return `keep existing steps' fingerprints intact and append Snapshot.migration(${nextStep ?? "1"}, "${hash ?? subject}", (save) => ...) to Snapshot.migrations(...)`
+    }
+    case "save-schema-unpinned":
+      return `pass saves: Snapshot.migrations("${subject}") to Game.Runtime.make(...) so future saved-shape changes fail lint unless migrated`
+    case "save-schema-undescribable":
+      return `use a schema library implementing Standard JSON Schema v1 (~standard.jsonSchema.input, e.g. Zod 4, Effect Schema 4, Valibot) for ${subject}, or mark runtime-only data Descriptor.Transient*`
     case "queued-commands-unapplied":
       return `end ${subject} with Game.Schedule.applyDeferred() (or applyStateTransitions()) so queued commands commit before runtime.snapshot() or runtime.checksum()`
     case "rendersync-written-renderable":

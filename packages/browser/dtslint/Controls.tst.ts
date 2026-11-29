@@ -179,6 +179,8 @@ describe("Controls", () => {
   it("initializes a grouped merge by device names", () => {
     const makeControls = (devices: { readonly keyboard: Keyboard.Actions<typeof keyBindings>; readonly mouse: Pointer.Actions<typeof mouseBindings> }) =>
       Actions.merge({ desktop: Actions.group(devices), gamepad })
+    // @ts-expect-error a group needs at least two devices
+    Actions.group({})
     const ControlsInput = Descriptor.Service<ReturnType<typeof makeControls>>()("ControlsTypes/Grouped")
     const Input = Descriptor.TransientResource<InputCapture.SnapshotOf<typeof ControlsInput>>()("ControlsTypes/GroupedInput")
     const Game = Schema.bind(Schema.fragment({ resources: { Input } }), Root)

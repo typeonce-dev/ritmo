@@ -1,5 +1,5 @@
-import { Descriptor, Random, Schema } from "@typeonce/ritmo"
-import type { RuntimeServices } from "@typeonce/ritmo/Runtime"
+import { Checkpoint, Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
+import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
 
@@ -18,8 +18,16 @@ describe("Cluster 4 compile-time guardrails", () => {
     void bad
   })
 
-  it("rejects invalid literal checkpoints in Runtime.make", () => {
+  it("rejects invalid and dynamic checkpoints in Runtime.make, accepting Checkpoint.window(n)", () => {
     expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 8 }).ok).type.toBe<true>()
+    const dynamicSize: number = 8
+    const parsedWindow = Checkpoint.window(dynamicSize)
+    expect(parsedWindow).type.toBe<Result.Result<Checkpoint.Window, Checkpoint.InvalidWindow>>()
+    if (parsedWindow.ok) {
+      expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: parsedWindow.value }).ok).type.toBe<true>()
+    }
+    // @ts-expect-error checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n)
+    Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: dynamicSize })
     // @ts-expect-error checkpoints must be a positive whole number
     Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 0 })
     // @ts-expect-error checkpoints must be a positive whole number
@@ -28,14 +36,17 @@ describe("Cluster 4 compile-time guardrails", () => {
     Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 1.5 })
   })
 
-  it("rejects invalid literal bounds in Random.range and Random.integer", () => {
+  it("rejects inverted or non-whole literal bounds in Random.range and Random.integer", () => {
     const rng = Random.make(1)
     expect(rng.range(0, 10)).type.toBe<number>()
     expect(rng.range(5, 5)).type.toBe<number>()
     expect(rng.range(-5, -2)).type.toBe<number>()
     expect(rng.integer(0, 5)).type.toBe<number>()
     expect(rng.integer(-5, -2)).type.toBe<number>()
-
+    const dynamicMin: number = 0
+    const dynamicMax: number = 10
+    expect(rng.range(dynamicMin, dynamicMax)).type.toBe<number>()
+    expect(rng.integer(dynamicMin, dynamicMax)).type.toBe<number>()
     // @ts-expect-error Random.range needs finite bounds with min <= max
     rng.range(10, 5)
     // @ts-expect-error Random.range needs finite bounds with min <= max
@@ -48,11 +59,21 @@ describe("Cluster 4 compile-time guardrails", () => {
     rng.integer(1, 5.5)
   })
 
-  it("rejects empty unit/hint and inverted range in Descriptor meta", () => {
+  it("rejects empty, inverted, or dynamic unit/hint/range in Descriptor meta", () => {
     expect(Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/OkHp", {
       meta: { hp: { unit: "points", range: [0, 100], hint: "Remaining health" } }
     })).type.not.toRaiseError()
 
+    const dynamicUnit: string = "points"
+    const dynamicBound: number = 100
+    Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicUnit", {
+      // @ts-expect-error `unit` and `hint` must be non-empty literal strings
+      meta: { hp: { unit: dynamicUnit } }
+    })
+    Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicRange", {
+      // @ts-expect-error `range` must be a pair of literal finite numbers [min, max] with min <= max
+      meta: { hp: { range: [0, dynamicBound] } }
+    })
     Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/BadRange", {
       // @ts-expect-error `range` must be [min, max] with min <= max
       meta: { hp: { range: [100, 0] } }
@@ -98,5 +119,61 @@ describe("Cluster 4 compile-time guardrails", () => {
     Game.Schedule.onExit(Flow, "Playing", [withDeferred])
     // @ts-expect-error onExit and onTransition schedules cannot contain applyDeferred()
     Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [withDeferred])
+  })
+
+  it("enforces ExactInspectorAccess on Inspector.make, RuntimeConstructionError, and incompatible runtime provisions", () => {
+    const Gold = Descriptor.ConstructedResource(z.number())("GuardrailTypes/Gold")
+    const Svc = Descriptor.Service<{ readonly run: () => void }>()("GuardrailTypes/Svc")
+    const RichGame = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Gold } }), Schema.defineRoot("GuardrailRich"))
+    const RichFlow = RichGame.StateMachine("GuardrailRich/Flow", { Idle: {}, Active: {} })
+
+    // Inspector.make rejects unknown access keys (ExactInspectorAccess)
+    Inspector.make(
+      "GuardrailRich/BadSpec",
+      // @ts-expect-error Object literal may only specify known properties
+      { schema: RichGame.schema, extra: true },
+      () => 1
+    )
+
+    // RuntimeConstructionError preserves Descriptor.SchemaIssues (not unknown)
+    const made = RichGame.Runtime.make({ services: RichGame.Runtime.services(), resources: { Gold: 1 } })
+    if (!made.ok) {
+      expect(made.error.resources.Gold).type.toBe<Descriptor.SchemaIssues | undefined>()
+    }
+
+    // Incompatible resource, service, and machine types on a Runtime reject schedules naming the mismatch
+    const NeedsAll = RichGame.System("GuardrailRich/NeedsAll", {
+      resources: { gold: RichGame.System.readResource(Gold) },
+      services: { svc: RichGame.System.service(Svc) },
+      machines: { flow: RichGame.System.machine(RichFlow) }
+    }, () => {})
+    const sched = RichGame.Schedule(NeedsAll)
+    const WrongSvcRuntime = {} as Runtime<
+      typeof RichGame.schema,
+      { readonly "GuardrailTypes/Svc": number },
+      { readonly Gold: number },
+      typeof RichGame extends { readonly Runtime: { readonly make: (...args: any) => Result.Result<Runtime<any, any, any, infer R, any>, any> } } ? R : never,
+      { readonly "GuardrailRich/Flow": { readonly _tag: "Idle" } | { readonly _tag: "Active" } }
+    >
+    const WrongResRuntime = {} as Runtime<
+      typeof RichGame.schema,
+      { readonly "GuardrailTypes/Svc": { readonly run: () => void } },
+      { readonly Gold: string },
+      typeof RichGame extends { readonly Runtime: { readonly make: (...args: any) => Result.Result<Runtime<any, any, any, infer R, any>, any> } } ? R : never,
+      { readonly "GuardrailRich/Flow": { readonly _tag: "Idle" } | { readonly _tag: "Active" } }
+    >
+    const WrongMachRuntime = {} as Runtime<
+      typeof RichGame.schema,
+      { readonly "GuardrailTypes/Svc": { readonly run: () => void } },
+      { readonly Gold: number },
+      typeof RichGame extends { readonly Runtime: { readonly make: (...args: any) => Result.Result<Runtime<any, any, any, infer R, any>, any> } } ? R : never,
+      { readonly "GuardrailRich/Flow": { readonly _tag: "Other" } }
+    >
+    // @ts-expect-error the runtime provides service GuardrailTypes/Svc with another type than its descriptor
+    WrongSvcRuntime.tick(sched)
+    // @ts-expect-error the runtime provides resource GuardrailTypes/Gold with another type than its descriptor
+    WrongResRuntime.tick(sched)
+    // @ts-expect-error the runtime provides machine GuardrailRich/Flow with another type than its descriptor
+    WrongMachRuntime.tick(sched)
   })
 })

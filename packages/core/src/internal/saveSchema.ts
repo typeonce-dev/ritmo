@@ -1,8 +1,10 @@
 /**
  * Structural fingerprint of a game's saved world schema: every constructed
  * component, constructed resource, relation, and state machine, using Standard
- * JSON Schema v1 (`~standard.jsonSchema`) when the game's schema library
- * provides it (Zod 4, Effect Schema 4, Valibot, etc.).
+ * JSON Schema v1 (`~standard.jsonSchema`).
+ *
+ * Schemas that cannot describe their shape via Standard JSON Schema v1 fail
+ * loudly instead of silently falling back to a vendor tag.
  *
  * Pure and platform-independent (64-bit FNV-1a as 16 hex digits), so it
  * matches across Node, browsers, and CI.
@@ -13,11 +15,20 @@ import type { Codec, Descriptor } from "../Descriptor.ts"
 import * as DescriptorModule from "../Descriptor.ts"
 import type * as Machine from "../Machine.ts"
 import type * as Relation from "../Relation.ts"
+import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
 import { constructionOf, isStandardSchema } from "./schema.ts"
 
 interface StandardJsonSchema {
   readonly input?: (options: { readonly target: string; readonly libraryOptions?: Record<string, unknown> }) => unknown
+}
+
+/** One saved descriptor or machine state whose schema could not produce Standard JSON Schema v1. */
+export interface UndescribableCodec {
+  readonly kind: "component" | "resource" | "machine"
+  readonly name: string
+  readonly vendor: string
+  readonly reason: string
 }
 
 const canonical = (value: unknown): unknown => {
@@ -33,36 +44,61 @@ const canonical = (value: unknown): unknown => {
   return out
 }
 
-const describeCodec = (codec: Codec<unknown, unknown> | undefined): unknown => {
-  if (codec === undefined) return null
+const describeCodec = (
+  codec: Codec<unknown, unknown> | undefined
+): Result.Result<unknown, { readonly vendor: string; readonly reason: string }> => {
+  if (codec === undefined) return Result.success(null)
   const std = codec["~standard"] as { readonly vendor?: string; readonly jsonSchema?: StandardJsonSchema } | undefined
+  const vendor = std?.vendor ?? "custom"
   const toJson = std?.jsonSchema?.input
-  if (typeof toJson === "function") {
+  if (typeof toJson !== "function") {
+    return Result.failure({
+      vendor,
+      reason: `schema (vendor "${vendor}") does not implement Standard JSON Schema v1 (~standard.jsonSchema.input)`
+    })
+  }
+  try {
+    return Result.success(canonical(toJson({ target: "draft-2020-12" })))
+  } catch (firstError) {
     try {
-      return canonical(toJson({ target: "draft-2020-12" }))
-    } catch {
-      try {
-        return canonical(toJson({ target: "draft-2020-12", libraryOptions: { unrepresentable: "any" } }))
-      } catch {
-        // Fall through to vendor marker when a schema cannot produce JSON Schema.
-      }
+      return Result.success(canonical(toJson({ target: "draft-2020-12", libraryOptions: { unrepresentable: "any" } })))
+    } catch (secondError) {
+      const detail = secondError instanceof Error ? secondError.message : firstError instanceof Error ? firstError.message : String(secondError)
+      return Result.failure({
+        vendor,
+        reason: `schema (vendor "${vendor}") failed to emit JSON Schema: ${detail}`
+      })
     }
   }
-  return { vendor: std?.vendor ?? "custom" }
 }
 
-const describeDescriptor = (descriptor: Descriptor.Any): unknown => {
+const describeDescriptor = (
+  kind: "component" | "resource",
+  descriptor: Descriptor.Any,
+  undescribable: Array<UndescribableCodec>
+): unknown => {
   const states = (descriptor as { readonly states?: Record<string, unknown> }).states
   if (states !== undefined && typeof states === "object" && states !== null) {
     return {
       kind: "entity-state",
-      states: Object.keys(states).sort().map((name) => {
-        const def = states[name]
-        return [name, isStandardSchema(def) ? describeCodec(def) : null] as const
+      states: Object.keys(states).sort().map((stateName) => {
+        const def = states[stateName]
+        if (!isStandardSchema(def)) return [stateName, null] as const
+        const described = describeCodec(def)
+        if (!described.ok) {
+          undescribable.push({ kind, name: `${descriptor.name}.${stateName}`, ...described.error })
+          return [stateName, null] as const
+        }
+        return [stateName, described.value] as const
       })
     }
   }
-  return describeCodec(constructionOf(descriptor)?.codec)
+  const described = describeCodec(constructionOf(descriptor)?.codec)
+  if (!described.ok) {
+    undescribable.push({ kind, name: descriptor.name, ...described.error })
+    return null
+  }
+  return described.value
 }
 
 const byName = (a: { readonly name: string }, b: { readonly name: string }): number =>
@@ -82,20 +118,49 @@ const hash64 = (text: string): string => {
   return h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0")
 }
 
-/** Computes the deterministic 16-hex-digit fingerprint of a game's saved schema. */
+/**
+ * Whether this game has saveable state: every non-transient component and
+ * resource has a schema (so `runtime.snapshot()` / `restore()` are enabled),
+ * and at least one saved component, resource, relation, or machine exists.
+ */
+export const hasSavedState = (
+  schema: Schema.Any,
+  machines: ReadonlyArray<Machine.StateMachine.Any>
+): boolean => {
+  const allComponents = Object.values(schema.components) as ReadonlyArray<Descriptor.Any>
+  const allResources = Object.values(schema.resources) as ReadonlyArray<Descriptor.Any>
+  for (const descriptor of allComponents) {
+    if (!DescriptorModule.isTransient(descriptor) && !DescriptorModule.hasConstructor(descriptor)) return false
+  }
+  for (const descriptor of allResources) {
+    if (!DescriptorModule.isTransient(descriptor) && !DescriptorModule.hasConstructor(descriptor)) return false
+  }
+  const savedComponents = allComponents.some((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
+  const savedResources = allResources.some((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
+  const savedRelations = Object.keys(schema.relations).length > 0
+  return savedComponents || savedResources || savedRelations || machines.length > 0
+}
+
+/**
+ * Computes the deterministic 16-hex-digit fingerprint of a game's saved schema,
+ * or returns every saved descriptor/machine whose schema cannot emit Standard
+ * JSON Schema v1.
+ */
 export const fingerprint = (
   schema: Schema.Any,
   machines: ReadonlyArray<Machine.StateMachine.Any>
-): string => {
+): Result.Result<string, ReadonlyArray<UndescribableCodec>> => {
+  const undescribable: Array<UndescribableCodec> = []
+
   const components = (Object.values(schema.components) as ReadonlyArray<Descriptor.Any>)
     .filter((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
     .sort(byName)
-    .map((d) => [d.name, describeDescriptor(d)] as const)
+    .map((d) => [d.name, describeDescriptor("component", d, undescribable)] as const)
 
   const resources = (Object.values(schema.resources) as ReadonlyArray<Descriptor.Any>)
     .filter((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
     .sort(byName)
-    .map((d) => [d.name, describeDescriptor(d)] as const)
+    .map((d) => [d.name, describeDescriptor("resource", d, undescribable)] as const)
 
   const relations = (Object.values(schema.relations) as ReadonlyArray<Relation.Relation.Any>)
     .slice()
@@ -111,10 +176,17 @@ export const fingerprint = (
         machine.name,
         Object.keys(states).sort().map((stateName) => {
           const def = states[stateName]
-          return [stateName, isStandardSchema(def) ? describeCodec(def) : null] as const
+          if (!isStandardSchema(def)) return [stateName, null] as const
+          const described = describeCodec(def)
+          if (!described.ok) {
+            undescribable.push({ kind: "machine", name: `${machine.name}.${stateName}`, ...described.error })
+            return [stateName, null] as const
+          }
+          return [stateName, described.value] as const
         })
       ] as const
     })
 
-  return hash64(JSON.stringify({ components, resources, relations, machines: machineEntries }))
+  if (undescribable.length > 0) return Result.failure(undescribable)
+  return Result.success(hash64(JSON.stringify({ components, resources, relations, machines: machineEntries })))
 }

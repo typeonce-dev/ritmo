@@ -144,11 +144,15 @@ describe("Fuzz.seats and run's network", () => {
     expect<Parameters<Parameters<typeof Fuzz.seats>[1]["generate"]>>().type.toBe<[random: Random.Random, frame: number, seat: number]>()
   })
 
-  it("rejects a codec of another input, and a seats service that is not a Netcode.Source", () => {
+  it("rejects a codec of another input, an unencodable codec, and a seats service that is not a Netcode.Source", () => {
     // @ts-expect-error Type 'string' is not assignable to type 'number'
     Fuzz.seats(Seats, { codec: MoveCodec, count: 2, generate: () => ({ dx: "left" }), idle: { dx: 0 } })
     // @ts-expect-error not assignable to parameter of type 'Descriptor<"service", "FuzzTypes/Pad", Source<{ readonly dx: number; }>>'
     Fuzz.seats(Pad, { codec: MoveCodec, count: 2, generate: () => ({ dx: 0 }), idle: { dx: 0 } })
+    const OneWay = {} as Descriptor.StandardSchema<string, Date>
+    const DateSeats = Descriptor.Service<Netcode.Source<Date>>()("FuzzTypes/DateSeats")
+    // @ts-expect-error this schema changes its value when it decodes
+    Fuzz.seats(DateSeats, { codec: OneWay, count: 2, generate: () => new Date(), idle: new Date() })
   })
 
   it("fuzzes over a network with the same run", () => {
@@ -165,10 +169,21 @@ describe("Fuzz.seats and run's network", () => {
     Fuzz.run(make, { schedule: "update", inputs: [Pads], frames: 10, seed: 1, network })
   })
 
-  it("over a network, rejects a schedule that cannot be rewound, as Netcode.rollback does", () => {
+  it("over a network, rejects a schedule that cannot be rewound and an unsaveable runtime, as Netcode.rollback does", () => {
     expect(Fuzz.run).type.toBeCallableWith(networked, { schedule: "remember", inputs: [Moves], frames: 10, seed: 1 })
     // @ts-expect-error FuzzTypes/Remember keeps local state, which a rewind cannot put back
     Fuzz.run(networked, { schedule: "remember", inputs: [Moves], frames: 10, seed: 1, network })
+
+    const Plain = Descriptor.Component<{ x: number }>()("FuzzTypes/UnsavedPlain")
+    const UnsavedGame = Schema.bind(Schema.fragment({ components: { Plain } }), Schema.defineRoot("FuzzUnsaved"))
+    const UnsavedRead = UnsavedGame.System("FuzzUnsaved/Read", { services: { seats: UnsavedGame.System.consumeService(Seats) } }, () => {})
+    const unsavedNet = (playback: Replay.Playback) => ({
+      runtime: UnsavedGame.Runtime.make({ services: UnsavedGame.Runtime.services(UnsavedGame.Runtime.service(Seats, playback.source(Seats))), debug: { hostClock } }).value,
+      schedules: { update: UnsavedGame.Schedule(UnsavedRead) },
+      hostClock
+    })
+    // @ts-expect-error FuzzTypes/UnsavedPlain needs a schema
+    Fuzz.run(unsavedNet, { schedule: "update", inputs: [Moves], frames: 10, seed: 1, network })
   })
 
   it("rejects network options of the wrong shape", () => {

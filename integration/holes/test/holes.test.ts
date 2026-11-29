@@ -169,6 +169,26 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /save-schema-changed|Snapshot\.migrations/i
   },
   {
+    file: "save-shape-duplicate-fingerprint.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /reuses schema fingerprint/i
+  },
+  {
+    file: "save-shape-unpinned.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /save-schema-unpinned|Snapshot\.migrations/i
+  },
+  {
+    file: "save-shape-undescribable-schema.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /save-schema-undescribable|Standard JSON Schema/i
+  },
+  {
     file: "save-zod-custom-instead-of-refine.ts",
     status: "enforced",
     layer: "type",

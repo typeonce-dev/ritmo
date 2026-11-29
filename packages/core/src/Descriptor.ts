@@ -339,14 +339,20 @@ type CheckedRange<Given> =
   Given extends readonly [infer Min extends number, infer Max extends number]
     ? CompareNum<Min, Max> extends "1"
       ? { readonly __fixMeta__: "`range` must be [min, max] with min <= max" }
-      : readonly [min: number, max: number]
-    : readonly [min: number, max: number]
+      : CompareNum<Min, Max> extends "unknown"
+        ? { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
+        : readonly [min: number, max: number]
+    : { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
 
 type CheckedFieldMeta<Field, Given> = {
   readonly [Key in keyof Given]: Key extends "unit" | "hint"
     ? Given[Key] extends ""
       ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty strings" }
-      : Given[Key] extends string ? string : { readonly __fixMeta__: "`unit` and `hint` are strings" }
+      : Given[Key] extends string
+        ? string extends Given[Key]
+          ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty literal strings" }
+          : string
+        : { readonly __fixMeta__: "`unit` and `hint` are strings" }
     : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? CheckedRange<Given[Key]>
       : { readonly __fixMeta__: "`range` is only for number fields: describe this field with `unit` or `hint`" }
     : { readonly __fixMeta__: "a field's meta has only `unit`, `range`, and `hint`" }

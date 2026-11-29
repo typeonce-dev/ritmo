@@ -55,7 +55,8 @@ import type * as Entity from "./Entity.ts"
 import type * as EntityScope from "./EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
-import type { ValidPositiveWhole } from "./internal/numbers.ts"
+import type * as Checkpoint from "./Checkpoint.ts"
+import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
 import type * as Condition from "./Condition.ts"
 import type * as Inspector from "./Inspector.ts"
 import type * as Machine from "./Machine.ts"
@@ -171,8 +172,8 @@ type PairsOf<R> = R extends ComponentRequirement<infer Pairs> ? Pairs : never
  * `commands.insert` of `component` on an entity not proven to hold the
  * rest, and `commands.remove` of a required component while a requirer may
  * stay. `Game.System.spawns(component)` also allows spawning what it
- * requires. Nothing is ever filled in with a default: the draft must carry
- * every value.
+ * requires. Nothing is filled in with a default: `commands.spawn` rejects a
+ * draft missing any required value.
  *
  * Types cannot see everything (another command applied first in the same
  * `applyDeferred()`, erased specs), so the runtime checks again: a command
@@ -269,7 +270,7 @@ type DuplicateNamesIn<R> = {
  * Every identity one schema claims: its registry keys and its descriptor names.
  *
  * Descriptor identity is `(kind, name)`. Types are structural over the same
- * pair, so a closed schema must never contain two descriptors of one kind with
+ * pair, so `ValidateFragments` rejects two descriptors of one kind with
  * the same name: at runtime they would share storage while the compiler
  * treats them as different values.
  */
@@ -344,7 +345,7 @@ export type ValidateRequires<S extends Schema.Any> =
  * different roots do not mix.
  *
  * A root exists before the game, so descriptors can name it: a stored entity
- * handle is `Entity.Handle<typeof Root>`, never widened to `Schema.Any`.
+ * handle is `Entity.Handle<typeof Root>`, without widening to `Schema.Any`.
  *
  * Declare one root per game, under a name no other game in the program uses.
  * The name is the root's identity: two `defineRoot("Game")` calls, in one
@@ -461,8 +462,8 @@ export function bind<
 >(schema: S & ValidateFragments<[S]> & ValidateRequires<S>, root: Root & RootArgument<Root>): Schema.Game<S, Root>
 /**
  * Composes two or more fragments into one bound game under its root
- * (`Schema.bind(Core, Combat, Root)`); a descriptor registered by two
- * fragments must be the same descriptor.
+ * (`Schema.bind(Core, Combat, Root)`); conflicting keys or descriptor names
+ * across fragments do not compile.
  */
 export function bind<
   const Fragments extends readonly [Schema.Any, ...Array<Schema.Any>],
@@ -1184,7 +1185,7 @@ export namespace Schema {
         const Resources extends Runtime.RuntimeResources<S> = {},
         const ProvidedMachines extends Runtime.RuntimeMachines<any> = Runtime.RuntimeMachines,
         const Enabled extends Debug.Option | undefined = undefined,
-        const Checkpoints extends number = number
+        const Checkpoints extends number = never
       >(options: {
         readonly services: ProvidedServices
         readonly resources?: Resources & Runtime.ExactResources<S, Resources>
@@ -1193,8 +1194,15 @@ export namespace Schema {
         readonly debug?: Enabled
         /** The game's save migrations (`Snapshot.migrations`): `restore` upgrades older saves with them. */
         readonly saves?: Snapshot.Migrations
-        /** How many checkpoints `runtime.checkpoint` keeps, a positive whole number (`Checkpoint.defaultWindow` by default); see the `Checkpoint` module. */
-        readonly checkpoints?: ValidPositiveWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
+        /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number (`Checkpoint.defaultWindow` by default) or a `Checkpoint.window(n)` result. */
+        readonly checkpoints?: [Checkpoints] extends [never] ? number
+          : [Checkpoints] extends [Checkpoint.Window]
+            ? Checkpoints
+            : ValidLiteralPositiveWhole<
+                Checkpoints,
+                "checkpoints must be a positive whole number (1 or more)",
+                "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
+              >
       }) => Runtime.MakeRuntimeResult<S, RuntimeServicesOf<ProvidedServices>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled>
       service: typeof Runtime.service
       services: typeof Runtime.services

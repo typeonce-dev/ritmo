@@ -158,6 +158,13 @@ export interface WorldSnapshot {
    * before game versions existed).
    */
   readonly gameVersion: number
+  /**
+   * The pinned schema fingerprint of the game version that wrote this save
+   * (present when the runtime was created with `saves: Snapshot.migrations(...)`).
+   * `restore` checks it against the fingerprint pinned for `gameVersion` so
+   * overwriting a fingerprint without adding a migration step fails on load.
+   */
+  readonly schema?: string
   /** The next id the runtime will allocate. */
   readonly nextEntity: number
   readonly entities: ReadonlyArray<EntitySnapshot>
@@ -217,6 +224,12 @@ export type RestoreError =
   | { readonly _tag: "UnsupportedVersion"; readonly version: unknown }
   /** A save written by a newer game than this runtime's migrations reach. */
   | { readonly _tag: "NewerGameVersion"; readonly gameVersion: number; readonly latest: number }
+  /**
+   * A save whose `schema` fingerprint does not match the fingerprint pinned for
+   * its `gameVersion` in `Snapshot.migrations`: a shape changed and its
+   * fingerprint was overwritten instead of adding the next migration step.
+   */
+  | { readonly _tag: "SaveSchemaMismatch"; readonly gameVersion: number; readonly expected: string; readonly actual: string }
   | { readonly _tag: "UnknownComponent"; readonly entityId: number; readonly name: string }
   | { readonly _tag: "InvalidComponent"; readonly entityId: number; readonly name: string; readonly error: SchemaIssues }
   /** A saved entity holds `requiredBy` but lacks `name`, which `Schema.requires` says it needs. */
@@ -264,6 +277,8 @@ export const parse = (data: unknown): Result.Result<WorldSnapshot, RestoreError>
   if (data["version"] !== version) return Result.failure({ _tag: "UnsupportedVersion", version: data["version"] })
   const gameVersion = data["gameVersion"] ?? 0
   if (typeof gameVersion !== "number" || !Number.isSafeInteger(gameVersion) || gameVersion < 0) return invalid("$.gameVersion")
+  const schema = data["schema"]
+  if (schema !== undefined && (typeof schema !== "string" || schema.length === 0)) return invalid("$.schema")
   if (!isEntityId(data["nextEntity"])) return invalid("$.nextEntity")
   const entities = data["entities"]
   if (!Array.isArray(entities)) return invalid("$.entities")
@@ -307,17 +322,22 @@ export const parse = (data: unknown): Result.Result<WorldSnapshot, RestoreError>
 
 /**
  * One step of a game's save format: turns a save of version `to - 1` into
- * version `to`. A pure function on the save's plain data, tested like one.
+ * version `to` with target schema fingerprint `schema`. A pure function on the
+ * save's plain data, tested like one.
  */
-export interface Migration<To extends number = number> {
+export interface Migration<To extends number = number, SchemaHash extends string = string> {
   readonly to: To
+  /** The literal schema fingerprint produced by this migration step. */
+  readonly schema: SchemaHash
   readonly migrate: (save: WorldSnapshot) => WorldSnapshot
 }
 
 /** A game's save migrations, given to `Game.Runtime.make({ saves })`. Built with {@link migrations}. */
 export interface Migrations<Latest extends number = number> {
   readonly kind: "SnapshotMigrations"
-  /** The literal fingerprint of the saved schema when these migrations were written. Checked by `ritmo-devtools lint`. */
+  /** The literal fingerprint of version 0 (before any migration steps). */
+  readonly initial: string
+  /** The literal fingerprint of the latest version (`steps.at(-1)?.schema ?? initial`). Checked by `ritmo-devtools lint`. */
   readonly schema: string
   /** The game version `snapshot()` writes. */
   readonly latest: Latest
@@ -331,30 +351,34 @@ type ValidMigrationVersion<To extends number> =
     : To
 
 /**
- * Declares the step that upgrades saves to game version `to` (from `to - 1`).
- * `to` must be a literal positive whole number (`1`, `2`, `3`, ...).
+ * Declares the step that upgrades saves to game version `to` (from `to - 1`),
+ * tied to the literal schema fingerprint `schema` produced by that step.
  *
  * @example
  * ```ts
- * Snapshot.migration(2, (save) => ({ ...save, resources: { ...save.resources, "Town/Gold": 0 } }))
+ * Snapshot.migration(2, "b2c3d4e5f6071829", (save) => ({ ...save, resources: { ...save.resources, "Town/Gold": 0 } }))
  * ```
  */
-export const migration = <const To extends number>(
+export const migration = <const To extends number, const SchemaHash extends string>(
   to: ValidMigrationVersion<To>,
+  schema: ValidFingerprint<SchemaHash>,
   migrate: (save: WorldSnapshot) => WorldSnapshot
-): Migration<To> => ({ to: to as To, migrate })
+): Migration<To, SchemaHash> => ({ to: to as To, schema: schema as SchemaHash, migrate })
 
 type Last<Steps extends ReadonlyArray<Migration>> =
   Steps extends readonly [] ? 0
   : Steps extends readonly [...Array<unknown>, infer L extends Migration] ? L["to"]
   : number
 
-/** `unknown` when the steps are numbered 1, 2, 3, ... in order with literal numbers; otherwise the message naming what is wrong. */
-type Consecutive<Steps, Count extends Array<0> = []> =
+/** `unknown` when steps are numbered 1, 2, 3, ... in order and each step introduces a distinct literal schema fingerprint; otherwise the message naming what is wrong. */
+type Consecutive<Steps, Seen extends string, Count extends Array<0> = []> =
   Steps extends readonly [infer Head extends Migration, ...infer Tail]
     ? number extends Head["to"]
       ? { readonly __fixMigrations__: "migration numbers must be literal whole numbers (1, 2, 3, ...): write the version number directly" }
-    : Head["to"] extends [...Count, 0]["length"] ? Consecutive<Tail, [...Count, 0]>
+    : Head["to"] extends [...Count, 0]["length"]
+      ? Head["schema"] extends Seen
+        ? { readonly __fixMigrations__: `migration ${Head["to"]} reuses schema fingerprint "${Head["schema"]}": each migration step must pin the new schema fingerprint produced by that change` }
+        : Consecutive<Tail, Seen | Head["schema"], [...Count, 0]>
     : { readonly __fixMigrations__: `migration ${Head["to"]} is listed where migration ${[...Count, 0]["length"]} belongs: number migrations 1, 2, 3, ... in order` }
     : unknown
 
@@ -366,14 +390,14 @@ type ValidFingerprint<F extends string> =
       : F
 
 /**
- * A game's save migrations, pinned to the literal fingerprint of the current
- * saved schema (`schema`, printed by `ritmo-devtools lint`) and numbered
- * `1, 2, 3, ...` in order (checked at compile time and at runtime). Pass them
- * to `Game.Runtime.make({ saves })`: `snapshot()` writes the last number as
- * the save's `gameVersion`, `restore(data)` runs every step after the save's
- * version in order before validating, and `ritmo-devtools lint` fails with
- * `save-schema-changed` if any saved component, resource, relation, or state
- * machine changes without updating the fingerprint and adding a migration step.
+ * A game's save migrations: `initial` pins the literal schema fingerprint of
+ * version 0, and each `Snapshot.migration(to, schema, migrate)` step pins the
+ * distinct literal fingerprint produced by version `to` (older steps keep their
+ * old fingerprints). Pass them to `Game.Runtime.make({ saves })`: `snapshot()`
+ * stamps the latest version and fingerprint, `restore(data)` checks each saved
+ * version's fingerprint and runs every later step in order, and
+ * `ritmo-devtools lint` fails with `save-schema-changed` when any saved shape
+ * changes without adding the next migration step.
  *
  * @example
  * ```ts
@@ -384,30 +408,33 @@ type ValidFingerprint<F extends string> =
  *   services,
  *   saves: Snapshot.migrations(
  *     "a1b2c3d4e5f60718",
- *     Snapshot.migration(1, (save) => ({ ...save, scopes: {} })),
- *     Snapshot.migration(2, renameGold)
+ *     Snapshot.migration(1, "b2c3d4e5f6071829", (save) => ({ ...save, scopes: {} })),
+ *     Snapshot.migration(2, "c3d4e5f60718293a", renameGold)
  *   )
  * }).value
  * runtime.restore(raw)
  * ```
  */
 export const migrations = <
-  const SchemaHash extends string,
+  const InitialSchema extends string,
   const Steps extends ReadonlyArray<Migration>
 >(
-  schema: ValidFingerprint<SchemaHash>,
-  ...steps: Steps & Consecutive<Steps>
+  initial: ValidFingerprint<InitialSchema>,
+  ...steps: Steps & Consecutive<Steps, InitialSchema>
 ): Migrations<Last<Steps>> => {
-  const fingerprint = schema as string
-  if (fingerprint.length === 0) {
-    throw new Error("Snapshot.migrations needs a non-empty literal schema fingerprint string")
-  }
+  const initialFingerprint = initial as string
+  const seen = new Set<string>([initialFingerprint])
   steps.forEach((step, index) => {
     if (step.to !== index + 1) {
       throw new Error(`migration ${step.to} is listed where migration ${index + 1} belongs: number migrations 1, 2, 3, ... in order`)
     }
+    if (step.schema.length === 0 || seen.has(step.schema)) {
+      throw new Error(`migration ${step.to} reuses or omits schema fingerprint "${step.schema}": each step must pin a distinct non-empty fingerprint`)
+    }
+    seen.add(step.schema)
   })
-  return { kind: "SnapshotMigrations", schema: fingerprint, latest: steps.length as Last<Steps>, steps }
+  const latestSchema = steps.length === 0 ? initialFingerprint : steps[steps.length - 1]!.schema
+  return { kind: "SnapshotMigrations", initial: initialFingerprint, schema: latestSchema, latest: steps.length as Last<Steps>, steps }
 }
 
 /**

@@ -16,11 +16,18 @@ type Check<T> = (raw: unknown) => { readonly value: T } | { readonly issues: Rea
 /** A codec whose saved form is its value. Paths are built only when a check fails. */
 export interface TestCodec<T> extends StandardSchema<T, T> {
   readonly check: Check<T>
+  readonly jsonSchema: unknown
 }
 
-const make = <T>(check: Check<T>): TestCodec<T> => ({
+const make = <T>(check: Check<T>, jsonSchema: unknown): TestCodec<T> => ({
   check,
-  "~standard": { version: 1, vendor: "ritmo-test", validate: check }
+  jsonSchema,
+  "~standard": {
+    version: 1,
+    vendor: "ritmo-test",
+    validate: check,
+    jsonSchema: { input: () => jsonSchema }
+  } as StandardSchema<T, T>["~standard"]
 })
 
 const fail = (message: string) => ({ issues: [{ message, path: [] }] })
@@ -30,21 +37,28 @@ const under = (key: PropertyKey, issues: ReadonlyArray<Issue>) => ({
   issues: issues.map((issue) => ({ message: issue.message, path: [key, ...(issue.path ?? [])] }))
 })
 
-export const primitiveOf = <T>(expected: string, test: (raw: unknown) => raw is T): TestCodec<T> =>
-  make((raw) => test(raw) ? { value: raw } : fail(`Expected ${expected}`))
+const primitiveCheck = <T>(expected: string, test: (raw: unknown) => raw is T): Check<T> =>
+  (raw) => test(raw) ? { value: raw } : fail(`Expected ${expected}`)
 
-export const number = primitiveOf("a finite number", (raw): raw is number => typeof raw === "number" && Number.isFinite(raw))
-export const integer = primitiveOf("an integer", (raw): raw is number => Number.isSafeInteger(raw))
-export const string = primitiveOf("a string", (raw): raw is string => typeof raw === "string")
-export const boolean = primitiveOf("a boolean", (raw): raw is boolean => typeof raw === "boolean")
+export const primitiveOf = <T>(expected: string, test: (raw: unknown) => raw is T, jsonSchema: unknown = { description: expected }): TestCodec<T> =>
+  make(primitiveCheck(expected, test), jsonSchema)
+
+export const number = primitiveOf("a finite number", (raw): raw is number => typeof raw === "number" && Number.isFinite(raw), { type: "number" })
+export const integer = primitiveOf("an integer", (raw): raw is number => Number.isSafeInteger(raw), { type: "integer" })
+export const string = primitiveOf("a string", (raw): raw is string => typeof raw === "string", { type: "string" })
+export const boolean = primitiveOf("a boolean", (raw): raw is boolean => typeof raw === "boolean", { type: "boolean" })
 
 export const literal = <const Values extends readonly [string | number | boolean | null, ...Array<string | number | boolean | null>]>(
   ...values: Values
 ): TestCodec<Values[number]> =>
-  primitiveOf(values.map((value) => JSON.stringify(value)).join(" | "), (raw): raw is Values[number] => values.includes(raw as Values[number]))
+  primitiveOf(
+    values.map((value) => JSON.stringify(value)).join(" | "),
+    (raw): raw is Values[number] => values.includes(raw as Values[number]),
+    { enum: values }
+  )
 
 export const nullable = <T>(inner: TestCodec<T>): TestCodec<T | null> =>
-  make<T | null>((raw) => raw === null ? { value: null } : inner.check(raw))
+  make<T | null>((raw) => raw === null ? { value: null } : inner.check(raw), { anyOf: [inner.jsonSchema, { type: "null" }] })
 
 export const array = <T>(item: TestCodec<T>): TestCodec<ReadonlyArray<T>> =>
   make((raw) => {
@@ -56,13 +70,10 @@ export const array = <T>(item: TestCodec<T>): TestCodec<ReadonlyArray<T>> =>
       values.push(value.value)
     }
     return { value: values }
-  })
+  }, { type: "array", items: item.jsonSchema })
 
-export const struct = <const Fields extends Readonly<Record<string, TestCodec<any>>>>(
-  fields: Fields
-): TestCodec<{ readonly [K in keyof Fields]: Fields[K] extends TestCodec<infer T> ? T : never }> => {
-  const entries = Object.entries(fields)
-  return make((raw) => {
+const structCheck = <T>(entries: ReadonlyArray<readonly [string, TestCodec<any>]>): Check<T> =>
+  (raw) => {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("Expected an object")
     const value: Record<string, unknown> = {}
     for (const [key, field] of entries) {
@@ -70,8 +81,18 @@ export const struct = <const Fields extends Readonly<Record<string, TestCodec<an
       if ("issues" in decoded) return under(key, decoded.issues)
       value[key] = decoded.value
     }
-    return { value: value as { readonly [K in keyof Fields]: Fields[K] extends TestCodec<infer T> ? T : never } }
-  })
+    return { value: value as T }
+  }
+
+export const struct = <const Fields extends Readonly<Record<string, TestCodec<any>>>>(
+  fields: Fields
+): TestCodec<{ readonly [K in keyof Fields]: Fields[K] extends TestCodec<infer T> ? T : never }> => {
+  const entries = Object.entries(fields)
+  const properties = Object.fromEntries(entries.map(([key, field]) => [key, field.jsonSchema]))
+  return make(
+    structCheck<{ readonly [K in keyof Fields]: Fields[K] extends TestCodec<infer T> ? T : never }>(entries),
+    { type: "object", properties, required: entries.map(([key]) => key) }
+  )
 }
 
 /** A plain `{ x, y }` of finite numbers. */
@@ -99,7 +120,7 @@ export const handle = <Root extends RootToken, const Intent extends Descriptor<"
   intent?: Intent
 ): TestCodec<Entity.Handle<Root, Intent>> => {
   const isHandle = Entity.isHandle(root, intent)
-  return make((raw) => isHandle(raw) ? { value: raw } : fail("Expected an entity handle"))
+  return make((raw) => isHandle(raw) ? { value: raw } : fail("Expected an entity handle"), { type: "integer", description: `handle:${root.name}:${intent?.name ?? ""}` })
 }
 
 /**
@@ -114,7 +135,7 @@ export const map = <V>(value: TestCodec<V>): Codec<ReadonlyMap<string, V>, Reado
     if (!Array.isArray(raw) || raw.length !== 2 || typeof raw[0] !== "string") return fail("Expected a [key, value] entry")
     const decoded = value.check(raw[1])
     return "issues" in decoded ? under(1, decoded.issues) : { value: [raw[0], decoded.value] as const }
-  }))
+  }, { type: "array", prefixItems: [{ type: "string" }, value.jsonSchema] }))
   return {
     "~standard": {
       version: 1,
@@ -122,8 +143,9 @@ export const map = <V>(value: TestCodec<V>): Codec<ReadonlyMap<string, V>, Reado
       validate: (raw) => {
         const decoded = entries.check(raw)
         return "issues" in decoded ? decoded : { value: new Map(decoded.value) }
-      }
-    },
+      },
+      jsonSchema: { input: () => entries.jsonSchema }
+    } as StandardSchema<ReadonlyArray<readonly [string, V]>, ReadonlyMap<string, V>>["~standard"],
     "~encode": {
       "~standard": {
         version: 1,

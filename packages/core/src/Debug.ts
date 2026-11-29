@@ -406,6 +406,8 @@ export interface Lint {
     | "service-consumed-twice"
     | "service-lint"
     | "save-schema-changed"
+    | "save-schema-unpinned"
+    | "save-schema-undescribable"
     | "queued-commands-unapplied"
     | "rendersync-written-renderable"
     | "render-writes-saved-world"
@@ -447,8 +449,8 @@ export interface AccessIndexEntry {
 /** What `describe()` returns: the schema, the named schedules, their systems, who reads and writes what, and {@link Lint}s. */
 export interface Description {
   readonly version: typeof formatVersion
-  /** Deterministic 16-hex-digit fingerprint of the game's saved schema (constructed components/resources, relations, machines). */
-  readonly saveSchema: string
+  /** Deterministic 16-hex-digit fingerprint of the game's saved schema (constructed components/resources, relations, machines), or `undefined` if a saved schema could not produce Standard JSON Schema v1. */
+  readonly saveSchema: string | undefined
   readonly components: ReadonlyArray<ComponentDescription>
   readonly resources: ReadonlyArray<ResourceDescription>
   readonly events: ReadonlyArray<{ readonly name: string }>

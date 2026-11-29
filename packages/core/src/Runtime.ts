@@ -76,7 +76,7 @@ import { sameValue } from "./internal/equal.ts"
 import { construction, constructionOf } from "./internal/schema.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { ExtraFields } from "./internal/exact.ts"
-import type { ValidPositiveWhole } from "./internal/numbers.ts"
+import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
 import { emptyStates, stateCodec } from "./internal/states.ts"
 import * as DebugInternal from "./internal/debug.ts"
 import { makeQueryEngine } from "./internal/queries.ts"
@@ -239,9 +239,9 @@ export type WithDebug<R, Enabled, S extends Schema.Any, Root> =
   : R & Partial<Debug.Member<S, Root>>
 
 /**
- * What `make` returns: always a `Result`. It is a `Success` when nothing
+ * What `make` returns: a `Result`. It is a `Success` when nothing
  * provided can fail, so `.value` is the runtime; when a provided resource
- * goes through a constructor, it may be a `Failure` and must be checked.
+ * goes through a constructor, it may be a `Failure` (narrow on `.ok`).
  */
 export type MakeRuntimeResult<
   S extends Schema.Any,
@@ -678,8 +678,8 @@ export interface Runtime<
   /**
    * Runs schedules in order.
    *
-   * Every resource, service, and machine the schedules need must have been
-   * provided when the runtime was made; missing ones are compile errors.
+   * Every resource, service, and machine the schedules need is checked against
+   * what the runtime was made with; missing ones are compile errors.
    *
    * Deferred commands and machine transitions are applied only at explicit
    * `applyDeferred()` / `applyStateTransitions(...)` steps. Nothing is flushed
@@ -769,9 +769,9 @@ export interface Runtime<
    * for rollback and client prediction, not for saving (use `snapshot`).
    * `schedule` is the one that will be ticked again after a rewind: its
    * systems' read positions rewind with the world, and every other reader
-   * sees the rewind as changes. It must use only input sources and plain
-   * data as services, and keep no `local` state; anything else does not
-   * compile, naming the fix. See the `Checkpoint` module.
+   * sees the rewind as changes. Schedules using services other than input
+   * sources and plain data, or keeping `local` state, do not compile, naming
+   * the fix. See the `Checkpoint` module.
    *
    * Calling it while a schedule is running throws.
    */
@@ -811,7 +811,7 @@ export interface Runtime<
    * A reader that has not run yet sees it on its first run, however many
    * ticks of other schedules come first (up to `Runtime.streamCapacity`
    * entries), so a request sent before the first fixed step is not lost.
-   * The event must belong to the schema. Calling it while a schedule is
+   * Accepts any event descriptor of the schema. Calling it while a schedule is
    * running is a defect and throws: inside a tick, emit from a system.
    */
   readonly send: <D extends Schema.EventDescriptor<S>>(descriptor: D, value: ReadonlyValue<Descriptor.Value<D>>) => void
@@ -930,10 +930,16 @@ export const streamCapacity = 65_536
 const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | undefined): Result.Result<Snapshot.WorldSnapshot, Snapshot.RestoreError> => {
   const latest = saves?.latest ?? 0
   if (save.gameVersion > latest) return Result.failure({ _tag: "NewerGameVersion", gameVersion: save.gameVersion, latest })
+  if (saves !== undefined && save.schema !== undefined) {
+    const expected = save.gameVersion === 0 ? saves.initial : saves.steps[save.gameVersion - 1]?.schema
+    if (expected !== undefined && save.schema !== expected) {
+      return Result.failure({ _tag: "SaveSchemaMismatch", gameVersion: save.gameVersion, expected, actual: save.schema })
+    }
+  }
   let current = save
   for (const step of saves?.steps ?? []) {
     if (step.to <= current.gameVersion) continue
-    const next = Snapshot.parse({ ...step.migrate(current), gameVersion: step.to })
+    const next = Snapshot.parse({ ...step.migrate(current), gameVersion: step.to, schema: step.schema })
     if (!next.ok) return next
     current = next.value
   }
@@ -3515,9 +3521,23 @@ const makeValidatedRuntime = <
       const name = EntityScopeModule.nameOf(key)
       if (name !== undefined) savedScopes[name] = members
     }
+    if (options.saves === undefined) {
+      return Result.success({
+        version: Snapshot.version,
+        gameVersion: 0,
+        nextEntity: world.nextEntityValue(),
+        entities: savedEntities,
+        relations: world.exportRelations(),
+        resources: savedResources,
+        machines: savedMachines,
+        nextStates: savedNextStates,
+        scopes: savedScopes
+      })
+    }
     return Result.success({
       version: Snapshot.version,
-      gameVersion: options.saves?.latest ?? 0,
+      gameVersion: options.saves.latest,
+      schema: options.saves.schema,
       nextEntity: world.nextEntityValue(),
       entities: savedEntities,
       relations: world.exportRelations(),
@@ -3535,8 +3555,9 @@ const makeValidatedRuntime = <
     if (!saved.ok) return saved
     // Without queued next states, the hash of a save written before they
     // were saved: replays recorded then still verify.
-    const { nextStates, ...rest } = saved.value
-    return Result.success(Checksum.checksum(Object.keys(nextStates).length === 0 ? rest : saved.value))
+    const { nextStates, schema: _schema, ...rest } = saved.value
+    const payload = Object.keys(nextStates).length === 0 ? rest : { ...rest, nextStates }
+    return Result.success(Checksum.checksum(payload))
   }
 
   const asyncRestoreIssues: DescriptorModule.SchemaIssues = {
@@ -4350,7 +4371,8 @@ const makeValidatedRuntime = <
       hasResource: (descriptor) => hasResourceKey(descriptor.key),
       schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
       describeOnlySchedules,
-      declaredSaveSchema: options.saves?.schema
+      declaredSaveSchema: options.saves?.schema,
+      declaredSaveVersion: options.saves?.latest
     }),
     dump,
     observe(listener) {
@@ -4415,7 +4437,7 @@ export const make = <
   Root = unknown,
   const ProvidedMachines extends RuntimeMachines<any> = RuntimeMachines,
   const Enabled extends Debug.Option | undefined = undefined,
-  const Checkpoints extends number = number
+  const Checkpoints extends number = 16
 >(options: {
   readonly schema: S
   readonly services: ProvidedServices
@@ -4428,8 +4450,14 @@ export const make = <
   readonly debug?: Enabled
   /** The game's save migrations (`Snapshot.migrations`), applied by `restore`. */
   readonly saves?: Snapshot.Migrations
-  /** How many checkpoints `runtime.checkpoint` keeps, a positive whole number ({@link Checkpoint.defaultWindow} by default). */
-  readonly checkpoints?: ValidPositiveWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
+  /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number ({@link Checkpoint.defaultWindow} by default) or a {@link Checkpoint.window} result. */
+  readonly checkpoints?: [Checkpoints] extends [Checkpoint.Window]
+    ? Checkpoints
+    : ValidLiteralPositiveWhole<
+        Checkpoints,
+        "checkpoints must be a positive whole number (1 or more)",
+        "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
+      >
 }): MakeRuntimeResult<S, Simplify<RuntimeServicesOf<ProvidedServices>>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled> => {
   const validated = collectConstructedRegistryValues(options.schema.resources, options.resources)
   if (!validated.ok) {
