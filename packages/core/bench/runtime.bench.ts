@@ -938,6 +938,45 @@ const numericRollback: BenchCase = {
   }
 }
 
+// Most games declare a NumericRecord with `meta` (units, ranges, hints). An
+// option derives a new descriptor, which once lost the planar storage, so this
+// repeats `numeric/iterate-write-10k` with both components carrying `meta`:
+// its time and allocations should match that case's.
+const MetaPosition = Descriptor.NumericRecord("BenchNumericMeta/Position", ["x", "y"], {
+  meta: { x: { unit: "px", range: [-1e9, 1e9] }, y: { unit: "px", hint: "Down is positive." } }
+})
+const MetaVelocity = Descriptor.NumericRecord("BenchNumericMeta/Velocity", ["x", "y"], {
+  meta: { x: { unit: "px/tick" }, y: { unit: "px/tick" } }
+})
+const NumericMeta = Schema.bind(Schema.fragment({ components: { MetaPosition, MetaVelocity } }), Schema.defineRoot("BenchNumericMeta"))
+
+const numericMetaIterateWrite: BenchCase = {
+  name: "numeric/iterate-write-meta-10k",
+  description: "Integrate velocity into position on 10k entities, both NumericRecord components declared with meta",
+  setup: () => {
+    const runtime = NumericMeta.Runtime.make({ services: NumericMeta.Runtime.services() }).value
+    const Spawn = NumericMeta.System("BenchNumericMeta/Spawn", {
+      commands: NumericMeta.System.commands(NumericMeta.System.spawns(MetaPosition, MetaVelocity))
+    }, ({ commands }) => {
+      for (let index = 0; index < N; index++) {
+        commands.spawn(NumericMeta.Command.spawn([MetaPosition, { x: index, y: index }], [MetaVelocity, { x: 1, y: 1 }]))
+      }
+    })
+    runtime.tick(NumericMeta.Schedule(Spawn, NumericMeta.Schedule.applyDeferred()))
+    const Move = NumericMeta.System("BenchNumericMeta/Move", {
+      queries: { movers: NumericMeta.Query({ selection: { position: NumericMeta.Query.write(MetaPosition), velocity: NumericMeta.Query.read(MetaVelocity) } }) }
+    }, ({ queries }) => {
+      const { data } = queries.movers
+      for (const entity of queries.movers.each()) {
+        const velocity = data.velocity.get(entity)
+        data.position.update(entity, (position) => ({ x: position.x + velocity.x, y: position.y + velocity.y }))
+      }
+    })
+    const schedule = NumericMeta.Schedule(Move)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 export const cases: ReadonlyArray<BenchCase> = [
   clockAdvance,
   spawn,
@@ -967,5 +1006,6 @@ export const cases: ReadonlyArray<BenchCase> = [
   numericIterateOptional,
   numericRows,
   numericIterateWrite,
-  numericRollback
+  numericRollback,
+  numericMetaIterateWrite
 ]

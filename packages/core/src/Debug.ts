@@ -385,10 +385,13 @@ export interface ScheduleDescription {
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
  *   {@link serviceLints}, with the service's severity.
- * - `use-numeric-record`: a `Descriptor.ConstructedComponent` whose Standard
- *   JSON Schema describes a flat record of 1–8 required plain numbers and no
- *   other saved properties (Zod's `z.number()`, Effect's `Schema.Number` or
- *   `Schema.Finite`), where `Descriptor.NumericRecord` should be used instead.
+ * - `use-numeric-record` (`info`): a `Descriptor.ConstructedComponent`
+ *   whose Standard JSON Schema describes a flat record of 1–8 required plain
+ *   numbers and no other saved properties (Zod's `z.number()`, Effect's
+ *   `Schema.Number` or `Schema.Finite`), which `Descriptor.NumericRecord`
+ *   would store unboxed. Converting changes what the game observes
+ *   (`changed` by value, finite numbers only in saves) and its save
+ *   fingerprint, so it is the game's choice.
  *
  * Read from the saved schema (when the game has saved state, or pins a
  * fingerprint in `Snapshot.migrations`):

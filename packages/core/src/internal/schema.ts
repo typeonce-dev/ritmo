@@ -84,7 +84,12 @@ export const numericRecordKey: unique symbol = Symbol("ritmo/NumericRecordLayout
 export const numericRecordLayoutOf = (descriptor: object): StructLayout | undefined =>
   (descriptor as { readonly [numericRecordKey]?: StructLayout })[numericRecordKey]
 
-/** Attaches a planar numeric layout to a `Descriptor.NumericRecord` descriptor at creation time. */
+/**
+ * Attaches a planar numeric layout to a `Descriptor.NumericRecord` descriptor
+ * at creation time. The key is enumerable, like the `numericRecord` and
+ * `fields` markers, so a descriptor derived by spreading this one (the
+ * `meta` and `immutable` options) keeps its storage.
+ */
 export const attachNumericRecordLayout = <D extends object>(descriptor: D, fields: ReadonlyArray<string>): D => {
   const fieldCount = fields.length
   const kind: StructKind =
@@ -94,7 +99,7 @@ export const attachNumericRecordLayout = <D extends object>(descriptor: D, field
         ? "xyz"
         : "generic"
   const layout: StructLayout = { keys: [...fields], fieldCount, kind }
-  return Object.defineProperty(descriptor, numericRecordKey, { value: layout })
+  return Object.defineProperty(descriptor, numericRecordKey, { value: layout, enumerable: true })
 }
 
 /** Whether a value is a Standard Schema (a state with data) rather than `{}` (a state without). */

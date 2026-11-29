@@ -5,6 +5,8 @@
  *
  * - `enforced` fixtures MUST fail the check at their recorded layer with a
  *   message that names the fix.
+ * - `enforced` fixtures with `reportedAs: "info"` get the finding, naming the
+ *   fix, as an `info` lint, and pass the check (no warning).
  * - `hole` fixtures are marked `it.fails(...)`: they currently pass the check.
  *   Closing a hole flips its test so it must be promoted to `enforced`.
  */
@@ -34,6 +36,11 @@ interface CaseSpec {
   readonly flag?: "2-APIS" | "2-PLACES"
   readonly runDevtools?: boolean
   readonly checkOxlintConfig?: boolean
+  /**
+   * `"info"` for a devtools finding that is reported but must not fail the
+   * check: the fixture gets the finding as `info` and no warning at all.
+   */
+  readonly reportedAs?: "info"
   readonly fixPattern: RegExp
 }
 
@@ -382,7 +389,8 @@ const CASES: ReadonlyArray<CaseSpec> = [
     layer: "devtools",
     flag: "2-APIS",
     runDevtools: true,
-    fixPattern: /use-numeric-record.*Descriptor\.NumericRecord.*equal value written again is not a change/i
+    reportedAs: "info",
+    fixPattern: /^info use-numeric-record .*Descriptor\.NumericRecord.*equal value written again is not a change.*fingerprint changes too: add the next Snapshot\.migration\(n, \(save\) => save\)/i
   }
 ]
 
@@ -446,8 +454,8 @@ async function runDevtoolsCheck(spec: CaseSpec, absFile: string): Promise<Array<
   if (mod.lintTarget) {
     const report = Lint.run(await mod.lintTarget())
     for (const lint of report.data.lints) {
-      if (lint.severity === "warning") {
-        warnings.push(`${lint.code} ${lint.subject}: ${lint.message} (fix: ${lint.fix})`)
+      if (lint.severity === "warning" || spec.reportedAs === "info") {
+        warnings.push(`${lint.severity} ${lint.code} ${lint.subject}: ${lint.message} (fix: ${lint.fix})`)
       }
     }
   }
@@ -517,6 +525,9 @@ describe("Stage 1A prose-rule guardrails and holes", () => {
           : result.devtools
         expect(messages.length, `expected ${spec.layer} diagnostic for ${spec.file}`).toBeGreaterThan(0)
         expect(messages.join("\n")).toMatch(spec.fixPattern)
+        if (spec.reportedAs === "info") {
+          expect(messages.filter((message) => !message.startsWith("info ")), `${spec.file} must pass the check`).toEqual([])
+        }
       })
     } else if (spec.status === "eliminated") {
       it(`eliminated (restriction removed; now valid & works): ${spec.file}`, async () => {

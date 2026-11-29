@@ -82,7 +82,7 @@ describe("Lint.run", () => {
     expect(report.data.ok).toBe(true)
   })
 
-  it("warns on ConstructedComponent flat records of 1-8 required plain numbers and ignores refined, optional, wide, or NumericRecord components", () => {
+  it("reports (as info) ConstructedComponent flat records of 1-8 required plain numbers and ignores refined, optional, wide, or NumericRecord components", () => {
     const BoxedPos = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("NumLint/BoxedPos")
     const StrictVel = Descriptor.ConstructedComponent(z.strictObject({ vx: z.number(), vy: z.number() }))("NumLint/StrictVel")
     const FastPos = Descriptor.NumericRecord("NumLint/FastPos", ["x", "y"])
@@ -104,11 +104,14 @@ describe("Lint.run", () => {
     const report = Lint.run({ runtime: numRuntime, schedules: { update: NumGame.Schedule() } })
     const numericLints = report.data.lints.filter((lint) => lint.code === "use-numeric-record")
     expect(numericLints.map((lint) => lint.subject)).toEqual(["NumLint/BoxedPos", "NumLint/StrictVel"])
-    expect(numericLints[0]!.severity).toBe("warning")
+    // Reported, never failing: converting changes what the game observes.
+    expect(numericLints[0]!.severity).toBe("info")
+    expect(numericLints.map((lint) => lint.severity)).toEqual(["info", "info"])
+    expect(numericLints[0]!.fix).toContain("The saved shape's fingerprint changes too: add the next Snapshot.migration(n, (save) => save)")
     expect(numericLints[0]!.fix).toContain('Descriptor.NumericRecord("NumLint/BoxedPos", ["x","y"])')
     expect(numericLints[0]!.fix).toContain("an equal value written again is not a change")
     expect(numericLints[1]!.fix).toContain('Descriptor.NumericRecord("NumLint/StrictVel", ["vx","vy"])')
-    // Using NumericRecord + refined/empty components produces zero use-numeric-record warnings.
+    // Using NumericRecord + refined/empty components produces no use-numeric-record finding.
     const CleanRoot = Schema.defineRoot("CleanNum")
     const CleanGame = Schema.bind(Schema.fragment({ components: { FastPos, Bounded, Empty } }), CleanRoot)
     const cleanRuntime = CleanGame.Runtime.make({ services: CleanGame.Runtime.services(), debug: { hostClock } }).value
@@ -116,7 +119,7 @@ describe("Lint.run", () => {
     expect(cleanReport.data.lints.filter((lint) => lint.code === "use-numeric-record")).toEqual([])
   })
 
-  it("warns on Effect structs of Number or Finite fields, and says when NaN and Infinity stop saving", () => {
+  it("reports Effect structs of Number or Finite fields, and says when NaN and Infinity stop saving", () => {
     const NumberPos = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ x: EffectSchema.Number, y: EffectSchema.Number })))("EffNum/NumberPos")
     const FinitePos = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({ x: EffectSchema.Finite, y: EffectSchema.Finite })))("EffNum/FinitePos")
     const Bounded = Descriptor.ConstructedComponent(effectCodec(EffectSchema.Struct({
@@ -159,8 +162,7 @@ describe("ritmo-devtools lint", () => {
     ["upgrade-023-snapshot-queued-commands.ts", "warning queued-commands-unapplied"],
     ["upgrade-023-rendersync-written-renderable.ts", "warning rendersync-written-renderable"],
     ["core-render-writes-saved-world.ts", "warning render-writes-saved-world"],
-    ["upgrade-023-transient-read-before-write.ts", "warning read-before-write"],
-    ["core-constructed-numeric-record.ts", "warning use-numeric-record"]
+    ["upgrade-023-transient-read-before-write.ts", "warning read-before-write"]
   ])("exits non-zero for new warning-level lint fixture %s (%s)", (fixture, expected) => {
     const fixturePath = fileURLToPath(new URL(`../../../integration/holes/${fixture}`, import.meta.url))
     let status = 0
@@ -177,7 +179,7 @@ describe("ritmo-devtools lint", () => {
     expect(output).toContain("fix:")
   })
 
-  it("exits 1 solely on use-numeric-record and prints NumericRecord fix + changed-by-value note", () => {
+  it("exits 0 on use-numeric-record, an info finding, and prints its NumericRecord fix and what changes", () => {
     const fixturePath = fileURLToPath(new URL("../../../integration/holes/core-constructed-numeric-record.ts", import.meta.url))
     let status = 0
     let output = ""
@@ -188,10 +190,11 @@ describe("ritmo-devtools lint", () => {
       status = typeof failed?.status === "number" ? failed.status : -1
       output = typeof failed?.stdout === "string" ? failed.stdout : ""
     }
-    expect(status, output).toBe(1)
-    expect(output).toContain("warning use-numeric-record Hole/Position")
+    expect(status, output).toBe(0)
+    expect(output).toContain("info use-numeric-record Hole/Position")
     expect(output).toContain('Descriptor.NumericRecord("Hole/Position", ["x","y"])')
     expect(output).toContain("an equal value written again is not a change")
-    expect(output).toContain("1 warning, 0 info")
+    expect(output).toContain("add the next Snapshot.migration(n, (save) => save), which returns the save unchanged")
+    expect(output).toContain("0 warnings, 1 info")
   })
 })

@@ -275,6 +275,12 @@
         "medianMs": 0.2959,
         "score": 0.0954,
         "bytesPerRun": 521
+      },
+      "numeric/iterate-write-meta-10k": {
+        "minMs": 0.072,
+        "medianMs": 0.0724,
+        "score": 0.0246,
+        "bytesPerRun": 516
       }
     }
   },

@@ -2,7 +2,8 @@
 import { Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 
-// Breaking the rule: declaring a flat { x: number, y: number } position with ConstructedComponent instead of NumericRecord.
+// A flat { x: number, y: number } position declared with ConstructedComponent: reported as an info finding
+// (NumericRecord would store it unboxed), never failing the check, since converting changes what the game observes.
 const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Hole/Position")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ components: { Position } }), Root)

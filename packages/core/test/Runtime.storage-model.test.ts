@@ -21,7 +21,10 @@ import { number as finiteNumber, struct } from "./codecs.ts"
  *   /`setRaw`/`updateRaw`/`entryRaw`, saveable snapshot/restore)
  * - `Descriptor.NumericRecord` (2-field XY and 4-field generic planar
  *   `Float64Array` storage, `set`/`update`/`setRaw`/`updateRaw`/`entryRaw`,
- *   equal-value rewrites, same-object writebacks, NaN, -0)
+ *   equal-value rewrites, same-object writebacks, NaN, -0), and one declared
+ *   with `meta` (`NumQuadMeta`) that gets every write `NumQuad` gets and must
+ *   read and change exactly as it does (options once dropped its typed-array
+ *   storage)
  * - >32 component ordinals (`heldExtra`), shared structural/changed caches,
  *   failed and throwing systems, transition phases, checkpoints & rewinds,
  *   checksums, and cross-mode snapshot/restore (release → debug & debug → release).
@@ -67,6 +70,9 @@ const Right = Descriptor.TransientComponent<true>()("Model/Right")
 const WideVec = Descriptor.TransientComponent<WideVecValue>()("Model/WideVec")
 const NumXY = Descriptor.NumericRecord("Model/NumXY", ["x", "y"])
 const NumQuad = Descriptor.NumericRecord("Model/NumQuad", ["a", "b", "c", "d"])
+const NumQuadMeta = Descriptor.NumericRecord("Model/NumQuadMeta", ["a", "b", "c", "d"], {
+  meta: { a: { unit: "px" }, b: { range: [-1e300, 1e300] }, c: { hint: "Mirrors NumQuad.c." } }
+})
 const OptRec = Descriptor.ConstructedComponent(optRecSchema)("Model/OptRec")
 const PlainConstructed = Descriptor.ConstructedComponent(struct({ x: finiteNumber, y: finiteNumber }))("Model/PlainConstructed")
 
@@ -85,7 +91,7 @@ const High = Descriptor.TransientComponent<number>()("Model/High")
 const HighExcl = Descriptor.Tag("Model/HighExcl")
 const Root = Schema.defineRoot("Model")
 const Game = Schema.bind(
-  Schema.fragment({ components: { Cell, Left, Right, WideVec, NumXY, NumQuad, OptRec, PlainConstructed, ...Pads, High, HighExcl } }),
+  Schema.fragment({ components: { Cell, Left, Right, WideVec, NumXY, NumQuad, NumQuadMeta, OptRec, PlainConstructed, ...Pads, High, HighExcl } }),
   Root
 )
 const Flow = Game.StateMachine("Model/Flow", { A: {}, B: {} })
@@ -195,8 +201,9 @@ const OptWide = Game.Query({ selection: { v: Game.Query.optional(WideVec) } })
 const WriteNumXY = Game.Query({ selection: { v: Game.Query.write(NumXY) } })
 const ReadNumXY = Game.Query({ selection: { v: Game.Query.read(NumXY) } })
 const OptNumXY = Game.Query({ selection: { v: Game.Query.optional(NumXY) } })
-const WriteNumQuad = Game.Query({ selection: { v: Game.Query.write(NumQuad) } })
+const WriteNumQuad = Game.Query({ selection: { v: Game.Query.write(NumQuad), m: Game.Query.write(NumQuadMeta) } })
 const ReadNumQuad = Game.Query({ selection: { v: Game.Query.read(NumQuad) } })
+const ReadNumQuadMeta = Game.Query({ selection: { v: Game.Query.read(NumQuadMeta) } })
 const WriteOptRec = Game.Query({ selection: { v: Game.Query.write(OptRec) } })
 const ReadOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) } })
 const WritePlainC = Game.Query({ selection: { v: Game.Query.write(PlainConstructed) } })
@@ -214,6 +221,7 @@ const ChangedWidePeer = Game.Query({ selection: { v: Game.Query.read(WideVec) },
 const ChangedNumXY = Game.Query({ selection: { v: Game.Query.read(NumXY) }, filters: [Game.Query.changed(NumXY)] })
 const ChangedNumXYPeer = Game.Query({ selection: { v: Game.Query.read(NumXY) }, filters: [Game.Query.changed(NumXY)] })
 const ChangedNumQuad = Game.Query({ selection: { v: Game.Query.read(NumQuad) }, filters: [Game.Query.changed(NumQuad)] })
+const ChangedNumQuadMeta = Game.Query({ selection: { v: Game.Query.read(NumQuadMeta) }, filters: [Game.Query.changed(NumQuadMeta)] })
 const ChangedOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) }, filters: [Game.Query.changed(OptRec)] })
 const ChangedPlainC = Game.Query({ selection: { v: Game.Query.read(PlainConstructed) }, filters: [Game.Query.changed(PlainConstructed)] })
 const AddedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.added(Cell)] })
@@ -237,7 +245,7 @@ const access = {
     holders: Holders
   },
   commands: Game.System.commands(
-    Game.System.spawns(Cell, Left, Right, WideVec, NumXY, NumQuad, OptRec, PlainConstructed, High, HighExcl),
+    Game.System.spawns(Cell, Left, Right, WideVec, NumXY, NumQuad, NumQuadMeta, OptRec, PlainConstructed, High, HighExcl),
     Game.System.inserts(Cell, WideVec, NumXY, OptRec, High, HighExcl),
     Game.System.removes(Cell, WideVec, NumXY, OptRec, High, HighExcl),
     Game.System.despawns(Cell)
@@ -257,6 +265,8 @@ const NumXYValues = Game.Inspector("Model/NumXYValues", { queries: { q: ReadNumX
 const OptNumXYValues = Game.Inspector("Model/OptNumXYValues", { queries: { q: OptNumXY } }, ({ queries }) =>
   queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.v.has(e), value: queries.q.data.v.get(e) })))
 const NumQuadValues = Game.Inspector("Model/NumQuadValues", { queries: { q: ReadNumQuad } }, ({ queries }) =>
+  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
+const NumQuadMetaValues = Game.Inspector("Model/NumQuadMetaValues", { queries: { q: ReadNumQuadMeta } }, ({ queries }) =>
   queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
 const OptRecValues = Game.Inspector("Model/OptRecValues", { queries: { q: ReadOptRec } }, ({ queries }) =>
   queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
@@ -518,14 +528,16 @@ const makeHarness = (debug: boolean) => {
           if (!found.ok) continue
           const cur = writeNumQuad.v.get(found.value)
           const next = materializeQuad(op.spec, cur)
-          if (op.mode === "set") writeNumQuad.v.set(found.value, next)
-          else if (op.mode === "update") writeNumQuad.v.update(found.value, () => next)
-          else if (op.mode === "setRaw") {
-            const res = writeNumQuad.v.setRaw(found.value, next)
-            if (!res.ok) rawFailures++
-          } else {
-            const res = writeNumQuad.v.updateRaw(found.value, () => next)
-            if (!res.ok) rawFailures++
+          for (const cell of [writeNumQuad.v, writeNumQuad.m]) {
+            if (op.mode === "set") cell.set(found.value, next)
+            else if (op.mode === "update") cell.update(found.value, () => next)
+            else if (op.mode === "setRaw") {
+              const res = cell.setRaw(found.value, next)
+              if (!res.ok) rawFailures++
+            } else {
+              const res = cell.updateRaw(found.value, () => next)
+              if (!res.ok) rawFailures++
+            }
           }
           continue
         }
@@ -571,6 +583,7 @@ const makeHarness = (debug: boolean) => {
             [WideVec, materializeWide(cmd.wide, undefined)],
             cmd.useEntryRaw ? Game.Command.entryRaw(NumXY, { x: cmd.numXY.x, y: cmd.numXY.y }) : [NumXY, { x: cmd.numXY.x, y: cmd.numXY.y }],
             [NumQuad, { a: cmd.numQuad.a, b: cmd.numQuad.b, c: cmd.numQuad.c, d: cmd.numQuad.d }],
+            [NumQuadMeta, { a: cmd.numQuad.a, b: cmd.numQuad.b, c: cmd.numQuad.c, d: cmd.numQuad.d }],
             cmd.useEntryRaw
               ? Game.Command.entryRaw(OptRec, cmd.optRec.vx !== undefined ? { x: cmd.optRec.x, y: cmd.optRec.y, vx: cmd.optRec.vx } : { x: cmd.optRec.x, y: cmd.optRec.y })
               : [OptRec, cmd.optRec.vx !== undefined ? { x: cmd.optRec.x, y: cmd.optRec.y, vx: cmd.optRec.vx } : { x: cmd.optRec.x, y: cmd.optRec.y }],
@@ -653,6 +666,7 @@ const makeHarness = (debug: boolean) => {
     changedNumXY: [] as ReadonlyArray<Id>,
     changedNumXYPeer: [] as ReadonlyArray<Id>,
     changedNumQuad: [] as ReadonlyArray<Id>,
+    changedNumQuadMeta: [] as ReadonlyArray<Id>,
     changedOptRec: [] as ReadonlyArray<Id>,
     changedPlainC: [] as ReadonlyArray<Id>,
     addedCell: [] as ReadonlyArray<Id>,
@@ -667,6 +681,7 @@ const makeHarness = (debug: boolean) => {
         changedWide: ChangedWide,
         changedNumXY: ChangedNumXY,
         changedNumQuad: ChangedNumQuad,
+        changedNumQuadMeta: ChangedNumQuadMeta,
         changedOptRec: ChangedOptRec,
         changedPlainC: ChangedPlainC,
         addedCell: AddedCell,
@@ -678,6 +693,7 @@ const makeHarness = (debug: boolean) => {
       seen.changedWide = queries.changedWide.each().map((e) => e.id)
       seen.changedNumXY = queries.changedNumXY.each().map((e) => e.id)
       seen.changedNumQuad = queries.changedNumQuad.each().map((e) => e.id)
+      seen.changedNumQuadMeta = queries.changedNumQuadMeta.each().map((e) => e.id)
       seen.changedOptRec = queries.changedOptRec.each().map((e) => e.id)
       seen.changedPlainC = queries.changedPlainC.each().map((e) => e.id)
       seen.addedCell = queries.addedCell.each().map((e) => e.id)
@@ -724,6 +740,7 @@ const makeHarness = (debug: boolean) => {
       numXY: runtime.inspect(NumXYValues),
       optNumXY: runtime.inspect(OptNumXYValues),
       numQuad: runtime.inspect(NumQuadValues),
+      numQuadMeta: runtime.inspect(NumQuadMetaValues),
       optRec: runtime.inspect(OptRecValues),
       plainC: runtime.inspect(PlainCValues),
       highA: runtime.inspect(HighValuesA),
@@ -1042,6 +1059,7 @@ const simulateDifferential = (seed: number, steps: number) => {
     diffPairs("wide", r.wide, d.wide)
     diffPairs("numXY", r.numXY, d.numXY)
     diffPairs("numQuad", r.numQuad, d.numQuad)
+    diffPairs("numQuadMeta", r.numQuadMeta, d.numQuadMeta)
     diffPairs("optRec", r.optRec, d.optRec)
     diffPairs("plainC", r.plainC, d.plainC)
     diffPairs("highA", r.highA, d.highA)
@@ -1081,6 +1099,7 @@ const simulateDifferential = (seed: number, steps: number) => {
     checkMap("wide", r.wide, wides)
     checkMap("numXY", r.numXY, numXYs)
     checkMap("numQuad", r.numQuad, numQuads)
+    checkMap("numQuadMeta", r.numQuadMeta, numQuads)
     checkMap("optRec", r.optRec, optRecs)
     checkMap("plainC", r.plainC, plainCs)
     checkMap("highA", r.highA, highs, (id) => !highExcls.has(id))
@@ -1098,6 +1117,7 @@ const simulateDifferential = (seed: number, steps: number) => {
     checkStream("changedNumXY", r.seen.changedNumXY, pendingChangedNumXY, numXYs)
     checkStream("changedNumXYPeer", r.seen.changedNumXYPeer, pendingChangedNumXY, numXYs)
     checkStream("changedNumQuad", r.seen.changedNumQuad, pendingChangedNumQuad, numQuads)
+    checkStream("changedNumQuadMeta", r.seen.changedNumQuadMeta, pendingChangedNumQuad, numQuads)
     checkStream("changedOptRec", r.seen.changedOptRec, pendingChangedOptRec, optRecs)
     checkStream("changedPlainC", r.seen.changedPlainC, pendingChangedPlainC, plainCs)
     checkStream("addedCell", r.seen.addedCell, pendingAddedCell, cells)
@@ -1148,6 +1168,7 @@ const simulateDifferential = (seed: number, steps: number) => {
             }
             diffPairs("restored numXY", restoredRel.inspect(NumXYValues), restoredDbg.inspect(NumXYValues))
             diffPairs("restored numQuad", restoredRel.inspect(NumQuadValues), restoredDbg.inspect(NumQuadValues))
+            diffPairs("restored numQuadMeta", restoredRel.inspect(NumQuadMetaValues), restoredDbg.inspect(NumQuadMetaValues))
             diffPairs("restored optRec", restoredRel.inspect(OptRecValues), restoredDbg.inspect(OptRecValues))
           }
         }
