@@ -68,7 +68,7 @@
  * Query authoring helpers for selecting components and declaring explicit filters.
  */
 import * as DescriptorModule from "./Descriptor.ts"
-import type { Descriptor, StateDefinitions, EntityStateDescriptor, NumericRecordDescriptor, NumericRecordValue, SchemaIssues, StateEncodedOf, StateName, StateValueOf } from "./Descriptor.ts"
+import type { Descriptor, StateDefinitions, EntityStateDescriptor, SchemaIssues, StateEncodedOf, StateName, StateValueOf } from "./Descriptor.ts"
 import type { EntityId, EntityRef, ProvenKey } from "./Entity.ts"
 import type * as Result from "./Result.ts"
 import type * as Relation from "./Relation.ts"
@@ -314,16 +314,12 @@ export const added = <D extends ComponentDescriptor>(descriptor: D): AddedFilter
  *
  * A write counts when the value differs from the one before the writing
  * system's run: a different number or string (`NaN` equals `NaN`), or a
- * different object reference. Writing back the value read, or an equal number,
- * is not a change; for `Descriptor.Component` and `Descriptor.ConstructedComponent`,
- * a new object is a change even when its fields are equal, so write the value
- * you read when nothing moved. For `Descriptor.NumericRecord`, each declared
- * numeric field is compared by value (`NaN` equals `NaN`, `+0` equals `-0`),
- * so writing an equal record when no field moved is not a change — identically
- * in debug and release runtimes. Inserting a component counts as added and
- * changed. Writes from a system whose run failed are rolled back and do not
- * count. A system never sees its own writes as changes on its next run (it
- * does see the events it emitted).
+ * different object. Writing back the value read, or an equal number, is not
+ * a change; a new object is one even when its fields are equal, so write the
+ * value you read when nothing moved. Inserting a component counts as added
+ * and changed. Writes from a system whose run failed are rolled back and do
+ * not count. A system never sees its own writes as changes on its next run
+ * (it does see the events it emitted).
  *
  * @example
  * ```ts
@@ -652,45 +648,6 @@ export type ExactUpdate<T, Next, Name extends string> =
     : { readonly __fixUpdate__: `${Name} has no field ${ExtraFields<T, Next> & string}: return only its own fields` }
 
 /**
- * Rejects a `set` argument of a `Descriptor.NumericRecord` component whose
- * type has a field the component does not declare (including optional or extra
- * fields on a variable).
- */
-export type ExactSet<T, Next, Name extends string> =
-  [ExtraFields<T, Next>] extends [never] ? unknown
-    : { readonly __fixSet__: `${Name} has no field ${ExtraFields<T, Next> & string}: pass only its own fields` }
-
-/**
- * Write slot of a `Descriptor.NumericRecord` component: enforces exact keys on
- * `set` and `update` (so values with extra or optional fields do not compile),
- * plus `setRaw` / `updateRaw` validating exact keys and finite numbers.
- */
-export interface NumericRecordWriteSlot<T, D> extends ReadSlot<T, D> {
-  /**
-   * Replaces the entity's numeric fields. Rejects values whose type carries
-   * extra or optional fields not declared by the `NumericRecord`.
-   */
-  set<Next extends ReadonlyValue<T>>(
-    entity: EntityProving<D>,
-    value: Next & ExactSet<T, Next, DescriptorName<D>>
-  ): void
-  /**
-   * Updates the entity's numeric fields from its current value.
-   */
-  update<Next extends ReadonlyValue<T>>(
-    entity: EntityProving<D>,
-    f: ((current: ReadonlyValue<T>) => Next) & ExactUpdate<T, Next, DescriptorName<D>>
-  ): void
-  /** Validates one raw candidate (plain object with exact keys and finite numbers) and writes it only on success. */
-  setRaw(entity: EntityProving<D>, raw: T): Result.Result<void, DescriptorModule.SchemaIssues>
-  /** Derives one raw candidate from the current value, validates it, and writes it only on success. */
-  updateRaw<Next extends T>(
-    entity: EntityProving<D>,
-    f: ((current: ReadonlyValue<T>) => Next) & ExactUpdate<T, Next, DescriptorName<D>>
-  ): Result.Result<void, DescriptorModule.SchemaIssues>
-}
-
-/**
  * A `transition` or `update` found the entity state in another state, so
  * nothing was written.
  */
@@ -941,8 +898,6 @@ export interface EntityStateWriteSlot<States extends StateDefinitions, Transitio
 export type WriteSlotOf<D extends ComponentDescriptor> =
   D extends EntityStateDescriptor<string, infer States, infer Transitions>
     ? EntityStateWriteSlot<States, Transitions extends undefined ? { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> } : Transitions, D>
-    : D extends NumericRecordDescriptor<string, infer Fields>
-    ? NumericRecordWriteSlot<NumericRecordValue<Fields>, D>
     : D extends import("./Descriptor.ts").ConstructedDescriptor<"component", string, infer Value, infer Raw, infer Error>
     ? ConstructedWriteSlot<Value, Raw, Error, D>
     : WriteSlot<Descriptor.Value<D>, D>

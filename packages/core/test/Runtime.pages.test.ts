@@ -84,62 +84,53 @@ describe("component storage in pages", () => {
     expect(watch.runs).toEqual([[0, 1, 2], [10, Number.NaN], []])
   })
 
-  it("compares NumericRecord by field value and Component objects by reference identically in debug and release", () => {
-    const Coords = Descriptor.NumericRecord("Pages/Coords", ["x", "y"])
+  it("counts an object value as changed only when a different object is written, identically in debug and release", () => {
     const Label = Descriptor.Component<{ readonly name: string }>()("Pages/Label")
     const LocalRoot = Schema.defineRoot("PagesBoxed")
-    const LocalGame = Schema.bind(Schema.fragment({ components: { Coords, Position, Label } }), LocalRoot)
+    const LocalGame = Schema.bind(Schema.fragment({ components: { Position, Label } }), LocalRoot)
     const run = (debug: boolean) => {
       const runtime = LocalGame.Runtime.make({
         services: LocalGame.Runtime.services(),
         ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
       }).value
-      const seenCoords: Array<number> = []
       const seenPos: Array<number> = []
       const seenLabel: Array<number> = []
-      const Spawn = LocalGame.System("Pages/SpawnPosition", { commands: LocalGame.System.commands(LocalGame.System.spawns(Coords, Position, Label)) }, ({ commands }) => {
-        commands.spawn(LocalGame.Command.spawn([Coords, { x: 1, y: 2 }], [Position, { x: 1 }], [Label, { name: "a" }]))
+      const Spawn = LocalGame.System("Pages/SpawnPosition", { commands: LocalGame.System.commands(LocalGame.System.spawns(Position, Label)) }, ({ commands }) => {
+        commands.spawn(LocalGame.Command.spawn([Position, { x: 1 }], [Label, { name: "a" }]))
       })
       const RewriteSame = LocalGame.System("Pages/RewriteSame", {
-        queries: { all: LocalGame.Query({ selection: { coords: LocalGame.Query.write(Coords), position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
+        queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
       }, ({ queries }) => {
         const { data } = queries.all
         for (const entity of queries.all.each()) {
-          data.coords.set(entity, data.coords.get(entity))
           data.position.set(entity, data.position.get(entity))
           data.label.set(entity, data.label.get(entity))
         }
       })
       const RewriteEqualObject = LocalGame.System("Pages/RewriteEqualObject", {
-        queries: { all: LocalGame.Query({ selection: { coords: LocalGame.Query.write(Coords), position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
+        queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
       }, ({ queries }) => {
         const { data } = queries.all
         for (const entity of queries.all.each()) {
-          // NumericRecord compares by field value; Component objects compare by reference.
-          const c = data.coords.get(entity)
-          data.coords.set(entity, { x: c.x, y: c.y })
+          // Writing back the value read is not a change; an equal new object is.
           data.position.set(entity, { x: data.position.get(entity).x })
           data.label.set(entity, { name: data.label.get(entity).name })
         }
       })
       const MoveAll = LocalGame.System("Pages/MovePos", {
-        queries: { all: LocalGame.Query({ selection: { coords: LocalGame.Query.write(Coords), position: LocalGame.Query.write(Position) } }) }
+        queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position) } }) }
       }, ({ queries }) => {
         const { data } = queries.all
         for (const entity of queries.all.each()) {
-          const c = data.coords.get(entity)
-          data.coords.set(entity, { x: c.x + 1, y: c.y })
           data.position.set(entity, { x: data.position.get(entity).x + 1 })
         }
       })
       const Watch = LocalGame.System("Pages/WatchPosition", {
         queries: {
-          changedCoords: LocalGame.Query({ selection: { coords: LocalGame.Query.read(Coords) }, filters: [LocalGame.Query.changed(Coords)] }),
           changedPos: LocalGame.Query({ selection: { position: LocalGame.Query.read(Position) }, filters: [LocalGame.Query.changed(Position)] }),
           changedLabel: LocalGame.Query({ selection: { label: LocalGame.Query.read(Label) }, filters: [LocalGame.Query.changed(Label)] })
         }
       }, ({ queries }) => {
-        seenCoords.push(queries.changedCoords.each().length)
         seenPos.push(queries.changedPos.each().length)
         seenLabel.push(queries.changedLabel.each().length)
       })
@@ -147,12 +138,11 @@ describe("component storage in pages", () => {
       runtime.tick(LocalGame.Schedule(RewriteSame, Watch))
       runtime.tick(LocalGame.Schedule(RewriteEqualObject, Watch))
       runtime.tick(LocalGame.Schedule(MoveAll, Watch))
-      return { seenCoords, seenPos, seenLabel }
+      return { seenPos, seenLabel }
     }
     const release = run(false)
     const debug = run(true)
     expect(release).toEqual(debug)
-    expect(release.seenCoords).toEqual([1, 0, 0, 1])
     expect(release.seenPos).toEqual([1, 0, 1, 1])
     expect(release.seenLabel).toEqual([1, 0, 1, 0])
   })

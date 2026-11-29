@@ -174,36 +174,6 @@
         "score": 0.7136,
         "bytesPerRun": 4207364
       },
-      "numeric/iterate-read-10k-of-20k": {
-        "minMs": 0.0393,
-        "medianMs": 0.0397,
-        "score": 0.0129,
-        "bytesPerRun": 522
-      },
-      "numeric/optional-read-20k": {
-        "minMs": 0.11,
-        "medianMs": 0.114,
-        "score": 0.0361,
-        "bytesPerRun": 400550
-      },
-      "numeric/rows-10k": {
-        "minMs": 0.1672,
-        "medianMs": 0.185,
-        "score": 0.0548,
-        "bytesPerRun": 1840699
-      },
-      "numeric/iterate-write-10k": {
-        "minMs": 0.0744,
-        "medianMs": 0.0749,
-        "score": 0.0244,
-        "bytesPerRun": 516
-      },
-      "numeric/rollback-8-of-5k": {
-        "minMs": 1.2092,
-        "medianMs": 1.2905,
-        "score": 0.3964,
-        "bytesPerRun": 360738
-      },
       "math/vec2-steer-10k": {
         "minMs": 1.2199,
         "medianMs": 1.2714,
@@ -275,24 +245,6 @@
         "medianMs": 0.2959,
         "score": 0.0954,
         "bytesPerRun": 521
-      },
-      "numeric/iterate-write-meta-10k": {
-        "minMs": 0.072,
-        "medianMs": 0.0724,
-        "score": 0.0246,
-        "bytesPerRun": 516
-      },
-      "query/read-kept-10k-of-20k": {
-        "minMs": 0.0584,
-        "medianMs": 0.0607,
-        "score": 0.0198,
-        "bytesPerRun": 237301
-      },
-      "numeric/read-kept-10k-of-20k": {
-        "minMs": 0.0624,
-        "medianMs": 0.0685,
-        "score": 0.0211,
-        "bytesPerRun": 637395
       }
     }
   },

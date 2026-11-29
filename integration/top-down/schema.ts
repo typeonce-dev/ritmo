@@ -6,8 +6,10 @@ import type { ControlsValue, FrameContextValue } from "./types.ts"
 
 export const Root = Schema.defineRoot("TopDown")
 
-export const Position = Descriptor.NumericRecord("TopDown/Position", ["x", "y"])
-export const Velocity = Descriptor.NumericRecord("TopDown/Velocity", ["x", "y"])
+const vector = struct({ x: finite, y: finite })
+
+export const Position = Descriptor.ConstructedComponent(vector)("TopDown/Position")
+export const Velocity = Descriptor.ConstructedComponent(vector)("TopDown/Velocity")
 export const Collider = Descriptor.ConstructedComponent(struct({ width: nonNegative, height: nonNegative }))("TopDown/Collider")
 // Every saved component and resource is constructed from a schema, so the
 // world can be saved and a replay can start from it.

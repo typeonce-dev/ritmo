@@ -54,7 +54,7 @@ const makeRuntime = (controls: InputCapture.SourceOf<ControlsValue>, hostClock: 
     ),
     resources: initialResources(frame),
     machines: initialMachines(),
-    saves: Snapshot.migrations("d76be07677d84233"),
+    saves: Snapshot.migrations("7b002efacba93ac0"),
     debug: { hostClock }
   })
   return Result.match(made, {

@@ -4,7 +4,7 @@ import type { ESTree } from "@oxlint/plugins"
 import { docsUrl, propertyName, stringValue } from "../internal/ast.ts"
 
 /** Descriptor constructors called with the name directly: `Descriptor.Tag("Game/Player")`. */
-const directDescriptors = new Set(["Tag", "EntityState", "NumericRecord", "Hierarchy", "Relation"])
+const directDescriptors = new Set(["Tag", "EntityState", "Hierarchy", "Relation"])
 
 /** Schema-bound constructors whose first argument is the name: `Game.System("Game/Move", ...)`. */
 const boundConstructors = new Set(["System", "StateMachine", "EntityScope"])
