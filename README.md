@@ -155,16 +155,30 @@ effects on or off, and it never claims a touch feels good: you play, it listens.
 
 ## Games built with Ritmo
 
-- [Inkline Town](https://github.com/SandroMaglione/inkline-town): a town
-  simulation in isometric line art, rendered with Three.js.
-- [Spirit Call](https://github.com/SandroMaglione/spirit-call): a
-  top-down action game for the phone, with teams of elemental spirits.
+- [Inkline Town](https://typeonce.games/inkline-town): a town-builder drawn in
+  ink, where you grow a busy town before your term as mayor runs out
+  ([source](https://github.com/SandroMaglione/inkline-town)).
+- [Spirit Call](https://typeonce.games/spirit-call): a top-down action game in
+  four-minute runs, with a team of three spirits and moves to chain into combos
+  ([source](https://github.com/SandroMaglione/spirit-call)).
+- [Still Time](https://typeonce.games/still-time): a one-hit assassin game in
+  30 dungeon rooms, where the world stops when you stand still
+  ([source](https://github.com/SandroMaglione/still-time)).
+- [Tabletop Champions](https://typeonce.games/tabletop-champions): a toy-car
+  racer on a scale-model table, still in the works, with a demo out now.
+- [Tabletop Grand Prix](https://tabletop-grand-prix.typeonce.games): a
+  one-screen time-attack racer, the game Tabletop Champions grew out of
+  ([source](https://github.com/SandroMaglione/tabletop-grand-prix)).
 - [Grand Theft Auto: Lunigiana](https://github.com/mastro993/gta-lunigiana):
   an open-world car-theft game in isometric pixel art, set in the real valleys
   of Lunigiana.
 - [Bug Killer](https://github.com/giovannilondero/bug-killer): a top-down
   shooter against a (fictional) backlog, where tickets are the enemies,
   with bosses, demanding clients and multiplayer for up to 4 developers.
+
+Inkline Town, Spirit Call, Still Time, Tabletop Champions and Tabletop Grand
+Prix are by Typeonce Games, and all of them are on
+[typeonce.games](https://typeonce.games).
 
 ## Guarantees
 
