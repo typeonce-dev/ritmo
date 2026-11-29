@@ -1,7 +1,7 @@
 // What the town looks like: the tile map, one render system per kind of
 // entity, the camera, and the dialogue box. Render code only reads the
 // world; the simulation (schema.ts, systems.ts) names no renderer.
-import { Clock, Descriptor } from "@typeonce/ritmo"
+import { Descriptor } from "@typeonce/ritmo"
 import { RenderSync } from "@typeonce/ritmo-render"
 import type { NodeRegistry } from "@typeonce/ritmo-render"
 import { Container, Graphics, NineSliceSprite, Rectangle, Sprite, Text, Texture } from "pixi.js"
@@ -95,7 +95,7 @@ export const PropNodes = Descriptor.Service<NodeRegistry.NodeRegistry<Sprite>>()
 /** The walk frame for a stride: a foot forward for the first half of each step, turn, or bump, then standing. */
 const frameOf = (stride: StrideValue | undefined): number => {
   if (stride === undefined || stride.kind === "still") return 0
-  const length = Clock.steps(stride.kind === "walk" ? WALK : stride.kind === "turn" ? TURN : BUMP)
+  const length = (stride.kind === "walk" ? WALK : stride.kind === "turn" ? TURN : BUMP).steps
   if (stride.elapsed * 2 > length) return 0
   return stride.foot === "left" ? 1 : 3
 }

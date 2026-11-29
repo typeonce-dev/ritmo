@@ -131,7 +131,7 @@ const repeated = Determinism.check(({ hostClock }) => {
   const made = Sim.Runtime.make({ services: Sim.Runtime.services(), resources: { Time: Clock.start(step) }, debug: { hostClock } })
   if (!made.ok) throw new Error("initial clock must be valid")
   return { runtime: made.value, schedules: { update: Sim.Schedule(AdvanceTime) } }
-}, { schedule: "update", frames: Clock.steps(Clock.duration(step, 0.5)), hostClock: HostClock.test() })
+}, { schedule: "update", frames: Clock.duration(step, 0.5).steps, hostClock: HostClock.test() })
 if (!repeated.ok) throw new Error(JSON.stringify(repeated))
 
 const Seed = Descriptor.ConstructedComponent(Random.codec)("Consumer/Seed")

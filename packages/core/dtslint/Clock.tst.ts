@@ -55,7 +55,7 @@ describe("Clock.duration", () => {
   it("infers a duration of the step's rate", () => {
     expect(Clock.duration(step, 0.5)).type.toBe<Clock.Duration<60>>()
     expect(Clock.duration(step, 2)).type.toBe<Clock.Duration<60>>()
-    expect(Clock.steps(Clock.duration(step, 0.25))).type.toBe<number>()
+    expect(Clock.duration(step, 0.25).steps).type.toBe<number>()
     expect(Clock.durationRaw(step, 0.001)).type.toBe<Result.Result<Clock.Duration<60>, Clock.InvalidDuration>>()
   })
 

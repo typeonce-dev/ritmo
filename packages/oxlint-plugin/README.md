@@ -207,7 +207,7 @@ if (ready === null || Clock.reached(time, ready)) {
   fire()
   data.weapon.set(entity, { ready: Clock.deadline(time, cooldown) })
 }
-const bar = ready === null ? 0 : Clock.remaining(time, ready) / Clock.steps(cooldown)   // a readout
+const bar = ready === null ? 0 : Clock.remaining(time, ready) / cooldown.steps   // a readout
 ```
 
 A timer that must stop while the world clock keeps running (gameplay frozen in hit-stop, a menu over the level) is measured against a second clock that holds, instead of against the world clock:
