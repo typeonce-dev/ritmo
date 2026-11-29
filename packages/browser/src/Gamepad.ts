@@ -484,10 +484,13 @@ const tracker = <B extends Bindings>(initial: B, rest: number = defaultDeadZone)
   let bindings: Bindings = initial
   let analogTriggers = analogTriggersOf(initial)
   const buttons = buttonTracker(buttonNames, flattenButtons<Button>(initial))
+  const idleSnapshot = idle(initial)
   return {
     /** The triggers bound to analog actions now. */
     analogTriggers: () => analogTriggers,
     held: buttons.held,
+    isIdle: buttons.isIdle,
+    idleSnapshot,
     down: buttons.down,
     up: buttons.up,
     upAll: buttons.upAll,
@@ -610,7 +613,10 @@ export const actions = <const B extends Bindings>(host: GamepadHost, bindings: B
     snapshot() {
       poll()
       const pad = reading
-      if (pad === null) return state.snapshot({ ...resting, standard: true, connected: false, id: null })
+      if (pad === null) {
+        if (state.isIdle()) return state.idleSnapshot
+        return state.snapshot({ ...resting, standard: true, connected: false, id: null })
+      }
       return state.snapshot({ ...analogOf(pad, deadZone), connected: true, id: pad.id })
     },
     rebind: state.rebind,

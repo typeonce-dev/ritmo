@@ -726,28 +726,42 @@ export const interpolate = <
       current: Game.Query.read(options.current)
     }
   })
-  return System(options.name, {
+  const blend = options.blend as Blend<unknown, unknown, Placed<Result>> | undefined
+  const place = options.place
+  const spec = {
     queries: { entities },
     services: {
       registry: Game.System.service(options.registry),
       clock: Game.System.service(options.clock as ClockService)
     },
     when: options.when ?? []
-  }, ({ queries, services }) => {
+  }
+  if (blend !== undefined) {
+    return System(options.name, spec, ({ queries, services }) => {
+      const registry = services.registry as NodeRegistry<Node>
+      const alpha = (services.clock as { readonly alpha: number }).alpha
+      const { data } = queries.entities
+      const list = queries.entities.each()
+      for (let i = 0; i < list.length; i++) {
+        const entity = list[i]!
+        const node = registry.get(entity.id)
+        if (node === undefined) continue
+        place(node, blend(data.previous.get(entity), data.current.get(entity), alpha), entity.id)
+      }
+    }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>
+  }
+  return System(options.name, spec, ({ queries, services }) => {
     const registry = services.registry as NodeRegistry<Node>
     const alpha = (services.clock as { readonly alpha: number }).alpha
-    const blend = options.blend as Blend<unknown, unknown, Placed<Result>> | undefined
-    const place = options.place
-    const { data } = queries.entities
-    for (const entity of queries.entities.each()) {
+    const previous = queries.entities.data.previous
+    const current = queries.entities.data.current
+    const list = queries.entities.each()
+    for (let i = 0; i < list.length; i++) {
+      const entity = list[i]!
       const node = registry.get(entity.id)
       if (node === undefined) continue
-      if (blend !== undefined) {
-        place(node, blend(data.previous.get(entity), data.current.get(entity), alpha), entity.id)
-        continue
-      }
-      const from = data.previous.get(entity) as Planar
-      const to = data.current.get(entity) as Planar
+      const from = previous.get(entity) as Planar
+      const to = current.get(entity) as Planar
       place(node, { x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha } as Placed<Result>, entity.id)
     }
   }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>

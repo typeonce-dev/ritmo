@@ -44,6 +44,10 @@ export const buttonTracker = <Button extends string, B extends ButtonBindings<Bu
   const holding = new Map<Button, Set<keyof B & string>>()
   const pressedActions = new Set<keyof B>()
   const releasedActions = new Set<keyof B>()
+  const idleButtonsMap = idleButtons(buttonNames)
+  const idleActionsMap = {} as Record<keyof B, ActionState>
+  for (const name of names) idleActionsMap[name] = idleState
+  const idleTaken = { actions: idleActionsMap, buttons: idleButtonsMap }
   const isHeld = (name: keyof B & string): boolean => bindings[name].some((button) => holding.get(button)?.has(name) === true)
   const up = (button: Button): void => {
     if (!held.delete(button)) return
@@ -53,6 +57,8 @@ export const buttonTracker = <Button extends string, B extends ButtonBindings<Bu
   }
   return {
     held,
+    isIdle: (): boolean =>
+      held.size === 0 && pressed.size === 0 && released.size === 0 && pressedActions.size === 0 && releasedActions.size === 0,
     down(button: Button) {
       if (held.has(button)) return
       held.add(button)
@@ -78,6 +84,9 @@ export const buttonTracker = <Button extends string, B extends ButtonBindings<Bu
     },
     /** The buttons and actions since the previous take; starts a new press/release window. */
     take(): { readonly actions: Record<keyof B, ActionState>; readonly buttons: Record<Button, ActionState> } {
+      if (held.size === 0 && pressed.size === 0 && released.size === 0 && pressedActions.size === 0 && releasedActions.size === 0) {
+        return idleTaken
+      }
       const buttons = {} as Record<Button, ActionState>
       for (const name of buttonNames) {
         const isDown = held.has(name)
