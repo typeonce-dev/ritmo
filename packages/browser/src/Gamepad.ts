@@ -111,12 +111,6 @@ export const buttonNames = [
 /** One button of the standard mapping, see {@link buttonNames}. */
 export type Button = (typeof buttonNames)[number]
 
-const buttonNameSet: ReadonlySet<string> = new Set(buttonNames)
-
-/** Type guard: whether `value` is a standard gamepad {@link Button} name. */
-export const isButtonName = (value: unknown): value is Button =>
-  typeof value === "string" && buttonNameSet.has(value)
-
 /** The buttons of one action: at least one. */
 export type Buttons = readonly [Button, ...Array<Button>]
 
