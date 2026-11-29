@@ -735,7 +735,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
       code: "use-numeric-record",
       subject: descriptor.name,
       message: `${descriptor.name} is a ConstructedComponent of ${fields.length} required plain number ${fields.length === 1 ? "field" : "fields"} (${fields.join(", ")}): declare it with Descriptor.NumericRecord instead of a boxed object schema`,
-      fix: `fine as it is; for unboxed storage, replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change${nonFinite
+      fix: `fine as it is. NumericRecord stores it in typed-array columns: snapshots and checkpoints get cheaper, but each get() builds a new object, so it pays in loops over thousands of entities that read and write in place, and can slow a game with few entities or one that keeps or passes on the values. To try it, time the tick of a runtime made without debug before and after, and keep the faster: replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change${nonFinite
         ? "; and NumericRecord saves finite numbers only, while this schema (Effect's Schema.Number) also admits NaN and Infinity: after the change a snapshot holding one fails instead of saving it"
         : ""}). The saved shape's fingerprint changes too: add the next Snapshot.migration(n, (save) => save), which returns the save unchanged, and pin the new fingerprint`
     })
@@ -853,7 +853,7 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
     case "render-writes-saved-world":
       return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
     case "use-numeric-record":
-      return `fine as it is; for unboxed storage, replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change). The saved shape's fingerprint changes too: add the next Snapshot.migration(n, (save) => save), which returns the save unchanged, and pin the new fingerprint`
+      return `fine as it is. NumericRecord stores it in typed-array columns: snapshots and checkpoints get cheaper, but each get() builds a new object, so it pays in loops over thousands of entities that read and write in place, and can slow a game with few entities or one that keeps or passes on the values. To try it, time the tick of a runtime made without debug before and after, and keep the faster: replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change). The saved shape's fingerprint changes too: add the next Snapshot.migration(n, (save) => save), which returns the save unchanged, and pin the new fingerprint`
     case "save-schema-unconstrained":
       return unconstrainedFix(subject, "", "")
   }

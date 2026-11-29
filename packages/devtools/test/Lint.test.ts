@@ -108,6 +108,9 @@ describe("Lint.run", () => {
     expect(numericLints[0]!.severity).toBe("info")
     expect(numericLints.map((lint) => lint.severity)).toEqual(["info", "info"])
     expect(numericLints[0]!.fix).toContain("The saved shape's fingerprint changes too: add the next Snapshot.migration(n, (save) => save)")
+    // It says what converting costs, and to measure before keeping it.
+    expect(numericLints[0]!.fix).toContain("each get() builds a new object, so it pays in loops over thousands of entities that read and write in place, and can slow a game with few entities or one that keeps or passes on the values")
+    expect(numericLints[0]!.fix).toContain("time the tick of a runtime made without debug before and after, and keep the faster")
     expect(numericLints[0]!.fix).toContain('Descriptor.NumericRecord("NumLint/BoxedPos", ["x","y"])')
     expect(numericLints[0]!.fix).toContain("an equal value written again is not a change")
     expect(numericLints[1]!.fix).toContain('Descriptor.NumericRecord("NumLint/StrictVel", ["vx","vy"])')

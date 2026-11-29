@@ -389,9 +389,10 @@ export interface ScheduleDescription {
  *   whose Standard JSON Schema describes a flat record of 1–8 required plain
  *   numbers and no other saved properties (Zod's `z.number()`, Effect's
  *   `Schema.Number` or `Schema.Finite`), which `Descriptor.NumericRecord`
- *   would store unboxed. Converting changes what the game observes
+ *   could store in typed-array columns. That is faster only for some games
+ *   (see its JSDoc), and converting changes what the game observes
  *   (`changed` by value, finite numbers only in saves) and its save
- *   fingerprint, so it is the game's choice.
+ *   fingerprint, so it is the game's choice, made by timing its tick.
  *
  * Read from the saved schema (when the game has saved state, or pins a
  * fingerprint in `Snapshot.migrations`):

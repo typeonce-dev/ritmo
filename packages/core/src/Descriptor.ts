@@ -750,10 +750,21 @@ const makeNumericRecordSchema = <Fields extends ReadonlyArray<string>>(fields: F
  * Defines a flat numeric record component stored unboxed in planar
  * `Float64Array` columns in both debug and release runtimes.
  *
- * Use `NumericRecord` for hot per-frame numeric records such as positions,
- * velocities, or bounds (`["x", "y"]`, `["x", "y", "z"]`, `["width", "height"]`).
- * Use {@link ConstructedComponent} for records with non-numeric, optional, or
+ * Use `NumericRecord` for flat records of numbers such as positions,
+ * velocities, or bounds (`["x", "y"]`, `["x", "y", "z"]`, `["width", "height"]`)
+ * when a measurement shows it is faster for the game. Use
+ * {@link ConstructedComponent} for records with non-numeric, optional, or
  * nested fields, or custom schema refinements.
+ *
+ * What it costs and when it pays: a write copies the numbers into the
+ * columns, and a snapshot or checkpoint copies columns instead of objects,
+ * which is cheaper. But every `get()` builds a new object, where an ordinary
+ * component hands out the one it stores. So it helps loops over many
+ * entities (thousands) that read fields and write the value back in place.
+ * It can make the tick slower in a game with few entities, or one that keeps
+ * the values or passes them on (to helpers, a list, a view), since each read
+ * then allocates. Time the game's own tick before and after, on a runtime
+ * made without `debug` (the runtime the player gets), and keep the faster.
  *
  * Semantics (identical in debug and release):
  *

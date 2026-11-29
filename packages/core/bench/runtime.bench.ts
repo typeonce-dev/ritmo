@@ -977,6 +977,49 @@ const numericMetaIterateWrite: BenchCase = {
   }
 }
 
+// What a NumericRecord read costs when the value leaves the loop. Its `get()`
+// builds a new object from the typed-array columns on every read; an ordinary
+// component hands out the object it stores. A loop that only reads fields lets
+// V8 drop that object (the cases above), but a game that keeps the value or
+// passes it on (to a helper, a list, a view) pays for each one. These two read
+// the same 10k positions and keep every value in an array the case holds, once
+// stored as an ordinary component and once as a NumericRecord.
+const keptOrdinary: Array<unknown> = []
+const ordinaryReadKept: BenchCase = {
+  name: "query/read-kept-10k-of-20k",
+  description: "Read the position of 10k matching entities in a 20k-entity world and keep each value (an ordinary component hands out its stored object)",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, N)
+    const KeepPositions = Game.System("Bench/KeepPositions", { queries: { movers: ReadMovers } }, ({ queries }) => {
+      keptOrdinary.length = 0
+      const { data } = queries.movers
+      for (const entity of queries.movers.each()) keptOrdinary.push(data.position.get(entity))
+    })
+    const schedule = Game.Schedule(KeepPositions)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const keptNumeric: Array<unknown> = []
+const numericReadKept: BenchCase = {
+  name: "numeric/read-kept-10k-of-20k",
+  description: "Read the position of 10k matching entities in a 20k-entity world and keep each value (a NumericRecord builds a new object per read)",
+  setup: () => {
+    const runtime = makeNumericRuntime()
+    populateNumeric(runtime, N, N)
+    const KeepPositions = Numeric.System("BenchNumeric/KeepPositions", {
+      queries: { movers: Numeric.Query({ selection: { position: Numeric.Query.read(NumPosition), velocity: Numeric.Query.read(NumVelocity) } }) }
+    }, ({ queries }) => {
+      keptNumeric.length = 0
+      const { data } = queries.movers
+      for (const entity of queries.movers.each()) keptNumeric.push(data.position.get(entity))
+    })
+    const schedule = Numeric.Schedule(KeepPositions)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 export const cases: ReadonlyArray<BenchCase> = [
   clockAdvance,
   spawn,
@@ -1007,5 +1050,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   numericRows,
   numericIterateWrite,
   numericRollback,
-  numericMetaIterateWrite
+  numericMetaIterateWrite,
+  ordinaryReadKept,
+  numericReadKept
 ]

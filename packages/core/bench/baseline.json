@@ -281,6 +281,18 @@
         "medianMs": 0.0724,
         "score": 0.0246,
         "bytesPerRun": 516
+      },
+      "query/read-kept-10k-of-20k": {
+        "minMs": 0.0584,
+        "medianMs": 0.0607,
+        "score": 0.0198,
+        "bytesPerRun": 237301
+      },
+      "numeric/read-kept-10k-of-20k": {
+        "minMs": 0.0624,
+        "medianMs": 0.0685,
+        "score": 0.0211,
+        "bytesPerRun": 637395
       }
     }
   },
