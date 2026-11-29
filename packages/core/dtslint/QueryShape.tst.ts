@@ -75,14 +75,14 @@ describe("lookups through a filtered query", () => {
     })
   })
 
-  it("rejects get, getHandle, single, children, and descendants on a filtered query", () => {
+  it("rejects get, single, children, and descendants on a filtered query", () => {
     Game.System("QueryShape/Lookups", { queries: { moved: Moved, positions: Positions } }, ({ queries }) => {
       const [first] = queries.positions.each()
       if (first === undefined) return
       // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
       queries.moved.get(first.id)
       // @ts-expect-error lookups need a query without added/changed filters
-      queries.moved.getHandle(Game.Entity.handle(first))
+      queries.moved.get(Game.Entity.handle(first))
       // @ts-expect-error lookups need a query without added/changed filters
       queries.moved.single()
     })

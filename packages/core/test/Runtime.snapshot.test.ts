@@ -106,7 +106,7 @@ describe("Runtime snapshots", () => {
       const matches = queries.named.children(parent, ChildOf)
       children = matches.ok ? matches.value.map((entity) => queries.named.data.name.get(entity)) : []
       const handle = queries.targets.data.target.get(queries.targets.each()[0]!).handle
-      const match = queries.named.getHandle(handle)
+      const match = queries.named.get(handle)
       resolved = match.ok ? queries.named.data.name.get(match.value) : "missing"
     })
     target.tick(Game.Schedule(Check))

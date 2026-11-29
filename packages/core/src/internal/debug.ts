@@ -807,7 +807,7 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
     case "stream-loss-unread":
       return `check lagged() in ${subject} where a missed entry matters (a node never destroyed, a count off), and rebuild from queries when it is true; fine if a missed entry is harmless`
     case "stale-target":
-      return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again with a query (queries.x.get(id) / queries.x.getHandle(handle)) and pass match.entity`
+      return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again in each run with queries.x.get(id or handle) and pass the entity it returns`
     case "next-state-replaced":
       return "decide between the values in one system, or check whether a next state is already queued (nextMachines.x.getPending()) before setting another"
     case "command-permission-unused":

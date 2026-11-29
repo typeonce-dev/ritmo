@@ -81,7 +81,7 @@ export const CollectFocusedCollectableSystem = Game.System(
         return
       }
 
-      const result = queries.collectables.getHandle(focused.current)
+      const result = queries.collectables.get(focused.current)
       if (!result.ok) {
         resources.focused.set(makeEmptyFocusedCollectable())
         return

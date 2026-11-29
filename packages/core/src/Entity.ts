@@ -63,7 +63,7 @@ import type { RootToken, Schema } from "./Schema.ts"
  *   for (const entity of queries.players.each()) {
  *     const handle = Game.Entity.handle(entity, Player)
  *     // Later (another run, or after reading it back from a component):
- *     const resolved = queries.players.getHandle(handle)
+ *     const resolved = queries.players.get(handle)
  *     if (!resolved.ok) return
  *     console.log(queries.players.data.position.get(resolved.value))
  *   }
@@ -194,7 +194,7 @@ export type ProvenKey<D> =
   D extends { readonly kind: infer Kind extends string; readonly name: infer Name extends string } ? `proves ${Kind} ${Name}` : never
 
 /**
- * One entity from a query: `queries.x.each()`, `single()`, or `get(id)`. It
+ * One entity from a query: `queries.x.each()`, `single()`, or `get(...)`. It
  * carries its `id` and what the query proves about it, and goes to the query's
  * `data` (`data.position.get(entity)`) and to `commands`.
  *
@@ -204,8 +204,9 @@ export type ProvenKey<D> =
  * `debug` does not re-check the query: an entity that left through `without`
  * is still readable. A runtime made with `debug` checks every entity a slot is
  * given against the system's queries, and throws for one that matches none of
- * them. To follow an entity across runs, keep the `id` and resolve it with
- * `queries.x.get(id)` in each run, which is fallible.
+ * them. To follow an entity across runs, keep the `id` (or a
+ * `Game.Entity.handle(...)` to store) and resolve it with `queries.x.get(...)`
+ * in each run, which is fallible.
  */
 export interface EntityRef<S extends Schema.Any, Root = unknown, in Proves = never, in Lacks = never, in Relates = never> {
   /**
@@ -266,7 +267,7 @@ export type HandleTarget<S extends Schema.Any, Root = unknown> =
  * Converts a current entity into a durable handle for storage.
  *
  * The handle is storage-safe, not a proof of liveness: resolve it later with
- * `queries.x.getHandle(...)` (through a declared query), which fails explicitly when the entity is gone.
+ * `queries.x.get(handle)` (through a declared query), which fails explicitly when the entity is gone.
  *
  * Pass an `intent` component when later code assumes a role such as "player"
  * or "damage source". An intent does not prove the component is still present;
@@ -299,7 +300,7 @@ export const handle = <
  * handles validate them like any other value on restore.
  *
  * A handle only names an entity; it never proves the entity exists. Resolving
- * it with `queries.x.getHandle(...)` (through a declared query) stays the
+ * it with `queries.x.get(handle)` (through a declared query) stays the
  * checked step, so any positive integer id passes. Object-shaped handles and
  * other non-numeric values are rejected. A handle is a number, so it needs no
  * `"~encode"`.

@@ -361,7 +361,7 @@ export const readEvent = <D extends Descriptor<"event", string, any>>(
  *
  * If the payload needs to name an entity for later work, emit a durable
  * `Game.Entity.handle(...)` (optionally with an intent component) and let the later
- * reader re-resolve it through `queries.x.getHandle(...)` (through a declared query).
+ * reader resolve it with `queries.x.get(handle)` (through a declared query).
  *
  * @example
  * ```ts
@@ -1076,30 +1076,36 @@ export type FilteredQueryLookups = {
   readonly [K in keyof QueryLookups<Schema.Any, Query.Any>]: (this: FilteredLookupMessage, ...args: ReadonlyArray<unknown>) => never
 }
 
+/**
+ * The argument `queries.x.get(...)` takes: an entity id as it is, or a handle
+ * whose intent component (if it has one) the query proves; otherwise the
+ * message naming the fix.
+ */
+export type LookupTarget<Q extends Query.Any, Target> =
+  Target extends Entity.Handle<any, any>
+    ? [Entity.Handle.Intent<Target>] extends [undefined]
+      ? Target
+      : Query.ProvesComponent<Q, Entity.Handle.Intent<Target> & Descriptor<"component", string, any>> extends true
+        ? Target
+        : "this query does not prove the handle's intent component: select it, or add it to with"
+    : Target
+
 /** Lookups of one entity or one hierarchy through a query without `added` / `changed` filters. */
 export interface QueryLookups<S extends Schema.Any, Q extends Query.Any> {
   /**
-   * Retrieves one specific entity by id when it satisfies the query.
+   * Retrieves one entity when it satisfies the query: by the id of an entity
+   * this run sees, or by a durable handle stored in an event, resource, or
+   * component (`Game.Entity.handle(...)`).
    *
-   * Every read and write of an entity goes through a query the system
-   * declares, so its access is visible in the spec: there is no lookup that
-   * takes a query at call time.
+   * A handle is storage-safe, not proof of liveness, so a stale or mismatched
+   * one is an explicit typed failure. A handle made with an intent component
+   * (`Game.Entity.handle(id, Player)`) needs a query that proves it (selects
+   * or requires it). Every read and write of an entity goes through a query
+   * the system declares, so its access is visible in the spec: there is no
+   * lookup that takes a query at call time.
    */
-  get(entityId: Entity.IdParameter<S, Query.Root<Q>>): Result.Result<QueryEntity<S, Q>, Query.LookupError>
-  /**
-   * Resolves a stored durable handle back into this query's access.
-   *
-   * Use this for handles carried in events, resources, or components. A handle
-   * is storage-safe, not proof of liveness, so stale or mismatched handles stay
-   * explicit typed failures. A handle with an intent component needs a query
-   * that proves it (selects or requires it).
-   */
-  getHandle<H extends Entity.Handle<Query.Root<Q>, any>>(
-    handle: [Entity.Handle.Intent<H>] extends [undefined]
-      ? H
-      : Query.ProvesComponent<Q, Entity.Handle.Intent<H> & Descriptor<"component", string, any>> extends true
-        ? H
-        : "this query does not prove the handle's intent component: select it, or add it to with"
+  get<const Target extends Entity.IdParameter<S, Query.Root<Q>> | Entity.Handle<Query.Root<Q>, any>>(
+    target: LookupTarget<Q, Target>
   ): Result.Result<QueryEntity<S, Q>, Query.LookupError>
   /**
    * The direct children of one hierarchy parent that match this query, in the

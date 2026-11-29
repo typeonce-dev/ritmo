@@ -589,7 +589,7 @@ describe("Runtime query and lookup", () => {
     expect(readResourceValue(runtime, schema, LastX)).toBe(9)
   })
 
-  it("getHandle resolves durable handles explicitly and reports stale handles safely", () => {
+  it("get resolves durable handles explicitly and reports stale handles safely", () => {
     const Game = HandleGame
     let currentHandle: Entity.Handle<typeof HandleRoot, typeof Position> | null = null
 
@@ -625,7 +625,7 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          const result = queries.positions.getHandle(currentHandle)
+          const result = queries.positions.get(currentHandle)
 
           if (!result.ok) {
             resources.lastError.set(result.error._tag)
@@ -654,7 +654,7 @@ describe("Runtime query and lookup", () => {
           if (!currentHandle) {
             return
           }
-          const result = queries.positions.getHandle(currentHandle)
+          const result = queries.positions.get(currentHandle)
           if (result.ok) {
             commands.despawn(result.value)
           }
@@ -740,8 +740,8 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          const resourceResult = queries.positions.getHandle(resourceHandle)
-          const eventResult = queries.positions.getHandle(eventHandle)
+          const resourceResult = queries.positions.get(resourceHandle)
+          const eventResult = queries.positions.get(eventHandle)
 
           if (!resourceResult.ok || !eventResult.ok) {
             resources.lastError.set(`${resourceResult.ok ? "ok" : resourceResult.error._tag}/${eventResult.ok ? "ok" : eventResult.error._tag}`)

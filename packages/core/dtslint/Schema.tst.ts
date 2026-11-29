@@ -593,7 +593,7 @@ describe("Schema", () => {
             queries.player.data.velocity.get(singleOptional.value)
 
             const handle = Game.Entity.handle(singleOptional.value.id, Position)
-            const fromHandle = queries.player.getHandle(handle)
+            const fromHandle = queries.player.get(handle)
             if (fromHandle.ok) {
               queries.player.data.position.get(fromHandle.value)
               // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
@@ -673,8 +673,10 @@ describe("Schema", () => {
               continue
             }
 
-            expect(queries.positions.getHandle(current)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
-            queries.withPosition.getHandle(current)
+            // One get takes an id or a handle.
+            expect(queries.positions.get(entity.id)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+            expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+            queries.withPosition.get(current)
 
             const unqualified = Game.Entity.handle(entity.id)
             expect(unqualified).type.toBe<Entity.Handle<typeof Root>>()
@@ -685,19 +687,15 @@ describe("Schema", () => {
             const fromRefQualified = Game.Entity.handle(entity, Position)
             expect(fromRefQualified).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
             // A handle without an intent resolves through any declared query.
-            queries.wrong.getHandle(unqualified)
+            queries.wrong.get(unqualified)
 
-            // @ts-expect-error Types of property '__brand' are incompatible.
-            queries.positions.get(current)
             // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.wrong.getHandle(current)
+            queries.wrong.get(current)
             // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.optionalOnly.getHandle(current)
+            queries.optionalOnly.get(current)
             // A query with a changed filter has no lookups: they would fail whenever nothing changed.
             // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
-            queries.lifecycleOnly.getHandle(current)
-            // @ts-expect-error Property 'getHandle' does not exist on type 'LookupApi
-            lookup.getHandle(current, PositionQuery)
+            queries.lifecycleOnly.get(current)
           }
         }
     )
