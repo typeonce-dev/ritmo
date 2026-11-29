@@ -355,9 +355,14 @@ export interface Snapshot<B extends Bindings> {
   readonly left: Vector
   /** The right stick's tilt, whatever the bindings. */
   readonly right: Vector
-  /** How far the left trigger is pulled, 0 to 1. */
+  /**
+   * How far the left trigger is pulled, 0 to 1, whatever the bindings. For
+   * gameplay, bind the trigger to an analog action (`Gamepad.analog(["leftTrigger"])`)
+   * and read `analogs`, which also merges other devices; this raw value is
+   * for a settings-screen meter or a rebinding prompt.
+   */
   readonly leftTrigger: number
-  /** How far the right trigger is pulled, 0 to 1. */
+  /** How far the right trigger is pulled, 0 to 1: as `leftTrigger`, read gameplay through an analog action. */
   readonly rightTrigger: number
   /**
    * Some button was pressed in this window or is held, or a stick is past
