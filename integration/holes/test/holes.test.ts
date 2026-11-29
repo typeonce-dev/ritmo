@@ -374,6 +374,14 @@ const CASES: ReadonlyArray<CaseSpec> = [
     status: "enforced",
     layer: "oxlint",
     fixPattern: /no-mutate-after-write|mutate|set/i
+  },
+  {
+    file: "core-constructed-numeric-record.ts",
+    status: "enforced",
+    layer: "devtools",
+    flag: "2-APIS",
+    runDevtools: true,
+    fixPattern: /use-numeric-record.*Descriptor\.NumericRecord.*equal value written again is not a change/i
   }
 ]
 

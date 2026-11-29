@@ -385,6 +385,9 @@ export interface ScheduleDescription {
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
  *   {@link serviceLints}, with the service's severity.
+ * - `use-numeric-record`: a `Descriptor.ConstructedComponent` whose Standard
+ *   JSON Schema describes a flat record of 1–8 required plain numbers and no
+ *   other properties, where `Descriptor.NumericRecord` should be used instead.
  */
 export interface Lint {
   readonly severity: "warning" | "info"
@@ -411,6 +414,7 @@ export interface Lint {
     | "queued-commands-unapplied"
     | "rendersync-written-renderable"
     | "render-writes-saved-world"
+    | "use-numeric-record"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */

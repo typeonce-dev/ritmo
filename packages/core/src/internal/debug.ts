@@ -15,6 +15,7 @@ import * as Schedule from "../Schedule.ts"
 import { metaOf } from "./meta.ts"
 import * as OrderInternal from "./order.ts"
 import * as SaveSchema from "./saveSchema.ts"
+import { constructionOf, numericRecordLayoutOf } from "./schema.ts"
 import type { Schema } from "../Schema.ts"
 import type { SystemDefinition } from "../System.ts"
 
@@ -388,7 +389,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
   const appliesTransitions = schedules.some(([, schedule]) =>
     schedule.steps.some((step) => !Schedule.isSystemStep(step) && step.kind === "applyStateTransitions"))
 
-  const lints: Array<Omit<Debug.Lint, "fix">> = []
+  const lints: Array<Omit<Debug.Lint, "fix"> & { readonly fix?: string }> = []
   const triggerName = (trigger: EntityScope.Trigger) =>
     `${trigger.phase === "exit" ? "onExit" : "onEnter"}(${trigger.machine.name}=${String(trigger.state)})`
   for (const scope of input.scopes) {
@@ -707,6 +708,18 @@ export const describe = (input: DescribeInput): Debug.Description => {
     }
   }
 
+  for (const descriptor of componentDescriptors) {
+    const fields = flatNumericRecordFields(descriptor)
+    if (fields === undefined) continue
+    lints.push({
+      severity: "warning",
+      code: "use-numeric-record",
+      subject: descriptor.name,
+      message: `${descriptor.name} is a ConstructedComponent of ${fields.length} required plain number ${fields.length === 1 ? "field" : "fields"} (${fields.join(", ")}): declare it with Descriptor.NumericRecord instead of a boxed object schema`,
+      fix: `replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
+    })
+  }
+
   return {
     version: 1,
     saveSchema,
@@ -750,7 +763,7 @@ export const describe = (input: DescribeInput): Debug.Description => {
       events: events.list()
     },
     lints: [
-      ...lints.map((lint) => ({ ...lint, fix: fixFor(lint.code, lint.subject) })),
+      ...lints.map((lint) => ({ ...lint, fix: lint.fix ?? fixFor(lint.code, lint.subject) })),
       ...input.serviceLints.flatMap(([service, reported]) =>
         reported.map((lint) => ({ severity: lint.severity, code: "service-lint" as const, subject: service, message: lint.message, fix: lint.fix })))
     ]
@@ -817,7 +830,61 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `key RenderSync on an immutable renderable component instead of ${subject}, and move mutable fields into a component listed in redrawOn and read through select`
     case "render-writes-saved-world":
       return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
+    case "use-numeric-record":
+      return `replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
   }
+}
+
+const allowedObjectSchemaKeys = new Set(["$schema", "type", "properties", "required", "additionalProperties"])
+
+/**
+ * Returns the declared field names when `descriptor` is a non-transient,
+ * non-transforming `ConstructedComponent` (not already `NumericRecord` or
+ * `EntityState`) whose Standard JSON Schema v1 describes a flat record of 1–8
+ * required plain `number` properties and no other properties.
+ */
+const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<string> | undefined => {
+  if (DescriptorModule.isTransient(descriptor) || !DescriptorModule.hasConstructor(descriptor)) return undefined
+  if (numericRecordLayoutOf(descriptor) !== undefined) return undefined
+  if ((descriptor as { readonly states?: unknown }).states !== undefined) return undefined
+  const codec = constructionOf(descriptor)?.codec
+  if (codec === undefined || "~encode" in codec) return undefined
+  const std = codec["~standard"] as {
+    readonly jsonSchema?: { readonly input?: (options: { readonly target: string }) => unknown }
+  } | undefined
+  const toJson = std?.jsonSchema?.input
+  if (typeof toJson !== "function") return undefined
+  let raw: unknown
+  try {
+    raw = toJson({ target: "draft-2020-12" })
+  } catch {
+    return undefined
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const schema = raw as Record<string, unknown>
+  if (schema.type !== "object") return undefined
+  for (const key of Object.keys(schema)) {
+    if (!allowedObjectSchemaKeys.has(key)) return undefined
+  }
+  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) return undefined
+  const properties = schema.properties
+  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return undefined
+  const propRecord = properties as Record<string, unknown>
+  const fields = Object.keys(propRecord)
+  if (fields.length < 1 || fields.length > 8) return undefined
+  if (!Array.isArray(schema.required) || schema.required.length !== fields.length) return undefined
+  const required = new Set(schema.required)
+  for (const field of fields) {
+    if (field.length === 0 || !required.has(field)) return undefined
+    const prop = propRecord[field]
+    if (prop === null || typeof prop !== "object" || Array.isArray(prop)) return undefined
+    const propObj = prop as Record<string, unknown>
+    if (propObj.type !== "number") return undefined
+    for (const key of Object.keys(propObj)) {
+      if (key !== "type" && key !== "$schema") return undefined
+    }
+  }
+  return fields
 }
 
 type Accesses = { readonly reads: ReadonlyArray<string>; readonly writes: ReadonlyArray<string> }
