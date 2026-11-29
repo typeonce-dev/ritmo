@@ -50,6 +50,5 @@ describe("Random as a resource", () => {
       expect(Random.is(raw)).toBe(false)
       expect(validate(raw)).toEqual({ issues: [{ message: "Expected a generator state: an unsigned 32-bit integer" }] })
     }
-    expect(Random.result(-1)).toEqual(Result.failure({ _tag: "InvalidRandomState", value: -1 }))
   })
 })

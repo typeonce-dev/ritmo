@@ -26,6 +26,11 @@ tester.run("no-brand-cast", rule, {
   ],
   invalid: [
     {
+      // The message names the constructor and the guard of Ritmo's own branded types.
+      code: "import { Random } from \"@typeonce/ritmo\"\nconst state = 1 as Random.State",
+      errors: [{ message: /`Random\.seed\(n\)` \/ `Random\.is\(n\)`, `Clock\.deadline\(time, duration\)`/ }]
+    },
+    {
       code: "import { z } from \"zod\"\nconst UserId = z.string().uuid().brand(\"UserId\")\ntype UserId = z.infer<typeof UserId>\nconst id = raw as UserId",
       errors: [{ messageId: "cast", data: { type: "UserId" } }]
     },

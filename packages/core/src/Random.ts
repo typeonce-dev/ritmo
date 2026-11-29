@@ -208,29 +208,15 @@ export const make = (state: number): Random => new Mulberry32(state) as unknown 
 
 /**
  * A generator's state as a resource holds it: an unsigned 32-bit integer.
- * Only `seed`, `result`, and `codec` make one, so `draw` takes the cell of a
- * random resource and nothing else.
+ * Only `seed` and `codec` make one (and `is` narrows a value to it), so
+ * `draw` takes the cell of a random resource and nothing else.
  *
  * @category Resource
  */
 export type State = Brand.Branded<number, "Random/State">
 
-/** Why a value is not a generator state. @category Resource */
-export interface InvalidState {
-  readonly _tag: "InvalidRandomState"
-  readonly value: unknown
-}
-
 const isState = (value: unknown): value is State =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
-
-/**
- * Validates a state, for game code that builds one from a number.
- *
- * @category Resource
- */
-export const result = (raw: number): Result.Result<State, InvalidState> =>
-  isState(raw) ? Result.success(raw) : Result.failure({ _tag: "InvalidRandomState", value: raw })
 
 /**
  * Whether any value is a generator state: a guard, also for building a

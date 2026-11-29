@@ -1,4 +1,4 @@
-import { Descriptor, Random, Result } from "@typeonce/ritmo"
+import { Descriptor, Random } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { describe, expect, it } from "tstyche"
 
@@ -24,8 +24,7 @@ describe("Random resource", () => {
     Random.draw(score)
   })
 
-  it("validates a state through result, the guard, or the codec", () => {
-    expect(Random.result(1)).type.toBe<Result.Result<Random.State, Random.InvalidState>>()
+  it("validates a state through the guard or the codec", () => {
     expect(Random.is).type.toBe<(raw: unknown) => raw is Random.State>()
     expect(Random.codec).type.toBe<StandardSchema<number, Random.State>>()
     expect(Descriptor.ConstructedResource(Random.codec)("Game/Rng")).type.toBe<
