@@ -541,47 +541,6 @@ describe("Pointer timelines", () => {
     expect(unlocked!.actions.fire).toEqual({ held: false, pressed: false, released: true })
   })
 
-  it("records a live session into a timeline that replays to the same snapshots", () => {
-    const fake = makeTarget({ left: 0, top: 0 })
-    const recorder = Pointer.recording(Pointer.actions(fake.target, fake.blurHost, { ...bindings, next: ["wheelDown"] }, { lock: fake.lock }))
-    const live: Array<Pointer.Snapshot<typeof bindings & { readonly next: readonly ["wheelDown"] }>> = []
-    fake.move(3, 4)
-    live.push(recorder.snapshot())
-    live.push(recorder.snapshot())
-    fake.wheel(0, 140)
-    live.push(recorder.snapshot())
-    fake.setLocked(true)
-    fake.down(5, 6)
-    fake.motion(2, 2)
-    live.push(recorder.snapshot())
-    fake.up(5, 6)
-    fake.setLocked(false)
-    live.push(recorder.snapshot())
-
-    const parsed = Pointer.parseTimeline(JSON.parse(JSON.stringify(recorder.timeline())))
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    const replay = Pointer.scripted({ ...bindings, next: ["wheelDown"] }, parsed.value)
-    const replayed = live.map(() => replay.snapshot())
-    expect(replayed.map(({ over: _, ...rest }) => rest)).toEqual(live.map(({ over: _, ...rest }) => rest))
-    recorder.dispose()
-    expect(fake.listenerCount()).toBe(0)
-  })
-
-  it("rejects malformed timelines with a path", () => {
-    expect(Pointer.parseTimeline([{ frame: 0, move: { x: "1", y: 2 } }])).toEqual({
-      ok: false,
-      error: { _tag: "InvalidTimeline", path: "[0].move.x", message: "expected a finite number" }
-    })
-    expect(Pointer.parseTimeline([{ frame: 1, press: ["left"] }])).toMatchObject({
-      ok: false,
-      error: { path: "[0].press[0]" }
-    })
-    // Wheel pulses come from wheel, not from press.
-    expect(Pointer.parseTimeline([{ frame: 1, press: ["wheelUp"] }])).toMatchObject({ ok: false, error: { path: "[0].press[0]" } })
-    expect(Pointer.parseTimeline([{ frame: 1, wheel: { x: 0, y: Infinity } }])).toMatchObject({ ok: false, error: { path: "[0].wheel.y" } })
-    expect(Pointer.parseTimeline([{ frame: 1, locked: "yes" }])).toMatchObject({ ok: false, error: { path: "[0].locked" } })
-  })
 })
 
 describe("Pointer.analog", () => {
@@ -600,9 +559,9 @@ describe("Pointer.analog", () => {
     expect(Pointer.idle(pedals).analogs).toEqual({ gas: 0, brake: 0 })
   })
 
-  it("rebinds, validates saved analog buttons, and replays a recording", () => {
+  it("rebinds, validates saved analog buttons, and scripts a pedal", () => {
     const fake = makeTarget()
-    const recorder = Pointer.recording(Pointer.actions(fake.target, fake.blurHost, pedals))
+    const recorder = Pointer.actions(fake.target, fake.blurHost, pedals)
     recorder.rebind({ ...pedals, gas: Pointer.analog(["forward"]) })
     recorder.snapshot()
     fake.down(50, 50, 4)
@@ -610,7 +569,7 @@ describe("Pointer.analog", () => {
     fake.up(50, 50, 4)
     live.push(recorder.snapshot().analogs.gas)
     expect(live).toEqual([1, 0])
-    const replay = Pointer.scripted({ ...pedals, gas: Pointer.analog(["forward"]) }, recorder.timeline())
+    const replay = Pointer.scripted({ ...pedals, gas: Pointer.analog(["forward"]) }, [{ frame: 1, press: ["forward"] }, { frame: 2, release: ["forward"] }])
     expect([0, 1, 2].map(() => replay.snapshot().analogs.gas)).toEqual([0, 1, 0])
 
     const saved = Pointer.parseRebinding(pedals, JSON.parse(JSON.stringify({ ...pedals, gas: Pointer.analog(["middle"]) })))

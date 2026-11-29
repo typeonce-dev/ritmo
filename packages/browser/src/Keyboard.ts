@@ -106,23 +106,17 @@
  * `rebind(...)` swaps the keys of the same actions, and `parseRebinding(...)`
  * validates bindings saved as JSON.
  *
- * For tests, replays, and headless runs, `scripted(...)` plays a timeline of
- * presses and releases instead of listening to a host, and `recording(...)`
- * wraps live actions to capture the timeline a session produced.
- * `parseTimeline(...)` validates a timeline loaded from JSON.
+ * For tests and headless runs, `scripted(bindings, timeline)` plays a
+ * timeline written by hand (presses and releases by frame) instead of
+ * listening to a host.
+ * To record a play session (every input service, with the world, so a bug
+ * found in the browser replays headless), use `Replay.recorder` from
+ * `@typeonce/ritmo-devtools`.
  *
  * @example
  * ```ts
- * declare const saved: string
- * // ---cut---
- * // Browser: record a session, then save `recorder.timeline()` as JSON.
- * const recorder = Keyboard.recording(Keyboard.actions(window, bindings))
- *
- * // Node: replay it frame by frame.
- * const parsed = Keyboard.parseTimeline(bindings, JSON.parse(saved))
- * if (parsed.ok) {
- *   const replay = Keyboard.scripted(bindings, parsed.value)
- * }
+ * // A test presses jump on frame 2 and lets go on frame 4.
+ * const keyboard = Keyboard.scripted(bindings, [{ frame: 2, press: ["jump"] }, { frame: 4, release: ["jump"] }])
  * ```
  */
 import type * as System from "@typeonce/ritmo/System"
@@ -550,7 +544,7 @@ export type OnlyActionsOf<R, B extends Bindings> = {
 
 /**
  * A keyboard bound to actions, built with {@link actions} (live),
- * {@link scripted}, or {@link recording}. Capture it with
+ * or {@link scripted}. Capture it with
  * `InputCapture.system(...)`, or merge it with `Controls`.
  */
 export interface Actions<B extends Bindings> extends System.Consumes<"snapshot"> {
@@ -617,16 +611,6 @@ const assemble = (bindings: Bindings, state: (name: string) => ActionState, used
     else actions[name] = state(name)
   }
   return { actions, vectors, analogs, used }
-}
-
-/**
- * The flat action states behind the last snapshot of a live or scripted
- * keyboard, so `recording` sees each direction of a vector action.
- */
-const flatStates = Symbol("Keyboard/flatStates")
-
-interface WithFlatStates {
-  readonly [flatStates]?: () => Readonly<Record<string, ActionState>>
 }
 
 const normalize = (key: string): string => key.length === 1 ? key.toLowerCase() : key
@@ -703,7 +687,6 @@ export const actions = <const B extends Bindings>(
   let leavesShortcuts = true
   let heldVersion = 0
   let cachedSteady: Snapshot<B> | undefined
-  let cachedSteadyFlat: Readonly<Record<string, ActionState>> | undefined
   let cachedSteadyVersion = -1
   const index = (): void => {
     actionsByToken.clear()
@@ -848,13 +831,11 @@ export const actions = <const B extends Bindings>(
     return false
   }
 
-  let last: Readonly<Record<string, ActionState>> = {}
-  const live: Actions<B> & WithFlatStates & ReportsBoundKeys = {
+  const live: Actions<B> & ReportsBoundKeys = {
     [boundKeys]: () => labelsOf(bindings),
     snapshot() {
       const noEdges = pressed.size === 0 && released.size === 0
       if (noEdges && cachedSteady !== undefined && cachedSteadyVersion === heldVersion) {
-        last = cachedSteadyFlat!
         return cachedSteady
       }
       const states: Record<string, ActionState> = {}
@@ -874,7 +855,6 @@ export const actions = <const B extends Bindings>(
       // V8 allocates a new table on every clear(), even of an empty set, and this runs every frame.
       if (pressed.size > 0) pressed.clear()
       if (released.size > 0) released.clear()
-      last = states
       const actionsOut: Record<string, ActionState> = {}
       for (let i = 0; i < buttonActionNames.length; i++) {
         const name = buttonActionNames[i]!
@@ -898,12 +878,10 @@ export const actions = <const B extends Bindings>(
       const result = { actions: actionsOut, vectors: vectorsOut, analogs: analogsOut, used } as Snapshot<B>
       if (noEdges) {
         cachedSteady = result
-        cachedSteadyFlat = states
         cachedSteadyVersion = heldVersion
       }
       return result
     },
-    [flatStates]: () => last,
     rebind(next) {
       const before = names.filter(isHeld)
       bindings = flatten(next)
@@ -1011,8 +989,7 @@ export interface TimelineEntry<B extends Bindings> {
 export type TimelineName<B extends Bindings> = ButtonNames<B> | AnalogNames<B> | `${VectorNames<B>}.${Direction}`
 
 /**
- * Input changes by snapshot index. Plain data, so it round-trips through
- * JSON; load it back with `parseTimeline`.
+ * Input changes by snapshot index, written by hand for a test.
  */
 export type Timeline<B extends Bindings> = ReadonlyArray<TimelineEntry<B>>
 
@@ -1040,8 +1017,7 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
   }
   const held = new Set<string>()
   let frame = 0
-  let last: Readonly<Record<string, ActionState>> = {}
-  const played: Scripted<B> & WithFlatStates & ReportsBoundKeys = {
+  const played: Scripted<B> & ReportsBoundKeys = {
     [boundKeys]: () => labelsOf(flatten(bindings)),
     snapshot() {
       const pressed = new Set<string>()
@@ -1071,129 +1047,14 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
         const isHeld = held.has(name)
         states[name] = { held: isHeld, pressed: pressed.has(name), released: released.has(name) && !isHeld }
       }
-      last = states
       return assemble(bindings, (name) => states[name]!, anyUsed(states)) as Snapshot<B>
     },
-    [flatStates]: () => last,
     // A timeline names actions, not keys, so new keys change nothing.
     rebind() {},
     dispose() {},
     frames: () => frame
   }
   return played
-}
-
-/**
- * Live actions that also record the timeline they produce.
- */
-export interface Recording<B extends Bindings> extends Actions<B> {
-  /** The recorded timeline; `scripted(bindings, timeline)` replays it exactly. */
-  readonly timeline: () => Timeline<B>
-}
-
-/**
- * Wraps `actions` and records, for every snapshot, the actions pressed and
- * released since the previous one.
- */
-export const recording = <B extends Bindings>(actions: Actions<B>): Recording<B> => {
-  const entries: Array<TimelineEntry<B>> = []
-  let wasHeld = new Set<TimelineName<B>>()
-  let frame = 0
-  const recorded: Recording<B> & WithFlatStates & ReportsBoundKeys = {
-    [boundKeys]: () => (actions as ReportsBoundKeys)[boundKeys]?.() ?? [],
-    snapshot() {
-      const snapshot = actions.snapshot()
-      // Each direction of a vector action, from the keyboard this wraps.
-      const states = (actions as WithFlatStates)[flatStates]?.() ?? snapshot.actions
-      const press: Array<TimelineName<B>> = []
-      const release: Array<TimelineName<B>> = []
-      const held = new Set<TimelineName<B>>()
-      for (const name of Object.keys(states) as Array<TimelineName<B>>) {
-        const state = states[name]!
-        if (state.held) held.add(name)
-        if (state.pressed) press.push(name)
-        // A press of an action held at the previous snapshot means it was released in between.
-        if (state.released || (state.pressed && wasHeld.has(name))) release.push(name)
-      }
-      wasHeld = held
-      if (press.length > 0 || release.length > 0) {
-        entries.push({
-          frame,
-          ...(press.length > 0 ? { press } : {}),
-          ...(release.length > 0 ? { release } : {})
-        })
-      }
-      frame += 1
-      return snapshot
-    },
-    [flatStates]: () => (actions as WithFlatStates)[flatStates]?.() ?? {},
-    rebind(bindings) {
-      actions.rebind(bindings)
-    },
-    dispose() {
-      actions.dispose()
-    },
-    timeline: () => [...entries]
-  }
-  return recorded
-}
-
-/**
- * Why loaded data is not a timeline for the bindings. `path` points at the
- * offending value, for example `[3].press[0]`.
- */
-export interface InvalidTimeline {
-  readonly _tag: "InvalidTimeline"
-  readonly path: string
-  readonly message: string
-}
-
-/**
- * Validates untrusted data, such as a parsed JSON file, as a timeline for
- * `bindings`: an array of entries with a non-negative integer `frame` and
- * optional `press`/`release` arrays of bound action names (button and
- * analog actions, and a vector action by direction, `"move.right"`).
- */
-export const parseTimeline = <const B extends Bindings>(
-  bindings: B,
-  data: unknown
-): Result.Result<Timeline<B>, InvalidTimeline> => {
-  const invalid = (path: string, message: string) => Result.failure<InvalidTimeline>({ _tag: "InvalidTimeline", path, message })
-  if (!Array.isArray(data)) return invalid("", "expected an array of entries")
-  const flat = flatten(bindings)
-  const entries: Array<TimelineEntry<B>> = []
-  for (let index = 0; index < data.length; index++) {
-    const entry: unknown = data[index]
-    const path = `[${index}]`
-    if (typeof entry !== "object" || entry === null) return invalid(path, "expected an object")
-    const { frame, press, release } = entry as { readonly frame?: unknown; readonly press?: unknown; readonly release?: unknown }
-    if (typeof frame !== "number" || !Number.isInteger(frame) || frame < 0) {
-      return invalid(`${path}.frame`, "expected a non-negative integer")
-    }
-    const actionsAt = (value: unknown, field: string): Result.Result<Array<TimelineName<B>> | undefined, InvalidTimeline> => {
-      if (value === undefined) return Result.success(undefined)
-      if (!Array.isArray(value)) return invalid(`${path}.${field}`, "expected an array of action names")
-      const names: Array<TimelineName<B>> = []
-      for (let offset = 0; offset < value.length; offset++) {
-        const name: unknown = value[offset]
-        if (typeof name !== "string" || !Object.prototype.hasOwnProperty.call(flat, name)) {
-          return invalid(`${path}.${field}[${offset}]`, `expected one of ${Object.keys(flat).join(", ")}`)
-        }
-        names.push(name as TimelineName<B>)
-      }
-      return Result.success(names)
-    }
-    const pressed = actionsAt(press, "press")
-    if (!pressed.ok) return pressed
-    const released = actionsAt(release, "release")
-    if (!released.ok) return released
-    entries.push({
-      frame,
-      ...(pressed.value === undefined ? {} : { press: pressed.value }),
-      ...(released.value === undefined ? {} : { release: released.value })
-    })
-  }
-  return Result.success(entries)
 }
 
 /**

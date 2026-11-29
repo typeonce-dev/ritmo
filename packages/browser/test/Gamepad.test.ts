@@ -277,37 +277,11 @@ describe("Gamepad.scripted", () => {
   })
 })
 
-describe("Gamepad.recording", () => {
-  it("records a timeline that replays the same snapshots", () => {
-    const pad = makePad()
-    const live = Gamepad.recording(Gamepad.actions(makeHost(pad).host, bindings))
-    const seen: Array<Gamepad.Snapshot<typeof bindings>> = []
-
-    seen.push(live.snapshot())
-    pad.down("west")
-    pad.tilt("left", 0, 1)
-    seen.push(live.snapshot())
-    pad.up("west")
-    pad.pull("rightTrigger", 1)
-    seen.push(live.snapshot())
-
-    const parsed = Gamepad.parseTimeline(JSON.parse(JSON.stringify(live.timeline())))
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    const replay = Gamepad.scripted(bindings, parsed.value)
-    for (const snapshot of seen) {
-      const { id: _, ...rest } = replay.snapshot()
-      const { id: __, ...expected } = snapshot
-      expect(rest).toEqual(expected)
-    }
-  })
-})
-
-describe("Gamepad.recording release and press within one update", () => {
-  it("replays a button released and pressed again between two snapshots", () => {
+describe("Gamepad release and press within one update", () => {
+  it("reports a button released and pressed again between two snapshots as pressed", () => {
     const pad = makePad()
     const host = makeHost(pad)
-    const live = Gamepad.recording(Gamepad.actions(host.host, bindings))
+    const live = Gamepad.actions(host.host, bindings)
     const seen: Array<Gamepad.Snapshot<typeof bindings>> = []
 
     pad.down("west")
@@ -318,10 +292,6 @@ describe("Gamepad.recording release and press within one update", () => {
     host.frame()
     seen.push(live.snapshot())
     expect(seen[1]!.actions.attack).toEqual({ held: true, pressed: true, released: false })
-    expect(live.timeline()).toEqual([{ frame: 0, press: ["west"] }, { frame: 1, press: ["west"], release: ["west"] }])
-
-    const replay = Gamepad.scripted(bindings, live.timeline())
-    for (const snapshot of seen) expect(replay.snapshot().actions).toEqual(snapshot.actions)
   })
 
   it("plays a button in both lists as a tap when it was up", () => {
@@ -331,37 +301,6 @@ describe("Gamepad.recording release and press within one update", () => {
 })
 
 describe("Gamepad timelines and disconnects", () => {
-  it("records a disconnect and a reconnect, and replays them", () => {
-    const pad = makePad()
-    const host = makeHost(pad)
-    const live = Gamepad.recording(Gamepad.actions(host.host, bindings))
-    const seen: Array<Gamepad.Snapshot<typeof bindings>> = []
-
-    pad.down("west")
-    pad.tilt("left", 1, 0)
-    seen.push(live.snapshot())
-    host.connected.length = 0
-    seen.push(live.snapshot())
-    seen.push(live.snapshot())
-    host.connected.push(pad.pad)
-    seen.push(live.snapshot())
-    expect(seen.map((snapshot) => snapshot.connected)).toEqual([true, false, false, true])
-    expect(live.timeline()[1]).toMatchObject({ frame: 1, release: ["west"], connected: false })
-    expect(live.timeline()[2]).toMatchObject({ frame: 3, press: ["west"], connected: true })
-
-    const parsed = Gamepad.parseTimeline(JSON.parse(JSON.stringify(live.timeline())))
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    const replay = Gamepad.scripted(bindings, parsed.value)
-    for (const snapshot of seen) {
-      const replayed = replay.snapshot()
-      expect(replayed.actions).toEqual(snapshot.actions)
-      expect(replayed.buttons).toEqual(snapshot.buttons)
-      expect(replayed.left).toEqual(snapshot.left)
-      expect(replayed.connected).toBe(snapshot.connected)
-    }
-  })
-
   it("releases everything and zeroes the sticks when a scripted pad disconnects", () => {
     const replay = Gamepad.scripted(bindings, [
       { frame: 0, press: ["west"], left: { x: 1, y: 0 }, rightTrigger: 1 },
@@ -371,9 +310,6 @@ describe("Gamepad timelines and disconnects", () => {
     expect(replay.snapshot()).toEqual({ ...Gamepad.idle(bindings), actions: { ...Gamepad.idle(bindings).actions, attack: released }, buttons: { ...Gamepad.idle(bindings).buttons, west: released } })
   })
 
-  it("rejects a connected flag that is not a boolean", () => {
-    expect(Gamepad.parseTimeline([{ frame: 0, connected: "yes" }])).toMatchObject({ ok: false, error: { path: "[0].connected" } })
-  })
 })
 
 describe("Gamepad.parseRebinding", () => {
@@ -392,16 +328,6 @@ describe("Gamepad.parseRebinding", () => {
     expect(fail({ attack: ["north"], dash: ["south"], ultimate: [], })).toBe("ultimate")
     expect(fail({ attack: ["north", "A"], dash: ["south"], ultimate: ["east"] })).toBe("attack[1]")
     expect(fail({ attack: ["north"], dash: ["south"], ultimate: ["east"], jump: ["west"] })).toBe("jump")
-  })
-})
-
-describe("Gamepad.parseTimeline", () => {
-  it("names the offending value", () => {
-    expect(Gamepad.parseTimeline([{ frame: 0, press: ["jump"] }])).toMatchObject({ ok: false, error: { path: "[0].press[0]" } })
-    expect(Gamepad.parseTimeline([{ frame: -1 }])).toMatchObject({ ok: false, error: { path: "[0].frame" } })
-    expect(Gamepad.parseTimeline([{ frame: 0, left: { x: 2, y: 0 } }])).toMatchObject({ ok: false, error: { path: "[0].left" } })
-    expect(Gamepad.parseTimeline([{ frame: 0, rightTrigger: 2 }])).toMatchObject({ ok: false, error: { path: "[0].rightTrigger" } })
-    expect(Gamepad.parseTimeline({})).toMatchObject({ ok: false, error: { path: "" } })
   })
 })
 

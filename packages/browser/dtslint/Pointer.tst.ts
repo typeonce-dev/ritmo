@@ -40,16 +40,14 @@ describe("Pointer", () => {
     mouse.rebind({ fire: ["middle"], aim: ["primary"], jump: ["back"] })
   })
 
-  it("parses saved bindings and timelines into typed values", () => {
+  it("parses saved bindings into typed values", () => {
     expect(Pointer.parseRebinding(bindings, {})).type.toBe<Result.Result<Pointer.Rebinding<typeof bindings>, Pointer.InvalidRebinding>>()
-    expect(Pointer.parseTimeline([])).type.toBe<Result.Result<Pointer.Timeline, Pointer.InvalidTimeline>>()
   })
 
-  it("idles, scripts, and records with the same bindings", () => {
+  it("idles and scripts with the same bindings", () => {
     expect(Pointer.idle(bindings)).type.toBe<Pointer.Snapshot<typeof bindings>>()
     const scripted = Pointer.scripted(bindings, [{ frame: 0, press: ["back"] }])
     expect(scripted).type.toBe<Pointer.Scripted<typeof bindings>>()
-    expect(Pointer.recording(scripted)).type.toBe<Pointer.Recording<typeof bindings>>()
     // @ts-expect-error Type '"left"' is not assignable to type
     Pointer.scripted(bindings, [{ frame: 0, press: ["left"] }])
   })

@@ -66,10 +66,12 @@
  * pad.rebind({ move: Gamepad.vector({ stick: "right" }), attack: ["north"], pause: ["start"] })
  * ```
  *
- * For tests, replays, and headless runs, `scripted(...)` plays a timeline of
- * button presses, releases, and stick moves instead of polling a host, and
- * `recording(...)` wraps live actions to capture the timeline a session
- * produced. `parseTimeline(...)` validates a timeline loaded from JSON.
+ * For tests and headless runs, `scripted(...)` plays a timeline written by
+ * hand (button presses, releases, and stick moves by frame) instead of
+ * polling a host.
+ * To record a play session (every input service, with the world, so a bug
+ * found in the browser replays headless), use `Replay.recorder` from
+ * `@typeonce/ritmo-devtools`.
  */
 import type * as System from "@typeonce/ritmo/System"
 import * as Result from "@typeonce/ritmo/Result"
@@ -385,9 +387,9 @@ export type OnlyActionsOf<R, B extends Bindings> = {
 }
 
 /**
- * A pad bound to actions, built with {@link actions} (live), {@link scripted},
- * or {@link recording}. Capture it with `InputCapture.system(...)`, or merge
- * it with `Controls`.
+ * A pad bound to actions, built with {@link actions} (live) or
+ * {@link scripted}. Capture it with `InputCapture.system(...)`, or merge it
+ * with `Controls`.
  */
 export interface Actions<B extends Bindings> extends System.Consumes<"snapshot"> {
   /** Returns the input state and starts a new press/release window. */
@@ -837,9 +839,8 @@ export interface TimelineEntry {
 }
 
 /**
- * Input changes by snapshot index. Plain data, so it round-trips through
- * JSON; load it back with `parseTimeline`. It names buttons, not actions, so
- * a replay follows the bindings as live play does.
+ * Input changes by snapshot index, written by hand for a test. It names
+ * buttons, not actions, so it follows the bindings as live play does.
  */
 export type Timeline = ReadonlyArray<TimelineEntry>
 
@@ -941,116 +942,10 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
   }
 }
 
-/** Live actions that also record the timeline they produce. */
-export interface Recording<B extends Bindings> extends Actions<B> {
-  /** The recorded timeline; `scripted(bindings, timeline)` replays it exactly. */
-  readonly timeline: () => Timeline
-}
-
-/**
- * Wraps `actions` and records, for every snapshot, the buttons pressed and
- * released since the previous one and the sticks and triggers that moved.
- */
-export const recording = <B extends Bindings>(actions: Actions<B>): Recording<B> => {
-  const entries: Array<TimelineEntry> = []
-  let previous: Omit<Snapshot<B>, "actions" | "vectors" | "analogs" | "id" | "used" | "standard"> = { buttons: idleButtons(buttonNames), left: zero, right: zero, leftTrigger: 0, rightTrigger: 0, connected: false }
-  let frame = 0
-  return {
-    snapshot() {
-      const snapshot = actions.snapshot()
-      const press = buttonNames.filter((name) => snapshot.buttons[name].pressed)
-      // A press of a button held at the previous snapshot means it was released in between.
-      const release = buttonNames.filter((name) => snapshot.buttons[name].released || (snapshot.buttons[name].pressed && previous.buttons[name].held))
-      const entry: Record<string, unknown> = {
-        ...(press.length > 0 ? { press } : {}),
-        ...(release.length > 0 ? { release } : {}),
-        ...(sameVector(snapshot.left, previous.left) ? {} : { left: snapshot.left }),
-        ...(sameVector(snapshot.right, previous.right) ? {} : { right: snapshot.right }),
-        ...(snapshot.leftTrigger === previous.leftTrigger ? {} : { leftTrigger: snapshot.leftTrigger }),
-        ...(snapshot.rightTrigger === previous.rightTrigger ? {} : { rightTrigger: snapshot.rightTrigger }),
-        // The first entry connects the pad by itself; later changes are written out.
-        ...(snapshot.connected === previous.connected || entries.length === 0 ? {} : { connected: snapshot.connected })
-      }
-      // The first entry also marks when a pad appeared, so a replay connects on the same frame.
-      if (Object.keys(entry).length > 0 || (entries.length === 0 && snapshot.connected)) entries.push({ frame, ...entry })
-      previous = snapshot
-      frame += 1
-      return snapshot
-    },
-    rebind: (bindings) => actions.rebind(bindings),
-    rumble: (rumble) => actions.rumble(rumble),
-    dispose: () => actions.dispose(),
-    timeline: () => [...entries]
-  }
-}
-
-/**
- * Why loaded data is not a timeline. `path` points at the offending value,
- * for example `[3].press[0]`.
- */
-export interface InvalidTimeline {
-  readonly _tag: "InvalidTimeline"
-  readonly path: string
-  readonly message: string
-}
-
 const buttonSet: ReadonlySet<string> = new Set(buttonNames)
 
 /** Whether `name` is a button of the standard mapping, for validating stored bindings. */
 export const isButton = (name: unknown): name is Button => typeof name === "string" && buttonSet.has(name)
-
-/**
- * Validates untrusted data, such as a parsed JSON file, as a timeline: an
- * array of entries with a non-negative integer `frame`, optional
- * `press`/`release` arrays of button names, optional `left`/`right` vectors
- * of length at most 1, optional triggers from 0 to 1, and an optional
- * boolean `connected`.
- */
-export const parseTimeline = (data: unknown): Result.Result<Timeline, InvalidTimeline> => {
-  const invalid = (path: string, message: string) => Result.failure<InvalidTimeline>({ _tag: "InvalidTimeline", path, message })
-  if (!Array.isArray(data)) return invalid("", "expected an array of entries")
-  const entries: Array<TimelineEntry> = []
-  for (let index = 0; index < data.length; index++) {
-    const entry: unknown = data[index]
-    const path = `[${index}]`
-    if (typeof entry !== "object" || entry === null) return invalid(path, "expected an object")
-    const fields = entry as Readonly<Record<string, unknown>>
-    const frame = fields["frame"]
-    if (typeof frame !== "number" || !Number.isInteger(frame) || frame < 0) return invalid(`${path}.frame`, "expected a non-negative integer")
-    const parsed: Record<string, unknown> = { frame }
-    for (const field of ["press", "release"] as const) {
-      const value = fields[field]
-      if (value === undefined) continue
-      if (!Array.isArray(value)) return invalid(`${path}.${field}`, "expected an array of button names")
-      for (let offset = 0; offset < value.length; offset++) {
-        if (!isButton(value[offset])) return invalid(`${path}.${field}[${offset}]`, `expected one of ${buttonNames.join(", ")}`)
-      }
-      parsed[field] = [...value]
-    }
-    for (const field of ["left", "right"] as const) {
-      const value = fields[field]
-      if (value === undefined) continue
-      const { x, y } = (typeof value === "object" && value !== null ? value : {}) as { readonly x?: unknown; readonly y?: unknown }
-      if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y) || x * x + y * y > 1 + 1e-9) {
-        return invalid(`${path}.${field}`, "expected { x, y } of length at most 1")
-      }
-      parsed[field] = { x, y }
-    }
-    for (const field of ["leftTrigger", "rightTrigger"] as const) {
-      const value = fields[field]
-      if (value === undefined) continue
-      if (typeof value !== "number" || !(value >= 0 && value <= 1)) return invalid(`${path}.${field}`, "expected a number from 0 to 1")
-      parsed[field] = value
-    }
-    const connected = fields["connected"]
-    if (connected !== undefined) {
-      if (typeof connected !== "boolean") return invalid(`${path}.connected`, "expected a boolean")
-      parsed["connected"] = connected
-    }
-    entries.push(parsed as unknown as TimelineEntry)
-  }
-  return Result.success(entries)
-}
 
 /**
  * Why loaded data is not a rebinding for the bindings. `path` points at the

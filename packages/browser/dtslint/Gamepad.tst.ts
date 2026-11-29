@@ -40,7 +40,6 @@ describe("Gamepad", () => {
     let current: Gamepad.Rebinding<{ readonly attack: readonly ["west"]; readonly dash: readonly ["south"] }> = { attack: ["west"], dash: ["south"] }
     current = { ...current, attack: ["north"] }
     expect(input.rebind).type.toBeCallableWith(current)
-    expect(Gamepad.recording(input).rebind).type.not.toBeCallableWith(next)
   })
 
   it("accepts the browser's window as a host", () => {

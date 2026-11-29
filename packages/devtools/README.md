@@ -889,26 +889,3 @@ if (!found.ok && found.error._tag === "Found" && found.error.violation._tag === 
 - A `simulate` that cannot be rewound, or a runtime that cannot save, does
   not compile, as for `Netcode.rollback`. Run `Netcode.syncTest` first: it
   finds state a rewind cannot put back on one peer, faster.
-
-## Recording a browser session
-
-<!-- example-check:
-declare const copy: (text: string) => void
-declare const saved: string
--->
-```ts
-const recorder = Keyboard.recording(Keyboard.actions(window, bindings))
-// ...provide `recorder` as the keyboard service, play, reproduce the bug...
-copy(JSON.stringify(recorder.timeline()))
-
-// In Node:
-const timeline = Keyboard.parseTimeline(bindings, JSON.parse(saved))
-if (timeline.ok) {
-  const keyboard = Keyboard.scripted(bindings, timeline.value)
-}
-```
-
-A recorded timeline replays to the same input snapshots. A browser session
-reproduces headless when everything else nondeterministic, such as time
-steps, random numbers, and viewport size, also comes in through services
-or resources that the simulation sets to the same values.

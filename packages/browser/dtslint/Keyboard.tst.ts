@@ -93,7 +93,6 @@ describe("Keyboard.rebind", () => {
     let current: Keyboard.Rebinding<{ readonly jump: readonly [" "]; readonly left: readonly ["a"] }> = { jump: [" "], left: ["a"] }
     current = { ...current, jump: [Keyboard.code("KeyJ")] }
     expect(input.rebind).type.toBeCallableWith(current)
-    expect(Keyboard.recording(input).rebind).type.not.toBeCallableWith(next)
   })
 })
 
