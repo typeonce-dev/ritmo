@@ -84,34 +84,56 @@ describe("component storage in pages", () => {
     expect(watch.runs).toEqual([[0, 1, 2], [10, Number.NaN], []])
   })
 
-  it("counts an object value as changed only when a different object is written", () => {
-    const runtime = makeRuntime()
-    const seen: Array<number> = []
-    const Spawn = Game.System("Pages/SpawnPosition", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
-      commands.spawn(Game.Command.spawn([Position, { x: 1 }]))
+  it("counts a flat numeric record as changed only when a field differs, and a boxed object when a different object is written", () => {
+    const Label = Descriptor.Component<{ readonly name: string }>()("Pages/Label")
+    const LocalRoot = Schema.defineRoot("PagesBoxed")
+    const LocalGame = Schema.bind(Schema.fragment({ components: { Position, Label } }), LocalRoot)
+    const runtime = LocalGame.Runtime.make({ services: LocalGame.Runtime.services() }).value
+    const seenPos: Array<number> = []
+    const seenLabel: Array<number> = []
+    const Spawn = LocalGame.System("Pages/SpawnPosition", { commands: LocalGame.System.commands(LocalGame.System.spawns(Position, Label)) }, ({ commands }) => {
+      commands.spawn(LocalGame.Command.spawn([Position, { x: 1 }], [Label, { name: "a" }]))
     })
-    const Rewrite = Game.System("Pages/Rewrite", {
-      queries: { positions: Game.Query({ selection: { position: Game.Query.write(Position) } }) }
+    const RewriteSame = LocalGame.System("Pages/RewriteSame", {
+      queries: { both: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
     }, ({ queries }) => {
-      // Writing back the value read is not a change; an equal new object is.
+      const { data } = queries.both
+      for (const entity of queries.both.each()) {
+        data.position.set(entity, data.position.get(entity))
+        data.label.set(entity, data.label.get(entity))
+      }
+    })
+    const RewriteEqualObject = LocalGame.System("Pages/RewriteEqualObject", {
+      queries: { both: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
+    }, ({ queries }) => {
+      const { data } = queries.both
+      for (const entity of queries.both.each()) {
+        // Flat numeric records compare by field value; boxed objects compare by reference.
+        data.position.set(entity, { x: data.position.get(entity).x })
+        data.label.set(entity, { name: data.label.get(entity).name })
+      }
+    })
+    const MovePos = LocalGame.System("Pages/MovePos", {
+      queries: { positions: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position) } }) }
+    }, ({ queries }) => {
       const { data } = queries.positions
-      for (const entity of queries.positions.each()) data.position.set(entity, data.position.get(entity))
+      for (const entity of queries.positions.each()) data.position.set(entity, { x: data.position.get(entity).x + 1 })
     })
-    const Move = Game.System("Pages/Move", {
-      queries: { positions: Game.Query({ selection: { position: Game.Query.write(Position) } }) }
+    const Watch = LocalGame.System("Pages/WatchPosition", {
+      queries: {
+        changedPos: LocalGame.Query({ selection: { position: LocalGame.Query.read(Position) }, filters: [LocalGame.Query.changed(Position)] }),
+        changedLabel: LocalGame.Query({ selection: { label: LocalGame.Query.read(Label) }, filters: [LocalGame.Query.changed(Label)] })
+      }
     }, ({ queries }) => {
-      const { data } = queries.positions
-      for (const entity of queries.positions.each()) data.position.set(entity, { x: data.position.get(entity).x })
+      seenPos.push(queries.changedPos.each().length)
+      seenLabel.push(queries.changedLabel.each().length)
     })
-    const Watch = Game.System("Pages/WatchPosition", {
-      queries: { changed: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] }) }
-    }, ({ queries }) => {
-      seen.push(queries.changed.each().length)
-    })
-    runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Watch))
-    runtime.tick(Game.Schedule(Rewrite, Watch))
-    runtime.tick(Game.Schedule(Move, Watch))
-    expect(seen).toEqual([1, 0, 1])
+    runtime.tick(LocalGame.Schedule(Spawn, LocalGame.Schedule.applyDeferred(), Watch))
+    runtime.tick(LocalGame.Schedule(RewriteSame, Watch))
+    runtime.tick(LocalGame.Schedule(RewriteEqualObject, Watch))
+    runtime.tick(LocalGame.Schedule(MovePos, Watch))
+    expect(seenPos).toEqual([1, 0, 0, 1])
+    expect(seenLabel).toEqual([1, 0, 1, 0])
   })
 
   it("serves entities spawned into a page that emptied out", () => {
