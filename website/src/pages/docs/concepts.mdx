@@ -47,18 +47,37 @@ Components belong to entities, resources to the whole world, and events are
 messages between systems. Each has a unique name and a type. `Schema.bind`
 turns them into `Game`, and every other API comes from `Game`.
 
-```ts twoslash title="schema.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+Every component and resource also says whether a save keeps it. Game state
+is constructed from a schema, from the library your game already uses, and
+is checked when a save is loaded (`codec` is the one helper an Effect game
+writes, see [Validating and saving values](#validating-and-saving-values)).
+What the game rebuilds, like the frame a sprite shows, is transient: it has a
+type and no schema, and saves leave it out.
 
-// Components: data on an entity. An empty one is a tag.
-const Position = Descriptor.Component<{ x: number; y: number }>()(
-  "Arena/Position"
-)
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
+```ts twoslash title="schema.ts"
+// @filename: codec.ts
+import { Schema as S } from "effect"
+export const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+// @filename: schema.ts
+// ---cut---
+import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Schema as S } from "effect"
+import { codec } from "./codec"
+
+// Components: data on an entity, saved with its schema
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+// A tag: no data, only presence
+const Enemy = Descriptor.Tag("Arena/Enemy")
+// Rebuilt after a load, never saved
+const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Arena/Sprite")
 
 // A resource: one value for the whole world
-const Score = Descriptor.Resource<number>()("Arena/Score")
+const Score = Descriptor.ConstructedResource(codec(S.Int))("Arena/Score")
 
 // An event: a message read by the systems that ask for it
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
@@ -66,7 +85,7 @@ const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(
   Schema.fragment({
-    components: { Position, Health, Enemy },
+    components: { Position, Health, Enemy, Sprite },
     resources: { Score },
     events: { Hit }
   }),
@@ -82,10 +101,15 @@ spec.
 
 ```ts twoslash title="damage.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
-const Score = Descriptor.Resource<number>()("Arena/Score")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+const Enemy = Descriptor.Tag("Arena/Enemy")
+const Score = Descriptor.ConstructedResource(codec(S.Int))("Arena/Score")
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy }, resources: { Score }, events: { Hit } }), Root)
@@ -129,9 +153,14 @@ what the ticks since its previous take published.
 
 ```ts twoslash title="queries.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy } }), Root)
 // ---cut---
@@ -156,9 +185,14 @@ runs.
 
 ```ts twoslash title="waves.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy } }), Root)
 const Enemies = Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Enemy] })
@@ -190,9 +224,14 @@ tick names the system.
 
 ```ts twoslash title="update.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+const Enemy = Descriptor.Tag("Arena/Enemy")
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy }, events: { Hit } }), Root)
@@ -227,7 +266,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Health = Descriptor.Component<number>()("Arena/Health")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 // ---cut---

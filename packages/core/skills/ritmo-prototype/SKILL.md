@@ -15,7 +15,7 @@ A `PROTOTYPE.md` at the game root puts the game in prototype mode: write it with
 
 - **The simulation is the game:** systems read player intents, drawing reads plain data, and the simulation imports no page code, so graduation is a refactor.
 - **Variants live in one `tuning.ts`:** named settings (numbers or rules), switched with a key, compared in one play; one can switch off what the question is about.
-- **Everything else waits:** tests, play scripts, invariants, fuzzing, schemas for saved state, lint gates, a file per system; plain components, and a resource for the game's phase, are fine. For a new project, follow steps 1 and 2 of `node_modules/@typeonce/ritmo/SETUP.md` and add `@typeonce/ritmo-browser`.
+- **Everything else waits:** tests, play scripts, invariants, fuzzing, schemas for saved state, lint gates, a file per system; transient components and resources (`Descriptor.TransientComponent<T>()`), and a resource for the game's phase, are fine, and graduation gives what a save must keep a schema. For a new project, follow steps 1 and 2 of `node_modules/@typeonce/ritmo/SETUP.md` and add `@typeonce/ritmo-browser`.
 
 ## The check
 

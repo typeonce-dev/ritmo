@@ -18,10 +18,15 @@ message says where the permission goes.
 
 ```ts twoslash title="waves.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Health = Descriptor.Component<number>()("Arena/Health")
-const Enemy = Descriptor.Component<{}>()("Arena/Enemy")
-const Noise = Descriptor.Component<number>()("Arena/Noise")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
+const Enemy = Descriptor.Tag("Arena/Enemy")
+const Noise = Descriptor.TransientComponent<number>()("Arena/Noise")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy, Noise } }), Root)
 // ---cut---

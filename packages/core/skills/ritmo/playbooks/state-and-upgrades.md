@@ -6,7 +6,7 @@
 
 1. Give every new mutable value one home:
    - saved world state: a constructed component or resource, saved by snapshots and rolled back when a system fails.
-   - unsaved runtime state: a transient component or resource, or a system's `local`. After restore a transient component is absent, a transient resource holds the value the runtime was made with, and a `local` starts over from its factory. A rewind puts transient values back but not `local`, so a rewound schedule keeps no `local`.
+   - unsaved runtime state: a transient component or resource, or a system's `local`. After restore a transient component is absent, a transient resource holds the value the runtime was made with, and a `local` starts over from its factory. A rewind puts transient values back but not `local`, so a rewound schedule keeps no `local`. A transient component is rebuilt by a system that inserts it (from an `added(...)` query of a saved component); `ritmo-devtools lint` reports one that only a spawn sets (`transient-component-never-inserted`). Nothing reports a transient resource that should have been saved: the round trip in the check below does.
    - host state: a service or host code.
    A value with a mode, or fields used by only one kind, is states, not a flat record.
 2. Give every saved value a schema from the game's one schema library: [`../references/schemas.md`](../references/schemas.md) (with [`zod.md`](../references/zod.md) or [`effect.md`](../references/effect.md) for those libraries).
@@ -24,4 +24,4 @@
    - 0.28: a test that hashes or compares a whole snapshot (`JSON.stringify(saved)`, a stored hash, `toEqual` against a snapshot written before) sees the `schema` stamp a runtime given `saves` now writes: leave it out (`const { schema, ...world } = saved.value`) or compare what the test is about.
    - 0.28: `ritmo-devtools lint` fails with `missing-oxlint-rule` until `.oxlintrc.json` lists every rule the installed `@typeonce/oxlint-plugin-ritmo` has; each finding says whether the rule goes in the top-level `rules` or the simulation override.
 
-**Check:** a test takes a snapshot, round-trips it through `JSON.stringify` and `JSON.parse`, restores it, and asserts each new value; a snapshot taken before the change restores after it; the game's check passes.
+**Check:** a test takes a snapshot, round-trips it through `JSON.stringify` and `JSON.parse`, restores it, and asserts each new value, transient ones included (rebuilt, or back to their starting value) by ticking once after the restore; a snapshot taken before the change restores after it; the game's check passes.

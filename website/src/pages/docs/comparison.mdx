@@ -81,9 +81,14 @@ line does not compile, and the error says where the permission goes:
 
 ```ts twoslash title="stun.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Arena/Velocity")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Velocity = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Velocity")
 const Guard = Descriptor.Tag("Arena/Guard")
-const Stunned = Descriptor.Component<number>()("Arena/Stunned")
+const Stunned = Descriptor.ConstructedComponent(codec(S.Int))("Arena/Stunned")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Velocity, Guard, Stunned } }), Root)
 // ---cut---
@@ -138,7 +143,12 @@ can fail:
 
 ```ts twoslash title="follow.ts"
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
 const Guard = Descriptor.Tag("Arena/Guard")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Guard } }), Root)
@@ -175,8 +185,13 @@ its failure as a value, and everything it wrote is rolled back:
 
 ```ts twoslash title="buy.ts"
 import { Descriptor, Result, Schema } from "@typeonce/ritmo"
-const Gold = Descriptor.Resource<number>()("Shop/Gold")
-const Stock = Descriptor.Resource<number>()("Shop/Stock")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Gold = Descriptor.ConstructedResource(codec(S.Int))("Shop/Gold")
+const Stock = Descriptor.ConstructedResource(codec(S.Int))("Shop/Stock")
 const Root = Schema.defineRoot("Shop")
 const Game = Schema.bind(Schema.fragment({ resources: { Gold, Stock } }), Root)
 const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Gold: 50, Stock: 0 } })
@@ -389,17 +404,25 @@ Each system declares what it reads, writes, and queues, and gets exactly
 that.
 
 ```ts twoslash title="stun.ts"
+// @filename: codec.ts
+import { Schema as S } from "effect"
+export const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+// @filename: schema.ts
+// ---cut---
 import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Schema as S } from "effect"
+import { codec } from "./codec"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()(
-  "Arena/Position"
-)
-const Velocity = Descriptor.Component<{ x: number; y: number }>()(
-  "Arena/Velocity"
-)
+// Each value has a schema: saves keep it, and a load checks it
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Arena/Velocity")
 const Guard = Descriptor.Tag("Arena/Guard")
 // The frames left, stored as a plain number
-const Stunned = Descriptor.Component<number>()("Arena/Stunned")
+const Stunned = Descriptor.ConstructedComponent(codec(S.Int))("Arena/Stunned")
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
 
 const Root = Schema.defineRoot("Arena")

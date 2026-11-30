@@ -886,6 +886,6 @@ if (!found.ok && found.error._tag === "Found" && found.error.violation._tag === 
   gives `Netcode.seats`), so what the game does with a seat that has no
   driver is fuzzed too. `Found.left` names the seats, frames, and how each
   left; two peers always play on (`leave.seats` is at most `count - 2`).
-- A `simulate` that cannot be rewound, or a runtime that cannot save, does
-  not compile, as for `Netcode.rollback`. Run `Netcode.syncTest` first: it
+- A `simulate` that cannot be rewound does not compile, as for
+  `Netcode.rollback`. Run `Netcode.syncTest` first: it
   finds state a rewind cannot put back on one peer, faster.

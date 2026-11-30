@@ -30,18 +30,34 @@ A component is data an entity carries. A resource is one value for the
 whole world, here the clock. `Schema.bind` turns them into `Game`, and every
 other API comes from `Game`.
 
-```ts twoslash title="schema.ts"
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+Game state gets a schema from your schema library (Effect here, through the
+one `codec` helper the [concepts](/docs/concepts/#validating-and-saving-values)
+show; Zod, Valibot, and ArkType work the same), so a save can keep it and a
+load checks it. What is rebuilt after a load instead is
+`Descriptor.TransientComponent`, with a type and no schema.
 
-type Vec = { x: number; y: number }
+```ts twoslash title="schema.ts"
+// @filename: codec.ts
+import { Schema as S } from "effect"
+export const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+// @filename: schema.ts
+// ---cut---
+import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Schema as S } from "effect"
+import { codec } from "./codec"
+
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
 
 // 60 fixed steps per second, whatever the frame rate
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
 
-// What an entity can carry
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+// What an entity can carry, saved and checked by its schema
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(
@@ -61,11 +77,16 @@ from it would not compile.
 
 ```ts twoslash title="move.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
-type Vec = { x: number; y: number }
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 // ---cut---
@@ -104,11 +125,16 @@ sees the world change shape halfway through.
 
 ```ts twoslash title="spawn.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
-type Vec = { x: number; y: number }
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 // ---cut---
@@ -137,11 +163,16 @@ return a `Result`, so a failure is a value you check, never an exception.
 
 ```ts twoslash title="main.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
-type Vec = { x: number; y: number }
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 const Move = Game.System("Example/Move", { queries: { moving: Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } }) }, resources: { time: Game.System.readResource(Time) } }, () => {})
@@ -181,11 +212,16 @@ what it computes. Tests, UIs, and saves read the world this way.
 
 ```ts twoslash title="main.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
-type Vec = { x: number; y: number }
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.start(step) } })

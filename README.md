@@ -27,28 +27,38 @@ Ritmo works with your renderer and game loop. Drawing stays in your game.
 ## Quick start
 
 ```sh
-pnpm add @typeonce/ritmo
+pnpm add @typeonce/ritmo zod
 ```
 
 Requires TypeScript 5.9 or newer. Leave `noErrorTruncation` off: errors name
 the fix near their start, and an untruncated one can print a whole schema.
 
+Every component and resource says whether a save keeps it: game state is
+constructed from a schema the game brings (any
+[Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
+Effect), which validates it on load; what is rebuilt or belongs to the host
+(a sprite, a cache) is transient and left out of saves.
+
 ```ts
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { z } from "zod"
 
-type Vec = { x: number; y: number }
+const vec = z.object({ x: z.number(), y: z.number() })
 
 // Define the world once: components, resources, and the fixed step.
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-const Position = Descriptor.Component<Vec>()("Example/Position")
-const Velocity = Descriptor.Component<Vec>()("Example/Velocity")
+// Saved, and validated by its schema when a save is loaded.
+const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
+// Not saved: the renderer's frame is set again after a load.
+const Frame = Descriptor.TransientComponent<number>()("Example/Frame")
 
 const Root = Schema.defineRoot("Example")
 // Bind the schema to its game-facing APIs.
 const Game = Schema.bind(
   Schema.fragment({
-    components: { Position, Velocity },
+    components: { Position, Velocity, Frame },
     resources: { Time }
   }),
   Root

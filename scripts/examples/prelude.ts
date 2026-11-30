@@ -31,8 +31,8 @@ export const codec = <S extends EffectSchema.Top & { readonly DecodingServices: 
   }
 }
 
-// Every component and resource is constructed from a schema (or transient),
-// so the world can be saved: `runtime.snapshot()` compiles.
+// Game state is constructed from a schema, so a save keeps it and a load
+// validates it; what is rebuilt is transient.
 export const Root = Schema.defineRoot("Game")
 export const step = Clock.hz(60)
 export const Time = Clock.resource("Game/Time", step)

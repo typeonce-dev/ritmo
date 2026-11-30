@@ -60,20 +60,19 @@ Making a node costs more than applying one, so split the data by how often it ch
 - What changes while the node lives (an animation frame, a tint, a facing) goes in other components, listed in `redrawOn` and set by `apply`.
 
 <!-- example-check:
-type Character = "hero" | "slime"
 declare class AnimatedSprite {
   constructor(sheet: unknown)
   readonly position: { set(x: number, y: number): void }
   gotoAndStop(frame: number): void
 }
-declare const sheets: Record<Character, unknown>
+declare const sheets: Record<"hero" | "slime", unknown>
 const Sprites = Descriptor.Service<NodeRegistry.NodeRegistry<AnimatedSprite>>()("Game/Sprites")
 const _game = () => Schema.bind(Schema.fragment({ components: { Position, Look, Frame } }), Root)
 declare const Game: ReturnType<typeof _game>
 -->
 ```ts
-const Look = Descriptor.Component<{ character: Character }>()("Game/Look") // which sprite sheet
-const Frame = Descriptor.Component<number>()("Game/Frame") // changes every few ticks
+const Look = Descriptor.ConstructedComponent(z.object({ character: z.enum(["hero", "slime"]) }))("Game/Look") // which sprite sheet, saved
+const Frame = Descriptor.TransientComponent<number>()("Game/Frame") // changes every few ticks, not saved
 
 const Render = RenderSync.system(Game, {
   name: "Game/Render",

@@ -1,9 +1,20 @@
 ```ts twoslash title="schema.ts"
+// @filename: codec.ts
+import { Schema as S } from "effect"
+export const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+// @filename: schema.ts
+// ---cut---
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Schema as S } from "effect"
+import { codec } from "./codec"
 
-// Data an entity can carry
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Arena/Velocity")
+// Data an entity can carry, with the schema a save is checked against
+const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
+const Velocity = Descriptor.ConstructedComponent(vec)("Arena/Velocity")
 
 // One value for the whole world: a clock at a fixed 60 steps per second
 const Time = Clock.resource("Arena/Time", Clock.hz(60))

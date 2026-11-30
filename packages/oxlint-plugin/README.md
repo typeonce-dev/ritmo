@@ -408,11 +408,11 @@ Ritmo registers names given to descriptors, systems, state machines, scopes, and
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
-const Position = Descriptor.Component<Vec2>()("Position")       // reported
+const Position = Descriptor.TransientComponent<Vec2>()("Position")       // reported
 const Move = Game.System("Move", ...)                             // reported
 
 // instead
-const Position = Descriptor.Component<Vec2>()("Town/Position")
+const Position = Descriptor.TransientComponent<Vec2>()("Town/Position")
 const Move = Game.System("Town/Move", ...)
 ```
 

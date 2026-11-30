@@ -136,7 +136,7 @@ It starts at `max` and moves to `ceil(roundTripMS / 2 / step ms)` (the round tri
 
 In tests, `link.setLatency(ms)` on a `MemoryNetworkLink` changes a peer's latency mid-match.
 
-What does not compile: a rollback `simulate` that cannot be rewound (a service with effects, `local` state; a library that keeps its own world, like a physics engine, is provided through `Checkpoint.rewindable` from `@typeonce/ritmo` instead), a schedule whose requirements the runtime does not provide, and a runtime that cannot save (a component or resource without a schema), and both `inputDelay` and `adaptiveDelay`. What fails at construction, as a typed `Result`: a seat out of range, seats the runtime does not provide or another session took, and a `maxRollback` larger than the checkpoints the runtime keeps.
+What does not compile: a rollback `simulate` that cannot be rewound (a service with effects, `local` state; a library that keeps its own world, like a physics engine, is provided through `Checkpoint.rewindable` from `@typeonce/ritmo` instead), a schedule whose requirements the runtime does not provide, and both `inputDelay` and `adaptiveDelay`. What fails at construction, as a typed `Result`: a seat out of range, seats the runtime does not provide or another session took, and a `maxRollback` larger than the checkpoints the runtime keeps.
 
 ## Effects under rollback
 
@@ -286,7 +286,7 @@ for (const local of scriptedInput) {
 }
 ```
 
-It takes `rollback`'s types: a `simulate` that cannot be rewound, or a runtime that cannot save, does not compile here either, and a `rewind` deeper than the runtime's checkpoints fails at construction. `status()` counts the forced rollbacks. A failure (`RewindDiffers`, `TickFailed`, `CheckpointLost`, or `SyncFailed` when the world does not checksum) is final: fix the game. To shake out peers over a faulty network, `Fuzz.run` with `network` in [`@typeonce/ritmo-devtools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/devtools/README.md) drives `rollback` sessions over a seeded `MemoryNetworkLink`.
+It takes `rollback`'s types: a `simulate` that cannot be rewound does not compile here either, and a `rewind` deeper than the runtime's checkpoints fails at construction. `status()` counts the forced rollbacks. A failure (`RewindDiffers`, `TickFailed`, `CheckpointLost`, or `SyncFailed` when the world does not checksum) is final: fix the game. To shake out peers over a faulty network, `Fuzz.run` with `network` in [`@typeonce/ritmo-devtools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/devtools/README.md) drives `rollback` sessions over a seeded `MemoryNetworkLink`.
 
 Released together with [`@typeonce/ritmo`](https://github.com/typeonce-dev/ritmo/blob/main/packages/core/README.md), always with the same version.
 
