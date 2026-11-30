@@ -408,7 +408,7 @@ export namespace Descriptor {
   export type AnyConstructed = ConstructedDescriptor<DescriptorKind, string, any, any, any>
   /**
    * Any transient descriptor (`TransientComponent`, `TransientResource`):
-   * kept out of snapshots and checkpoints.
+   * kept out of snapshots (a rewind still puts its values back).
    */
   export type AnyTransient = TransientDescriptor<"component" | "resource", string, any>
   /**
@@ -560,8 +560,8 @@ export const ConstructedComponent = <const S extends Codec<any, any>>(
   applyComponentOptions(makeConstructedDescriptor("component", name, schema), options) as never
 
 /**
- * Defines a transient component: per-entity data that snapshots and
- * checkpoints skip, with no schema.
+ * Defines a transient component: per-entity data that snapshots skip, with
+ * no schema. A rewind (`runtime.checkpoint`) still puts it back.
  *
  * Every component is either this or {@link ConstructedComponent}. Use this
  * for what is rebuilt rather than saved (a sprite frame, a cached path, a
@@ -818,9 +818,10 @@ export const ConstructedResource = <const S extends Codec<any, any>>(
   withMeta(makeConstructedDescriptor("resource", name, schema), options?.meta) as never
 
 /**
- * Defines a transient resource: one world-level value that snapshots and
- * checkpoints skip, with no schema. After a restore it takes the value the
- * runtime was made with (`Game.Runtime.make({ resources })`).
+ * Defines a transient resource: one world-level value that snapshots skip,
+ * with no schema. After a restore it takes the value the runtime was made
+ * with (`Game.Runtime.make({ resources })`); a rewind (`runtime.checkpoint`)
+ * still puts its value back.
  *
  * Every resource is either this or {@link ConstructedResource}. Use this for
  * per-frame input (`InputCapture.system` fills one each tick), caches, and
