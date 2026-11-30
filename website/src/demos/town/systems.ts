@@ -202,7 +202,7 @@ const otherFoot = (foot: Foot): Foot => foot === "left" ? "right" : "left"
 
 /** The pixel position `elapsed` steps into a walk from `from` to `to`: whole pixels, exact on both tiles. */
 const walkPosition = (from: Cell, to: Cell, elapsed: number) => {
-  const moved = Math.round((TILE_SIZE * elapsed) / Clock.steps(WALK))
+  const moved = Math.round((TILE_SIZE * elapsed) / WALK.steps)
   const start = cellPosition(from)
   return { x: start.x + (to.col - from.col) * moved, y: start.y + (to.row - from.row) * moved }
 }
@@ -218,10 +218,10 @@ const advanceStride = (mover: Mover, entity: MoverEntity): boolean => {
   const elapsed = stride.elapsed + 1
   if (stride.kind === "walk") {
     mover.position.set(entity, walkPosition(stride.from, mover.tile.get(entity), elapsed))
-    mover.stride.set(entity, elapsed >= Clock.steps(WALK) ? { kind: "still", foot: otherFoot(stride.foot), rested: false } : { ...stride, elapsed })
+    mover.stride.set(entity, elapsed >= WALK.steps ? { kind: "still", foot: otherFoot(stride.foot), rested: false } : { ...stride, elapsed })
     return true
   }
-  const length = Clock.steps(stride.kind === "turn" ? TURN : BUMP)
+  const length = (stride.kind === "turn" ? TURN : BUMP).steps
   mover.stride.set(entity, elapsed >= length
     ? { kind: "still", foot: stride.kind === "bump" ? otherFoot(stride.foot) : stride.foot, rested: true }
     : { ...stride, elapsed })
@@ -337,7 +337,7 @@ export const PaceVillagers = Game.System(
   ({ queries, resources }) => {
     if (resources.time.get().dt === 0) return
     const random = Random.draw(resources.rng)
-    const rest = Clock.steps(PACE_REST)
+    const rest = PACE_REST.steps
     const { data } = queries.walkers
     for (const entity of queries.walkers.each()) {
       const mover: Mover = data

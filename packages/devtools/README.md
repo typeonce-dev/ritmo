@@ -292,12 +292,24 @@ modules imported inside `lintTarget` or later (render schedules passed to
 `extends`, or one that never turns the rule on prints why the check was
 skipped and does not fail. The check needs Node 22.15 or later.
 
+It checks that `.oxlintrc.json` turns on every rule the installed
+`@typeonce/oxlint-plugin-ritmo` has, so a rule a new version adds is not off
+until someone notices.
+
 Last, it checks the install from the working directory: that every Ritmo
 package is one version, and that the project links each skill
 `@typeonce/ritmo` ships.
 
+The lints of `describe()` are listed in the `Debug.Lint` JSDoc. The first four below come
+from the saved schema, and the CLI is where a game meets them first:
+
 | Code | Meaning |
 |---|---|
+| `save-schema-undescribable` | A saved component, resource, entity state, or machine state has a schema that does not expose Standard JSON Schema v1 (`~standard.jsonSchema`), so the save fingerprint cannot read its shape. With Effect, the `codec` helper in the `ritmo` skill's `references/effect.md` exposes it; Zod 4 and Valibot do already. Exits with 1. |
+| `save-schema-unconstrained` | A part of a saved schema admits any value (`Schema.declare`, `z.custom`, a refined `unknown`), so a change to it would never move the fingerprint. Names the descriptor and the field's path (`ready`, `list[]`, `byName.*`), and the fix gives the form for the game's schema library. Exits with 1. |
+| `save-schema-unpinned` | The game has saved state and its `Snapshot.migrations` pins no fingerprint. Paste the printed one: `Snapshot.migrations("<fingerprint>")`. It appears only once every saved schema is describable and constrained, since a fingerprint that cannot see a field would change once it can. Exits with 1. |
+| `save-schema-changed` | A saved shape changed since the pinned fingerprint: add the next `Snapshot.migration` and pin the new fingerprint, both printed. Exits with 1. |
+| `missing-oxlint-rule` | The installed plugin has this rule and `.oxlintrc.json` does not configure it. The finding says where it goes: the top-level `rules`, or the override that lists the simulation's files. Exits with 1. |
 | `uncovered-simulation-module` | The simulation loads this file, but no simulation override in `.oxlintrc.json` covers it, so oxlint never checks it for platform, time, randomness, or math calls. Add it to the override's `files`, or stop importing values from it. Exits with 1. |
 | `mismatched-versions` | The Ritmo packages installed for the game are not all one version. From the working directory, every `@typeonce` package it resolves and every copy those resolve in turn (an npm or yarn copy nested under another package, pnpm's store folders) is listed with its version: `@typeonce/ritmo-browser 0.22.0 is installed with @typeonce/ritmo 0.23.0 (and a second @typeonce/ritmo 0.22.0 under @typeonce/ritmo-browser)`. Each package depends on core at its own minor, so the older one gets its own hidden copy of core, and the game gets type errors between the two that name neither. Install the same version of every `@typeonce` package. Exits with 1. |
 | `skill-not-linked` | For each skill `@typeonce/ritmo` ships (every folder in its installed `skills`: `ritmo`, `ritmo-prototype`, `ritmo-onboarding`, `ritmo-polish`, `ritmo-pixel-art`, `ritmo-fx`, `ritmo-sounds`, `ritmo-music`): neither `.agents/skills/<skill>` nor `.claude/skills/<skill>` links it from `node_modules/@typeonce/ritmo/skills/<skill>`, so the game's agent does not read it for this Ritmo version. Link it (`SETUP.md` step 2). A note: the exit code is unchanged. |
@@ -874,29 +886,6 @@ if (!found.ok && found.error._tag === "Found" && found.error.violation._tag === 
   gives `Netcode.seats`), so what the game does with a seat that has no
   driver is fuzzed too. `Found.left` names the seats, frames, and how each
   left; two peers always play on (`leave.seats` is at most `count - 2`).
-- A `simulate` that cannot be rewound, or a runtime that cannot save, does
-  not compile, as for `Netcode.rollback`. Run `Netcode.syncTest` first: it
+- A `simulate` that cannot be rewound does not compile, as for
+  `Netcode.rollback`. Run `Netcode.syncTest` first: it
   finds state a rewind cannot put back on one peer, faster.
-
-## Recording a browser session
-
-<!-- example-check:
-declare const copy: (text: string) => void
-declare const saved: string
--->
-```ts
-const recorder = Keyboard.recording(Keyboard.actions(window, bindings))
-// ...provide `recorder` as the keyboard service, play, reproduce the bug...
-copy(JSON.stringify(recorder.timeline()))
-
-// In Node:
-const timeline = Keyboard.parseTimeline(bindings, JSON.parse(saved))
-if (timeline.ok) {
-  const keyboard = Keyboard.scripted(bindings, timeline.value)
-}
-```
-
-A recorded timeline replays to the same input snapshots. A browser session
-reproduces headless when everything else nondeterministic, such as time
-steps, random numbers, and viewport size, also comes in through services
-or resources that the simulation sets to the same values.

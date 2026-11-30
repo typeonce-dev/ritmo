@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const Health = Descriptor.Component<number>()("EntityId/Health")
+const Health = Descriptor.TransientComponent<number>()("EntityId/Health")
 const Root = Schema.defineRoot("EntityId")
 const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 

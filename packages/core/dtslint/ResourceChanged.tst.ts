@@ -2,9 +2,9 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import type { ResourceChangedView } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Score = Descriptor.Resource<number>()("ChangedTypes/Score")
-const Hud = Descriptor.Resource<{ readonly text: string }>()("ChangedTypes/Hud")
-const OtherScore = Descriptor.Resource<number>()("ChangedTypes/OtherScore")
+const Score = Descriptor.TransientResource<number>()("ChangedTypes/Score")
+const Hud = Descriptor.TransientResource<{ readonly text: string }>()("ChangedTypes/Hud")
+const OtherScore = Descriptor.TransientResource<number>()("ChangedTypes/OtherScore")
 
 const Root = Schema.defineRoot("ChangedTypes")
 const Game = Schema.bind(Schema.fragment({ resources: { Score, Hud } }), Root)
@@ -25,7 +25,7 @@ describe("Game.System.changedResource", () => {
   })
 
   it("rejects a resource of another game", () => {
-    // @ts-expect-error Argument of type 'Descriptor<"resource", "ChangedTypes/OtherScore", number>' is not assignable to parameter
+    // @ts-expect-error Argument of type 'TransientDescriptor<"resource", "ChangedTypes/OtherScore", number>' is not assignable to parameter
     Game.System.changedResource(OtherScore)
     expect(Other.System.changedResource(OtherScore)).type.not.toBe<never>()
   })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
-const Score = Descriptor.Resource<number>()("Ignored/Score")
+const Score = Descriptor.TransientResource<number>()("Ignored/Score")
 const Root = Schema.defineRoot("Ignored")
 const Game = Schema.bind(Schema.fragment({ resources: { Score } }), Root)
 

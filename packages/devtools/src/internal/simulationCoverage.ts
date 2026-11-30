@@ -27,8 +27,18 @@ export const recordLoads = (): (() => ReadonlyArray<string>) | undefined => {
   return () => [...urls]
 }
 
-/** Resolves `@typeonce/oxlint-plugin-ritmo` from `cwd` (or this workspace) and returns its `ritmo/*` rule names, sorted. */
-export const installedRules = async (cwd: string): Promise<ReadonlyArray<string> | undefined> => {
+/**
+ * One `ritmo/*` rule the installed plugin has, and where it belongs in the
+ * config (the plugin's `ruleScopes`; `undefined` from a plugin that does not
+ * export them).
+ */
+export interface InstalledRule {
+  readonly name: string
+  readonly scope: "simulation" | "everywhere" | undefined
+}
+
+/** Resolves `@typeonce/oxlint-plugin-ritmo` from `cwd` (or this workspace) and returns its `ritmo/*` rules, sorted by name. */
+export const installedRules = async (cwd: string): Promise<ReadonlyArray<InstalledRule> | undefined> => {
   const here = fileURLToPath(import.meta.url)
   const candidates = [
     join(cwd, "package.json"),
@@ -46,10 +56,14 @@ export const installedRules = async (cwd: string): Promise<ReadonlyArray<string>
       if (entry === undefined) continue
       const mod = (await import(pathToFileURL(join(dirname(pkgPath), entry)).href)) as {
         readonly default?: { readonly rules?: Record<string, unknown> }
+        readonly ruleScopes?: Record<string, unknown>
       }
       const rules = mod.default?.rules
       if (rules !== undefined && typeof rules === "object") {
-        return Object.keys(rules).map((name) => `ritmo/${name}`).sort()
+        return Object.keys(rules).sort().map((name) => {
+          const scope = mod.ruleScopes?.[name]
+          return { name: `ritmo/${name}`, scope: scope === "simulation" || scope === "everywhere" ? scope : undefined }
+        })
       }
     } catch {
       // Try next resolution anchor.
@@ -59,8 +73,8 @@ export const installedRules = async (cwd: string): Promise<ReadonlyArray<string>
 }
 
 export type Coverage =
-  | { readonly checked: false; readonly reason: string; readonly missingRules: ReadonlyArray<string> }
-  | { readonly checked: true; readonly uncovered: ReadonlyArray<string>; readonly missingRules: ReadonlyArray<string> }
+  | { readonly checked: false; readonly reason: string; readonly missingRules: ReadonlyArray<InstalledRule> }
+  | { readonly checked: true; readonly uncovered: ReadonlyArray<string>; readonly missingRules: ReadonlyArray<InstalledRule> }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -137,7 +151,7 @@ export const check = (
   cwd: string,
   entry: string,
   loaded: ReadonlyArray<string>,
-  knownRules?: ReadonlyArray<string>
+  knownRules?: ReadonlyArray<InstalledRule>
 ): Coverage => {
   const configPath = join(cwd, configName)
   let text: string
@@ -156,7 +170,7 @@ export const check = (
   if (config["extends"] !== undefined) return { checked: false, reason: `${configName} uses "extends", which this check does not follow`, missingRules: [] }
   const configured = configuredRitmoRules(config)
   const missingRules = knownRules !== undefined && usesRitmoPlugin(config, configured)
-    ? knownRules.filter((name) => !configured.has(name))
+    ? knownRules.filter((known) => !configured.has(known.name))
     : []
   const topLevel = isRecord(config["rules"]) ? severity(config["rules"][rule]) : undefined
   const overrides = (Array.isArray(config["overrides"]) ? config["overrides"] : []).filter(isRecord).map((override) => ({
@@ -206,10 +220,15 @@ export const format = (coverage: Coverage): string => {
     }
   }
   for (const missing of coverage.missingRules) {
+    const where = missing.scope === "simulation"
+      ? `to the "rules" of the overrides entry whose "files" list the game's simulation (it is a simulation rule: host, render, and tool files may do what it reports)`
+      : missing.scope === "everywhere"
+        ? `to the top-level "rules" (it checks every file)`
+        : `(its README's Setup says whether it goes in the top-level "rules" or the simulation override)`
     blocks.push(
-      `missing-oxlint-rule  ${missing}\n`
+      `missing-oxlint-rule  ${missing.name}\n`
       + `  ${pluginPackage} ships this rule, but ${configName} does not configure it.\n`
-      + `  Add "${missing}": "error" to ${configName} (see ${pluginPackage}'s README).`
+      + `  Add "${missing.name}": "error" ${where} in ${configName}.`
     )
   }
   return blocks.join("\n")

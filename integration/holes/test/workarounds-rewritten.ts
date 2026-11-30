@@ -5,7 +5,7 @@
  * 1. Snapshot.resource + Snapshot.components (23 hits in inkline-town & dungeon-paint)
  * 2. PixiNodeRegistry.make contextual inference without <Sprite>/<Graphics> (5 hits in dungeon-paint)
  * 3. Clock.hzRaw for dynamic replay/session rates (2 hits in rim-rider & tabletop-grand-prix)
- * 4. Gamepad.isButtonName type guard (1 hit in tabletop-champions)
+ * 4. Gamepad.isButton type guard (1 hit in tabletop-champions)
  * 5. Replay.session preserving the caller's exact runtime type (2 hits in tabletop-champions)
  */
 import { Clock, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
@@ -50,9 +50,9 @@ export const providePixiRegistries = (bricks: Container, flames: Container) =>
 // 3. Clock.hzRaw replaces `Clock.hz(session.hz as 120)`
 export const stepFromSession = (dynamicHz: number) => Clock.hzRaw(dynamicHz)
 
-// 4. Gamepad.isButtonName replaces `(Gamepad.buttonNames as ReadonlyArray<string>).includes(key)`
+// 4. Gamepad.isButton replaces `(Gamepad.buttonNames as ReadonlyArray<string>).includes(key)`
 export const parsePadButton = (key: unknown): Gamepad.Button | undefined =>
-  Gamepad.isButtonName(key) ? key : undefined
+  Gamepad.isButton(key) ? key : undefined
 
 // 5. Replay.session preserves the runtime's concrete type on `session.runtime` (no `runtime as ReturnType<...>` cast)
 const Controls = Descriptor.Service<InputCapture.Source<number>>()("Rewrite/Controls")

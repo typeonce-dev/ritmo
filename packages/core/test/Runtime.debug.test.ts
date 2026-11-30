@@ -3,10 +3,10 @@ import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Debug/Position")
-const Tagged = Descriptor.Component<{}>()("Debug/Tagged")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Debug/Position")
+const Tagged = Descriptor.TransientComponent<{}>()("Debug/Tagged")
 const Sprite = Descriptor.TransientComponent<{ readonly frame: number }>()("Debug/Sprite")
-const Score = Descriptor.Resource<number>()("Debug/Score")
+const Score = Descriptor.TransientResource<number>()("Debug/Score")
 const Ping = Descriptor.Event<number>()("Debug/Ping")
 const Lonely = Descriptor.Event<number>()("Debug/Lonely")
 const Clock = Descriptor.Service<{ readonly now: () => number }>()("Debug/Clock")
@@ -96,8 +96,8 @@ describe("Runtime debug handle", () => {
 
     const description = runtime.debug.describe()
     expect(description.components).toEqual([
-      { name: "Debug/Position", storage: "plain", immutable: false, requires: [], meta: {} },
-      { name: "Debug/Tagged", storage: "plain", immutable: false, requires: [], meta: {} },
+      { name: "Debug/Position", storage: "transient", immutable: false, requires: [], meta: {} },
+      { name: "Debug/Tagged", storage: "transient", immutable: false, requires: [], meta: {} },
       { name: "Debug/Sprite", storage: "transient", immutable: false, requires: [], meta: {} }
     ])
     expect(description.machines).toEqual([{ name: "Debug/Flow", states: ["Menu", "Playing"], current: { _tag: "Menu" }, provided: true, within: undefined }])
@@ -120,7 +120,9 @@ describe("Runtime debug handle", () => {
       ["event-never-read", "Debug/Ping"],
       ["event-never-read", "Debug/Lonely"],
       ["next-state-never-applied", "Debug/Flow"],
-      ["component-never-read", "Debug/Position"]
+      ["component-never-read", "Debug/Position"],
+      // ChildOf and Flow are saved, and no fingerprint is pinned.
+      ["save-schema-unpinned", description.saveSchema]
     ])
   })
 
@@ -567,7 +569,8 @@ describe("Runtime debug handle: population and ordering lints", () => {
     const lints = runtime.debug.describe().lints.filter((lint) => lint.code === "read-before-write")
     expect(lints.map((lint) => [lint.severity, lint.subject])).toEqual([
       ["info", "Debug/Position"],
-      ["info", "Debug/Score"],
+      // A transient resource read first sees its starting value after a restore.
+      ["warning", "Debug/Score"],
       ["info", "Debug/Ping"]
     ])
     expect(lints[0]!.message).toBe(

@@ -4,8 +4,8 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
-const Position = Descriptor.Component<{ x: number }>()("Lagged/Position")
-const Sprite = Descriptor.Component<{}>()("Lagged/Sprite")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Lagged/Position")
+const Sprite = Descriptor.TransientComponent<{}>()("Lagged/Sprite")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<{ readonly id: number }>>()("Lagged/Nodes")
 const Root = Schema.defineRoot("Lagged")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)

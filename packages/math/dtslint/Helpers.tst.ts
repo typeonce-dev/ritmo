@@ -139,9 +139,8 @@ describe("Collide2", () => {
   const box = Box2.around(0, 0, 1, 1)
   const wall = Segment2.between({ x: 0, y: 0 }, { x: 4, y: 3 })
 
-  it("types all ray, sweep, overlap, pushOut, and moveCircle helpers", () => {
+  it("types all sweep, overlap, pushOut, and moveCircle helpers", () => {
     expect(Collide2.defaultSkin).type.toBe<0.01>()
-    expect(Collide2.rayCircle(0, 0, 1, 0, 3, 0, 1)).type.toBe<number | undefined>()
     expect(Collide2.overlapsCircleCircle(a, 1, b, 1)).type.toBe<boolean>()
     expect(Collide2.sweepCircleBox(a, b, 1, box)).type.toBe<Collide2.Hit | undefined>()
     expect(Collide2.sweepCircleSegment(a, b, 1, wall)).type.toBe<Collide2.Hit | undefined>()
@@ -154,8 +153,9 @@ describe("Collide2", () => {
   })
 
   it("rejects raw wall arrays and invalid shapes across Collide2", () => {
-    // @ts-expect-error Expected 7 arguments, but got 6
-    Collide2.rayCircle(0, 0, 1, 0, 3, 0)
+    // A ray against a circle is sweepCircleCircle with radius 0; the loose-number helper is internal.
+    // @ts-expect-error Property 'rayCircle' does not exist
+    Collide2.rayCircle(0, 0, 1, 0, 3, 0, 1)
     // @ts-expect-error Expected 4 arguments, but got 3
     Collide2.overlapsCircleCircle(a, 1, b)
     // @ts-expect-error Property 'maxY' is missing

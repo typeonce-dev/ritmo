@@ -40,7 +40,6 @@ describe("Gamepad", () => {
     let current: Gamepad.Rebinding<{ readonly attack: readonly ["west"]; readonly dash: readonly ["south"] }> = { attack: ["west"], dash: ["south"] }
     current = { ...current, attack: ["north"] }
     expect(input.rebind).type.toBeCallableWith(current)
-    expect(Gamepad.recording(input).rebind).type.not.toBeCallableWith(next)
   })
 
   it("accepts the browser's window as a host", () => {
@@ -57,16 +56,6 @@ describe("Gamepad", () => {
   it("narrows stored names with isButton", () => {
     const name: unknown = "south"
     if (Gamepad.isButton(name)) expect(name).type.toBe<Gamepad.Button>()
-  })
-})
-
-describe("Gamepad.isButtonName", () => {
-  it("narrows unknown or string values to Gamepad.Button without casting buttonNames", () => {
-    const raw: string = "south"
-    if (Gamepad.isButtonName(raw)) {
-      expect(raw).type.toBe<Gamepad.Button>()
-    }
-    expect(Gamepad.isButtonName).type.toBe<(value: unknown) => value is Gamepad.Button>()
   })
 })
 

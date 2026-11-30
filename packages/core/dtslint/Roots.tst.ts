@@ -5,8 +5,8 @@ import { describe, expect, it } from "tstyche"
 // A game is its root: `Schema.bind` takes one last, and values of games with
 // different roots do not mix, even when one schema contains the other.
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Roots/Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Roots/Velocity")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Roots/Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Roots/Velocity")
 const Moving = Schema.fragment({ components: { Position, Velocity } })
 const Placed = Schema.fragment({ components: { Position } })
 

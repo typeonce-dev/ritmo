@@ -1,7 +1,10 @@
-import { Checkpoint, Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
 import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
+
+// The unbound functions under test are internal: the public modules export their types only.
+declare const InspectorValues: typeof import("../src/internal/modules/Inspector.ts")
 
 const Root = Schema.defineRoot("GuardrailTypes")
 const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("GuardrailTypes/Pos")
@@ -18,16 +21,12 @@ describe("Cluster 4 compile-time guardrails", () => {
     void bad
   })
 
-  it("rejects invalid and dynamic checkpoints in Runtime.make, accepting Checkpoint.window(n)", () => {
+  it("rejects invalid literal checkpoints in Runtime.make and accepts a computed number", () => {
     expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 8 }).ok).type.toBe<true>()
     const dynamicSize: number = 8
-    const parsedWindow = Checkpoint.window(dynamicSize)
-    expect(parsedWindow).type.toBe<Result.Result<Checkpoint.Window, Checkpoint.InvalidWindow>>()
-    if (parsedWindow.ok) {
-      expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: parsedWindow.value }).ok).type.toBe<true>()
-    }
-    // @ts-expect-error checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n)
-    Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: dynamicSize })
+    expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: dynamicSize }).ok).type.toBe<true>()
+    const fromParameter = (window: number) => Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: window })
+    expect(fromParameter(4).ok).type.toBe<true>()
     // @ts-expect-error checkpoints must be a positive whole number
     Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 0 })
     // @ts-expect-error checkpoints must be a positive whole number
@@ -59,24 +58,31 @@ describe("Cluster 4 compile-time guardrails", () => {
     rng.integer(1, 5.5)
   })
 
-  it("rejects empty, inverted, or dynamic unit/hint/range in Descriptor meta", () => {
+  it("rejects empty or inverted literal unit/hint/range in Descriptor meta and accepts computed values", () => {
     expect(Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/OkHp", {
       meta: { hp: { unit: "points", range: [0, 100], hint: "Remaining health" } }
     })).type.not.toRaiseError()
 
     const dynamicUnit: string = "points"
     const dynamicBound: number = 100
-    Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicUnit", {
-      // @ts-expect-error `unit` and `hint` must be non-empty literal strings
-      meta: { hp: { unit: dynamicUnit } }
-    })
-    Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicRange", {
-      // @ts-expect-error `range` must be a pair of literal finite numbers [min, max] with min <= max
+    const TUNING = { player: { speed: 120 } } as const
+    expect(Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicUnit", {
+      meta: { hp: { unit: dynamicUnit, hint: dynamicUnit } }
+    })).type.not.toRaiseError()
+    expect(Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/DynamicRange", {
       meta: { hp: { range: [0, dynamicBound] } }
-    })
+    })).type.not.toRaiseError()
+    expect(Descriptor.ConstructedComponent(z.object({ vx: z.number() }))("GuardrailTypes/NegatedConstant", {
+      meta: { vx: { unit: "px/s", range: [-TUNING.player.speed, TUNING.player.speed] } }
+    })).type.not.toRaiseError()
     Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/BadRange", {
       // @ts-expect-error `range` must be [min, max] with min <= max
       meta: { hp: { range: [100, 0] } }
+    })
+    const bounds: Array<number> = [0, 100]
+    Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/NotAPair", {
+      // @ts-expect-error `range` must be a pair [min, max] of finite numbers
+      meta: { hp: { range: bounds } }
     })
     Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("GuardrailTypes/EmptyUnit", {
       // @ts-expect-error `unit` and `hint` must be non-empty strings
@@ -128,7 +134,7 @@ describe("Cluster 4 compile-time guardrails", () => {
     const RichFlow = RichGame.StateMachine("GuardrailRich/Flow", { Idle: {}, Active: {} })
 
     // Inspector.make rejects unknown access keys (ExactInspectorAccess)
-    Inspector.make(
+    InspectorValues.make(
       "GuardrailRich/BadSpec",
       // @ts-expect-error Object literal may only specify known properties
       { schema: RichGame.schema, extra: true },

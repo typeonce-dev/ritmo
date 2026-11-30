@@ -6,11 +6,11 @@ import * as Relation from "@typeonce/ritmo/Relation"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Time = Descriptor.Resource<number>()("Time")
-const Phase = Descriptor.Resource<"Running" | "Paused">()("Phase")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Time = Descriptor.TransientResource<number>()("Time")
+const Phase = Descriptor.TransientResource<"Running" | "Paused">()("Phase")
 const TickEvent = Descriptor.Event<{ dt: number }>()("TickEvent")
-const Velocity = Descriptor.Component<{ dx: number; dy: number }>()("Velocity")
+const Velocity = Descriptor.TransientComponent<{ dx: number; dy: number }>()("Velocity")
 const { relation: ChildOf } = Descriptor.Hierarchy("ChildOf", "Children")
 const { relation: Targeting } = Descriptor.Relation("Targeting", "TargetedBy")
 
@@ -118,7 +118,7 @@ describe("Schema", () => {
 
     const right = Schema.fragment({
       resources: {
-        DeltaTime: Descriptor.Resource<number>()("OtherTime")
+        DeltaTime: Descriptor.TransientResource<number>()("OtherTime")
       }
     })
 
@@ -424,7 +424,7 @@ describe("Schema", () => {
     )
 
     type GameBSystem = Parameters<typeof GameB.Schedule>[number]
-    // @ts-expect-error Type 'BoundSystem<SchemaDefinition<{ readonly Position: Descriptor<"component", "Position", { x: number; y
+    // @ts-expect-error Type 'BoundSystem<SchemaDefinition<{ readonly Position: TransientDescriptor<"component", "Position", { x: number; y
     const _invalidSystem: GameBSystem = SystemA
 
     const runtimeA = GameA.Runtime.make({
@@ -436,7 +436,7 @@ describe("Schema", () => {
 
     const scheduleB = GameB.Schedule(SystemB)
 
-    // @ts-expect-error Property 'Position' is missing in type '{ readonly Velocity: Descriptor.Descriptor<"component", "Velocity", {
+    // @ts-expect-error Property 'Position' is missing in type '{ readonly Velocity: Descriptor.TransientDescriptor<"component", "Velocity", {
     runtimeA.tick(scheduleB)
 
     const scheduleA = GameA.Schedule(SystemA)
@@ -444,7 +444,7 @@ describe("Schema", () => {
 
     scheduleA
 
-    // @ts-expect-error Type 'BoundSystem<SchemaDefinition<{ readonly Velocity: Descriptor<"component", "Velocity", { dx: number; dy
+    // @ts-expect-error Type 'BoundSystem<SchemaDefinition<{ readonly Velocity: TransientDescriptor<"component", "Velocity", { dx: number; dy
     const _invalidSystemForA: GameAScheduleEntry = SystemB
   })
 
@@ -521,9 +521,9 @@ describe("Schema", () => {
           commands.reorderChildren(entityId, Targeting, [entityId])
           // @ts-expect-error Type 'RelatedDefinition<"Children", "ChildOf", "hierarchy", PairBrand<"ChildOf", "Children", "hierarchy">>'
           commands.reorderChildren(entityId, ChildOf.related, [entityId])
-          // @ts-expect-error Type 'Descriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
+          // @ts-expect-error Type 'TransientDescriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
           Game.Query.readRelation(Position)
-          // @ts-expect-error Type 'Descriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
+          // @ts-expect-error Type 'TransientDescriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
           Game.Query.readRelated(Position)
           // @ts-expect-error Type '"Targeting"' is not assignable to type '"ChildOf"'.
           lookup.ancestors(entityId, Targeting)
@@ -533,7 +533,7 @@ describe("Schema", () => {
           queries.nodes.children(entityId, Targeting)
           // @ts-expect-error Type '"Targeting"' is not assignable to type '"ChildOf"'.
           queries.nodes.descendants(entityId, Targeting)
-          // @ts-expect-error Type 'Descriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
+          // @ts-expect-error Type 'TransientDescriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
           Game.System.readRelationFailures(Position)
         }
     )
@@ -541,7 +541,7 @@ describe("Schema", () => {
 
   it("rejects undeclared query result fields across every query-handle surface", () => {
     const Root = Schema.defineRoot("ExactQueryRoot")
-    const Tagged = Descriptor.Component<{ readonly kind: "tagged" }>()("Tagged")
+    const Tagged = Descriptor.TransientComponent<{ readonly kind: "tagged" }>()("Tagged")
 
     const Game = Schema.bind(Schema.fragment({
       components: {
@@ -593,7 +593,7 @@ describe("Schema", () => {
             queries.player.data.velocity.get(singleOptional.value)
 
             const handle = Game.Entity.handle(singleOptional.value.id, Position)
-            const fromHandle = queries.player.getHandle(handle)
+            const fromHandle = queries.player.get(handle)
             if (fromHandle.ok) {
               queries.player.data.position.get(fromHandle.value)
               // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
@@ -633,7 +633,7 @@ describe("Schema", () => {
 
   it("supports durable handles with explicit roots, resolved through declared queries", () => {
     const Root = Schema.defineRoot("HandleRoot")
-    const Target = Descriptor.Component<{
+    const Target = Descriptor.TransientComponent<{
       target: Entity.Handle<typeof Root, typeof Position> | null
     }>()("Target")
 
@@ -673,8 +673,10 @@ describe("Schema", () => {
               continue
             }
 
-            expect(queries.positions.getHandle(current)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
-            queries.withPosition.getHandle(current)
+            // One get takes an id or a handle.
+            expect(queries.positions.get(entity.id)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+            expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+            queries.withPosition.get(current)
 
             const unqualified = Game.Entity.handle(entity.id)
             expect(unqualified).type.toBe<Entity.Handle<typeof Root>>()
@@ -685,19 +687,15 @@ describe("Schema", () => {
             const fromRefQualified = Game.Entity.handle(entity, Position)
             expect(fromRefQualified).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
             // A handle without an intent resolves through any declared query.
-            queries.wrong.getHandle(unqualified)
+            queries.wrong.get(unqualified)
 
-            // @ts-expect-error Types of property '__brand' are incompatible.
-            queries.positions.get(current)
             // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.wrong.getHandle(current)
+            queries.wrong.get(current)
             // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.optionalOnly.getHandle(current)
+            queries.optionalOnly.get(current)
             // A query with a changed filter has no lookups: they would fail whenever nothing changed.
             // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
-            queries.lifecycleOnly.getHandle(current)
-            // @ts-expect-error Property 'getHandle' does not exist on type 'LookupApi
-            lookup.getHandle(current, PositionQuery)
+            queries.lifecycleOnly.get(current)
           }
         }
     )
@@ -706,7 +704,7 @@ describe("Schema", () => {
   })
 
   it("cannot write through a query the system did not declare", () => {
-    const Hp = Descriptor.Component<number>()("UndeclaredWrite/Hp")
+    const Hp = Descriptor.TransientComponent<number>()("UndeclaredWrite/Hp")
     const Game = Schema.bind(Schema.fragment({ components: { Hp } }), Root)
     const entityId = 1 as Entity.EntityId<typeof Game.schema, typeof Root>
     Game.System("UndeclaredWrite/Probe", {

@@ -4,7 +4,7 @@
  * in a resource sums every move, so a wrong input on any tick changes the
  * checksum from then on.
  */
-import { Checkpoint, Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -99,12 +99,10 @@ export const drift = Game.Schedule(Bump)
 
 /** Builds a runtime of the game from a session's `source`, optionally set up. */
 export const makePeerRuntime = (source: Netcode.Source<PlayerInput>, options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number } = {}) => {
-  const window = options.checkpoints === undefined ? undefined : Checkpoint.window(options.checkpoints)
-  if (window !== undefined && !window.ok) throw new Error(`invalid checkpoints: ${window.error.size}`)
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
     resources: { Total: 0, Time: Clock.start(step), Inputs: [idle, idle], Drift: options.drift ?? 0 },
-    ...(window === undefined ? {} : { checkpoints: window.value })
+    ...(options.checkpoints === undefined ? {} : { checkpoints: options.checkpoints })
   })
   if (!made.ok) throw new Error("the starting resources did not validate")
   const runtime = made.value

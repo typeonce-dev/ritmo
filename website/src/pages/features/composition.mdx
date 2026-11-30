@@ -79,8 +79,8 @@ tick 92  x 87.3  Villager, Position, Velocity, Burning
 
 ```ts twoslash title="update.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Village/Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Village/Velocity")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Village/Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Village/Velocity")
 const Burning = Descriptor.Tag("Village/Burning")
 const Root = Schema.defineRoot("Village")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity, Burning } }), Root)
@@ -173,8 +173,8 @@ and despawns them with their parent.
 
 ```ts twoslash title="arm.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
-const Hand = Descriptor.Component<{}>()("Arena/Hand")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Arena/Position")
+const Hand = Descriptor.TransientComponent<{}>()("Arena/Hand")
 // ---cut---
 // The edge, and the reverse side the runtime maintains
 const { relation: ChildOf } = Descriptor.Hierarchy(
@@ -226,7 +226,7 @@ parented to itself or a cycle, becomes a typed failure any system can read.
 
 ```ts twoslash title="follow.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("Arena/Position")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Arena/Position")
 const { relation: ChildOf } = Descriptor.Hierarchy("Arena/ChildOf", "Arena/Children")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position }, relations: { ChildOf } }), Root)

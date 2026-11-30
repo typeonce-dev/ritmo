@@ -36,9 +36,10 @@
  *
  * @example
  * ```ts
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
- * const Velocity = Descriptor.Component<{ x: number; y: number }>()("Game/Velocity")
- * const Score = Descriptor.Resource<number>()("Game/Score")
+ * const vector = z.object({ x: z.number(), y: z.number() })
+ * const Position = Descriptor.ConstructedComponent(vector)("Game/Position")
+ * const Velocity = Descriptor.ConstructedComponent(vector)("Game/Velocity")
+ * const Score = Descriptor.ConstructedResource(z.int().min(0))("Game/Score")
  *
  * const Core = Schema.fragment({
  *   components: { Position, Velocity },
@@ -49,27 +50,26 @@
  * const Game = Schema.bind(Core, Root)
  * ```
  */
-import type * as Command from "./Command.ts"
+import type * as Command from "./internal/modules/Command.ts"
 import type { CheckedStates, CheckedTransitions, ConstructedDescriptor, Descriptor, Named, StateDefinitions, StateTransitions } from "./Descriptor.ts"
-import type * as Entity from "./Entity.ts"
-import type * as EntityScope from "./EntityScope.ts"
+import type * as Entity from "./internal/modules/Entity.ts"
+import type * as EntityScope from "./internal/modules/EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
-import type * as Checkpoint from "./Checkpoint.ts"
-import type { ValidLiteralPositiveWhole } from "./internal/numbers.ts"
-import type * as Condition from "./Condition.ts"
-import type * as Inspector from "./Inspector.ts"
-import type * as Machine from "./Machine.ts"
-import type * as QueryModule from "./Query.ts"
-import type { Query } from "./Query.ts"
-import type * as Relation from "./Relation.ts"
+import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
+import type * as Condition from "./internal/modules/Condition.ts"
+import type * as Inspector from "./internal/modules/Inspector.ts"
+import type * as Machine from "./internal/modules/Machine.ts"
+import type * as QueryModule from "./internal/modules/Query.ts"
+import type { Query } from "./internal/modules/Query.ts"
+import type * as Relation from "./internal/modules/Relation.ts"
 import type * as Requirement from "./Requirement.ts"
 import type * as Result from "./Result.ts"
 import type * as Debug from "./Debug.ts"
-import type * as Runtime from "./Runtime.ts"
-import type * as Schedule from "./Schedule.ts"
+import type * as Runtime from "./internal/modules/Runtime.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
 import type * as Snapshot from "./Snapshot.ts"
-import type * as System from "./System.ts"
+import type * as System from "./internal/modules/System.ts"
 
 /**
  * A mapping from schema keys to nominal descriptors.
@@ -314,7 +314,7 @@ type TransientRequirements<S extends Schema.Any, Pairs = Schema.Requires<S>> =
   Pairs extends readonly [infer From extends string, infer To extends string]
     ? To extends TransientComponentName<S>
       ? From extends TransientComponentName<S> ? never
-      : `${From} requires ${To}, which is transient and not saved: make ${From} transient too, or give ${To} a constructor`
+      : `${From} requires ${To}, which is transient and not saved: make ${From} transient too, or declare ${To} with ConstructedComponent(schema)`
     : never
     : never
 
@@ -357,7 +357,7 @@ export type ValidateRequires<S extends Schema.Any> =
  * ```ts
  * const Root = Schema.defineRoot("Game")
  *
- * const Target = Descriptor.Component<{
+ * const Target = Descriptor.TransientComponent<{
  *   handle: Entity.Handle<typeof Root>
  * }>()("Game/Target")
  * ```
@@ -770,10 +770,11 @@ export namespace Schema {
         intent?: D
       ) => Entity.Handle<Root, D>
       /**
-       * The entity id a handle names, to compare with ids or pass where an id
-       * is expected (`queries.x.get(id)`), instead of storing the id beside
-       * the handle. Like the handle, it proves nothing about liveness:
-       * resolve it through a query. Two handles of the same entity are `===`.
+       * The entity id a handle names, to compare with ids (`Game.Entity.id(a)
+       * === entity.id`) instead of storing the id beside the handle. Like the
+       * handle, it proves nothing about liveness. To resolve a handle, pass
+       * the handle itself to `queries.x.get(handle)`, which also checks its
+       * intent component. Two handles of the same entity are `===`.
        */
       id: (handle: Entity.Handle<Root, ComponentDescriptor<S> | undefined>) => Entity.EntityId<S, Root>
     }
@@ -1194,15 +1195,14 @@ export namespace Schema {
         readonly debug?: Enabled
         /** The game's save migrations (`Snapshot.migrations`): `restore` upgrades older saves with them. */
         readonly saves?: Snapshot.Migrations
-        /** How many checkpoints `runtime.checkpoint` keeps, a literal positive whole number (`Checkpoint.defaultWindow` by default) or a `Checkpoint.window(n)` result. */
+        /**
+         * How many checkpoints `runtime.checkpoint` keeps, a positive whole
+         * number (`Checkpoint.defaultWindow` by default). An invalid literal
+         * does not compile; a computed value that is not a positive safe
+         * integer throws.
+         */
         readonly checkpoints?: [Checkpoints] extends [never] ? number
-          : [Checkpoints] extends [Checkpoint.Window]
-            ? Checkpoints
-            : ValidLiteralPositiveWhole<
-                Checkpoints,
-                "checkpoints must be a positive whole number (1 or more)",
-                "checkpoints needs a literal positive whole number (1 or more), or pass Checkpoint.window(n) for a dynamic size"
-              >
+          : ValidPositiveSafeWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
       }) => Runtime.MakeRuntimeResult<S, RuntimeServicesOf<ProvidedServices>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled>
       service: typeof Runtime.service
       services: typeof Runtime.services

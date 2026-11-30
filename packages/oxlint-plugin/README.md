@@ -37,7 +37,6 @@ Register the plugin and turn the rules on in `.oxlintrc.json`. The simulation ru
     "ritmo/no-kept-query-values": "error",
     "ritmo/no-runtime-call-in-system": "error",
     "ritmo/no-object-values-on-input-snapshot": "error",
-    "ritmo/no-intl-in-function": "error",
     "ritmo/use-keyboard-for-game-keys": "error"
   },
   "overrides": [
@@ -93,7 +92,6 @@ const started = performance.now()
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.target = queries.x.each()[0]`, `local.slots = queries.x.data` | `entity.id` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
 | [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
 | [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
-| [`no-intl-in-function`](#ritmono-intl-in-function) | everywhere | `new Intl.NumberFormat(...)` inside a message or render function | create each `Intl` formatter once at module level |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
 
 ## Simulation rules
@@ -209,7 +207,7 @@ if (ready === null || Clock.reached(time, ready)) {
   fire()
   data.weapon.set(entity, { ready: Clock.deadline(time, cooldown) })
 }
-const bar = ready === null ? 0 : Clock.remaining(time, ready) / Clock.steps(cooldown)   // a readout
+const bar = ready === null ? 0 : Clock.remaining(time, ready) / cooldown.steps   // a readout
 ```
 
 A timer that must stop while the world clock keeps running (gameplay frozen in hit-stop, a menu over the level) is measured against a second clock that holds, instead of against the world clock:
@@ -257,7 +255,7 @@ Oxlint has no type information, so the rule reads the brand from the code: a cas
 - a type alias or interface in the same file that is one of these, or the type of a schema in the same file built with `.brand(...)` / `Schema.brand(...)` (`z.infer<typeof UserId>`, `typeof Gold.Type`, `Schema.Schema.Type<typeof Gold>`);
 - a branded Ritmo export imported from `@typeonce/ritmo` (or a subpath such as `@typeonce/ritmo/Clock`): `Clock.Deadline`, `Clock.Step`, `Clock.Duration`, `Clock.ClockResource`, `Entity.Handle`, `Entity.EntityId`, `Random.State`, `Checkpoint.Checkpoint`, `Checkpoint.Rewindable`.
 
-Make the value through its check: decode at the boundary with the game's schema, or with Ritmo's constructor or guard (`Random.seed` / `Random.result`, `Clock.deadline` / `Clock.isDeadline`, `Game.Entity.handle` / `Entity.isHandle`). `as const`, `satisfies`, and casts to types without a brand are not reported, nor are brands imported from another file of the game (the rule cannot see them).
+Make the value through its check: decode at the boundary with the game's schema, or with Ritmo's constructor or guard (`Random.seed` / `Random.is`, `Clock.deadline` / `Clock.isDeadline`, `Game.Entity.handle` / `Entity.isHandle`). `as const`, `satisfies`, and casts to types without a brand are not reported, nor are brands imported from another file of the game (the rule cannot see them).
 
 ### `ritmo/no-locale-in-simulation`
 
@@ -410,11 +408,11 @@ Ritmo registers names given to descriptors, systems, state machines, scopes, and
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
-const Position = Descriptor.Component<Vec2>()("Position")       // reported
+const Position = Descriptor.TransientComponent<Vec2>()("Position")       // reported
 const Move = Game.System("Move", ...)                             // reported
 
 // instead
-const Position = Descriptor.Component<Vec2>()("Town/Position")
+const Position = Descriptor.TransientComponent<Vec2>()("Town/Position")
 const Move = Game.System("Town/Move", ...)
 ```
 
@@ -509,22 +507,6 @@ const used = snap.used
 ```
 
 Catches `Object.values`, `Object.keys`, and `Object.entries` given a `.snapshot()` call (or a variable assigned from one) whose receiver is not a runtime or netcode session.
-
-### `ritmo/no-intl-in-function`
-
-Constructing `new Intl.NumberFormat(...)` (or any other `Intl.*` formatter) on every call is expensive compared to reusing one formatter and calling `.format(...)`.
-
-<!-- example-check: skip oxlint before/after illustration -->
-```ts
-const coinsLabel = (n: number) =>
-  new Intl.NumberFormat("en").format(n)              // reported
-
-// instead: create the formatter once at module level (or in a one-time locale factory)
-const numberFormat = new Intl.NumberFormat("en")
-const coinsLabelFast = (n: number) => numberFormat.format(n)
-```
-
-Catches `new Intl.NumberFormat`, `DateTimeFormat`, `Collator`, `PluralRules`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`, and `DurationFormat` inside functions, while allowing one-time locale factories that construct a formatter and return closures referencing it.
 
 ### `ritmo/use-keyboard-for-game-keys`
 

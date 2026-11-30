@@ -6,10 +6,10 @@ import { describe, expect, it } from "tstyche"
 // Realistic mistakes whose compiler message names the cause and the fix.
 // Each failing call sits next to the call that fixes it.
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Fix/Position")
-const Health = Descriptor.Component<number>()("Fix/Health")
-const Score = Descriptor.Resource<number>()("Fix/Score")
-const Lives = Descriptor.Resource<number>()("Fix/Lives")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Fix/Position")
+const Health = Descriptor.TransientComponent<number>()("Fix/Health")
+const Score = Descriptor.TransientResource<number>()("Fix/Score")
+const Lives = Descriptor.TransientResource<number>()("Fix/Lives")
 const Audio = Descriptor.Service<{ readonly play: (sound: string) => void }>()("Fix/Audio")
 const Log = Descriptor.Service<{ readonly log: (line: string) => void }>()("Fix/Log")
 const ChildOf = Descriptor.Hierarchy("Fix/ChildOf", "Fix/Children")
@@ -117,11 +117,11 @@ describe("schema fragments", () => {
 
 describe("value descriptors", () => {
   it("take the name in the second call", () => {
-    expect(Descriptor.Component<number>()("Fix/Name").name).type.toBe<"Fix/Name">()
-    // @ts-expect-error the name goes in the second call: Descriptor.Component<Value>()(name)
-    Descriptor.Component<number>("Fix/Name")
-    // @ts-expect-error the name goes in the second call: Descriptor.Resource<Value>()(name)
-    Descriptor.Resource<number>("Fix/Name")
+    expect(Descriptor.TransientComponent<number>()("Fix/Name").name).type.toBe<"Fix/Name">()
+    // @ts-expect-error the name goes in the second call: Descriptor.TransientComponent<Value>()(name)
+    Descriptor.TransientComponent<number>("Fix/Name")
+    // @ts-expect-error the name goes in the second call: Descriptor.TransientResource<Value>()(name)
+    Descriptor.TransientResource<number>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.Event<Value>()(name)
     Descriptor.Event<number>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.Service<Value>()(name)

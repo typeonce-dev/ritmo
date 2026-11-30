@@ -1,8 +1,8 @@
-import * as Runtime from "@typeonce/ritmo/Runtime"
-import * as Schedule from "@typeonce/ritmo/Schedule"
-import * as System from "@typeonce/ritmo/System"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
+import * as Schedule from "@typeonce/ritmo/internal/modules/Schedule"
+import * as System from "@typeonce/ritmo/internal/modules/System"
 import type { Descriptor } from "@typeonce/ritmo/Descriptor"
-import type * as Entity from "@typeonce/ritmo/Entity"
+import type * as Entity from "@typeonce/ritmo/internal/modules/Entity"
 import type { Schema } from "@typeonce/ritmo/Schema"
 
 /**

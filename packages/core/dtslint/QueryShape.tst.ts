@@ -2,10 +2,13 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("QueryShape/Position")
-const Frozen = Descriptor.Component<{}>()("QueryShape/Frozen")
-const Tag = Descriptor.Component<{}>()("QueryShape/Tag")
-const Paved = Descriptor.Component<{}>()("QueryShape/Paved")
+// The unbound functions under test are internal: the public modules export their types only.
+declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
+
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("QueryShape/Position")
+const Frozen = Descriptor.TransientComponent<{}>()("QueryShape/Frozen")
+const Tag = Descriptor.TransientComponent<{}>()("QueryShape/Tag")
+const Paved = Descriptor.TransientComponent<{}>()("QueryShape/Paved")
 
 const Root = Schema.defineRoot("QueryShape")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Frozen, Tag, Paved } }), Root)
@@ -29,8 +32,8 @@ describe("a query that can never match", () => {
       // @ts-expect-error QueryShape/Tag is both required and excluded (without)
       without: [Tag]
     })
-    Query.Query({
-      selection: { position: Query.read(Position) },
+    QueryValues.Query({
+      selection: { position: QueryValues.read(Position) },
       with: [Frozen],
       // @ts-expect-error QueryShape/Frozen is both required and excluded (without)
       without: [Frozen]
@@ -75,14 +78,14 @@ describe("lookups through a filtered query", () => {
     })
   })
 
-  it("rejects get, getHandle, single, children, and descendants on a filtered query", () => {
+  it("rejects get, single, children, and descendants on a filtered query", () => {
     Game.System("QueryShape/Lookups", { queries: { moved: Moved, positions: Positions } }, ({ queries }) => {
       const [first] = queries.positions.each()
       if (first === undefined) return
       // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
       queries.moved.get(first.id)
       // @ts-expect-error lookups need a query without added/changed filters
-      queries.moved.getHandle(Game.Entity.handle(first))
+      queries.moved.get(Game.Entity.handle(first))
       // @ts-expect-error lookups need a query without added/changed filters
       queries.moved.single()
     })

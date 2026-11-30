@@ -2,7 +2,7 @@ import { Checkpoint, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { describe, expect, it } from "tstyche"
 
-const Count = Descriptor.Resource<number>()("CheckpointTypes/Count")
+const Count = Descriptor.TransientResource<number>()("CheckpointTypes/Count")
 const Keys = Descriptor.Service<Schedule.Source<{ readonly left: boolean }>>()("CheckpointTypes/Keys")
 const Tuning = Descriptor.Service<{ readonly speed: number }>()("CheckpointTypes/Tuning")
 const Sound = Descriptor.Service<{ readonly play: (name: string) => void }>()("CheckpointTypes/Sound")

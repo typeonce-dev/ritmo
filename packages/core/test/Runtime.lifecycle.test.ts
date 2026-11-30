@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
-const Position = Descriptor.Component<{ x: number }>()("Lifecycle/Position")
-const Tag = Descriptor.Component<{}>()("Lifecycle/Tag")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Lifecycle/Position")
+const Tag = Descriptor.TransientComponent<{}>()("Lifecycle/Tag")
 
 const Root = Schema.defineRoot("Lifecycle")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Tag } }), Root)

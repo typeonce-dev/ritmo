@@ -1,6 +1,6 @@
-import type * as Entity from "../Entity.ts"
+import type * as Entity from "./modules/Entity.ts"
 import type { Descriptor } from "../Descriptor.ts"
-import type { StagedRelation } from "../Relation.ts"
+import type { StagedRelation } from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
 
 // The runtime's own entity constructors. Games make ids by spawning, handles

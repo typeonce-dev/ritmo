@@ -156,13 +156,6 @@ describe("Gamepad rumble", () => {
     expect(short.rumble(1, shake).ok).toBe(true)
   })
 
-  it("passes rumbles through a recording", () => {
-    const pad = makePad(0, "pad")
-    const recorded = Gamepad.recording(Gamepad.actions(makeHost(pad).host, bindings))
-    recorded.snapshot()
-    expect(recorded.rumble(shake).ok).toBe(true)
-    expect(pad.played).toHaveLength(1)
-  })
 })
 
 describe("Controls rumble", () => {

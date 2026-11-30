@@ -12,8 +12,8 @@ describe("cast-free helpers", () => {
   it("types Snapshot.resource and Snapshot.components from constructed descriptors only", () => {
     const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("WorkaroundTypes/Pos")
     const Gold = Descriptor.ConstructedResource(z.number())("WorkaroundTypes/Gold")
-    const PlainRes = Descriptor.Resource<number>()("WorkaroundTypes/PlainRes")
-    const PlainComp = Descriptor.Component<{ x: number }>()("WorkaroundTypes/PlainComp")
+    const PlainRes = Descriptor.TransientResource<number>()("WorkaroundTypes/PlainRes")
+    const PlainComp = Descriptor.TransientComponent<{ x: number }>()("WorkaroundTypes/PlainComp")
     const snap = {} as Snapshot.WorldSnapshot
 
     expect(Snapshot.resource(snap, Gold)).type.toBe<Result.Result<number | undefined, Descriptor.SchemaIssues>>()

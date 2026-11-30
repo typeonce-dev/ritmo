@@ -3,8 +3,8 @@ import type { MissingRuntimeRequirements, TickOrderViolation } from "@typeonce/r
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Gold = Descriptor.Resource<number>()("Failures/Gold")
-const Stock = Descriptor.Resource<number>()("Failures/Stock")
+const Gold = Descriptor.TransientResource<number>()("Failures/Gold")
+const Stock = Descriptor.TransientResource<number>()("Failures/Stock")
 const Root = Schema.defineRoot("Failures")
 const Game = Schema.bind(Schema.fragment({ resources: { Gold, Stock } }), Root)
 const spec = { resources: { gold: Game.System.readResource(Gold), stock: Game.System.readResource(Stock) } }

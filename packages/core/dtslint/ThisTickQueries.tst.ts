@@ -3,11 +3,11 @@ import type { QuerySpec } from "@typeonce/ritmo/Query"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Tick/Position")
-const Enemy = Descriptor.Component<{}>()("Tick/Enemy")
-const Health = Descriptor.Component<number>()("Tick/Health")
-const Stunned = Descriptor.Component<{ readonly seconds: number }>()("Tick/Stunned")
-const Frozen = Descriptor.Component<{}>()("Tick/Frozen")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Tick/Position")
+const Enemy = Descriptor.TransientComponent<{}>()("Tick/Enemy")
+const Health = Descriptor.TransientComponent<number>()("Tick/Health")
+const Stunned = Descriptor.TransientComponent<{ readonly seconds: number }>()("Tick/Stunned")
+const Frozen = Descriptor.TransientComponent<{}>()("Tick/Frozen")
 const Hit = Descriptor.Event<{ readonly amount: number }>()("Tick/Hit")
 const Root = Schema.defineRoot("Tick")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Enemy, Health, Stunned, Frozen }, events: { Hit } }), Root)

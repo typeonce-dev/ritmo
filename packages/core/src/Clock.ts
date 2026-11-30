@@ -41,12 +41,12 @@
  */
 import type { Descriptor } from "./Descriptor.ts"
 import * as DescriptorModule from "./Descriptor.ts"
-import type { Condition, ConditionNeeds, NotCondition, OrCondition } from "./Machine.ts"
+import type { Condition, ConditionNeeds, NotCondition, OrCondition } from "./internal/modules/Machine.ts"
 import * as Result from "./Result.ts"
 import { standard } from "./internal/schema.ts"
-import type * as Schedule from "./Schedule.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
 import type { Schema } from "./Schema.ts"
-import type * as System from "./System.ts"
+import type * as System from "./internal/modules/System.ts"
 
 // ── The step ────────────────────────────────────────────────────────────
 
@@ -228,6 +228,7 @@ export const system = <
 export interface Duration<Hz extends number = number> {
   readonly [durationBrand]: Hz
   readonly kind: "ClockDuration"
+  /** The whole steps the duration spans (`cooldown.steps`), read as a field like `step.hz` and `time.step`. */
   readonly steps: number
   readonly hz: Hz
 }
@@ -391,9 +392,6 @@ export const durationOfStepsRaw = <Hz extends number>(step: Step<Hz>, steps: num
   return count.ok ? Result.success({ kind: "ClockDuration", steps: count.value, hz: step.hz } as Duration<Hz>) : count
 }
 
-/** The whole steps a duration spans. */
-export const steps = (duration: Duration): number => duration.steps
-
 /**
  * Whether a period of `duration` begins on this tick: the clock advanced
  * (not held) to a step that is a multiple of the period. False while held,
@@ -433,7 +431,7 @@ export interface DeadlineBrand<Hz extends number> {
 }
 
 /**
- * The step `duration` from now ends on: `time.step + steps(duration)`. Store
+ * The step `duration` from now ends on: `time.step + duration.steps`. Store
  * it, and check it each tick with `reached`. Accepts a duration of the
  * clock's own rate.
  *
@@ -470,7 +468,7 @@ export const reached = <Hz extends number>(time: Time<Hz>, deadline: Deadline<No
 
 /**
  * The whole steps left until `deadline`, 0 once it is reached. For a readout
- * (a cooldown bar is `remaining(time, ready) / steps(cooldown)`, seconds are
+ * (a cooldown bar is `remaining(time, ready) / cooldown.steps`, seconds are
  * `remaining(time, ready) / time.hz`); to decide, use `reached`.
  */
 export const remaining = <Hz extends number>(time: Time<Hz>, deadline: Deadline<NoInfer<Hz>>): number =>

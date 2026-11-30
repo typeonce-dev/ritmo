@@ -6,11 +6,11 @@
  * ordering, stale-target detection, phase truncation, checkpoint cloning, and
  * debug tracing tags.
  */
-import type * as Command from "../Command.ts"
+import type * as Command from "./modules/Command.ts"
 import type { Descriptor } from "../Descriptor.ts"
-import type * as Entity from "../Entity.ts"
-import type * as EntityScope from "../EntityScope.ts"
-import type * as Relation from "../Relation.ts"
+import type * as Entity from "./modules/Entity.ts"
+import type * as EntityScope from "./modules/EntityScope.ts"
+import type * as Relation from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
 
 export const CmdKind = {

@@ -167,7 +167,7 @@ const Fly = Game.System("Netcode/Fly", {
     }
     data.position.set(entity, next)
     data.shot.set(entity, { ...shot, vx: shot.vx * slow, vy: shot.vy * slow, life: shot.life - 1 })
-    const owner = queries.players.getHandle(shot.owner)
+    const owner = queries.players.get(shot.owner)
     const seat = owner.ok ? queries.players.data.player.get(owner.value).seat : -1
     const playersData = queries.players.data
     for (const target of queries.players.each()) {

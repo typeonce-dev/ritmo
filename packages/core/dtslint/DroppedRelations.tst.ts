@@ -3,7 +3,7 @@ import type * as Relation from "@typeonce/ritmo/Relation"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Name = Descriptor.Component<string>()("Dropped/Name")
+const Name = Descriptor.TransientComponent<string>()("Dropped/Name")
 const Idle = Descriptor.Tag("Dropped/Idle")
 const { relation: Targeting } = Descriptor.Relation("Dropped/Targeting", "Dropped/TargetedBy")
 const { relation: ChildOf } = Descriptor.Hierarchy("Dropped/ChildOf", "Dropped/Children")
@@ -45,7 +45,7 @@ describe("Game.System.readDroppedRelations", () => {
   it("rejects a relation outside the schema and a non-relation", () => {
     // @ts-expect-error Argument of type 'RelationDefinition<"Dropped/Elsewhere"
     Game.System.readDroppedRelations(Elsewhere)
-    // @ts-expect-error Type 'Descriptor<"component", "Dropped/Name", string>' is missing the following properties
+    // @ts-expect-error Type 'TransientDescriptor<"component", "Dropped/Name", string>' is missing the following properties
     Game.System.readDroppedRelations(Name)
   })
 

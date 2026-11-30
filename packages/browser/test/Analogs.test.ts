@@ -92,18 +92,6 @@ describe("Gamepad.analog", () => {
     expect(input.snapshot().analogs.gas).toBe(0)
   })
 
-  it("replays a recording with the same values", () => {
-    const pad = makePad()
-    const recorded = Gamepad.recording(Gamepad.actions(pad.host, padBindings))
-    const live: Array<number> = []
-    for (const pull of [0, 0.2, 0.6, 0.6, 0]) {
-      pad.pull("rightTrigger", pull)
-      live.push(recorded.snapshot().analogs.gas)
-    }
-    const replay = Gamepad.scripted(padBindings, recorded.timeline())
-    expect(live.map(() => replay.snapshot().analogs.gas)).toEqual(live)
-  })
-
   it("validates a saved analog rebinding", () => {
     const saved = Gamepad.parseRebinding(padBindings, JSON.parse(JSON.stringify({ ...padBindings, gas: Gamepad.analog(["east"]) })))
     expect(saved.ok && saved.value.gas).toEqual({ _tag: "Analog", buttons: ["east"] })
@@ -135,18 +123,9 @@ describe("Keyboard.analog", () => {
     expect(after.used).toBe(false)
   })
 
-  it("plays and records a timeline that names the analog action", () => {
+  it("plays a timeline that names the analog action", () => {
     const scripted = Keyboard.scripted(keyBindings, [{ frame: 0, press: ["gas"] }, { frame: 2, release: ["gas"] }])
     expect([0, 1, 2].map(() => scripted.snapshot().analogs.gas)).toEqual([1, 1, 0])
-    const keys = makeKeyboard()
-    const recorded = Keyboard.recording(Keyboard.actions(keys.host, keyBindings))
-    recorded.snapshot()
-    keys.down("s")
-    recorded.snapshot()
-    keys.up("s")
-    recorded.snapshot()
-    expect(recorded.timeline()).toEqual([{ frame: 1, press: ["brake"] }, { frame: 2, release: ["brake"] }])
-    expect(Keyboard.parseTimeline(keyBindings, recorded.timeline()).ok).toBe(true)
   })
 
   it("rebinds and validates saved analog keys", () => {

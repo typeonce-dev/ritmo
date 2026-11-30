@@ -3,9 +3,9 @@ import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { QueryRow, QueryValues } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Rows/Position")
-const Health = Descriptor.Component<number>()("Rows/Health")
-const Shield = Descriptor.Component<{ charges: number }>()("Rows/Shield")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Rows/Position")
+const Health = Descriptor.TransientComponent<number>()("Rows/Health")
+const Shield = Descriptor.TransientComponent<{ charges: number }>()("Rows/Shield")
 const Phase = Descriptor.EntityState("Rows/Phase", { idle: {}, busy: {} })
 const Root = Schema.defineRoot("Rows")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Shield, Phase } }), Root)

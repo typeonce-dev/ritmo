@@ -33,15 +33,12 @@
  * schema guarantees those names are unique.
  */
 import type { Descriptor } from "../Descriptor.ts"
-import * as Entity from "../Entity.ts"
+import * as Entity from "./modules/Entity.ts"
 import { makeEntityId } from "./entity.ts"
-import { numericRecordLayoutOf, type StructKind, type StructLayout } from "./schema.ts"
-import * as Relation from "../Relation.ts"
+import * as Relation from "./modules/Relation.ts"
 import * as RelationErrors from "./relations.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
-
-export type { StructKind, StructLayout }
 
 /**
  * Marks a component slot that the entity does not currently have.
@@ -52,57 +49,6 @@ export const ABSENT: unique symbol = Symbol("ritmo/absent")
 export const PAGE_BITS = 8
 export const PAGE_SIZE = 1 << PAGE_BITS
 export const PAGE_MASK = PAGE_SIZE - 1
-
-const emptyPresent = new Uint32Array(PAGE_SIZE >>> 5)
-
-/** Materializes one slot of a planar `Float64Array` struct page into a plain object. */
-export const readStructSlot = (data: Float64Array, slot: number, layout: StructLayout): Record<string, number> => {
-  if (layout.kind === "xy") return { x: data[slot]!, y: data[PAGE_SIZE + slot]! }
-  if (layout.kind === "xyz") return { x: data[slot]!, y: data[PAGE_SIZE + slot]!, z: data[(PAGE_SIZE << 1) + slot]! }
-  const out: Record<string, number> = {}
-  const keys = layout.keys
-  for (let f = 0; f < keys.length; f++) {
-    out[keys[f]!] = data[(f << PAGE_BITS) + slot]!
-  }
-  return out
-}
-
-/** Unpacks a `Descriptor.NumericRecord` value into planar `Float64Array` columns at `slot`. */
-export const writeStructSlot = (data: Float64Array, slot: number, value: unknown, layout: StructLayout): void => {
-  const record = value as Record<string, number>
-  if (layout.kind === "xy") {
-    data[slot] = record["x"]!
-    data[PAGE_SIZE + slot] = record["y"]!
-    return
-  }
-  if (layout.kind === "xyz") {
-    data[slot] = record["x"]!
-    data[PAGE_SIZE + slot] = record["y"]!
-    data[(PAGE_SIZE << 1) + slot] = record["z"]!
-    return
-  }
-  const keys = layout.keys
-  for (let f = 0; f < keys.length; f++) {
-    data[(f << PAGE_BITS) + slot] = record[keys[f]!]!
-  }
-}
-
-/** Whether any numeric field at `slot` differs between `before` and `after` (`NaN` equals itself, `0` equals `-0`). */
-const structSlotDiffers = (before: Float64Array, after: Float64Array, slot: number, fieldCount: number): boolean => {
-  for (let f = 0; f < fieldCount; f++) {
-    const offset = (f << PAGE_BITS) + slot
-    const a = before[offset]!
-    const b = after[offset]!
-    if (a !== b && (a === a || b === b)) return true
-  }
-  return false
-}
-
-/** Whether `slot` on `page` currently holds a component value (struct or boxed). */
-export const slotPresent = (page: Page, slot: number): boolean =>
-  page.structData !== undefined
-    ? (page.present[slot >>> 5]! & (1 << (slot & 31))) !== 0
-    : page.values[slot] !== ABSENT
 
 /**
  * `PAGE_SIZE` consecutive entity ids of one component's store. Once none of
@@ -125,17 +71,6 @@ export interface Page {
    */
   values: Array<unknown>
   numbers: Float64Array
-  /**
-   * Planar SoA columns for flat numeric record components (`field * PAGE_SIZE + slot`).
-   * Absent slots hold `NaN` in field 0 (`structData[slot]`) and bit 0 in `present`.
-   */
-  structData: Float64Array | undefined
-  /** Presence bitmask (8 words = 256 bits) for struct-mode pages. */
-  present: Uint32Array
-  /** Full-page snapshot taken on first transaction write to a struct page (one typed-array copy). */
-  beforeStruct: Float64Array | undefined
-  /** Full-page snapshot taken on first committed write in a transition phase. */
-  phaseStruct: Float64Array | undefined
   added: Float64Array
   /** Whether `added` is shared with a checkpoint mark and must be copied before structural mutation. */
   addedShared: boolean
@@ -464,9 +399,6 @@ const trimHeldLog = (
 interface KeptPage {
   readonly values: Array<unknown>
   readonly numbers: Float64Array
-  readonly structData: Float64Array | undefined
-  readonly present: Uint32Array | undefined
-  readonly structLayout: StructLayout | undefined
   readonly added: Float64Array
   readonly changed: Float64Array
   readonly count: number
@@ -764,8 +696,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const freeNumbers: Array<Float64Array> = []
   const freeTicks: Array<Float64Array> = []
   const componentVersions: Array<number> = []
-  /** Per-ordinal immutable planar layout for `Descriptor.NumericRecord` components (`undefined` for all others). */
-  const structLayouts: Array<StructLayout | undefined> = []
   /**
    * Bumped on every spawn and despawn, for queries without required components.
    */
@@ -851,7 +781,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     membershipFrom.push(0)
     frameVersions.push(0)
     changedCaches.push(undefined)
-    structLayouts.push(numericRecordLayoutOf(descriptor))
     return ordinal
   }
 
@@ -871,10 +800,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         base: index << PAGE_BITS,
         values: emptyValues,
         numbers: emptyNumbers,
-        structData: undefined,
-        present: emptyPresent,
-        beforeStruct: undefined,
-        phaseStruct: undefined,
         added: emptyTicks,
         addedShared: false,
         changed: emptyTicks,
@@ -896,11 +821,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (index > lastLivePage[ordinal]!) lastLivePage[ordinal] = index
     }
     return page
-  }
-
-  const readStructValue = (data: Float64Array, slot: number, layout: StructLayout): Record<string, number> => {
-    const out = readStructSlot(data, slot, layout)
-    return freezesValues ? Object.freeze(out) : out
   }
 
   const holdBit = (record: EntityRecord, ordinal: number): void => {
@@ -932,10 +852,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const page = pageAt(ordinal, record.id)
     if (page === undefined) return ABSENT
     const slot = record.id & PAGE_MASK
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) return ABSENT
-      return readStructValue(page.structData, slot, structLayouts[ordinal]!)
-    }
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
   }
@@ -952,24 +868,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const ensurePage = (ordinal: number, id: number): Page => {
     const page = pageFor(ordinal, id)
     if (newestMark !== undefined) keepPage(page)
-    const layout = structLayouts[ordinal]
-    if (layout !== undefined) {
-      if (page.structData === undefined) {
-        const data = new Float64Array(PAGE_SIZE * layout.fieldCount)
-        data.fill(NaN, 0, PAGE_SIZE)
-        page.structData = data
-        page.present = new Uint32Array(PAGE_SIZE >>> 5)
-        page.added = freeTicks.length > 0 ? freeTicks.pop()! : new Float64Array(PAGE_SIZE)
-        page.addedShared = false
-        page.changed = changedLogFrom[ordinal] !== undefined || newestMark !== undefined || inPhase
-          ? (freeTicks.length > 0 ? freeTicks.pop()! : new Float64Array(PAGE_SIZE))
-          : emptyTicks
-      } else if (page.addedShared) {
-        page.added = page.added.slice()
-        page.addedShared = false
-      }
-      return page
-    }
     if (page.values === emptyValues) {
       page.values = freeValues.length > 0 ? freeValues.pop()! : filled(ABSENT)
       page.added = freeTicks.length > 0 ? freeTicks.pop()! : new Float64Array(PAGE_SIZE)
@@ -993,10 +891,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
     page.values = emptyValues
     page.numbers = emptyNumbers
-    page.structData = undefined
-    page.present = emptyPresent
-    page.beforeStruct = undefined
-    page.phaseStruct = undefined
     page.added = emptyTicks
     page.addedShared = false
     page.changed = emptyTicks
@@ -1026,13 +920,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const page = pageAt(ordinal, record.id)!
     if (newestMark !== undefined) keepPage(page)
     const slot = record.id & PAGE_MASK
-    if (page.structData !== undefined) {
-      page.present[slot >>> 5] = page.present[slot >>> 5]! & ~(1 << (slot & 31))
-      page.structData[slot] = NaN
-    } else {
-      page.values[slot] = ABSENT
-      if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
-    }
+    page.values[slot] = ABSENT
+    if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
     page.count -= 1
     if (page.count === 0 && !inTransaction && !inPhase) releasePage(page)
   }
@@ -1141,22 +1030,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const writeOutsideTransaction = (page: Page, slot: number, value: unknown): void => {
     if (newestMark !== undefined) keepPage(page)
-    if (page.structData !== undefined) {
-      const layout = structLayouts[page.ordinal]!
-      const data = page.structData
-      const keys = layout.keys
-      const record = value as Record<string, number>
-      let changed = false
-      for (let f = 0; f < keys.length; f++) {
-        const offset = (f << PAGE_BITS) + slot
-        const oldVal = data[offset]!
-        const newVal = record[keys[f]!]!
-        if (oldVal !== newVal && (oldVal === oldVal || newVal === newVal)) changed = true
-        data[offset] = newVal
-      }
-      if (changed) stampChanged(page, slot)
-      return
-    }
     const before = slotValue(page, slot)
     writeSlot(page, slot, value)
     if (differs(before, value)) stampChanged(page, slot)
@@ -1164,23 +1037,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const touchPage = (page: Page): void => {
     page.savedIn = transaction
-    if (page.structData !== undefined) {
-      const data = page.structData
-      const before = page.beforeStruct ?? (page.beforeStruct = new Float64Array(data.length))
-      before.set(data)
-      savedPages[savedCount++] = page
-      return
-    }
     page.before ??= filled(PRESENT)
     if (page.numbers !== emptyNumbers) page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
-    savedPages[savedCount++] = page
-  }
-
-  const touchStructPage = (page: Page): void => {
-    page.savedIn = transaction
-    const data = page.structData!
-    const before = page.beforeStruct ?? (page.beforeStruct = new Float64Array(data.length))
-    before.set(data)
     savedPages[savedCount++] = page
   }
 
@@ -1197,10 +1055,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const slotValue = (page: Page, slot: number): unknown => {
-    if (page.structData !== undefined) {
-      if ((page.present[slot >>> 5]! & (1 << (slot & 31))) === 0) return ABSENT
-      return readStructValue(page.structData, slot, structLayouts[page.ordinal]!)
-    }
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
   }
@@ -1246,11 +1100,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (hasMark && page.keptIn !== newestMark!.id) keepCommittedPage(page)
       if (trackingPhase && page.phaseIn !== phase) savePhasePage(page)
       const needsStamp = hasMark || trackingPhase || changedLogFrom[page.ordinal] !== undefined
-      if (page.structData !== undefined) {
-        if (needsStamp) commitStruct(page)
-        else page.saved.fill(0)
-        continue
-      }
       if (page.savedObjects) {
         if (needsStamp) commitMixed(page)
         else commitMixedFast(page)
@@ -1261,79 +1110,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
     }
     savedCount = 0
-  }
-
-  /** Stamps written slots on a struct page whose numeric fields differ from `beforeStruct`. */
-  const commitStruct = (page: Page): void => {
-    const data = page.structData!
-    const before = page.beforeStruct!
-    const saved = page.saved
-    const fieldCount = structLayouts[page.ordinal]!.fieldCount
-    const changed = ensureChangedTicks(page)
-    const now = tick
-    const logged = changedLogFrom[page.ordinal] !== undefined
-    const log = logged ? logFor(changedLogs, page.ordinal, false) : undefined
-    const pageBase = page.base
-    if (fieldCount === 2) {
-      for (let word = 0; word < saved.length; word++) {
-        let bits = saved[word]! | 0
-        if (bits === 0) continue
-        saved[word] = 0
-        const base = word << 5
-        if (bits === -1) {
-          for (let slot = base, end = base + 32; slot < end; slot++) {
-            const a0 = before[slot]!
-            const b0 = data[slot]!
-            const a1 = before[PAGE_SIZE + slot]!
-            const b1 = data[PAGE_SIZE + slot]!
-            if (a0 !== b0 || a1 !== b1) {
-              if ((a0 !== b0 && (a0 === a0 || b0 === b0)) || (a1 !== b1 && (a1 === a1 || b1 === b1))) {
-                if (changed[slot] !== now) {
-                  changed[slot] = now
-                  if (log !== undefined) appendLog(log, pageBase + slot, now)
-                }
-              }
-            }
-          }
-          continue
-        }
-        while (bits !== 0) {
-          const lowest = bits & -bits
-          const slot = base + 31 - Math.clz32(lowest)
-          bits ^= lowest
-          const a0 = before[slot]!
-          const b0 = data[slot]!
-          const a1 = before[PAGE_SIZE + slot]!
-          const b1 = data[PAGE_SIZE + slot]!
-          if (a0 !== b0 || a1 !== b1) {
-            if ((a0 !== b0 && (a0 === a0 || b0 === b0)) || (a1 !== b1 && (a1 === a1 || b1 === b1))) {
-              if (changed[slot] !== now) {
-                changed[slot] = now
-                if (log !== undefined) appendLog(log, pageBase + slot, now)
-              }
-            }
-          }
-        }
-      }
-      return
-    }
-    for (let word = 0; word < saved.length; word++) {
-      let bits = saved[word]! | 0
-      if (bits === 0) continue
-      saved[word] = 0
-      const base = word << 5
-      while (bits !== 0) {
-        const lowest = bits & -bits
-        const slot = base + 31 - Math.clz32(lowest)
-        bits ^= lowest
-        if (structSlotDiffers(before, data, slot, fieldCount)) {
-          if (changed[slot] !== now) {
-            changed[slot] = now
-            if (log !== undefined) appendLog(log, pageBase + slot, now)
-          }
-        }
-      }
-    }
   }
 
   /** Fast commit when nothing tracks changes on this ordinal and no checkpoint/phase is open. */
@@ -1441,11 +1217,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     transactionState.active = false
     for (let index = 0; index < savedCount; index++) {
       const page = savedPages[index]!
-      if (page.structData !== undefined) {
-        page.structData.set(page.beforeStruct!)
-        page.saved.fill(0)
-        continue
-      }
       const values = page.values
       const before = page.before!
       forEachSaved(page, (slot) => {
@@ -1465,12 +1236,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const savePhasePage = (page: Page): void => {
     page.phaseIn = phase
-    if (page.structData !== undefined) {
-      page.phaseStruct = page.beforeStruct!.slice()
-      page.phaseChanged = page.changed === emptyTicks ? emptyTicks : page.changed.slice()
-      phasePages.push(page)
-      return
-    }
     const values = page.values.slice()
     const numbers = page.numbers === emptyNumbers ? undefined : page.numbers.slice()
     const before = page.before!
@@ -1500,7 +1265,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     for (const page of phasePages) {
       page.phaseValues = undefined
       page.phaseNumbers = undefined
-      page.phaseStruct = undefined
       page.phaseChanged = undefined
     }
     phasePages.length = 0
@@ -1513,15 +1277,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const rollbackPhase = (): void => {
     for (const page of phasePages) {
-      if (page.structData !== undefined && page.phaseStruct !== undefined) {
-        page.structData.set(page.phaseStruct)
-      } else {
-        const values = page.values
-        const saved = page.phaseValues!
-        for (let slot = 0; slot < PAGE_SIZE; slot++) values[slot] = saved[slot]
-        if (page.phaseNumbers !== undefined) page.numbers.set(page.phaseNumbers)
-        else page.numbers = emptyNumbers
-      }
+      const values = page.values
+      const saved = page.phaseValues!
+      for (let slot = 0; slot < PAGE_SIZE; slot++) values[slot] = saved[slot]
+      if (page.phaseNumbers !== undefined) page.numbers.set(page.phaseNumbers)
+      else page.numbers = emptyNumbers
       if (page.phaseChanged === emptyTicks) page.changed = emptyTicks
       else ensureChangedTicks(page).set(page.phaseChanged!)
     }
@@ -1535,24 +1295,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const keptPage = (page: Page, shareAdded: boolean): KeptPage => {
     if (shareAdded && page.added !== emptyTicks) page.addedShared = true
-    if (page.structData !== undefined) {
-      return {
-        values: emptyValues,
-        numbers: emptyNumbers,
-        structData: page.structData.slice(),
-        present: page.present.slice(),
-        structLayout: structLayouts[page.ordinal],
-        added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
-        changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
-        count: page.count
-      }
-    }
     return {
       values: page.values === emptyValues ? emptyValues : page.values.slice(),
       numbers: page.numbers === emptyNumbers ? emptyNumbers : page.numbers.slice(),
-      structData: undefined,
-      present: undefined,
-      structLayout: undefined,
       added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
       changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
       count: page.count
@@ -1574,26 +1319,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const keepCommittedPage = (page: Page): void => {
     const mark = newestMark!
     page.keptIn = mark.id
-    if (page.structData !== undefined) {
-      if (page.added !== emptyTicks) page.addedShared = true
-      const kept: KeptPage = {
-        values: emptyValues,
-        numbers: emptyNumbers,
-        structData: page.beforeStruct!.slice(),
-        present: page.present.slice(),
-        structLayout: structLayouts[page.ordinal],
-        added: page.added,
-        changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
-        count: page.count
-      }
-      let pagesMap = mark.pages
-      if (pagesMap === undefined) {
-        pagesMap = new Map()
-        mark.pages = pagesMap
-      }
-      pagesMap.set(page, kept)
-      return
-    }
     const kept = keptPage(page, true)
     const values = kept.values
     let numbers = kept.numbers
@@ -1807,23 +1532,15 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       for (const [page, copy] of pages) {
         const ordinal = page.ordinal
         if (collectDiff) {
-          const curStruct = page.structData !== undefined
-          const copyStruct = copy.structData !== undefined
           const curValues = page.values
-          const curPresent = page.present
           const copyValues = copy.values
-          const copyPresent = copy.present
           const curChanged = page.changed
           const curAdded = page.added
           const markTick = mark.tick
           const base = page.base
           for (let slot = 0; slot < PAGE_SIZE; slot++) {
-            const before = curStruct
-              ? (curPresent[slot >>> 5]! & (1 << (slot & 31))) !== 0
-              : curValues[slot] !== ABSENT
-            const after = copyStruct
-              ? (copyPresent![slot >>> 5]! & (1 << (slot & 31))) !== 0
-              : copyValues[slot] !== ABSENT
+            const before = curValues[slot] !== ABSENT
+            const after = copyValues[slot] !== ABSENT
             const id = base + slot
             if (before && (curChanged === emptyTicks ? curAdded[slot]! : curChanged[slot]!) > markTick) {
               addTo(written!, ordinal, id)
@@ -1837,17 +1554,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             }
           }
         }
-        if (copy.structData !== undefined) {
-          page.values = emptyValues
-          page.numbers = emptyNumbers
-          page.structData = copy.structData.slice()
-          page.present = copy.present!.slice()
-        } else {
-          page.values = copy.values
-          page.numbers = copy.numbers
-          page.structData = undefined
-          page.present = emptyPresent
-        }
+        page.values = copy.values
+        page.numbers = copy.numbers
         page.added = copy.added
         page.addedShared = index > 0 && copy.added !== emptyTicks
         page.changed = copy.changed
@@ -2066,30 +1774,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const writeRecord = (record: EntityRecord, ordinal: number, value: unknown): void => {
-    const layout = structLayouts[ordinal]
     const page = ensurePage(ordinal, record.id)
     const slot = record.id & PAGE_MASK
-    if (layout !== undefined && page.structData !== undefined) {
-      const word = slot >>> 5
-      const bit = 1 << (slot & 31)
-      const present = page.present
-      const wasPresent = (present[word]! & bit) !== 0
-      if (!wasPresent) {
-        if (newestMark !== undefined) keepRecord(record.id)
-        present[word] = present[word]! | bit
-        page.count += 1
-        holdBit(record, ordinal)
-        memberCounts[ordinal] = memberCounts[ordinal]! + 1
-        bumpMembership(record, ordinal)
-        page.added[slot] = tick
-        if (hooks !== undefined && hookDepth === 0) hooks.inserted(record.id, ordinal, value)
-      } else if (hooks !== undefined && hookDepth === 0) {
-        hooks.overwritten(record.id, ordinal, readStructValue(page.structData, slot, layout), value)
-      }
-      writeStructSlot(page.structData, slot, value, layout)
-      stampChanged(page, slot)
-      return
-    }
     if (page.values[slot] === ABSENT) {
       if (newestMark !== undefined) keepRecord(record.id)
       page.count += 1
@@ -2383,24 +2069,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     for (let p = first; p <= last; p++) {
       const page = pages[p]
       if (page === undefined || page.count === 0) continue
+      const values = page.values
       const recPage = recordPages[p]
       if (recPage === undefined) continue
-      if (page.structData !== undefined) {
-        const present = page.present
-        for (let word = 0; word < present.length; word++) {
-          let bits = present[word]! | 0
-          if (bits === 0) continue
-          const base = word << 5
-          while (bits !== 0) {
-            const lowest = bits & -bits
-            const record = recPage[base + 31 - Math.clz32(lowest)]
-            if (record !== undefined) visit(record)
-            bits ^= lowest
-          }
-        }
-        continue
-      }
-      const values = page.values
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
         if (values[slot] !== ABSENT) {
           const record = recPage[slot]
@@ -2527,27 +2198,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const forEachJournaled = (visit: (id: number, ordinal: number, before: unknown, after: unknown) => void): void => {
     for (let index = 0; index < savedCount; index++) {
       const page = savedPages[index]!
-      if (page.structData !== undefined) {
-        const data = page.structData
-        const before = page.beforeStruct!
-        const saved = page.saved
-        const layout = structLayouts[page.ordinal]!
-        const fieldCount = layout.fieldCount
-        for (let word = 0; word < saved.length; word++) {
-          let bits = saved[word]! | 0
-          if (bits === 0) continue
-          const base = word << 5
-          while (bits !== 0) {
-            const lowest = bits & -bits
-            const slot = base + 31 - Math.clz32(lowest)
-            bits ^= lowest
-            if (structSlotDiffers(before, data, slot, fieldCount)) {
-              visit(page.base + slot, page.ordinal, readStructValue(before, slot, layout), readStructValue(data, slot, layout))
-            }
-          }
-        }
-        continue
-      }
       forEachSaved(page, (slot) => {
         if (savedDiffers(page, slot)) visit(page.base + slot, page.ordinal, savedValue(page, slot), slotValue(page, slot))
       })
@@ -2595,8 +2245,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
     },
     touchPage,
-    touchStructPage,
-    structLayoutOf: (ordinal: number): StructLayout | undefined => structLayouts[ordinal],
     writeOutsideTransaction,
     writeComponent,
     removeComponent,
@@ -2670,13 +2318,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     addedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
       const page = pageAt(ordinal, record.id)
       const slot = record.id & PAGE_MASK
-      return page !== undefined && slotPresent(page, slot) && page.added[slot]! > since
+      return page !== undefined && page.values[slot] !== ABSENT && page.added[slot]! > since
     },
     changedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
       const page = pageAt(ordinal, record.id)
       if (page === undefined) return false
       const slot = record.id & PAGE_MASK
-      if (!slotPresent(page, slot)) return false
+      if (page.values[slot] === ABSENT) return false
       const ticks = page.changed === emptyTicks ? page.added : page.changed
       return ticks[slot]! > since
     },

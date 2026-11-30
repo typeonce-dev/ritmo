@@ -2,13 +2,13 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Command from "@typeonce/ritmo/Command"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Req/Position")
-const Velocity = Descriptor.Component<{ readonly x: number }>()("Req/Velocity")
-const Body = Descriptor.Component<{}>()("Req/Body")
-const Player = Descriptor.Component<{}>()("Req/Player")
-const Noise = Descriptor.Component<number>()("Req/Noise")
-const A = Descriptor.Component<{}>()("Req/A")
-const B = Descriptor.Component<{}>()("Req/B")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Req/Position")
+const Velocity = Descriptor.TransientComponent<{ readonly x: number }>()("Req/Velocity")
+const Body = Descriptor.TransientComponent<{}>()("Req/Body")
+const Player = Descriptor.TransientComponent<{}>()("Req/Player")
+const Noise = Descriptor.TransientComponent<number>()("Req/Noise")
+const A = Descriptor.TransientComponent<{}>()("Req/A")
+const B = Descriptor.TransientComponent<{}>()("Req/B")
 
 const Core = Schema.fragment({ components: { Position, Velocity, Body, Noise, A, B } })
 // Cross-fragment: Gameplay requires components registered by Core.
@@ -51,7 +51,7 @@ describe("Schema.requires", () => {
 
   it("rejects a saved component requiring a transient one", () => {
     const Trail = Descriptor.TransientComponent<number>()("Req/Trail")
-    const Ghost = Descriptor.Component<{}>()("Req/Ghost")
+    const Ghost = Descriptor.Tag("Req/Ghost")
     const Shade = Descriptor.TransientComponent<{}>()("Req/Shade")
     // @ts-expect-error Req/Ghost requires Req/Trail, which is transient and not saved: make Req/Ghost transient too
     Schema.bind(Schema.fragment({ components: { Ghost, Trail }, requires: [Schema.requires(Ghost, Trail)] }), Root)

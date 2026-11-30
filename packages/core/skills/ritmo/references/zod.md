@@ -28,7 +28,7 @@ const Born = Descriptor.ConstructedComponent(codec(z.codec(z.iso.datetime(), z.d
 })))("Game/Born")
 ```
 
-Ritmo's own types enter by refining their underlying integer wire schema (not `z.unknown().refine(guard)`, which emits `{}` in JSON Schema and hides field changes from the save-schema fingerprint):
+Ritmo's own types enter by refining their underlying integer wire schema:
 
 - Deadline: `z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" })`
 - Handle: `z.int().min(1).refine(Entity.isHandle(Root)).meta({ description: "ritmo/Entity.Handle" })`

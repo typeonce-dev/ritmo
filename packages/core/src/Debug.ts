@@ -68,10 +68,10 @@
  */
 import type { FieldMeta } from "./Descriptor.ts"
 import type { HostClock } from "./HostClock.ts"
-import type * as Machine from "./Machine.ts"
+import type * as Machine from "./internal/modules/Machine.ts"
 import type * as Result from "./Result.ts"
-import type { MissingRuntimeRequirements, TickOrderViolation } from "./Runtime.ts"
-import type { ExecutableScheduleDefinition, FailureOf } from "./Schedule.ts"
+import type { MissingRuntimeRequirements, TickOrderViolation } from "./internal/modules/Runtime.ts"
+import type { ExecutableScheduleDefinition, FailureOf } from "./internal/modules/Schedule.ts"
 import type { Schema } from "./Schema.ts"
 
 /** Version of the description, dump, and trace formats. */
@@ -86,7 +86,9 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * named appear as `schedule#N` in traces (and in observed lints, as
    * `System (schedule#N, step K, unnamed)`) and are not described. Transition
    * schedules are named after their transition, for example
-   * `onEnter(Game/Flow=Playing)`. Naming again replaces earlier names.
+   * `onEnter(Game/Flow=Playing)`. Each call adds names: a name given again
+   * moves to the new schedule, and every other name stays (so a devtools
+   * session or lint target naming its schedules keeps the game's).
    */
   readonly nameSchedules: (
     schedules: Readonly<Record<string, ExecutableScheduleDefinition<S, any, Root, any, any>>>,
@@ -95,15 +97,22 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
   /**
    * Declares the events the host publishes with `runtime.send`, so
    * `describe()` counts them as written (`event-never-written`) before the
-   * first send happens. Events actually sent count as well. Declaring again
-   * replaces the list.
+   * first send happens. Events actually sent count as well. Each call adds
+   * to the earlier ones; nothing is undeclared.
+   *
+   * A game does not call this: it passes `hostEvents` to `Session.make` or
+   * to its lint target (`@typeonce/ritmo-devtools`), which call it.
    */
   readonly declareHostEvents: (events: ReadonlyArray<Schema.EventDescriptor<S>>) => void
   /**
    * Declares the events the host reads (`runtime.events(...)`, or a netcode
    * session's `session.events(...)`), so `describe()` counts them as read
    * (`event-never-read`): the lint target or devtools session does not run
-   * the host code that makes the readers. Declaring again replaces the list.
+   * the host code that makes the readers. Each call adds to the earlier
+   * ones; nothing is undeclared.
+   *
+   * A game does not call this: it passes `hostReads` to `Session.make` or to
+   * its lint target (`@typeonce/ritmo-devtools`), which call it.
    */
   readonly declareHostReads: (events: ReadonlyArray<Schema.EventDescriptor<S>>) => void
   /** The static description of the schema and the named schedules. */
@@ -198,10 +207,10 @@ export interface StepOutcome {
 
 /**
  * How a component or resource descriptor treats its values: `constructed`
- * values go through the descriptor's constructor, `transient` ones are left
- * out of snapshots, `plain` ones are neither.
+ * values go through the descriptor's schema and are saved, `transient` ones
+ * are left out of snapshots.
  */
-export type Storage = "constructed" | "transient" | "plain"
+export type Storage = "constructed" | "transient"
 
 /** One schema component, in `Description.components`. */
 export interface ComponentDescription {
@@ -353,8 +362,9 @@ export interface ScheduleDescription {
  * Read from declarations of the named schedules:
  * - `event-never-read` / `event-never-written`: an event with writers and no
  *   reader, or readers and no writer. Events declared with
- *   `declareHostEvents` or sent with `runtime.send(...)` count as written,
- *   and events declared with `declareHostReads` count as read.
+ *   `hostEvents` (a devtools session or lint target) or sent with
+ *   `runtime.send(...)` count as written, and events declared in `hostReads`
+ *   count as read.
  * - `next-state-never-applied`: next states are queued, but no schedule has
  *   an `applyStateTransitions(...)` marker.
  * - `resource-changed-never-written`: a `changedResource` read nobody writes.
@@ -362,6 +372,11 @@ export interface ScheduleDescription {
  * - `read-before-write` (`info`): a read placed before the first writer in
  *   the same schedule, so it sees the previous run's value.
  * - `component-never-read` (`info`): written, but read by no other system.
+ * - `transient-component-never-inserted`: in a game that saves entity data
+ *   (a component with a schema other than a tag, or a pinned save
+ *   fingerprint), a transient component a query requires that no system
+ *   inserts, on entities that also hold saved components: entities restored
+ *   from a save lack it, and those queries stop matching them.
  *
  * Also read from what the runtime has seen, so describe after the game has
  * run for a while:
@@ -385,9 +400,16 @@ export interface ScheduleDescription {
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
  *   {@link serviceLints}, with the service's severity.
- * - `use-numeric-record`: a `Descriptor.ConstructedComponent` whose Standard
- *   JSON Schema describes a flat record of 1–8 required plain numbers and no
- *   other properties, where `Descriptor.NumericRecord` should be used instead.
+ *
+ * Read from the saved schema (when the game has saved state, or pins a
+ * fingerprint in `Snapshot.migrations`):
+ * - `save-schema-undescribable`: a saved schema with no Standard JSON Schema.
+ * - `save-schema-unconstrained`: a part of a saved schema that admits any
+ *   value (`Schema.declare`, `z.custom`), whose changes the fingerprint
+ *   cannot see; the message names the field's path.
+ * - `save-schema-unpinned` / `save-schema-changed`: no fingerprint pinned,
+ *   or a pinned one the shape no longer has. Both appear only once every
+ *   saved schema is describable and constrained.
  */
 export interface Lint {
   readonly severity: "warning" | "info"
@@ -411,10 +433,11 @@ export interface Lint {
     | "save-schema-changed"
     | "save-schema-unpinned"
     | "save-schema-undescribable"
+    | "save-schema-unconstrained"
     | "queued-commands-unapplied"
     | "rendersync-written-renderable"
     | "render-writes-saved-world"
-    | "use-numeric-record"
+    | "transient-component-never-inserted"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */

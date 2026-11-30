@@ -10,7 +10,7 @@ import { makeWorld } from "@typeonce/ritmo/internal/world"
  * more than that, however much is published after it.
  */
 
-const Pos = Descriptor.Component<number>()("Graves/Pos")
+const Pos = Descriptor.TransientComponent<number>()("Graves/Pos")
 const Root = Schema.defineRoot("Graves")
 const Game = Schema.bind(Schema.fragment({ components: { Pos } }), Root)
 const Hit = Symbol("Graves/Hit")

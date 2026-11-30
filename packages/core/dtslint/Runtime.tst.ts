@@ -5,9 +5,14 @@ import * as Schedule from "@typeonce/ritmo/Schedule"
 import * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Time = Descriptor.Resource<number>()("Time")
-const Counter = Descriptor.Resource<number>()("Counter")
-const Phase = Descriptor.Resource<"Running" | "Paused">()("Phase")
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+declare const ScheduleValues: typeof import("../src/internal/modules/Schedule.ts")
+declare const SystemValues: typeof import("../src/internal/modules/System.ts")
+
+const Time = Descriptor.TransientResource<number>()("Time")
+const Counter = Descriptor.TransientResource<number>()("Counter")
+const Phase = Descriptor.TransientResource<"Running" | "Paused">()("Phase")
 const Viewport = Descriptor.ConstructedResource(Codecs.safeSize)("Viewport")
 const Camera = Descriptor.ConstructedResource(Codecs.safeVector)("Camera")
 const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("Logger")
@@ -25,36 +30,36 @@ const Game = Schema.bind(Schema.fragment({
 }), Root)
 const schema = Game.schema
 
-const ResourceSystem = System.System(
+const ResourceSystem = SystemValues.System(
   "RuntimeTypes/Resource",
   {
     schema,
     resources: {
-      time: System.readResource(Time)
+      time: SystemValues.readResource(Time)
     }
   },
   ({ resources }) =>
     { resources.time.get() }
 )
 
-const StateSystem = System.System(
+const StateSystem = SystemValues.System(
   "RuntimeTypes/State",
   {
     schema,
     resources: {
-      phase: System.readResource(Phase)
+      phase: SystemValues.readResource(Phase)
     }
   },
   ({ resources }) =>
     { resources.phase.get() }
 )
 
-const ServiceSystem = System.System(
+const ServiceSystem = SystemValues.System(
   "RuntimeTypes/Service",
   {
     schema,
     services: {
-      logger: System.service(Logger)
+      logger: SystemValues.service(Logger)
     }
   },
   ({ services }) =>
@@ -63,12 +68,12 @@ const ServiceSystem = System.System(
     }
 )
 
-const PrefixedServiceSystem = System.System(
+const PrefixedServiceSystem = SystemValues.System(
   "RuntimeTypes/PrefixedService",
   {
     schema,
     services: {
-      logger: System.service(PrefixedLogger)
+      logger: SystemValues.service(PrefixedLogger)
     }
   },
   ({ services }) =>
@@ -77,19 +82,19 @@ const PrefixedServiceSystem = System.System(
     }
 )
 
-const resourceSchedule = Schedule.Schedule(ResourceSystem)
+const resourceSchedule = ScheduleValues.Schedule(ResourceSystem)
 
-const stateSchedule = Schedule.Schedule(StateSystem)
+const stateSchedule = ScheduleValues.Schedule(StateSystem)
 
-const serviceSchedule = Schedule.Schedule(ServiceSystem)
+const serviceSchedule = ScheduleValues.Schedule(ServiceSystem)
 
-const prefixedServiceSchedule = Schedule.Schedule(PrefixedServiceSystem)
+const prefixedServiceSchedule = ScheduleValues.Schedule(PrefixedServiceSystem)
 
 describe("Runtime", () => {
   it("accepts initialization keyed by schema property names", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0,
@@ -109,9 +114,9 @@ describe("Runtime", () => {
   })
 
   it("make accepts raw values for constructed resources and returns a Result", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0,
@@ -134,9 +139,9 @@ describe("Runtime", () => {
   })
 
   it("make rejects Result-wrapped values for constructed resources", () => {
-    Runtime.make({
+    RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0,
@@ -147,9 +152,9 @@ describe("Runtime", () => {
   })
 
   it("rejects descriptor-name keys that are not schema keys", () => {
-    Runtime.make({
+    RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         // @ts-expect-error Object literal may only specify known properties, and 'Time' does not exist in type 'Partial<{ readonly
         Time: 1 / 60
@@ -169,9 +174,9 @@ describe("Runtime", () => {
   })
 
   it("rejects an unknown resource key next to known ones, naming it", () => {
-    Runtime.make({
+    RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         // @ts-expect-error Countr is not a resource key of this schema
@@ -192,9 +197,9 @@ describe("Runtime", () => {
   })
 
   it("rejects descriptor-name state keys that are not schema keys", () => {
-    Runtime.make({
+    RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         // @ts-expect-error Object literal may only specify known properties, and 'Phase' does not exist in type 'Partial<{ readonly
         Phase: "Running"
@@ -203,9 +208,9 @@ describe("Runtime", () => {
   })
 
   it("rejects schedules whose required service is missing from the runtime", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0,
@@ -218,9 +223,9 @@ describe("Runtime", () => {
   })
 
   it("rejects schedules whose required resource initialization is missing from the runtime", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services()
+      services: RuntimeValues.services()
     }).value
 
     // @ts-expect-error the runtime is missing resource Time
@@ -228,9 +233,9 @@ describe("Runtime", () => {
   })
 
   it("rejects schedules whose required state initialization is missing from the runtime", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0
@@ -242,9 +247,9 @@ describe("Runtime", () => {
   })
 
   it("propagates runtime requirement checks through app.update", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         DeltaTime: 1 / 60,
         Counter: 0,
@@ -257,10 +262,10 @@ describe("Runtime", () => {
   })
 
   it("accepts schedules whose requirements are fully satisfied", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(
-        Runtime.service(Logger, {
+      services: RuntimeValues.services(
+        RuntimeValues.service(Logger, {
           log(message) {
             expect(message).type.toBe<string>()
           }
@@ -277,10 +282,10 @@ describe("Runtime", () => {
   })
 
   it("accepts descriptor-based provisioning for prefixed service names", () => {
-    const runtime = Runtime.make({
+    const runtime = RuntimeValues.make({
       schema,
-      services: Runtime.services(
-        Runtime.service(PrefixedLogger, {
+      services: RuntimeValues.services(
+        RuntimeValues.service(PrefixedLogger, {
           log(message) {
             expect(message).type.toBe<string>()
           }
@@ -297,7 +302,7 @@ describe("Runtime", () => {
   })
 
   it("rejects raw service objects so descriptor names cannot drift", () => {
-    Runtime.make({
+    RuntimeValues.make({
       schema,
       // @ts-expect-error Property '[runtimeServicesTypeId]' is missing in type '{ Logger: { log(_message: string): void; }; }' but
       services: {
@@ -309,7 +314,7 @@ describe("Runtime", () => {
   })
 
   it("rejects non-service descriptors in Runtime.services", () => {
-    Runtime.service(
+    RuntimeValues.service(
       // @ts-expect-error Type '"resource"' is not assignable to type '"service"'.
       Time,
       1 / 60
@@ -317,7 +322,7 @@ describe("Runtime", () => {
   })
 
   it("rejects the old tuple entry syntax", () => {
-    Runtime.services(
+    RuntimeValues.services(
       // @ts-expect-error Type '(Descriptor<"service", "Logger", { readonly log: (message: string) => void; }> | { log(_message
       [Logger, {
         log(_message: string) {}
@@ -328,31 +333,17 @@ describe("Runtime", () => {
 
 describe("Runtime snapshots", () => {
   const Root = Schema.defineRoot("SnapshotTypes")
-  const Label = Descriptor.Component<string>()("SnapshotTypes/Label")
+  const Label = Descriptor.TransientComponent<string>()("SnapshotTypes/Label")
   const Place = Descriptor.ConstructedComponent(Codecs.safeVector)("SnapshotTypes/Place")
   const Sprite = Descriptor.TransientComponent<{ readonly frame: number }>()("SnapshotTypes/Sprite")
   const Frame = Descriptor.TransientResource<number>()("SnapshotTypes/Frame")
-  const Score = Descriptor.Resource<number>()("SnapshotTypes/Score")
 
-  it("exposes snapshot, checksum, and restore only when every value can be validated on load", () => {
-    const Valid = Schema.bind(Schema.fragment({ components: { Place, Sprite }, resources: { Frame } }), Root)
-    const valid = Valid.Runtime.make({ services: Valid.Runtime.services(), resources: { Frame: 0 } }).value
-    expect(valid.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
-    expect(valid.restore(null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
-    expect(valid.checksum()).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
-
-    const Invalid = Schema.bind(Schema.fragment({ components: { Place, Label }, resources: { Score } }), Root)
-    const invalid = Invalid.Runtime.make({ services: Invalid.Runtime.services(), resources: { Score: 0 } }).value
-    expect(invalid.snapshot).type.toBe<{
-      readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema (validated on load) or a Transient* one (not saved)"
-      readonly "SnapshotTypes/Score needs a schema": "Use a Constructed* descriptor given a Standard Schema (validated on load) or a Transient* one (not saved)"
-    }>()
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.snapshot()
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.restore(null)
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.checksum()
+  it("snapshot, checksum, and restore take every schema: saved and transient values alike", () => {
+    const Mixed = Schema.bind(Schema.fragment({ components: { Place, Sprite }, resources: { Frame } }), Root)
+    const mixed = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Frame: 0 } }).value
+    expect(mixed.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(mixed.restore(null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
+    expect(mixed.checksum()).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
   })
 
   it("saves components with a schema and guards stored handles", () => {
@@ -420,17 +411,17 @@ describe("Runtime.services and Runtime.machines", () => {
   const silent = { log: (_: string) => {} }
 
   it("collects one provision per service and machine", () => {
-    expect(Runtime.services(Runtime.service(Logger, silent), Runtime.service(PrefixedLogger, silent))).type.toBe<
+    expect(RuntimeValues.services(RuntimeValues.service(Logger, silent), RuntimeValues.service(PrefixedLogger, silent))).type.toBe<
       Runtime.RuntimeServices<{ readonly Logger: { readonly log: (message: string) => void }; readonly "RuntimeTypes/Logger": { readonly log: (message: string) => void } }>
     >()
-    expect(Runtime.machines(Runtime.machine(Flow, { _tag: "Menu" }))).type.toBe<Runtime.RuntimeMachines<{ readonly "RuntimeTypes/Flow": { readonly _tag: "Menu" } | { readonly _tag: "Playing" } }>>()
+    expect(RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Menu" }))).type.toBe<Runtime.RuntimeMachines<{ readonly "RuntimeTypes/Flow": { readonly _tag: "Menu" } | { readonly _tag: "Playing" } }>>()
   })
 
   it("rejects a service or machine provided twice", () => {
     // @ts-expect-error Logger is provided twice: keep one Game.Runtime.service(...) for it
-    Runtime.services(Runtime.service(Logger, silent), Runtime.service(Logger, silent))
+    RuntimeValues.services(RuntimeValues.service(Logger, silent), RuntimeValues.service(Logger, silent))
     // @ts-expect-error RuntimeTypes/Flow is provided twice: keep one Game.Runtime.machine(...) for it
-    Runtime.machines(Runtime.machine(Flow, { _tag: "Menu" }), Runtime.machine(Flow, { _tag: "Playing" }))
+    RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Menu" }), RuntimeValues.machine(Flow, { _tag: "Playing" }))
   })
 })
 

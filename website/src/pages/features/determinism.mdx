@@ -55,7 +55,7 @@ In a system it is ordinary code with two different imports:
 ```ts twoslash title="gust.ts"
 import { Descriptor, Ops, Random, Schema } from "@typeonce/ritmo"
 const Rng = Descriptor.ConstructedResource(Random.codec)("Game/Rng")
-const Wind = Descriptor.Resource<{ readonly x: number; readonly y: number }>()("Game/Wind")
+const Wind = Descriptor.TransientResource<{ readonly x: number; readonly y: number }>()("Game/Wind")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Rng, Wind } }), Root)
 // ---cut---
@@ -107,7 +107,7 @@ in the world after every frame.
 ```ts twoslash title="determinism.test.ts"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Determinism } from "@typeonce/ritmo-devtools"
-const Score = Descriptor.Resource<number>()("Game/Score")
+const Score = Descriptor.TransientResource<number>()("Game/Score")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Score } }), Root)
 const update = Game.Schedule()

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Command from "@typeonce/ritmo/Command"
 
-const Boss = Descriptor.Component<{}>()("StaleTarget/Boss")
-const Mark = Descriptor.Component<{}>()("StaleTarget/Mark")
+const Boss = Descriptor.TransientComponent<{}>()("StaleTarget/Boss")
+const Mark = Descriptor.TransientComponent<{}>()("StaleTarget/Mark")
 const Root = Schema.defineRoot("StaleTarget")
 const Game = Schema.bind(Schema.fragment({ components: { Boss, Mark } }), Root)
 const Bosses = Game.Inspector("StaleTarget/Bosses", { queries: { bosses: Game.Query({ selection: { boss: Game.Query.read(Boss) } }) } }, ({ queries }) => queries.bosses.each().length)

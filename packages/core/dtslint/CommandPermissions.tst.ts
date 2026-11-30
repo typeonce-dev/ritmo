@@ -3,10 +3,10 @@ import type * as Command from "@typeonce/ritmo/Command"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Perms/Position")
-const Enemy = Descriptor.Component<{}>()("Perms/Enemy")
-const Noise = Descriptor.Component<number>()("Perms/Noise")
-const Turned = Descriptor.Component<{ readonly seconds: number }>()("Perms/Turned")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Perms/Position")
+const Enemy = Descriptor.TransientComponent<{}>()("Perms/Enemy")
+const Noise = Descriptor.TransientComponent<number>()("Perms/Noise")
+const Turned = Descriptor.TransientComponent<{ readonly seconds: number }>()("Perms/Turned")
 const { relation: ChildOf } = Descriptor.Hierarchy("Perms/ChildOf", "Perms/Children")
 const Root = Schema.defineRoot("Perms")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Enemy, Noise, Turned }, relations: { ChildOf } }), Root)
@@ -203,7 +203,7 @@ describe("declared commands", () => {
   })
 
   it("accepts only the game's own components in permissions", () => {
-    const Foreign = Descriptor.Component<number>()("Perms/Foreign")
+    const Foreign = Descriptor.TransientComponent<number>()("Perms/Foreign")
     expect(Game.System.spawns).type.not.toBeCallableWith(Foreign)
     expect(Game.System.spawns).type.toBeCallableWith(Position)
   })

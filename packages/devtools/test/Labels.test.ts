@@ -5,8 +5,8 @@ import { Desync, Determinism, Format, Invariant, Session } from "@typeonce/ritmo
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Labels/Position")
-const Health = Descriptor.Component<number>()("Labels/Health")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Labels/Position")
+const Health = Descriptor.TransientComponent<number>()("Labels/Health")
 const Player = Descriptor.Tag("Labels/Player")
 const Slime = Descriptor.Tag("Labels/Slime")
 const Root = Schema.defineRoot("Labels")

@@ -3,45 +3,45 @@ import type { Library } from "./cases.ts"
 
 // Ritmo runs every case as a game would: declared systems in a schedule, one
 // `runtime.tick(...)` per operation, commands landing at `applyDeferred()`.
-const A = Descriptor.Component<number>()("Bench/A")
-const B = Descriptor.Component<number>()("Bench/B")
-const C = Descriptor.Component<number>()("Bench/C")
-const D = Descriptor.Component<number>()("Bench/D")
-const E = Descriptor.Component<number>()("Bench/E")
-const Data = Descriptor.Component<number>()("Bench/Data")
+const A = Descriptor.TransientComponent<number>()("Bench/A")
+const B = Descriptor.TransientComponent<number>()("Bench/B")
+const C = Descriptor.TransientComponent<number>()("Bench/C")
+const D = Descriptor.TransientComponent<number>()("Bench/D")
+const E = Descriptor.TransientComponent<number>()("Bench/E")
+const Data = Descriptor.TransientComponent<number>()("Bench/Data")
 
 // frag_iter's 26 shapes: one tag each, plus Data
 const Tags = {
-  TagA: Descriptor.Component<{}>()("Bench/TagA"),
-  TagB: Descriptor.Component<{}>()("Bench/TagB"),
-  TagC: Descriptor.Component<{}>()("Bench/TagC"),
-  TagD: Descriptor.Component<{}>()("Bench/TagD"),
-  TagE: Descriptor.Component<{}>()("Bench/TagE"),
-  TagF: Descriptor.Component<{}>()("Bench/TagF"),
-  TagG: Descriptor.Component<{}>()("Bench/TagG"),
-  TagH: Descriptor.Component<{}>()("Bench/TagH"),
-  TagI: Descriptor.Component<{}>()("Bench/TagI"),
-  TagJ: Descriptor.Component<{}>()("Bench/TagJ"),
-  TagK: Descriptor.Component<{}>()("Bench/TagK"),
-  TagL: Descriptor.Component<{}>()("Bench/TagL"),
-  TagM: Descriptor.Component<{}>()("Bench/TagM"),
-  TagN: Descriptor.Component<{}>()("Bench/TagN"),
-  TagO: Descriptor.Component<{}>()("Bench/TagO"),
-  TagP: Descriptor.Component<{}>()("Bench/TagP"),
-  TagQ: Descriptor.Component<{}>()("Bench/TagQ"),
-  TagR: Descriptor.Component<{}>()("Bench/TagR"),
-  TagS: Descriptor.Component<{}>()("Bench/TagS"),
-  TagT: Descriptor.Component<{}>()("Bench/TagT"),
-  TagU: Descriptor.Component<{}>()("Bench/TagU"),
-  TagV: Descriptor.Component<{}>()("Bench/TagV"),
-  TagW: Descriptor.Component<{}>()("Bench/TagW"),
-  TagX: Descriptor.Component<{}>()("Bench/TagX"),
-  TagY: Descriptor.Component<{}>()("Bench/TagY"),
-  TagZ: Descriptor.Component<{}>()("Bench/TagZ"),
+  TagA: Descriptor.TransientComponent<{}>()("Bench/TagA"),
+  TagB: Descriptor.TransientComponent<{}>()("Bench/TagB"),
+  TagC: Descriptor.TransientComponent<{}>()("Bench/TagC"),
+  TagD: Descriptor.TransientComponent<{}>()("Bench/TagD"),
+  TagE: Descriptor.TransientComponent<{}>()("Bench/TagE"),
+  TagF: Descriptor.TransientComponent<{}>()("Bench/TagF"),
+  TagG: Descriptor.TransientComponent<{}>()("Bench/TagG"),
+  TagH: Descriptor.TransientComponent<{}>()("Bench/TagH"),
+  TagI: Descriptor.TransientComponent<{}>()("Bench/TagI"),
+  TagJ: Descriptor.TransientComponent<{}>()("Bench/TagJ"),
+  TagK: Descriptor.TransientComponent<{}>()("Bench/TagK"),
+  TagL: Descriptor.TransientComponent<{}>()("Bench/TagL"),
+  TagM: Descriptor.TransientComponent<{}>()("Bench/TagM"),
+  TagN: Descriptor.TransientComponent<{}>()("Bench/TagN"),
+  TagO: Descriptor.TransientComponent<{}>()("Bench/TagO"),
+  TagP: Descriptor.TransientComponent<{}>()("Bench/TagP"),
+  TagQ: Descriptor.TransientComponent<{}>()("Bench/TagQ"),
+  TagR: Descriptor.TransientComponent<{}>()("Bench/TagR"),
+  TagS: Descriptor.TransientComponent<{}>()("Bench/TagS"),
+  TagT: Descriptor.TransientComponent<{}>()("Bench/TagT"),
+  TagU: Descriptor.TransientComponent<{}>()("Bench/TagU"),
+  TagV: Descriptor.TransientComponent<{}>()("Bench/TagV"),
+  TagW: Descriptor.TransientComponent<{}>()("Bench/TagW"),
+  TagX: Descriptor.TransientComponent<{}>()("Bench/TagX"),
+  TagY: Descriptor.TransientComponent<{}>()("Bench/TagY"),
+  TagZ: Descriptor.TransientComponent<{}>()("Bench/TagZ"),
 }
 
-const Position = Descriptor.NumericRecord("Bench/Position", ["x", "y"])
-const Velocity = Descriptor.NumericRecord("Bench/Velocity", ["x", "y"])
+const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Bench/Position")
+const Velocity = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Bench/Velocity")
 
 const Root = Schema.defineRoot("Bench")
 const Game = Schema.bind(Schema.fragment({ components: { A, B, C, D, E, Data, Position, Velocity, ...Tags } }), Root)

@@ -4,7 +4,7 @@ import type { ESTree } from "@oxlint/plugins"
 import { docsUrl, propertyName, stringValue } from "../internal/ast.ts"
 
 /** Descriptor constructors called with the name directly: `Descriptor.Tag("Game/Player")`. */
-const directDescriptors = new Set(["Tag", "EntityState", "NumericRecord", "Hierarchy", "Relation"])
+const directDescriptors = new Set(["Tag", "EntityState", "Hierarchy", "Relation"])
 
 /** Schema-bound constructors whose first argument is the name: `Game.System("Game/Move", ...)`. */
 const boundConstructors = new Set(["System", "StateMachine", "EntityScope"])
@@ -18,7 +18,7 @@ const isModuleCall = (callee: ESTree.Node, module: string): callee is ESTree.Mem
 /** The string literals in `node` that Ritmo registers as names. */
 const namesIn = (node: ESTree.CallExpression): ReadonlyArray<ESTree.Node> => {
   const callee = node.callee
-  // Descriptor.Component<T>()("Name"), Descriptor.ConstructedResource(codec)("Name")
+  // Descriptor.TransientComponent<T>()("Name"), Descriptor.ConstructedResource(codec)("Name")
   if (callee.type === "CallExpression" && isModuleCall(callee.callee, "Descriptor")) return node.arguments.slice(0, 1)
   if (callee.type !== "MemberExpression") return []
   const method = propertyName(callee)

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 type V = { readonly x: number; readonly y: number; readonly vx?: number }
-const Vec = Descriptor.Component<V>()("Repro/Vec")
+const Vec = Descriptor.TransientComponent<V>()("Repro/Vec")
 const Root = Schema.defineRoot("Repro")
 const Game = Schema.bind(Schema.fragment({ components: { Vec } }), Root)
 const Write = Game.Query({ selection: { v: Game.Query.write(Vec) } })

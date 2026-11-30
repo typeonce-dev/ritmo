@@ -18,12 +18,12 @@
  *
  * @example
  * ```ts
- * declare const seed: number
+ * declare const hz: number
  * declare const cellSize: number
  * // ---cut---
  * // Validate several authored inputs and keep every failure explicit.
  * const built = Result.all({
- *   rng: Random.result(seed),
+ *   step: Clock.hzRaw(hz),
  *   paths: FlowField.make(cellSize)
  * })
  * ```
@@ -106,9 +106,9 @@ export const failure: <Error>(error: Error) => Failure<Error> = internal.failure
  *
  * @example
  * ```ts
- * declare const seed: number
+ * declare const hz: number
  * // ---cut---
- * const label = Result.match(Random.result(seed), {
+ * const label = Result.match(Clock.hzRaw(hz), {
  *   onSuccess: () => "ok",
  *   onFailure: () => "invalid"
  * })
@@ -134,10 +134,10 @@ export const match: <Value, Error, SuccessReturn, FailureReturn>(
  *
  * @example
  * ```ts
- * declare const seed: number
+ * declare const hz: number
  * // ---cut---
  * const setup = Result.all({
- *   rng: Random.result(seed),
+ *   step: Clock.hzRaw(hz),
  *   paths: FlowField.make(30)
  * })
  * ```

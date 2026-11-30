@@ -2,9 +2,12 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 
-const Freeze = Descriptor.Resource<{ readonly remaining: number }>()("CheckTypes/Freeze")
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+
+const Freeze = Descriptor.TransientResource<{ readonly remaining: number }>()("CheckTypes/Freeze")
 const Enemy = Descriptor.Tag("CheckTypes/Enemy")
-const Health = Descriptor.Component<number>()("CheckTypes/Health")
+const Health = Descriptor.TransientComponent<number>()("CheckTypes/Health")
 const Ping = Descriptor.Event<number>()("CheckTypes/Ping")
 const Clock = Descriptor.Service<{ readonly now: () => number }>()("CheckTypes/Clock")
 
@@ -12,7 +15,7 @@ const Root = Schema.defineRoot("CheckTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Enemy, Health }, resources: { Freeze }, events: { Ping } }), Root)
 const Flow = Game.StateMachine("CheckTypes/Flow", { Playing: {}, Over: {} })
 
-const OtherFreeze = Descriptor.Resource<number>()("CheckTypes/OtherFreeze")
+const OtherFreeze = Descriptor.TransientResource<number>()("CheckTypes/OtherFreeze")
 const OtherRoot = Schema.defineRoot("CheckTypes/Other")
 const Other = Schema.bind(Schema.fragment({ resources: { OtherFreeze } }), OtherRoot)
 const OtherFlow = Other.StateMachine("CheckTypes/OtherFlow", { A: {}, B: {} })
@@ -60,15 +63,15 @@ describe("Game.Condition.check", () => {
 
   it("rejects queries that write or filter on changes", () => {
     Game.Condition.check("writeQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: WriteAccess<Descriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error Type 'QuerySpec<{ readonly health: WriteAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
       queries: { enemies: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
     }, () => true)
     Game.Condition.check("changedQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<Descriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
       queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
     }, () => true)
     Game.Condition.check("addedQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<Descriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
       queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)] }) }
     }, () => true)
   })
@@ -88,16 +91,16 @@ describe("Game.Condition.check", () => {
     const gatedSystem = Game.System("CheckTypes/Gated", { when: [Game.Condition.not(frozen)] }, () => {})
     const group = Game.Schedule.when([Game.Condition.and(frozen, Game.Condition.inState(Flow, "Playing"))], Noop)
 
-    const withoutFreeze = Game.Runtime.make({ services: Runtime.services(), machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" })) }).value
+    const withoutFreeze = Game.Runtime.make({ services: RuntimeValues.services(), machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" })) }).value
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(Game.Schedule(gatedSystem))
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(group)
 
     const ready = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: { Freeze: { remaining: 0 } },
-      machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" }))
+      machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" }))
     }).value
     expect(ready.tick(Game.Schedule(gatedSystem, group)).ok).type.toBe<boolean>()
   })
@@ -108,7 +111,7 @@ describe("Game.Condition.check", () => {
     const pausedGroup = Game.Schedule.pauseWhile([frozen, Game.Condition.inState(Flow, "Playing")], Noop)
     expect(pausedGroup).type.toBe(Game.Schedule.when([frozen, Game.Condition.inState(Flow, "Playing")], Noop))
 
-    const withoutFreeze = Game.Runtime.make({ services: Runtime.services(), machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" })) }).value
+    const withoutFreeze = Game.Runtime.make({ services: RuntimeValues.services(), machines: RuntimeValues.machines(RuntimeValues.machine(Flow, { _tag: "Playing" })) }).value
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze
     withoutFreeze.tick(Game.Schedule(pausedSystem))
     // @ts-expect-error the runtime is missing resource CheckTypes/Freeze

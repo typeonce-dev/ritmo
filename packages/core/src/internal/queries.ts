@@ -15,15 +15,15 @@
  */
 import type { Descriptor } from "../Descriptor.ts"
 import * as DescriptorModule from "../Descriptor.ts"
-import type * as Entity from "../Entity.ts"
-import * as Query from "../Query.ts"
-import type * as Relation from "../Relation.ts"
+import type * as Entity from "./modules/Entity.ts"
+import * as Query from "./modules/Query.ts"
+import type * as Relation from "./modules/Relation.ts"
 import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { EntityRecord, StructLayout, World } from "./world.ts"
-import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK, slotPresent } from "./world.ts"
+import type { EntityRecord, World } from "./world.ts"
+import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -244,7 +244,7 @@ export const makeQueryEngine = (world: World) => {
       DescriptorModule.hasConstructor(candidate) ? "constructed" : undefined,
       DescriptorModule.isImmutable(candidate) ? "immutable" : undefined,
       DescriptorModule.isTransient(candidate) ? "transient" : undefined
-    ].filter((trait) => trait !== undefined).join(", ") || "plain"
+    ].filter((trait) => trait !== undefined).join(", ")
     const expected = traits(registered)
     const actual = traits(descriptor)
     if (expected !== actual) {
@@ -527,15 +527,15 @@ export const makeQueryEngine = (world: World) => {
     return ids.length === 0 ? undefined : ids
   }
 
-  /** The accessor of a slot. `numeric` / `structLayout` pick the specialized class. */
-  const makeAccessor = (plan: SlotPlan, stamp: Cells.Stamp, numeric: boolean, structLayout: StructLayout | undefined): unknown => {
+  /** The accessor of a slot. `numeric` picks the class that sees numbers. */
+  const makeAccessor = (plan: SlotPlan, stamp: Cells.Stamp, numeric: boolean): unknown => {
     switch (plan.mode) {
       case "read":
-        return Cells.readAccessor(world, plan.ordinal, stamp, numeric, structLayout)
+        return Cells.readAccessor(world, plan.ordinal, stamp, numeric)
       case "write":
-        return Cells.writeAccessor(world, plan.ordinal, stamp, numeric, structLayout, plan.constructor, plan.entityState)
+        return Cells.writeAccessor(world, plan.ordinal, stamp, numeric, plan.constructor, plan.entityState)
       case "optional":
-        return Cells.optionalAccessor(world, plan.ordinal, stamp, structLayout)
+        return Cells.optionalAccessor(world, plan.ordinal, stamp)
       case "readRelation":
       case "optionalRelation": {
         const target = (id: number) => {
@@ -717,8 +717,6 @@ export const makeQueryEngine = (world: World) => {
       }
     } else {
       let values: Array<unknown> | undefined
-      let present: Uint32Array | undefined
-      let isStruct = false
       for (let i = 0; i < len; i++) {
         const record = baseRecords[i]!
         const id = record.id
@@ -728,24 +726,14 @@ export const makeQueryEngine = (world: World) => {
           const page = pages[idx]
           if (page === undefined) {
             values = undefined
-            present = undefined
-            isStruct = false
             ticks = undefined
-          } else if (page.structData !== undefined) {
-            values = undefined
-            present = page.present
-            isStruct = true
-            ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
           } else {
             values = page.values
-            present = undefined
-            isStruct = false
             ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
           }
         }
         const slot = id & PAGE_MASK
-        const has = isStruct ? (present![slot >>> 5]! & (1 << (slot & 31))) !== 0 : values !== undefined && values[slot] !== ABSENT
-        if (has && ticks![slot]! > since) result.push(record)
+        if (values !== undefined && values[slot] !== ABSENT && ticks![slot]! > since) result.push(record)
       }
     }
     return result
@@ -907,7 +895,7 @@ export const makeQueryEngine = (world: World) => {
       const page = pages[id >>> PAGE_BITS]
       if (page === undefined) continue
       const slot = id & PAGE_MASK
-      if (!slotPresent(page, slot)) continue
+      if (page.values[slot] === ABSENT) continue
       const ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
       if (ticks[slot]! <= since) continue
       if (id < prev) sorted = false
@@ -960,16 +948,8 @@ export const makeQueryEngine = (world: World) => {
     const made: Record<string, unknown> = {}
     const accessors: Array<{ reset(): void }> = []
     for (const plan of state.slots) {
-      const structLayout =
-        plan.mode === "read" || plan.mode === "write" || plan.mode === "optional"
-          ? world.structLayoutOf(plan.ordinal)
-          : undefined
-      const numeric =
-        structLayout === undefined &&
-        (plan.mode === "read" || plan.mode === "write") &&
-        first !== undefined &&
-        typeof world.valueAt(first, plan.ordinal) === "number"
-      const accessor = makeAccessor(plan, state.handout, numeric, structLayout)
+      const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
+      const accessor = makeAccessor(plan, state.handout, numeric)
       made[plan.slot] = accessor
       if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") accessors.push(accessor as { reset(): void })
     }

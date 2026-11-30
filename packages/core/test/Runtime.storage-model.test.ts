@@ -19,9 +19,6 @@ import { number as finiteNumber, struct } from "./codecs.ts"
  *   fields, non-plain class instances, arrays, symbols, null, undefined, NaN, -0)
  * - `Descriptor.ConstructedComponent` (with optional `vx` field, `set`/`update`
  *   /`setRaw`/`updateRaw`/`entryRaw`, saveable snapshot/restore)
- * - `Descriptor.NumericRecord` (2-field XY and 4-field generic planar
- *   `Float64Array` storage, `set`/`update`/`setRaw`/`updateRaw`/`entryRaw`,
- *   equal-value rewrites, same-object writebacks, NaN, -0)
  * - >32 component ordinals (`heldExtra`), shared structural/changed caches,
  *   failed and throwing systems, transition phases, checkpoints & rewinds,
  *   checksums, and cross-mode snapshot/restore (release → debug & debug → release).
@@ -42,7 +39,6 @@ type CellValue = number | { readonly a: number; readonly tag: string } | NonPlai
 type WideVecValue = { readonly x: number; readonly y: number; readonly vx?: number } | NonPlainVec | string
 type OptRecValue = { readonly x: number; readonly y: number; readonly vx?: number }
 type XYValue = { readonly x: number; readonly y: number }
-type QuadValue = { readonly a: number; readonly b: number; readonly c: number; readonly d: number }
 
 const optRecSchema = {
   "~standard": {
@@ -65,8 +61,6 @@ const Cell = Descriptor.TransientComponent<CellValue>()("Model/Cell")
 const Left = Descriptor.TransientComponent<true>()("Model/Left")
 const Right = Descriptor.TransientComponent<true>()("Model/Right")
 const WideVec = Descriptor.TransientComponent<WideVecValue>()("Model/WideVec")
-const NumXY = Descriptor.NumericRecord("Model/NumXY", ["x", "y"])
-const NumQuad = Descriptor.NumericRecord("Model/NumQuad", ["a", "b", "c", "d"])
 const OptRec = Descriptor.ConstructedComponent(optRecSchema)("Model/OptRec")
 const PlainConstructed = Descriptor.ConstructedComponent(struct({ x: finiteNumber, y: finiteNumber }))("Model/PlainConstructed")
 
@@ -85,7 +79,7 @@ const High = Descriptor.TransientComponent<number>()("Model/High")
 const HighExcl = Descriptor.Tag("Model/HighExcl")
 const Root = Schema.defineRoot("Model")
 const Game = Schema.bind(
-  Schema.fragment({ components: { Cell, Left, Right, WideVec, NumXY, NumQuad, OptRec, PlainConstructed, ...Pads, High, HighExcl } }),
+  Schema.fragment({ components: { Cell, Left, Right, WideVec, OptRec, PlainConstructed, ...Pads, High, HighExcl } }),
   Root
 )
 const Flow = Game.StateMachine("Model/Flow", { A: {}, B: {} })
@@ -129,17 +123,10 @@ type XYSpec =
   | { readonly kind: "sameRef" }
   | { readonly kind: "invalidRaw" }
 
-type QuadSpec =
-  | { readonly kind: "quad"; readonly a: number; readonly b: number; readonly c: number; readonly d: number }
-  | { readonly kind: "equalCopy" }
-  | { readonly kind: "sameRef" }
-
 type Op =
   | { readonly kind: "read"; readonly id: Id }
   | { readonly kind: "cellWrite"; readonly mode: "set" | "update"; readonly via: Via; readonly id: Id; readonly spec: ValueSpec }
   | { readonly kind: "wideWrite"; readonly mode: "set" | "update"; readonly id: Id; readonly spec: WideSpec }
-  | { readonly kind: "numXYWrite"; readonly mode: "set" | "update" | "setRaw" | "updateRaw"; readonly id: Id; readonly spec: XYSpec }
-  | { readonly kind: "numQuadWrite"; readonly mode: "set" | "update" | "setRaw" | "updateRaw"; readonly id: Id; readonly spec: QuadSpec }
   | { readonly kind: "optRecWrite"; readonly mode: "set" | "update" | "setRaw" | "updateRaw"; readonly id: Id; readonly spec: OptRecSpec }
   | { readonly kind: "plainConstructedWrite"; readonly mode: "set" | "update" | "setRaw"; readonly id: Id; readonly spec: XYSpec }
   | { readonly kind: "highSet"; readonly id: Id; readonly value: number }
@@ -149,8 +136,6 @@ type Command =
       readonly kind: "spawn"
       readonly cell: ValueSpec
       readonly wide: WideSpec
-      readonly numXY: XYValue
-      readonly numQuad: QuadValue
       readonly optRec: OptRecValue
       readonly plainConstructed: XYValue
       readonly useEntryRaw: boolean
@@ -163,15 +148,12 @@ type Command =
       readonly kind: "spawnAndMutate"
       readonly cell: ValueSpec
       readonly nextCell: ValueSpec
-      readonly numXY: XYValue
       readonly despawnSameRun: boolean
     }
   | { readonly kind: "insertCell"; readonly id: Id; readonly spec: ValueSpec }
   | { readonly kind: "removeCell"; readonly id: Id }
   | { readonly kind: "insertWide"; readonly id: Id; readonly spec: WideSpec }
   | { readonly kind: "removeWide"; readonly id: Id }
-  | { readonly kind: "insertNumXY"; readonly id: Id; readonly value: XYValue; readonly raw: boolean }
-  | { readonly kind: "removeNumXY"; readonly id: Id }
   | { readonly kind: "insertOptRec"; readonly id: Id; readonly value: OptRecValue; readonly raw: boolean }
   | { readonly kind: "removeOptRec"; readonly id: Id }
   | { readonly kind: "insertHigh"; readonly id: Id; readonly value: number }
@@ -192,11 +174,6 @@ const ReadRight = Game.Query({ selection: { x: Game.Query.read(Cell) }, with: [R
 const WriteWide = Game.Query({ selection: { v: Game.Query.write(WideVec) } })
 const ReadWide = Game.Query({ selection: { v: Game.Query.read(WideVec) } })
 const OptWide = Game.Query({ selection: { v: Game.Query.optional(WideVec) } })
-const WriteNumXY = Game.Query({ selection: { v: Game.Query.write(NumXY) } })
-const ReadNumXY = Game.Query({ selection: { v: Game.Query.read(NumXY) } })
-const OptNumXY = Game.Query({ selection: { v: Game.Query.optional(NumXY) } })
-const WriteNumQuad = Game.Query({ selection: { v: Game.Query.write(NumQuad) } })
-const ReadNumQuad = Game.Query({ selection: { v: Game.Query.read(NumQuad) } })
 const WriteOptRec = Game.Query({ selection: { v: Game.Query.write(OptRec) } })
 const ReadOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) } })
 const WritePlainC = Game.Query({ selection: { v: Game.Query.write(PlainConstructed) } })
@@ -211,13 +188,9 @@ const ChangedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filter
 const ChangedCellPeer = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] })
 const ChangedWide = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Game.Query.changed(WideVec)] })
 const ChangedWidePeer = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Game.Query.changed(WideVec)] })
-const ChangedNumXY = Game.Query({ selection: { v: Game.Query.read(NumXY) }, filters: [Game.Query.changed(NumXY)] })
-const ChangedNumXYPeer = Game.Query({ selection: { v: Game.Query.read(NumXY) }, filters: [Game.Query.changed(NumXY)] })
-const ChangedNumQuad = Game.Query({ selection: { v: Game.Query.read(NumQuad) }, filters: [Game.Query.changed(NumQuad)] })
 const ChangedOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) }, filters: [Game.Query.changed(OptRec)] })
 const ChangedPlainC = Game.Query({ selection: { v: Game.Query.read(PlainConstructed) }, filters: [Game.Query.changed(PlainConstructed)] })
 const AddedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.added(Cell)] })
-const AddedNumXY = Game.Query({ selection: { v: Game.Query.read(NumXY) }, filters: [Game.Query.added(NumXY)] })
 
 const access = {
   queries: {
@@ -227,9 +200,6 @@ const access = {
     readRight: ReadRight,
     writeWide: WriteWide,
     readWide: ReadWide,
-    writeNumXY: WriteNumXY,
-    readNumXY: ReadNumXY,
-    writeNumQuad: WriteNumQuad,
     writeOptRec: WriteOptRec,
     writePlainC: WritePlainC,
     writeHigh: WriteHigh,
@@ -237,9 +207,9 @@ const access = {
     holders: Holders
   },
   commands: Game.System.commands(
-    Game.System.spawns(Cell, Left, Right, WideVec, NumXY, NumQuad, OptRec, PlainConstructed, High, HighExcl),
-    Game.System.inserts(Cell, WideVec, NumXY, OptRec, High, HighExcl),
-    Game.System.removes(Cell, WideVec, NumXY, OptRec, High, HighExcl),
+    Game.System.spawns(Cell, Left, Right, WideVec, OptRec, PlainConstructed, High, HighExcl),
+    Game.System.inserts(Cell, WideVec, OptRec, High, HighExcl),
+    Game.System.removes(Cell, WideVec, OptRec, High, HighExcl),
     Game.System.despawns(Cell)
   )
 }
@@ -252,12 +222,6 @@ const WideValues = Game.Inspector("Model/WideValues", { queries: { q: ReadWide }
   queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
 const OptWideValues = Game.Inspector("Model/OptWideValues", { queries: { q: OptWide } }, ({ queries }) =>
   queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.v.has(e), value: queries.q.data.v.get(e) })))
-const NumXYValues = Game.Inspector("Model/NumXYValues", { queries: { q: ReadNumXY } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
-const OptNumXYValues = Game.Inspector("Model/OptNumXYValues", { queries: { q: OptNumXY } }, ({ queries }) =>
-  queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.v.has(e), value: queries.q.data.v.get(e) })))
-const NumQuadValues = Game.Inspector("Model/NumQuadValues", { queries: { q: ReadNumQuad } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
 const OptRecValues = Game.Inspector("Model/OptRecValues", { queries: { q: ReadOptRec } }, ({ queries }) =>
   queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
 const PlainCValues = Game.Inspector("Model/PlainCValues", { queries: { q: ReadPlainC } }, ({ queries }) =>
@@ -270,11 +234,7 @@ const OptionalCell = Game.Inspector("Model/Optional", { queries: { q: Everyone }
   queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.x.has(e), value: queries.q.data.x.get(e) })))
 
 /** Exact change semantics (storage-agnostic, identical in debug and release). */
-const numDiffers = (a: number, b: number) => a !== b && (a === a || b === b)
 const refDiffers = (a: unknown, b: unknown) => a !== b && (a === a || b === b)
-const xyDiffers = (a: XYValue, b: XYValue) => numDiffers(a.x, b.x) || numDiffers(a.y, b.y)
-const quadDiffers = (a: QuadValue, b: QuadValue) =>
-  numDiffers(a.a, b.a) || numDiffers(a.b, b.b) || numDiffers(a.c, b.c) || numDiffers(a.d, b.d)
 
 /** Structural value equality distinguishing `NaN` (equal to itself), `-0` vs `+0`, prototypes, and optional vs absent keys. */
 const valueMatches = (a: unknown, b: unknown): boolean => {
@@ -366,19 +326,6 @@ const randomXYSpec = (rng: ReturnType<typeof random>, forRaw: boolean): XYSpec =
   return { kind: "xy", x: randomCoord(rng, !forRaw), y: randomCoord(rng, !forRaw) }
 }
 
-const randomQuadSpec = (rng: ReturnType<typeof random>, forRaw: boolean): QuadSpec => {
-  const r = rng.next()
-  if (!forRaw && r < 0.2) return { kind: "equalCopy" }
-  if (!forRaw && r < 0.35) return { kind: "sameRef" }
-  return {
-    kind: "quad",
-    a: randomCoord(rng, !forRaw),
-    b: randomCoord(rng, !forRaw),
-    c: randomCoord(rng, !forRaw),
-    d: randomCoord(rng, !forRaw)
-  }
-}
-
 /** One runtime harness (instantiated once in release mode and once in debug mode). */
 const makeHarness = (debug: boolean) => {
   const objects: ReadonlyArray<{ readonly a: number; readonly tag: string }> = [
@@ -440,13 +387,6 @@ const makeHarness = (debug: boolean) => {
       case "invalidRaw": return { x: Number.NaN, y: 1 }
     }
   }
-  const materializeQuad = (spec: QuadSpec, current: QuadValue | undefined): QuadValue => {
-    switch (spec.kind) {
-      case "quad": return { a: spec.a, b: spec.b, c: spec.c, d: spec.d }
-      case "equalCopy": return current !== undefined ? { a: current.a, b: current.b, c: current.c, d: current.d } : { a: 0, b: 0, c: 0, d: 0 }
-      case "sameRef": return current ?? { a: 0, b: 0, c: 0, d: 0 }
-    }
-  }
 
   let flow: FlowState = "A"
   let currentPlan: Plan = { ops: [], commands: [], outcome: "ok" }
@@ -460,8 +400,6 @@ const makeHarness = (debug: boolean) => {
       const left = queries.writeLeft.data
       const right = queries.writeRight.data
       const writeWide = queries.writeWide.data
-      const writeNumXY = queries.writeNumXY.data
-      const writeNumQuad = queries.writeNumQuad.data
       const writeOptRec = queries.writeOptRec.data
       const writePlainC = queries.writePlainC.data
       const writeHigh = queries.writeHigh.data
@@ -474,8 +412,6 @@ const makeHarness = (debug: boolean) => {
           if (fr.ok) void queries.readRight.data.x.get(fr.value)
           const fw = queries.readWide.get(op.id)
           if (fw.ok) void queries.readWide.data.v.get(fw.value)
-          const fn = queries.readNumXY.get(op.id)
-          if (fn.ok) void queries.readNumXY.data.v.get(fn.value)
           continue
         }
         if (op.kind === "cellWrite") {
@@ -495,38 +431,6 @@ const makeHarness = (debug: boolean) => {
           const next = materializeWide(op.spec, cur)
           if (op.mode === "set") writeWide.v.set(found.value, next)
           else writeWide.v.update(found.value, () => next)
-          continue
-        }
-        if (op.kind === "numXYWrite") {
-          const found = queries.writeNumXY.get(op.id)
-          if (!found.ok) continue
-          const cur = writeNumXY.v.get(found.value)
-          const next = materializeXY(op.spec, cur)
-          if (op.mode === "set") writeNumXY.v.set(found.value, next)
-          else if (op.mode === "update") writeNumXY.v.update(found.value, () => next)
-          else if (op.mode === "setRaw") {
-            const res = writeNumXY.v.setRaw(found.value, next)
-            if (!res.ok) rawFailures++
-          } else {
-            const res = writeNumXY.v.updateRaw(found.value, () => next)
-            if (!res.ok) rawFailures++
-          }
-          continue
-        }
-        if (op.kind === "numQuadWrite") {
-          const found = queries.writeNumQuad.get(op.id)
-          if (!found.ok) continue
-          const cur = writeNumQuad.v.get(found.value)
-          const next = materializeQuad(op.spec, cur)
-          if (op.mode === "set") writeNumQuad.v.set(found.value, next)
-          else if (op.mode === "update") writeNumQuad.v.update(found.value, () => next)
-          else if (op.mode === "setRaw") {
-            const res = writeNumQuad.v.setRaw(found.value, next)
-            if (!res.ok) rawFailures++
-          } else {
-            const res = writeNumQuad.v.updateRaw(found.value, () => next)
-            if (!res.ok) rawFailures++
-          }
           continue
         }
         if (op.kind === "optRecWrite") {
@@ -569,8 +473,6 @@ const makeHarness = (debug: boolean) => {
           const entries: Array<any> = [
             [Cell, materializeCell(cmd.cell, undefined)],
             [WideVec, materializeWide(cmd.wide, undefined)],
-            cmd.useEntryRaw ? Game.Command.entryRaw(NumXY, { x: cmd.numXY.x, y: cmd.numXY.y }) : [NumXY, { x: cmd.numXY.x, y: cmd.numXY.y }],
-            [NumQuad, { a: cmd.numQuad.a, b: cmd.numQuad.b, c: cmd.numQuad.c, d: cmd.numQuad.d }],
             cmd.useEntryRaw
               ? Game.Command.entryRaw(OptRec, cmd.optRec.vx !== undefined ? { x: cmd.optRec.x, y: cmd.optRec.y, vx: cmd.optRec.vx } : { x: cmd.optRec.x, y: cmd.optRec.y })
               : [OptRec, cmd.optRec.vx !== undefined ? { x: cmd.optRec.x, y: cmd.optRec.y, vx: cmd.optRec.vx } : { x: cmd.optRec.x, y: cmd.optRec.y }],
@@ -589,7 +491,6 @@ const makeHarness = (debug: boolean) => {
         if (cmd.kind === "spawnAndMutate") {
           const id = commands.spawn(Game.Command.spawn(
             [Cell, materializeCell(cmd.cell, undefined)],
-            [NumXY, { x: cmd.numXY.x, y: cmd.numXY.y }],
             [Left, true]
           ))
           commands.insert(id, [Cell, materializeCell(cmd.nextCell, undefined)])
@@ -608,14 +509,6 @@ const makeHarness = (debug: boolean) => {
         else if (cmd.kind === "removeCell") commands.remove(found.value, Cell)
         else if (cmd.kind === "insertWide") commands.insert(found.value, [WideVec, materializeWide(cmd.spec, undefined)])
         else if (cmd.kind === "removeWide") commands.remove(found.value, WideVec)
-        else if (cmd.kind === "insertNumXY") {
-          if (cmd.raw) {
-            const entry = Game.Command.entryRaw(NumXY, { x: cmd.value.x, y: cmd.value.y })
-            if (entry.ok) commands.insert(found.value, entry.value)
-          } else {
-            commands.insert(found.value, [NumXY, { x: cmd.value.x, y: cmd.value.y }])
-          }
-        } else if (cmd.kind === "removeNumXY") commands.remove(found.value, NumXY)
         else if (cmd.kind === "insertOptRec") {
           const val = cmd.value.vx !== undefined ? { x: cmd.value.x, y: cmd.value.y, vx: cmd.value.vx } : { x: cmd.value.x, y: cmd.value.y }
           if (cmd.raw) {
@@ -650,13 +543,9 @@ const makeHarness = (debug: boolean) => {
     changedCellPeer: [] as ReadonlyArray<Id>,
     changedWide: [] as ReadonlyArray<Id>,
     changedWidePeer: [] as ReadonlyArray<Id>,
-    changedNumXY: [] as ReadonlyArray<Id>,
-    changedNumXYPeer: [] as ReadonlyArray<Id>,
-    changedNumQuad: [] as ReadonlyArray<Id>,
     changedOptRec: [] as ReadonlyArray<Id>,
     changedPlainC: [] as ReadonlyArray<Id>,
-    addedCell: [] as ReadonlyArray<Id>,
-    addedNumXY: [] as ReadonlyArray<Id>
+    addedCell: [] as ReadonlyArray<Id>
   }
 
   const Reader = Game.System(
@@ -665,32 +554,25 @@ const makeHarness = (debug: boolean) => {
       queries: {
         changedCell: ChangedCell,
         changedWide: ChangedWide,
-        changedNumXY: ChangedNumXY,
-        changedNumQuad: ChangedNumQuad,
         changedOptRec: ChangedOptRec,
         changedPlainC: ChangedPlainC,
-        addedCell: AddedCell,
-        addedNumXY: AddedNumXY
+        addedCell: AddedCell
       }
     },
     ({ queries }) => {
       seen.changedCell = queries.changedCell.each().map((e) => e.id)
       seen.changedWide = queries.changedWide.each().map((e) => e.id)
-      seen.changedNumXY = queries.changedNumXY.each().map((e) => e.id)
-      seen.changedNumQuad = queries.changedNumQuad.each().map((e) => e.id)
       seen.changedOptRec = queries.changedOptRec.each().map((e) => e.id)
       seen.changedPlainC = queries.changedPlainC.each().map((e) => e.id)
       seen.addedCell = queries.addedCell.each().map((e) => e.id)
-      seen.addedNumXY = queries.addedNumXY.each().map((e) => e.id)
     }
   )
   const PeerReader = Game.System(
     "Model/PeerReader",
-    { queries: { changedCell: ChangedCellPeer, changedWide: ChangedWidePeer, changedNumXY: ChangedNumXYPeer } },
+    { queries: { changedCell: ChangedCellPeer, changedWide: ChangedWidePeer } },
     ({ queries }) => {
       seen.changedCellPeer = queries.changedCell.each().map((e) => e.id)
       seen.changedWidePeer = queries.changedWide.each().map((e) => e.id)
-      seen.changedNumXYPeer = queries.changedNumXY.each().map((e) => e.id)
     }
   )
   const readers = Game.Schedule(Reader, PeerReader)
@@ -721,9 +603,6 @@ const makeHarness = (debug: boolean) => {
       optionalCell: runtime.inspect(OptionalCell),
       wide: runtime.inspect(WideValues),
       optWide: runtime.inspect(OptWideValues),
-      numXY: runtime.inspect(NumXYValues),
-      optNumXY: runtime.inspect(OptNumXYValues),
-      numQuad: runtime.inspect(NumQuadValues),
       optRec: runtime.inspect(OptRecValues),
       plainC: runtime.inspect(PlainCValues),
       highA: runtime.inspect(HighValuesA),
@@ -832,19 +711,10 @@ const simulateDifferential = (seed: number, steps: number) => {
       case "invalidRaw": return { x: Number.NaN, y: 1 }
     }
   }
-  const mQuad = (spec: QuadSpec, cur: QuadValue | undefined): QuadValue => {
-    switch (spec.kind) {
-      case "quad": return { a: spec.a, b: spec.b, c: spec.c, d: spec.d }
-      case "equalCopy": return cur !== undefined ? { a: cur.a, b: cur.b, c: cur.c, d: cur.d } : { a: 0, b: 0, c: 0, d: 0 }
-      case "sameRef": return cur ?? { a: 0, b: 0, c: 0, d: 0 }
-    }
-  }
 
   let sides = new Map<Id, { readonly left: boolean; readonly right: boolean }>()
   let cells = new Map<Id, CellValue>()
   let wides = new Map<Id, WideVecValue>()
-  let numXYs = new Map<Id, XYValue>()
-  let numQuads = new Map<Id, QuadValue>()
   let optRecs = new Map<Id, OptRecValue>()
   let plainCs = new Map<Id, XYValue>()
   let highs = new Map<Id, number>()
@@ -853,19 +723,14 @@ const simulateDifferential = (seed: number, steps: number) => {
 
   let pendingChangedCell = new Set<Id>()
   let pendingChangedWide = new Set<Id>()
-  let pendingChangedNumXY = new Set<Id>()
-  let pendingChangedNumQuad = new Set<Id>()
   let pendingChangedOptRec = new Set<Id>()
   let pendingChangedPlainC = new Set<Id>()
   let pendingAddedCell = new Set<Id>()
-  let pendingAddedNumXY = new Set<Id>()
 
   const applyModelPlan = (plan: Plan, spawned: ReadonlyArray<Id>, applyDeferred: boolean) => {
     if (plan.outcome !== "ok") return
     const savedCell = new Map<Id, CellValue>()
     const savedWide = new Map<Id, WideVecValue>()
-    const savedNumXY = new Map<Id, XYValue>()
-    const savedNumQuad = new Map<Id, QuadValue>()
     const savedOptRec = new Map<Id, OptRecValue>()
     const savedPlainC = new Map<Id, XYValue>()
 
@@ -880,18 +745,6 @@ const simulateDifferential = (seed: number, steps: number) => {
         if (!wides.has(op.id)) continue
         if (!savedWide.has(op.id)) savedWide.set(op.id, wides.get(op.id)!)
         wides.set(op.id, mWide(op.spec, wides.get(op.id)))
-      } else if (op.kind === "numXYWrite") {
-        if (!numXYs.has(op.id)) continue
-        const next = mXY(op.spec, numXYs.get(op.id))
-        if ((op.mode === "setRaw" || op.mode === "updateRaw") && (!Number.isFinite(next.x) || !Number.isFinite(next.y))) continue
-        if (!savedNumXY.has(op.id)) savedNumXY.set(op.id, numXYs.get(op.id)!)
-        numXYs.set(op.id, next)
-      } else if (op.kind === "numQuadWrite") {
-        if (!numQuads.has(op.id)) continue
-        const next = mQuad(op.spec, numQuads.get(op.id))
-        if ((op.mode === "setRaw" || op.mode === "updateRaw") && (!Number.isFinite(next.a) || !Number.isFinite(next.b) || !Number.isFinite(next.c) || !Number.isFinite(next.d))) continue
-        if (!savedNumQuad.has(op.id)) savedNumQuad.set(op.id, numQuads.get(op.id)!)
-        numQuads.set(op.id, next)
       } else if (op.kind === "optRecWrite") {
         if (!optRecs.has(op.id)) continue
         const next = mOptRec(op.spec, optRecs.get(op.id))
@@ -913,8 +766,6 @@ const simulateDifferential = (seed: number, steps: number) => {
 
     for (const [id, before] of savedCell) if (refDiffers(before, cells.get(id))) pendingChangedCell.add(id)
     for (const [id, before] of savedWide) if (refDiffers(before, wides.get(id))) pendingChangedWide.add(id)
-    for (const [id, before] of savedNumXY) if (xyDiffers(before, numXYs.get(id)!)) pendingChangedNumXY.add(id)
-    for (const [id, before] of savedNumQuad) if (quadDiffers(before, numQuads.get(id)!)) pendingChangedNumQuad.add(id)
     for (const [id, before] of savedOptRec) if (refDiffers(before, optRecs.get(id))) pendingChangedOptRec.add(id)
     for (const [id, before] of savedPlainC) if (refDiffers(before, plainCs.get(id))) pendingChangedPlainC.add(id)
 
@@ -931,50 +782,37 @@ const simulateDifferential = (seed: number, steps: number) => {
         sides.set(id, { left: cmd.left, right: cmd.right })
         cells.set(id, mCell(cmd.cell, undefined))
         wides.set(id, mWide(cmd.wide, undefined))
-        numXYs.set(id, { x: cmd.numXY.x, y: cmd.numXY.y })
-        numQuads.set(id, { a: cmd.numQuad.a, b: cmd.numQuad.b, c: cmd.numQuad.c, d: cmd.numQuad.d })
         optRecs.set(id, cmd.optRec.vx !== undefined ? { x: cmd.optRec.x, y: cmd.optRec.y, vx: cmd.optRec.vx } : { x: cmd.optRec.x, y: cmd.optRec.y })
         plainCs.set(id, { x: cmd.plainConstructed.x, y: cmd.plainConstructed.y })
         if (cmd.high !== undefined) highs.set(id, cmd.high)
         if (cmd.highExcl) highExcls.add(id)
         pendingChangedCell.add(id)
         pendingChangedWide.add(id)
-        pendingChangedNumXY.add(id)
-        pendingChangedNumQuad.add(id)
         pendingChangedOptRec.add(id)
         pendingChangedPlainC.add(id)
         pendingAddedCell.add(id)
-        pendingAddedNumXY.add(id)
       } else if (cmd.kind === "spawnAndMutate") {
         const id = spawned[spawnIdx++]!
         if (!cmd.despawnSameRun) {
           sides.set(id, { left: true, right: false })
           cells.set(id, mCell(cmd.nextCell, undefined))
-          numXYs.set(id, { x: cmd.numXY.x, y: cmd.numXY.y })
           pendingChangedCell.add(id)
-          pendingChangedNumXY.add(id)
           pendingAddedCell.add(id)
-          pendingAddedNumXY.add(id)
         }
       } else if (cmd.kind === "despawn") {
         if (!heldCellBefore.has(cmd.id) || !sides.has(cmd.id)) continue
         sides.delete(cmd.id)
         cells.delete(cmd.id)
         wides.delete(cmd.id)
-        numXYs.delete(cmd.id)
-        numQuads.delete(cmd.id)
         optRecs.delete(cmd.id)
         plainCs.delete(cmd.id)
         highs.delete(cmd.id)
         highExcls.delete(cmd.id)
         pendingChangedCell.delete(cmd.id)
         pendingChangedWide.delete(cmd.id)
-        pendingChangedNumXY.delete(cmd.id)
-        pendingChangedNumQuad.delete(cmd.id)
         pendingChangedOptRec.delete(cmd.id)
         pendingChangedPlainC.delete(cmd.id)
         pendingAddedCell.delete(cmd.id)
-        pendingAddedNumXY.delete(cmd.id)
       } else if (aliveBefore.has(cmd.id) && sides.has(cmd.id)) {
         if (cmd.kind === "insertCell") {
           if (!cells.has(cmd.id)) pendingAddedCell.add(cmd.id)
@@ -990,15 +828,6 @@ const simulateDifferential = (seed: number, steps: number) => {
         } else if (cmd.kind === "removeWide") {
           wides.delete(cmd.id)
           pendingChangedWide.delete(cmd.id)
-        } else if (cmd.kind === "insertNumXY") {
-          if (cmd.raw && (!Number.isFinite(cmd.value.x) || !Number.isFinite(cmd.value.y))) continue
-          if (!numXYs.has(cmd.id)) pendingAddedNumXY.add(cmd.id)
-          numXYs.set(cmd.id, { x: cmd.value.x, y: cmd.value.y })
-          pendingChangedNumXY.add(cmd.id)
-        } else if (cmd.kind === "removeNumXY") {
-          numXYs.delete(cmd.id)
-          pendingChangedNumXY.delete(cmd.id)
-          pendingAddedNumXY.delete(cmd.id)
         } else if (cmd.kind === "insertOptRec") {
           if (cmd.raw && (!Number.isFinite(cmd.value.x) || !Number.isFinite(cmd.value.y) || (cmd.value.vx !== undefined && !Number.isFinite(cmd.value.vx)))) continue
           optRecs.set(cmd.id, cmd.value.vx !== undefined ? { x: cmd.value.x, y: cmd.value.y, vx: cmd.value.vx } : { x: cmd.value.x, y: cmd.value.y })
@@ -1040,8 +869,6 @@ const simulateDifferential = (seed: number, steps: number) => {
     diffPairs("left", r.left, d.left)
     diffPairs("right", r.right, d.right)
     diffPairs("wide", r.wide, d.wide)
-    diffPairs("numXY", r.numXY, d.numXY)
-    diffPairs("numQuad", r.numQuad, d.numQuad)
     diffPairs("optRec", r.optRec, d.optRec)
     diffPairs("plainC", r.plainC, d.plainC)
     diffPairs("highA", r.highA, d.highA)
@@ -1058,7 +885,6 @@ const simulateDifferential = (seed: number, steps: number) => {
     }
     diffOpt("optionalCell", r.optionalCell, d.optionalCell)
     diffOpt("optWide", r.optWide, d.optWide)
-    diffOpt("optNumXY", r.optNumXY, d.optNumXY)
 
     const sortIds = (xs: Iterable<Id>) => [...xs].sort((a, b) => a - b).join(",")
     for (const key of Object.keys(r.seen) as Array<keyof typeof r.seen>) {
@@ -1079,8 +905,6 @@ const simulateDifferential = (seed: number, steps: number) => {
     checkMap("left", r.left, cells, (id) => sides.get(id)?.left === true)
     checkMap("right", r.right, cells, (id) => sides.get(id)?.right === true)
     checkMap("wide", r.wide, wides)
-    checkMap("numXY", r.numXY, numXYs)
-    checkMap("numQuad", r.numQuad, numQuads)
     checkMap("optRec", r.optRec, optRecs)
     checkMap("plainC", r.plainC, plainCs)
     checkMap("highA", r.highA, highs, (id) => !highExcls.has(id))
@@ -1095,29 +919,20 @@ const simulateDifferential = (seed: number, steps: number) => {
     checkStream("changedCellPeer", r.seen.changedCellPeer, pendingChangedCell, cells)
     checkStream("changedWide", r.seen.changedWide, pendingChangedWide, wides)
     checkStream("changedWidePeer", r.seen.changedWidePeer, pendingChangedWide, wides)
-    checkStream("changedNumXY", r.seen.changedNumXY, pendingChangedNumXY, numXYs)
-    checkStream("changedNumXYPeer", r.seen.changedNumXYPeer, pendingChangedNumXY, numXYs)
-    checkStream("changedNumQuad", r.seen.changedNumQuad, pendingChangedNumQuad, numQuads)
     checkStream("changedOptRec", r.seen.changedOptRec, pendingChangedOptRec, optRecs)
     checkStream("changedPlainC", r.seen.changedPlainC, pendingChangedPlainC, plainCs)
     checkStream("addedCell", r.seen.addedCell, pendingAddedCell, cells)
-    checkStream("addedNumXY", r.seen.addedNumXY, pendingAddedNumXY, numXYs)
 
     pendingChangedCell = new Set()
     pendingChangedWide = new Set()
-    pendingChangedNumXY = new Set()
-    pendingChangedNumQuad = new Set()
     pendingChangedOptRec = new Set()
     pendingChangedPlainC = new Set()
     pendingAddedCell = new Set()
-    pendingAddedNumXY = new Set()
 
     // 3. Periodic snapshot equality + cross-mode restore (release snapshot -> debug runtime and vice versa).
     // Only when all saveable components hold finite numbers (NaN serializes as null in JSON).
     if (checkSnapshot) {
-      const allFinite = [...numXYs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y))
-        && [...numQuads.values()].every((v) => Number.isFinite(v.a) && Number.isFinite(v.b) && Number.isFinite(v.c) && Number.isFinite(v.d))
-        && [...optRecs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y) && (v.vx === undefined || Number.isFinite(v.vx)))
+      const allFinite = [...optRecs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y) && (v.vx === undefined || Number.isFinite(v.vx)))
         && [...plainCs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y))
       if (allFinite) {
         const snapRelRes = rel.runtime.snapshot()
@@ -1146,8 +961,6 @@ const simulateDifferential = (seed: number, steps: number) => {
             if (!c1.ok || !c2.ok || c1.value !== c2.value) {
               problems.push(`restored checksum differs: dbg=${JSON.stringify(c1)}, rel=${JSON.stringify(c2)}`)
             }
-            diffPairs("restored numXY", restoredRel.inspect(NumXYValues), restoredDbg.inspect(NumXYValues))
-            diffPairs("restored numQuad", restoredRel.inspect(NumQuadValues), restoredDbg.inspect(NumQuadValues))
             diffPairs("restored optRec", restoredRel.inspect(OptRecValues), restoredDbg.inspect(OptRecValues))
           }
         }
@@ -1177,14 +990,6 @@ const simulateDifferential = (seed: number, steps: number) => {
       const roll = rng.next()
       if (roll < 0.16 && wides.has(id)) {
         ops.push({ kind: "wideWrite", mode: rng.next() < 0.5 ? "set" : "update", id, spec: randomWideSpec(rng) })
-      } else if (roll < 0.34 && numXYs.has(id)) {
-        const mRoll = rng.next()
-        const mode = mRoll < 0.45 ? "set" : mRoll < 0.75 ? "update" : mRoll < 0.88 ? "setRaw" : "updateRaw"
-        ops.push({ kind: "numXYWrite", mode, id, spec: randomXYSpec(rng, mode === "setRaw" || mode === "updateRaw") })
-      } else if (roll < 0.46 && numQuads.has(id)) {
-        const mRoll = rng.next()
-        const mode = mRoll < 0.45 ? "set" : mRoll < 0.75 ? "update" : mRoll < 0.88 ? "setRaw" : "updateRaw"
-        ops.push({ kind: "numQuadWrite", mode, id, spec: randomQuadSpec(rng, mode === "setRaw" || mode === "updateRaw") })
       } else if (roll < 0.58 && optRecs.has(id)) {
         const mRoll = rng.next()
         const mode = mRoll < 0.45 ? "set" : mRoll < 0.75 ? "update" : mRoll < 0.88 ? "setRaw" : "updateRaw"
@@ -1207,8 +1012,6 @@ const simulateDifferential = (seed: number, steps: number) => {
         kind: "spawn",
         cell: { kind: "num", v: 999 },
         wide: { kind: "xyVx", x: 9, y: 9, vx: 9 },
-        numXY: { x: 9, y: 9 },
-        numQuad: { a: 1, b: 2, c: 3, d: 4 },
         optRec: { x: 9, y: 9, vx: 9 },
         plainConstructed: { x: 9, y: 9 },
         useEntryRaw: false,
@@ -1238,9 +1041,6 @@ const simulateDifferential = (seed: number, steps: number) => {
       } else if (roll < 0.52) {
         if (wides.has(id) && rng.next() < 0.5) commands.push({ kind: "removeWide", id })
         else commands.push({ kind: "insertWide", id, spec: randomWideSpec(rng, false) })
-      } else if (roll < 0.64) {
-        if (numXYs.has(id) && rng.next() < 0.5) commands.push({ kind: "removeNumXY", id })
-        else commands.push({ kind: "insertNumXY", id, value: { x: randomCoord(rng, false), y: randomCoord(rng, false) }, raw: rng.next() < 0.4 })
       } else if (roll < 0.74) {
         if (optRecs.has(id) && rng.next() < 0.5) commands.push({ kind: "removeOptRec", id })
         else commands.push({
@@ -1261,7 +1061,6 @@ const simulateDifferential = (seed: number, steps: number) => {
             kind: "spawnAndMutate",
             cell: randomValueSpec(rng, false),
             nextCell: randomValueSpec(rng, false),
-            numXY: { x: randomCoord(rng, false), y: randomCoord(rng, false) },
             despawnSameRun: rng.next() < 0.5
           })
         } else {
@@ -1269,8 +1068,6 @@ const simulateDifferential = (seed: number, steps: number) => {
             kind: "spawn",
             cell: randomValueSpec(rng, false),
             wide: randomWideSpec(rng, false),
-            numXY: { x: randomCoord(rng, false), y: randomCoord(rng, false) },
-            numQuad: { a: randomCoord(rng, false), b: randomCoord(rng, false), c: randomCoord(rng, false), d: randomCoord(rng, false) },
             optRec: rng.next() < 0.5 ? { x: randomCoord(rng, false), y: randomCoord(rng, false) } : { x: randomCoord(rng, false), y: randomCoord(rng, false), vx: randomCoord(rng, false) },
             plainConstructed: { x: randomCoord(rng, false), y: randomCoord(rng, false) },
             useEntryRaw: rng.next() < 0.5,
@@ -1297,8 +1094,6 @@ const simulateDifferential = (seed: number, steps: number) => {
       kind: "spawn",
       cell: randomValueSpec(rng, false),
       wide: { kind: "xy", x: index - 160, y: index * 0.5 },
-      numXY: { x: index - 160, y: index * 0.5 },
-      numQuad: { a: index, b: -index, c: index * 0.25, d: 1 },
       optRec: { x: index, y: index + 1 },
       plainConstructed: { x: index, y: index * 2 },
       useEntryRaw: index % 2 === 0,
@@ -1335,8 +1130,6 @@ const simulateDifferential = (seed: number, steps: number) => {
     readonly sides: typeof sides
     readonly cells: typeof cells
     readonly wides: typeof wides
-    readonly numXYs: typeof numXYs
-    readonly numQuads: typeof numQuads
     readonly optRecs: typeof optRecs
     readonly plainCs: typeof plainCs
     readonly highs: typeof highs
@@ -1434,8 +1227,6 @@ const simulateDifferential = (seed: number, steps: number) => {
         sides: new Map(sides),
         cells: new Map(cells),
         wides: new Map(wides),
-        numXYs: new Map(numXYs),
-        numQuads: new Map(numQuads),
         optRecs: new Map(optRecs),
         plainCs: new Map(plainCs),
         highs: new Map(highs),
@@ -1462,8 +1253,6 @@ const simulateDifferential = (seed: number, steps: number) => {
         sides = new Map(mark.sides)
         cells = new Map(mark.cells)
         wides = new Map(mark.wides)
-        numXYs = new Map(mark.numXYs)
-        numQuads = new Map(mark.numQuads)
         optRecs = new Map(mark.optRecs)
         plainCs = new Map(mark.plainCs)
         highs = new Map(mark.highs)
@@ -1473,12 +1262,9 @@ const simulateDifferential = (seed: number, steps: number) => {
         dbg.setFlow(flow)
         pendingChangedCell = new Set()
         pendingChangedWide = new Set()
-        pendingChangedNumXY = new Set()
-        pendingChangedNumQuad = new Set()
         pendingChangedOptRec = new Set()
         pendingChangedPlainC = new Set()
         pendingAddedCell = new Set()
-        pendingAddedNumXY = new Set()
       }
     }
 
@@ -1525,11 +1311,11 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
   })
 
   it("handles >32 components (heldMask + heldExtra) across queries, mutations, and rewinds", () => {
-    const C0 = Descriptor.Component<number>()("Over32/C0")
-    const C31 = Descriptor.Component<number>()("Over32/C31")
-    const C32 = Descriptor.Component<number>()("Over32/C32")
-    const C37 = Descriptor.Component<number>()("Over32/C37")
-    const C39 = Descriptor.Component<number>()("Over32/C39")
+    const C0 = Descriptor.TransientComponent<number>()("Over32/C0")
+    const C31 = Descriptor.TransientComponent<number>()("Over32/C31")
+    const C32 = Descriptor.TransientComponent<number>()("Over32/C32")
+    const C37 = Descriptor.TransientComponent<number>()("Over32/C37")
+    const C39 = Descriptor.TransientComponent<number>()("Over32/C39")
     const extra = {
       C1: Descriptor.Tag("Over32/C1"), C2: Descriptor.Tag("Over32/C2"), C3: Descriptor.Tag("Over32/C3"), C4: Descriptor.Tag("Over32/C4"),
       C5: Descriptor.Tag("Over32/C5"), C6: Descriptor.Tag("Over32/C6"), C7: Descriptor.Tag("Over32/C7"), C8: Descriptor.Tag("Over32/C8"),

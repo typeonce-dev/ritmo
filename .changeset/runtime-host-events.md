@@ -15,5 +15,5 @@ const lost = hits.lost() // EventsLost, or undefined
 - Nothing is dropped silently: `lost()` reports `Runtime.EventsLost` with a `reason`: `"unread"` (not read for more than `Runtime.eventWindow` ticks, or one tick published more than `streamCapacity` events), `"restore"` (a restore dropped what was unread), or `"rewind"` (a rewind undid ticks the reader saw; the ticks run again are handed out again).
 - Events the host sent with `runtime.send` are not handed back, and a failed tick's events are not handed out. `close()` lets a reader go. A runtime without readers does no extra work.
 - Under a netcode session, read `session.events(...)`: a rollback would show up as a `"rewind"` on every rollback.
-- `debug.declareHostReads(events)`: events the host reads count as read for `event-never-read`, so a game no longer needs a system that reads an event only to quiet the lint.
+- Events the host reads count as read for `event-never-read` once they are listed in `hostReads` of a devtools session or lint target, so a game no longer needs a system that reads an event only to quiet the lint.
 - The `ritmo` skill says the host reads a tick's events with this reader, never through a resource or a variable a system closes over.

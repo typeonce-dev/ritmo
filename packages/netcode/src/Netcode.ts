@@ -76,8 +76,7 @@
  * declare const drawScene: (alpha: number) => void
  * declare const showDisconnected: (failure: unknown) => void
  * // ---cut---
- * // A saveable game (every component and resource constructed or transient)
- * // that reads each seat's input from one source service.
+ * // A game that reads each seat's input from one source service.
  * const PlayerInput = z.object({ dx: z.number(), fire: z.boolean() })
  * type PlayerInput = z.infer<typeof PlayerInput>
  * const Seats = Descriptor.Service<Netcode.Source<PlayerInput>>()("Game/Seats")
@@ -810,13 +809,16 @@ type ResourcesOf<R> = R extends Runtime.Runtime<any, any, infer Resources, any, 
 type RootOf<R> = R extends Runtime.Runtime<any, any, any, infer Root, any> ? Root : never
 type MachinesOf<R> = R extends Runtime.Runtime<any, any, any, any, infer Machines> ? Machines : never
 
-/** Resolves to `unknown` when the runtime can save and restore, otherwise to the fix (as `snapshot` does). */
-type ValidateSaveable<S extends Schema.Any> = 0 extends 1 & S ? unknown : Snapshot.Gate<S, unknown>
+/**
+ * The `hidden` a session was not given. Its text is the fix, so the first
+ * line of the error, which prints the expected options, already says it.
+ */
+type MissingHidden = "hidden is required: pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests and bots"
 
 /** Reports a missing `hidden` option by name without breaking `Input` or `makeRuntime` inference. */
 type ValidateHidden<H> =
-  [H] extends [never]
-    ? { readonly "hidden is required": "pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests/bots" }
+  [H] extends [MissingHidden]
+    ? { readonly "hidden is required": "pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers, or \"none\" in headless tests and bots" }
     : unknown
 
 /**
@@ -824,18 +826,17 @@ type ValidateHidden<H> =
  * may return a runtime directly or the `Result` from `Game.Runtime.make`), ticks
  * at once with guesses for missing input, and runs ticks again when real input
  * contradicts them. Checks at compile time that `simulate` is rewindable
- * (`runtime.checkpoint`'s rules), that the runtime can save and restore (every
- * component and resource constructed or transient), and that it provides every
+ * (`runtime.checkpoint`'s rules), and that it provides every
  * requirement of `simulate` (including the `source` handed to `makeRuntime`).
  */
 export const rollback = <
   Input,
   Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
   const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
-  const Hidden extends HiddenOptions | "none" = never
+  const Hidden extends HiddenOptions | "none" | MissingHidden = MissingHidden
 >(
   makeRuntime: (source: Source<Input>) => Made,
-  options: Omit<RollbackOptions<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {
+  options: Omit<RollbackOptions<Input>, "hidden"> & Delay & {
     readonly hidden?: Hidden
     /** The schedule every peer ticks the same way. */
     readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], NoInfer<ServicesOf<RuntimeOf<Made>>>, NoInfer<ResourcesOf<RuntimeOf<Made>>>, NoInfer<MachinesOf<RuntimeOf<Made>>>>
@@ -853,17 +854,17 @@ export const rollback = <
  * A lockstep session: owns its runtime created by `makeRuntime(source)` (which
  * may return a runtime directly or the `Result` from `Game.Runtime.make`), ticks
  * only with every seat's real input, so nothing runs twice. Checks at compile
- * time that the runtime can save and restore (for the first save and resyncs)
- * and provides every requirement of `simulate` (including `source`).
+ * time that the runtime provides every requirement of `simulate` (including
+ * `source`).
  */
 export const lockstep = <
   Input,
   Made extends AnyRuntime | Result.Result<AnyRuntime, any>,
   const Simulate extends AnySchedule<NoInfer<SchemaOf<RuntimeOf<Made>>>, NoInfer<RootOf<RuntimeOf<Made>>>>,
-  const Hidden extends HiddenOptions | "none" = never
+  const Hidden extends HiddenOptions | "none" | MissingHidden = MissingHidden
 >(
   makeRuntime: (source: Source<Input>) => Made,
-  options: Omit<Options<Input>, "hidden"> & Delay & ValidateSaveable<NoInfer<SchemaOf<RuntimeOf<Made>>>> & {
+  options: Omit<Options<Input>, "hidden"> & Delay & {
     readonly hidden?: Hidden
     /** The schedule every peer ticks the same way. */
     readonly simulate: Simulate & Runtime.ValidateScheduleArray<readonly [Simulate], NoInfer<ServicesOf<RuntimeOf<Made>>>, NoInfer<ResourcesOf<RuntimeOf<Made>>>, NoInfer<MachinesOf<RuntimeOf<Made>>>>
@@ -977,7 +978,7 @@ export const syncTest = <
   MakeError = never
 >(
   makeRuntime: (source: Source<Input>) => R | Result.Result<R, MakeError>,
-  options: SyncTestOptions<Input> & ValidateSaveable<SchemaOf<NoInfer<R>>> & {
+  options: SyncTestOptions<Input> & {
     /** The schedule the rollback game ticks. */
     readonly simulate: Simulate & Checkpoint.ValidateRewindable<Simulate> & Runtime.ValidateScheduleArray<readonly [Simulate], ServicesOf<NoInfer<R>>, ResourcesOf<NoInfer<R>>, MachinesOf<NoInfer<R>>>
   }

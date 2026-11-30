@@ -4,8 +4,13 @@ import * as Schedule from "@typeonce/ritmo/Schedule"
 import * as System from "@typeonce/ritmo/System"
 import { describe, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Time = Descriptor.Resource<number>()("Time")
+// The unbound functions under test are internal: the public modules export their types only.
+declare const ScheduleValues: typeof import("../src/internal/modules/Schedule.ts")
+declare const SystemValues: typeof import("../src/internal/modules/System.ts")
+declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
+
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Time = Descriptor.TransientResource<number>()("Time")
 
 const Root = Schema.defineRoot("Schedule")
 const Game = Schema.bind(Schema.fragment({
@@ -18,14 +23,14 @@ const Game = Schema.bind(Schema.fragment({
 }), Root)
 const schema = Game.schema
 
-const MovementSystem = System.System(
+const MovementSystem = SystemValues.System(
   "MovementSystem",
   {
     schema,
     queries: {
-      position: Query.Query({
+      position: QueryValues.Query({
         selection: {
-          position: Query.write(Position)
+          position: QueryValues.write(Position)
         }
       })
     }
@@ -33,18 +38,18 @@ const MovementSystem = System.System(
   () => {}
 )
 
-const ExplicitNameSystem = System.System(
+const ExplicitNameSystem = SystemValues.System(
   "ExplicitNameSystem",
   {
     schema,
     resources: {
-      time: System.readResource(Time)
+      time: SystemValues.readResource(Time)
     }
   },
   ({ resources }) => { resources.time.get() }
 )
 
-const PlainSystem = System.System(
+const PlainSystem = SystemValues.System(
   "PlainSystem",
   {
     schema
@@ -52,7 +57,7 @@ const PlainSystem = System.System(
   () => {}
 )
 
-const SuffixSystem = System.System(
+const SuffixSystem = SystemValues.System(
   "SuffixSystem",
   {
     schema
@@ -62,9 +67,9 @@ const SuffixSystem = System.System(
 
 describe("Schedule", () => {
   it("builds executable schedules from explicit authored plans", () => {
-    const schedule = Schedule.Schedule(
+    const schedule = ScheduleValues.Schedule(
       MovementSystem,
-      Schedule.applyDeferred(),
+      ScheduleValues.applyDeferred(),
       ExplicitNameSystem
     )
 
@@ -76,21 +81,21 @@ describe("Schedule", () => {
     schedule.label
 
     // @ts-expect-error ScheduleEntry
-    Schedule.Schedule([
+    ScheduleValues.Schedule([
       MovementSystem,
-      Schedule.applyDeferred(),
+      ScheduleValues.applyDeferred(),
       ExplicitNameSystem
     ])
   })
 
   it("creates reusable explicit fragments", () => {
-    const hostMirror = Schedule.Schedule(
+    const hostMirror = ScheduleValues.Schedule(
         SuffixSystem
       )
 
-    const schedule = Schedule.Schedule(
+    const schedule = ScheduleValues.Schedule(
       PlainSystem,
-      Schedule.applyDeferred(),
+      ScheduleValues.applyDeferred(),
       hostMirror
     )
 
@@ -99,11 +104,11 @@ describe("Schedule", () => {
   })
 
   it("creates reusable explicit phases", () => {
-    const hostMirrorPhase = Schedule.Schedule(
+    const hostMirrorPhase = ScheduleValues.Schedule(
         SuffixSystem
       )
 
-    const schedule = Schedule.Schedule(
+    const schedule = ScheduleValues.Schedule(
       PlainSystem,
       hostMirrorPhase
     )
@@ -113,22 +118,22 @@ describe("Schedule", () => {
   })
 
   it("composes systems, markers, and fragments into one schedule", () => {
-    const hostMirror = Schedule.Schedule(
+    const hostMirror = ScheduleValues.Schedule(
         SuffixSystem
       )
 
-    const plan = Schedule.Schedule(
+    const plan = ScheduleValues.Schedule(
         PlainSystem,
-        Schedule.applyDeferred(),
+        ScheduleValues.applyDeferred(),
         hostMirror
       )
 
     plan.steps
     plan.systems
 
-    const schedule = Schedule.Schedule(
+    const schedule = ScheduleValues.Schedule(
       PlainSystem,
-      Schedule.applyDeferred(),
+      ScheduleValues.applyDeferred(),
       hostMirror
     )
 

@@ -33,8 +33,13 @@ export const integer = make<number>((raw) => Number.isSafeInteger(raw) ? { value
 
 export const string = make<string>((raw) => typeof raw === "string" ? { value: raw } : fail("Expected a string"), { type: "string" })
 
-export const guard = <T>(expected: string, test: (raw: unknown) => raw is T): Codec<T> =>
-  make((raw) => test(raw) ? { value: raw } : fail(`Expected ${expected}`), { description: expected })
+/** `base` narrowed by `test` (a Ritmo guard such as `Entity.isHandle`): saved as `base` is, so the save fingerprint sees its shape. */
+export const refine = <B, T extends B>(base: Codec<B>, expected: string, test: (raw: unknown) => raw is T): Codec<T> =>
+  make((raw) => {
+    const decoded = base.check(raw)
+    if ("issues" in decoded) return decoded
+    return test(decoded.value) ? { value: decoded.value } : fail(`Expected ${expected}`)
+  }, { ...(base.jsonSchema as object), description: expected })
 
 export const nullable = <T>(inner: Codec<T>): Codec<T | null> =>
   make<T | null>((raw) => raw === null ? { value: null } : inner.check(raw), { anyOf: [inner.jsonSchema, { type: "null" }] })

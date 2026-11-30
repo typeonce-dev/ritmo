@@ -32,16 +32,11 @@ Game.Schedule.onEnter(Mode, "Active", Game.Schedule.applyStateTransitions())
 // ---case invalid checkpoints literal---
 Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.start(step) }, checkpoints: -1 })
 
-// ---case dynamic checkpoints number without Checkpoint.window---
-const dynCheckpoints: number = 8
-Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.start(step) }, checkpoints: dynCheckpoints })
-
 // ---case inverted Random.range literal---
 Random.draw({ get: () => Random.seed(1), set: () => {} }).range(10, 5)
 
-// ---case dynamic Descriptor meta unit---
-const dynUnit: string = "px"
-Descriptor.Component<number>()("Game/Speed", { meta: { unit: dynUnit } })
+// ---case empty literal Descriptor meta unit---
+Descriptor.TransientComponent<{ readonly speed: number }>()("Game/Speed", { meta: { speed: { unit: "" } } })
 
 // ---case Game.Inspector returning live query entity---
 Game.Inspector("live", { queries: { q: Game.Query({ selection: { p: Game.Query.read(Position) } }) } }, ({ queries }) => queries.q.each()[0])

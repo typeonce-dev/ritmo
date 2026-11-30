@@ -80,7 +80,7 @@ export default defineRule({
     },
     messages: {
       entity:
-        "`{{name}}` is an entity from a query, kept past the run: in a later run it is not checked against the query again, so a runtime without `debug` reads it after it left (`without`, `with`), and a debug runtime throws. Keep {{id}} and resolve it with `queries.x.get(id)` in each run, which is fallible.",
+        "`{{name}}` is an entity from a query, kept past the run: in a later run it is not checked against the query again, so a runtime without `debug` reads it after it left (`without`, `with`), and a debug runtime throws. Keep {{id}} (or store a `Game.Entity.handle(...)`) and resolve it with `queries.x.get(...)` in each run, which is fallible.",
       data:
         "`{{name}}` is a query's `data`, kept past the run: it throws when used in a later run. Read `queries.x.data` again in each run, or keep plain values from `queries.x.rows()`."
     },

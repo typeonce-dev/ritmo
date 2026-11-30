@@ -155,7 +155,7 @@ export const memorySink = (): Sink & { readonly files: ReadonlyArray<ReplayFile>
   return { files, save: (file) => { files.push(file) } }
 }
 
-/** What a recorder needs from a runtime: made with `debug: { hostClock }`, with snapshots available. */
+/** What a recorder needs from a runtime: one made with `debug: { hostClock }`. */
 export interface Recordable<S extends Schema.Any, Root> {
   readonly debug: Debug.Handle<S, Root>
   readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
@@ -187,13 +187,17 @@ export interface RecorderOptions<S extends Schema.Any, Root, Recorded extends An
    * `HostClock.test()` in tests; page-relative clocks like `BrowserHostClock`
    * do not compile).
    */
-  readonly hostClock: HostClock.WallClock
+  readonly hostClock: HostClock.HostClock
   /** Saves by itself: when a tick fails or throws, and when an invariant breaks (once until it holds again). */
   readonly saveOn?: {
     readonly failure?: boolean
     readonly invariants?: ReadonlyArray<Invariant>
   }
 }
+
+// A rejection is an object: the missing property's type carries the fix into the error.
+type CheckedWallClock<Clock> = [Clock] extends [HostClock.WallClock] ? unknown
+  : { readonly __fixHostClock__: "Replay.recorder stamps files with wall time: pass hostClock: HostClock.standard (or HostClock.test() in tests), not a page-relative clock such as BrowserHostClock" }
 
 /** A running recorder, from `recorder`. */
 export interface Recorder {
@@ -246,9 +250,9 @@ const serviceNames = (schedule: { readonly requirements: ReadonlyArray<unknown> 
  * source services are wrapped on the runtime's service map (without mutating
  * the service objects themselves, so frozen sources work).
  */
-export const recorder = <S extends Schema.Any, Root, const Recorded extends AnySchedule<S, Root>>(
+export const recorder = <S extends Schema.Any, Root, const Recorded extends AnySchedule<S, Root>, Clock extends HostClock.HostClock>(
   runtime: Recordable<S, Root>,
-  options: RecorderOptions<S, Root, Recorded> & ValidateRecordable<Recorded>
+  options: RecorderOptions<S, Root, Recorded> & ValidateRecordable<Recorded> & { readonly hostClock: Clock & CheckedWallClock<Clock> }
 ): Recorder => {
   const keepTicks = Math.max(1, Math.ceil(options.keep / options.step.dt))
   const everyTicks = Math.max(1, Math.round((options.every ?? 5) / options.step.dt))

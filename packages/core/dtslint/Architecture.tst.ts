@@ -2,22 +2,25 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, it } from "tstyche"
 
-const R01 = Descriptor.Resource<number>()("Architecture/R01")
-const R02 = Descriptor.Resource<number>()("Architecture/R02")
-const R03 = Descriptor.Resource<number>()("Architecture/R03")
-const R04 = Descriptor.Resource<number>()("Architecture/R04")
-const R05 = Descriptor.Resource<number>()("Architecture/R05")
-const R06 = Descriptor.Resource<number>()("Architecture/R06")
-const R07 = Descriptor.Resource<number>()("Architecture/R07")
-const R08 = Descriptor.Resource<number>()("Architecture/R08")
-const R09 = Descriptor.Resource<number>()("Architecture/R09")
-const R10 = Descriptor.Resource<number>()("Architecture/R10")
-const R11 = Descriptor.Resource<number>()("Architecture/R11")
-const R12 = Descriptor.Resource<number>()("Architecture/R12")
-const R13 = Descriptor.Resource<number>()("Architecture/R13")
-const R14 = Descriptor.Resource<number>()("Architecture/R14")
-const R15 = Descriptor.Resource<number>()("Architecture/R15")
-const R16 = Descriptor.Resource<number>()("Architecture/R16")
+// The unbound functions under test are internal: the public modules export their types only.
+declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
+
+const R01 = Descriptor.TransientResource<number>()("Architecture/R01")
+const R02 = Descriptor.TransientResource<number>()("Architecture/R02")
+const R03 = Descriptor.TransientResource<number>()("Architecture/R03")
+const R04 = Descriptor.TransientResource<number>()("Architecture/R04")
+const R05 = Descriptor.TransientResource<number>()("Architecture/R05")
+const R06 = Descriptor.TransientResource<number>()("Architecture/R06")
+const R07 = Descriptor.TransientResource<number>()("Architecture/R07")
+const R08 = Descriptor.TransientResource<number>()("Architecture/R08")
+const R09 = Descriptor.TransientResource<number>()("Architecture/R09")
+const R10 = Descriptor.TransientResource<number>()("Architecture/R10")
+const R11 = Descriptor.TransientResource<number>()("Architecture/R11")
+const R12 = Descriptor.TransientResource<number>()("Architecture/R12")
+const R13 = Descriptor.TransientResource<number>()("Architecture/R13")
+const R14 = Descriptor.TransientResource<number>()("Architecture/R14")
+const R15 = Descriptor.TransientResource<number>()("Architecture/R15")
+const R16 = Descriptor.TransientResource<number>()("Architecture/R16")
 
 const Root = Schema.defineRoot("Architecture")
 const Game = Schema.bind(Schema.fragment({
@@ -59,13 +62,13 @@ describe("normalized type architecture", () => {
     const second = Game.Schedule(S09, S10, S11, S12, S13, S14, S15, S16)
     const schedule = Game.Schedule(first, Game.Schedule.applyDeferred(), second)
 
-    const incomplete = Game.Runtime.make({ services: Runtime.services() }).value
+    const incomplete = Game.Runtime.make({ services: RuntimeValues.services() }).value
     // @ts-expect-error the runtime is missing resource
     incomplete.tick(schedule)
     incomplete.tryTick(schedule)
 
     const complete = Game.Runtime.make({
-      services: Runtime.services(),
+      services: RuntimeValues.services(),
       resources: {
         R01: 0, R02: 0, R03: 0, R04: 0,
         R05: 0, R06: 0, R07: 0, R08: 0,

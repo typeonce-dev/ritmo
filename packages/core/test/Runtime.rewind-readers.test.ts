@@ -6,8 +6,8 @@ const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): v
   expect(result.ok ? undefined : result.error).toBeUndefined()
 }
 
-const Tick = Descriptor.Resource<number>()("RewindReaders/Tick")
-const Seen = Descriptor.Resource<ReadonlyArray<string>>()("RewindReaders/Seen")
+const Tick = Descriptor.TransientResource<number>()("RewindReaders/Tick")
+const Seen = Descriptor.TransientResource<ReadonlyArray<string>>()("RewindReaders/Seen")
 const Ping = Descriptor.Event<string>()("RewindReaders/Ping")
 const Pos = Descriptor.ConstructedComponent(Codecs.number)("RewindReaders/Pos")
 const Tint = Descriptor.ConstructedComponent(Codecs.number)("RewindReaders/Tint")

@@ -174,15 +174,6 @@ describe("Netcode.rollback", () => {
     Netcode.rollback(makeRuntime, { ...options, simulate: Game.Schedule(Capture, Needs) })
   })
 
-  it("rejects a runtime that cannot save", () => {
-    const Loose = Descriptor.Resource<number>()("NetTypes/Loose")
-    const Unsaved = Schema.bind(Schema.fragment({ resources: { Inputs, Loose } }), Root)
-    const makeUnsaved = (source: Netcode.Source<Input>) =>
-      Unsaved.Runtime.make({ services: Unsaved.Runtime.services(Unsaved.Runtime.service(Seats, source)), resources: { Inputs: [], Loose: 0 } }).value
-    const capture = InputCapture.system(Unsaved, { name: "NetTypes/UnsavedCapture", source: Seats, resource: Inputs })
-    // @ts-expect-error NetTypes/Loose needs a schema
-    Netcode.rollback(makeUnsaved, { ...options, simulate: Unsaved.Schedule(capture) })
-  })
 
   it("rejects host render schedules and inspectors that read world events", () => {
     const session = Netcode.rollback(makeRuntime, { ...options, simulate })
@@ -242,15 +233,6 @@ describe("Netcode.lockstep", () => {
     Netcode.lockstep(makeRuntime, { ...options, simulate: Game.Schedule(Capture, Needs) })
   })
 
-  it("rejects a runtime that cannot save", () => {
-    const Loose = Descriptor.Resource<number>()("NetTypes/LockstepLoose")
-    const Unsaved = Schema.bind(Schema.fragment({ resources: { Inputs, Loose } }), Root)
-    const makeUnsaved = (source: Netcode.Source<Input>) =>
-      Unsaved.Runtime.make({ services: Unsaved.Runtime.services(Unsaved.Runtime.service(Seats, source)), resources: { Inputs: [], Loose: 0 } }).value
-    const capture = InputCapture.system(Unsaved, { name: "NetTypes/LockstepUnsavedCapture", source: Seats, resource: Inputs })
-    // @ts-expect-error NetTypes/LockstepLoose needs a schema
-    Netcode.lockstep(makeUnsaved, { ...options, simulate: Unsaved.Schedule(capture) })
-  })
 })
 
 describe("Netcode.syncTest", () => {
@@ -288,15 +270,6 @@ describe("Netcode.syncTest", () => {
     Netcode.syncTest(makeRuntime, { ...syncOptions, simulate: Game.Schedule(Capture, Needs) })
   })
 
-  it("rejects a runtime that cannot save", () => {
-    const Loose = Descriptor.Resource<number>()("NetTypes/SyncLoose")
-    const Unsaved = Schema.bind(Schema.fragment({ resources: { Inputs, Loose } }), Root)
-    const makeUnsaved = (source: Netcode.Source<Input>) =>
-      Unsaved.Runtime.make({ services: Unsaved.Runtime.services(Unsaved.Runtime.service(Seats, source)), resources: { Inputs: [], Loose: 0 } }).value
-    const capture = InputCapture.system(Unsaved, { name: "NetTypes/SyncUnsavedCapture", source: Seats, resource: Inputs })
-    // @ts-expect-error NetTypes/SyncLoose needs a schema
-    Netcode.syncTest(makeUnsaved, { ...syncOptions, simulate: Unsaved.Schedule(capture) })
-  })
 
   it("takes no network options and needs a rewind depth", () => {
     // @ts-expect-error 'links' does not exist
@@ -398,8 +371,10 @@ describe("hidden", () => {
   })
 
   it("requires an explicit hidden choice, naming hidden even with an inline Result-returning runtime factory", () => {
-    // @ts-expect-error hidden is required
+    // The first line of the error prints the expected `hidden` as the fix.
+    // @ts-expect-error readonly hidden?: "hidden is required: pass { visibility: BrowserVisibility.make(document), afterMS, policy } in browsers
     Netcode.rollback(makeRuntime, { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate })
+    expect(Netcode.rollback(makeRuntime, { seats: theSeats, seat: 0, links: [link], hostClock, step, simulate, hidden: "none" }).ok).type.toBe<boolean>()
     Netcode.rollback(
       (source) => Game.Runtime.make({
         services: Game.Runtime.services(Game.Runtime.service(Seats, source), Game.Runtime.service(Sound, { play: () => {} })),

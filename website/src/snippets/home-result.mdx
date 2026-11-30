@@ -1,6 +1,11 @@
 ```ts twoslash
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Health = Descriptor.Component<number>()("Arena/Health")
+import { Schema as S } from "effect"
+const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
+  const json = S.toCodecJson(schema)
+  return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
+}
+const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 const made = Game.Runtime.make({ services: Game.Runtime.services() })

@@ -6,27 +6,25 @@
 import type * as Debug from "../Debug.ts"
 import * as DescriptorModule from "../Descriptor.ts"
 import type { Descriptor } from "../Descriptor.ts"
-import type * as EntityScope from "../EntityScope.ts"
-import type * as Inspector from "../Inspector.ts"
-import type * as Machine from "../Machine.ts"
-import type * as Query from "../Query.ts"
-import type * as Relation from "../Relation.ts"
-import * as Schedule from "../Schedule.ts"
+import type * as EntityScope from "./modules/EntityScope.ts"
+import type * as Inspector from "./modules/Inspector.ts"
+import type * as Machine from "./modules/Machine.ts"
+import type * as Query from "./modules/Query.ts"
+import type * as Relation from "./modules/Relation.ts"
+import * as Schedule from "./modules/Schedule.ts"
 import { metaOf } from "./meta.ts"
+import { isTag } from "./schema.ts"
 import * as OrderInternal from "./order.ts"
 import * as SaveSchema from "./saveSchema.ts"
-import { constructionOf, numericRecordLayoutOf } from "./schema.ts"
 import type { Schema } from "../Schema.ts"
-import type { SystemDefinition } from "../System.ts"
+import type { SystemDefinition } from "./modules/System.ts"
 
 type AnySystem = SystemDefinition<any, any, any>
 type AnySchedule = { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }
 type TransitionSchedule = Machine.StateMachine.AnyTransitionSchedule<any, any>
 
 export const storageOf = (descriptor: Descriptor.Any): Debug.Storage =>
-  DescriptorModule.isTransient(descriptor) ? "transient"
-  : DescriptorModule.hasConstructor(descriptor) ? "constructed"
-  : "plain"
+  DescriptorModule.isTransient(descriptor) ? "transient" : "constructed"
 
 /** A machine value as text: its state's name, then its fields when it has any (`Talking {"page":2}`). */
 export const renderState = (value: Machine.AnyValue): string => {
@@ -293,7 +291,7 @@ export interface DescribeInput {
   /** Findings provided services report through `Debug.serviceLints`, by service name. */
   readonly serviceLints: ReadonlyArray<readonly [string, ReadonlyArray<Debug.ServiceLint>]>
   readonly externallyWrittenEvents: ReadonlySet<string>
-  /** Events the host reads (`debug.declareHostReads`): read, for `event-never-read`. */
+  /** Events the host reads (`hostReads` of a devtools session or lint target): read, for `event-never-read`. */
   readonly hostReadEvents: ReadonlySet<string>
   /** Relations commands have tried to relate or reorder, by the queuing systems. */
   readonly relationMutations: ReadonlyMap<string, ReadonlySet<string>>
@@ -504,6 +502,8 @@ export const describe = (input: DescribeInput): Debug.Description => {
     )
     const describeOnly = input.describeOnlySchedules ?? new Set<string>()
 
+    lints.push(...transientNeverInsertedLints(componentDescriptors, systems, input.declaredSaveSchema !== undefined))
+
     lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents, transientResources))
 
     // Warn when a simulation schedule queues commands without a trailing applyDeferred() / applyStateTransitions().
@@ -684,12 +684,22 @@ export const describe = (input: DescribeInput): Debug.Description => {
   if (!fingerprinted.ok) {
     saveSchema = undefined
     if (hasSaved || declaredSaveSchema !== undefined) {
-      for (const bad of fingerprinted.error) {
+      for (const bad of fingerprinted.error.undescribable) {
         lints.push({
           severity: "warning",
           code: "save-schema-undescribable",
           subject: bad.name,
           message: `saved ${bad.kind} "${bad.name}" cannot describe its shape for save-schema checks: ${bad.reason}`
+        })
+      }
+      for (const hole of fingerprinted.error.unconstrained) {
+        const where = hole.path === "" ? "its whole value" : `field "${hole.path}"`
+        lints.push({
+          severity: "warning",
+          code: "save-schema-unconstrained",
+          subject: hole.name,
+          message: `saved ${hole.kind} "${hole.name}" describes ${where} as any value in JSON Schema, so a change to it never moves the save fingerprint (Schema.declare, z.custom, unknown, and any emit {})`,
+          fix: unconstrainedFix(hole.name, hole.path, hole.vendor)
         })
       }
     }
@@ -711,18 +721,6 @@ export const describe = (input: DescribeInput): Debug.Description => {
         message: `game has saved state (fingerprint "${saveSchema}") and no fingerprint pinned in Snapshot.migrations("${saveSchema}", ...steps): shape changes will break existing saves silently`
       })
     }
-  }
-
-  for (const descriptor of componentDescriptors) {
-    const fields = flatNumericRecordFields(descriptor)
-    if (fields === undefined) continue
-    lints.push({
-      severity: "warning",
-      code: "use-numeric-record",
-      subject: descriptor.name,
-      message: `${descriptor.name} is a ConstructedComponent of ${fields.length} required plain number ${fields.length === 1 ? "field" : "fields"} (${fields.join(", ")}): declare it with Descriptor.NumericRecord instead of a boxed object schema`,
-      fix: `replace ${descriptor.name} with Descriptor.NumericRecord("${descriptor.name}", ${JSON.stringify(fields)}) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
-    })
   }
 
   return {
@@ -790,9 +788,9 @@ const queuedWithParents = (machine: Machine.StateMachine.Any, nextStates: Readon
 const fixFor = (code: Debug.Lint["code"], subject: string): string => {
   switch (code) {
     case "event-never-read":
-      return `read ${subject} in a system with Game.System.readEvent, or stop emitting it; if only a render schedule reads it, pass that schedule as describe-only; if the host reads it (runtime.events, or a netcode session's events), declare it (debug.declareHostReads, or hostReads in a Session or lint target)`
+      return `read ${subject} in a system with Game.System.readEvent, or stop emitting it; if only a render schedule reads it, pass that schedule as describe-only; if the host reads it (runtime.events, or a netcode session's events), list it in hostReads of the devtools Session or lint target`
     case "event-never-written":
-      return `emit ${subject} from a system with Game.System.writeEvent, or stop reading it; if the host sends it with runtime.send, declare it (debug.declareHostEvents, or hostEvents in a Session or lint target)`
+      return `emit ${subject} from a system with Game.System.writeEvent, or stop reading it; if the host sends it with runtime.send, list it in hostEvents of the devtools Session or lint target`
     case "next-state-never-applied":
       return `add Game.Schedule.applyStateTransitions(...) to a schedule that runs after the system that queues ${subject}`
     case "resource-changed-never-written":
@@ -810,7 +808,7 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
     case "stream-loss-unread":
       return `check lagged() in ${subject} where a missed entry matters (a node never destroyed, a count off), and rebuild from queries when it is true; fine if a missed entry is harmless`
     case "stale-target":
-      return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again with a query (queries.x.get(id) / queries.x.getHandle(handle)) and pass match.entity`
+      return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again in each run with queries.x.get(id or handle) and pass the entity it returns`
     case "next-state-replaced":
       return "decide between the values in one system, or check whether a next state is already queued (nextMachines.x.getPending()) before setting another"
     case "command-permission-unused":
@@ -836,61 +834,26 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `key RenderSync on an immutable renderable component instead of ${subject}, and move mutable fields into a component listed in redrawOn and read through select`
     case "render-writes-saved-world":
       return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
-    case "use-numeric-record":
-      return `replace ${subject} with Descriptor.NumericRecord("${subject}", [...fields]) (note: Game.Query.changed compares NumericRecord fields by value, so an equal value written again is not a change)`
+    case "save-schema-unconstrained":
+      return unconstrainedFix(subject, "", "")
+    case "transient-component-never-inserted":
+      return `if a save must keep ${subject}, declare it with Descriptor.ConstructedComponent(schema); if it is rebuilt from saved state, insert it from a system that queries added(...) of a saved component, with Game.System.inserts(${subject}) in its commands`
   }
 }
 
-const allowedObjectSchemaKeys = new Set(["$schema", "type", "properties", "required", "additionalProperties"])
-
 /**
- * Returns the declared field names when `descriptor` is a non-transient,
- * non-transforming `ConstructedComponent` (not already `NumericRecord` or
- * `EntityState`) whose Standard JSON Schema v1 describes a flat record of 1–8
- * required plain `number` properties and no other properties.
+ * The fix for a saved part that admits any value: describe it by its wire
+ * shape, refined by the guard, in the form `references/schemas.md` gives
+ * each library.
  */
-const flatNumericRecordFields = (descriptor: Descriptor.Any): ReadonlyArray<string> | undefined => {
-  if (DescriptorModule.isTransient(descriptor) || !DescriptorModule.hasConstructor(descriptor)) return undefined
-  if (numericRecordLayoutOf(descriptor) !== undefined) return undefined
-  if ((descriptor as { readonly states?: unknown }).states !== undefined) return undefined
-  const codec = constructionOf(descriptor)?.codec
-  if (codec === undefined || "~encode" in codec) return undefined
-  const std = codec["~standard"] as {
-    readonly jsonSchema?: { readonly input?: (options: { readonly target: string }) => unknown }
-  } | undefined
-  const toJson = std?.jsonSchema?.input
-  if (typeof toJson !== "function") return undefined
-  let raw: unknown
-  try {
-    raw = toJson({ target: "draft-2020-12" })
-  } catch {
-    return undefined
-  }
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
-  const schema = raw as Record<string, unknown>
-  if (schema.type !== "object") return undefined
-  for (const key of Object.keys(schema)) {
-    if (!allowedObjectSchemaKeys.has(key)) return undefined
-  }
-  if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) return undefined
-  const properties = schema.properties
-  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return undefined
-  const propRecord = properties as Record<string, unknown>
-  const fields = Object.keys(propRecord)
-  if (fields.length < 1 || fields.length > 8) return undefined
-  if (!Array.isArray(schema.required) || schema.required.length !== fields.length) return undefined
-  const required = new Set(schema.required)
-  for (const field of fields) {
-    if (field.length === 0 || !required.has(field)) return undefined
-    const prop = propRecord[field]
-    if (prop === null || typeof prop !== "object" || Array.isArray(prop)) return undefined
-    const propObj = prop as Record<string, unknown>
-    if (propObj.type !== "number") return undefined
-    for (const key of Object.keys(propObj)) {
-      if (key !== "type" && key !== "$schema") return undefined
-    }
-  }
-  return fields
+const unconstrainedFix = (name: string, path: string, vendor: string): string => {
+  const field = path === "" ? name : `${path} in ${name}`
+  const forms = vendor === "effect"
+    ? `with Effect, a deadline is Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)), Schema.annotate({ description: "ritmo/Clock.Deadline" }), Schema.refine(Clock.isDeadline(step))) and a handle is Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.annotate({ description: "ritmo/Entity.Handle" }), Schema.refine(Entity.isHandle(Root)))`
+    : vendor === "zod"
+      ? `with Zod, a deadline is z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" }) and a handle is z.int().min(1).refine(Entity.isHandle(Root)).meta({ description: "ritmo/Entity.Handle" })`
+      : `a deadline is a non-negative integer schema refined by Clock.isDeadline(step) and a handle an integer >= 1 refined by Entity.isHandle(Root), each with a description annotation`
+  return `give ${field} a schema of its saved shape refined by the guard, not Schema.declare, z.custom, or unknown: ${forms} (references/schemas.md lists every library and the random state); data with no fixed shape takes a schema of its JSON form`
 }
 
 type Accesses = { readonly reads: ReadonlyArray<string>; readonly writes: ReadonlyArray<string> }
@@ -948,6 +911,55 @@ const readBeforeWriteLints = (
         })
       }
     }
+  }
+  return lints
+}
+
+/**
+ * Transient components that a save loses for good. Only for a game that
+ * saves entity data (a component with a schema other than a tag, or a pinned
+ * save fingerprint): a transient component a described query requires, that
+ * no described system inserts, on entities that also hold saved components
+ * (a described spawner of it may spawn a saved component, a described query
+ * requires it next to a saved one, or no spawner is described). A restored
+ * entity keeps its saved components and has none of it, so those queries
+ * stop matching it. An entity kind that is transient throughout (every
+ * described spawner spawns only transient components, and no query pairs it
+ * with a saved one) is skipped: none of it is saved.
+ */
+const transientNeverInsertedLints = (
+  componentDescriptors: ReadonlyArray<Descriptor.Any>,
+  systems: ReadonlyArray<Debug.SystemDescription>,
+  pinsSaves: boolean
+): Array<Omit<Debug.Lint, "fix">> => {
+  const saved = new Set(componentDescriptors.filter((descriptor) => !DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name))
+  const savesEntities = pinsSaves || componentDescriptors.some((descriptor) => !DescriptorModule.isTransient(descriptor) && !isTag(descriptor))
+  if (!savesEntities) return []
+  const inserted = new Set(systems.flatMap((system) => system.commands.inserts))
+  const lints: Array<Omit<Debug.Lint, "fix">> = []
+  for (const descriptor of componentDescriptors) {
+    const name = descriptor.name
+    if (!DescriptorModule.isTransient(descriptor) || inserted.has(name)) continue
+    const requiring = systems.flatMap((system) => system.queries
+      .map((query) => [...query.reads, ...query.writes, ...query.with, ...query.added, ...query.changed])
+      .filter((required) => required.includes(name))
+      .map((required) => ({ system: system.name, required })))
+    if (requiring.length === 0) continue
+    const spawners = systems.filter((system) => system.commands.spawns.includes(name))
+    const withSaved = spawners.length === 0 ||
+      spawners.some((system) => system.commands.spawns.some((spawned) => saved.has(spawned))) ||
+      requiring.some(({ required }) => required.some((other) => saved.has(other)))
+    if (!withSaved) continue
+    const requirers = [...new Set(requiring.map(({ system }) => system))]
+    const setBy = spawners.length > 0
+      ? `set only when ${spawners.map((system) => system.name).join(", ")} ${spawners.length === 1 ? "spawns" : "spawn"} it`
+      : "set only outside the described schedules"
+    lints.push({
+      severity: "warning",
+      code: "transient-component-never-inserted",
+      subject: name,
+      message: `${name} is transient and ${setBy}, and no described system inserts it: an entity restored from a save keeps its saved components but has no ${name}, and nothing puts it back, so the queries of ${requirers.join(", ")} stop matching it`
+    })
   }
   return lints
 }

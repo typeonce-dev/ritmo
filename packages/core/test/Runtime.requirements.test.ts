@@ -5,7 +5,7 @@ const Root = Schema.defineRoot("RuntimeRequirements")
 
 describe("Runtime dynamic requirements", () => {
   it("reports missing nominal requirements before executing an erased schedule", () => {
-    const Counter = Descriptor.Resource<number>()("RuntimeRequirements/Counter")
+    const Counter = Descriptor.TransientResource<number>()("RuntimeRequirements/Counter")
     const Logger = Descriptor.Service<{ readonly log: (value: number) => void }>()("RuntimeRequirements/Logger")
     const Game = Schema.bind(Schema.fragment({ resources: { Counter } }), Root)
     const Phase = Game.StateMachine("RuntimeRequirements/Phase", { Ready: {}, Running: {} })

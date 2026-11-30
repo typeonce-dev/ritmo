@@ -149,7 +149,20 @@ export function make<Node>(options: HierarchicalRegistryOptions<Node>): Hierarch
  * with a `hierarchy`.
  */
 export function make<Node>(options: FlatRegistryOptions<Node>): NodeRegistry<Node>
-export function make<Node>(options: RegistryOptions<Node>): NodeRegistry<Node> {
+/**
+ * Never matches: names the fix for options written for the earlier
+ * two-parameter `attach(node, parent)`.
+ */
+export function make<Node>(options: {
+  readonly attach: (node: Node, parent: Node) => void
+  readonly detach: (node: Node) => void
+  readonly __fixAttach__: "attach(node) adds a node to the scene root: move the two-parameter attach(node, parent) to attachChild(node, parent), and give attach the root case"
+}): never
+export function make<Node>(options: RegistryOptions<Node> | { readonly __fixAttach__: string }): NodeRegistry<Node> {
+  return makeRegistry(options as RegistryOptions<Node>)
+}
+
+const makeRegistry = <Node>(options: RegistryOptions<Node>): NodeRegistry<Node> => {
   const attachNode = (node: Node, parent: Node | undefined): void => {
     if (parent !== undefined && options.attachChild !== undefined) {
       options.attachChild(node, parent)

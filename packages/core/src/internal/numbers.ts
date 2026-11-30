@@ -95,10 +95,10 @@ export type ValidPositiveWhole<N extends number, Message extends string> =
   : `${N}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}` | `${string}E${string}` ? Message
   : N
 
-/** Rejects non-literal `number`, unions, `0`, negative, fractional, scientific, and unsafe (> MAX_SAFE_INTEGER) literals. */
-export type ValidLiteralPositiveWhole<N extends number, Message extends string, DynamicMessage extends string = Message> =
-  number extends N ? DynamicMessage
-  : true extends IsUnion<N> ? DynamicMessage
+/** Rejects literal `0`, negative, fractional, scientific, and unsafe (> MAX_SAFE_INTEGER) numbers while allowing dynamic `number` values, unions, and positive safe whole literals. */
+export type ValidPositiveSafeWhole<N extends number, Message extends string> =
+  number extends N ? N
+  : true extends IsUnion<N> ? N
   : `${N}` extends "0" | `-${string}` | `${string}.${string}` | `${string}e${string}` | `${string}E${string}` ? Message
   : CompareNonNegInt<`${N}`, "9007199254740991"> extends "1" ? Message
   : N

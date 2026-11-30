@@ -4,12 +4,12 @@ import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
 
-const Health = Descriptor.Component<number>()("Why/Health")
-const Armor = Descriptor.Component<number>()("Why/Armor")
-const Position = Descriptor.Component<{ readonly x: number }>()("Why/Position")
-const Aim = Descriptor.Resource<{ readonly target: number }>()("Why/Aim")
-const Heat = Descriptor.Resource<number>()("Why/Heat")
-const Cool = Descriptor.Resource<number>()("Why/Cool")
+const Health = Descriptor.TransientComponent<number>()("Why/Health")
+const Armor = Descriptor.TransientComponent<number>()("Why/Armor")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Why/Position")
+const Aim = Descriptor.TransientResource<{ readonly target: number }>()("Why/Aim")
+const Heat = Descriptor.TransientResource<number>()("Why/Heat")
+const Cool = Descriptor.TransientResource<number>()("Why/Cool")
 const Damage = Descriptor.Event<{ readonly amount: number }>()("Why/Damage")
 const Root = Schema.defineRoot("Why")
 const Game = Schema.bind(Schema.fragment({

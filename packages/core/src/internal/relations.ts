@@ -2,8 +2,8 @@
  * Builds relation pairs for `Descriptor.Hierarchy` and `Descriptor.Relation`,
  * the one public way to define a relation.
  */
-import type { EntityId } from "../Entity.ts"
-import type { PairBrand, RelatedDefinition, Relation as RelationTypes, RelationDefinition, RelationKind } from "../Relation.ts"
+import type { EntityId } from "./modules/Entity.ts"
+import type { PairBrand, RelatedDefinition, Relation as RelationTypes, RelationDefinition, RelationKind } from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
 
 const relationTypeId = "~ritmo/Relation"

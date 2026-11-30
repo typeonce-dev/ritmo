@@ -71,7 +71,7 @@ Ritmo convention (the `ritmo` skill). It is what makes graduation a refactor.
 - EGP, "How to Prototype a Game in Under 7 Days", 2005 ([link][egp]): "Nobody Cares About Your Great Engineering … "Correct" or "reusable" solutions are often not what we look for in quick throwaway code."
 - Hecker & Gingold ([slides][hecker]): "violate SE norms intentionally" and "robustness – needs to last long enough to get answer".
 - pstack ([prototype.md][ps-proto] L9): "No production framework, no tests, no abstractions." CCGS ([prototyper.md][cg-agent] L150): "Test coverage: manual testing only".
-- Which setup steps run now is a Ritmo convention, and so is "plain components, and a resource for the game's phase, are fine": two test agents were unsure whether the `ritmo` skill's `EntityState` and state machines, which need schemas, apply before graduation.
+- Which setup steps run now is a Ritmo convention, and so is "transient components and resources, and a resource for the game's phase, are fine": two test agents were unsure whether the `ritmo` skill's `EntityState` and state machines, which need schemas, apply before graduation. That the prototype's components are transient, and get a schema at graduation, is Ritmo's API: every component and resource is declared saved (with a schema) or transient, and a prototype saves nothing yet.
 
 ## The check
 

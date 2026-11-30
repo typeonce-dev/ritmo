@@ -63,7 +63,7 @@ export default defineRule({
     },
     messages: {
       pageListener:
-        "A `{{type}}` listener on the whole page that calls `preventDefault()` also takes Enter, Space, and the arrows from a focused button, link, or open dialog, so the page's controls stop working by keyboard (games hide this with `tabIndex = -1` or `blur()`). Bind the key with `Keyboard.actions(window, bindings)` from `@typeonce/ritmo-browser` and read its `pressed` edge each frame (one-shot keys like Escape or M too; `Keyboard.presses(window)` for any key): it leaves keys the page is using to the page. A key for one piece of UI (a dialog's Escape, a menu's arrows) listens on that element instead."
+        "A `{{type}}` listener on the whole page that calls `preventDefault()` also takes Enter, Space, and the arrows from a focused button, link, or open dialog, so the page's controls stop working by keyboard (games hide this with `tabIndex = -1` or `blur()`). Bind the key with `Keyboard.actions(window, bindings)` from `@typeonce/ritmo-browser` and read its `pressed` edge each frame (one-shot keys like Escape or M too; `Keyboard.presses(window)` for any key): it leaves keys the page is using to the page. A key for one piece of UI (a dialog's Escape, a menu's arrows) listens on that element instead, and an element gets keys only while it has focus: one that is not a control or a field needs `tabIndex = 0` (or `-1` to take focus only from code) and a `focus()` call when it opens, or its keys stop working."
     },
     schema: []
   },

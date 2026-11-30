@@ -29,8 +29,7 @@
  * the save, are reported through `lost()` with the reason `"save"`, whether
  * this peer ran them otherwise, confirmed them otherwise, or never ran them.
  */
-import * as Inspector from "@typeonce/ritmo/Inspector"
-import * as System from "@typeonce/ritmo/System"
+import * as Schema from "@typeonce/ritmo/Schema"
 
 import { eventWindow as window } from "@typeonce/ritmo/Runtime"
 import type { EventRecord } from "@typeonce/ritmo/Runtime"
@@ -124,10 +123,18 @@ export const same = (a: unknown, b: unknown): boolean => {
   return true
 }
 
+const ledgerRoot = Schema.defineRoot("Netcode/Events")
+
 export const make = (host: LedgerHost, descriptor: { readonly name: string }): Ledger => {
-  const inspector = Inspector.make(
+  // The session holds the runtime, not the game: bind the runtime's schema
+  // to read the event through the same bound inspector a game writes.
+  const game = Schema.bind(host.schema as never, ledgerRoot) as unknown as {
+    readonly Inspector: (name: string, spec: object, read: (context: { readonly events: unknown }) => unknown) => unknown
+    readonly System: { readonly readEvent: (descriptor: never) => unknown }
+  }
+  const inspector = game.Inspector(
     `Netcode/events ${descriptor.name}`,
-    { schema: host.schema as never, events: { read: System.readEvent(descriptor as never) } },
+    { events: { read: game.System.readEvent(descriptor as never) } },
     ({ events }) => {
       const view = (events as { readonly read: { all(): ReadonlyArray<unknown>; lagged(): boolean } }).read
       return { values: view.all().slice(), lagged: view.lagged() }

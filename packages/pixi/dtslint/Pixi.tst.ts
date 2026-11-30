@@ -53,8 +53,8 @@ describe("@typeonce/ritmo-pixi", () => {
   })
 
   it("provides the generic render service without casts or adapter-specific system types", () => {
-    const Position = Descriptor.Component<{ x: number }>()("PixiTypes/Position")
-    const Sprite = Descriptor.Component<{ label: string }>()("PixiTypes/Sprite")
+    const Position = Descriptor.TransientComponent<{ x: number }>()("PixiTypes/Position")
+    const Sprite = Descriptor.TransientComponent<{ label: string }>()("PixiTypes/Sprite")
     const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Node>>()("PixiTypes/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
     const render = RenderSync.system(Game, {

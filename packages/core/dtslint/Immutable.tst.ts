@@ -4,8 +4,8 @@ import type * as DescriptorTypes from "@typeonce/ritmo/Descriptor"
 import type * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number; readonly y: number }>()("ImmutableTypes/Position")
-const Kind = Descriptor.Component<"wall" | "pickup">()("ImmutableTypes/Kind", { immutable: true })
+const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("ImmutableTypes/Position")
+const Kind = Descriptor.TransientComponent<"wall" | "pickup">()("ImmutableTypes/Kind", { immutable: true })
 const Team = Descriptor.ConstructedComponent(Codecs.literal("red", "blue"))("ImmutableTypes/Team", { immutable: true })
 const Cache = Descriptor.TransientComponent<number>()("ImmutableTypes/Cache", { immutable: true })
 
@@ -14,14 +14,14 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Kind, Team, C
 
 describe("immutable components", () => {
   it("brands only components declared immutable", () => {
-    expect(Kind).type.toBe<DescriptorTypes.Descriptor<"component", "ImmutableTypes/Kind", "wall" | "pickup"> & DescriptorTypes.Immutable>()
+    expect(Kind).type.toBe<DescriptorTypes.TransientDescriptor<"component", "ImmutableTypes/Kind", "wall" | "pickup"> & DescriptorTypes.Immutable>()
     expect(Cache).type.toBe<DescriptorTypes.TransientDescriptor<"component", "ImmutableTypes/Cache", number> & DescriptorTypes.Immutable>()
-    expect(Position).type.toBe<DescriptorTypes.Descriptor<"component", "ImmutableTypes/Position", { readonly x: number; readonly y: number }>>()
+    expect(Position).type.toBe<DescriptorTypes.TransientDescriptor<"component", "ImmutableTypes/Position", { readonly x: number; readonly y: number }>>()
   })
 
   it("accepts only immutable: true", () => {
     // @ts-expect-error Type 'false' is not assignable to type 'true'
-    Descriptor.Component<string>()("ImmutableTypes/Bad", { immutable: false })
+    Descriptor.TransientComponent<string>()("ImmutableTypes/Bad", { immutable: false })
   })
 
   it("reads an immutable component", () => {

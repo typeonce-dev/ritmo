@@ -78,7 +78,7 @@ const Attack = Game.System("Concepts/Attack", {
 }, ({ queries, events }) => {
   const { data } = queries.attackers
   for (const entity of queries.attackers.each()) {
-    const enemy = queries.enemies.getHandle(data.target.get(entity).enemy)
+    const enemy = queries.enemies.get(data.target.get(entity).enemy)
     if (enemy.ok) {
       events.hit.emit({ amount: 1 })
     }

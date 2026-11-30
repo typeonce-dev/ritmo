@@ -7,16 +7,16 @@
 // Hiss hears each removal of Burning once, for the page's output.
 import { Descriptor, Ops, Random, Schema } from "@typeonce/ritmo"
 
-export const Position = Descriptor.Component<{ x: number; y: number }>()("Fire/Position")
-export const Velocity = Descriptor.Component<{ x: number; y: number }>()("Fire/Velocity")
-export const Villager = Descriptor.Component<{ id: number }>()("Fire/Villager")
+export const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Position")
+export const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Velocity")
+export const Villager = Descriptor.TransientComponent<{ id: number }>()("Fire/Villager")
 export const Burning = Descriptor.Tag("Fire/Burning")
 export const Wet = Descriptor.Tag("Fire/Wet")
 export const Spark = Descriptor.Event<{ readonly id: number }>()("Fire/Spark")
 /** What each rule did this tick, so the host can light it up. */
-export const Fired = Descriptor.Resource<{ readonly spread: number; readonly douse: number }>()("Fire/Fired")
+export const Fired = Descriptor.TransientResource<{ readonly spread: number; readonly douse: number }>()("Fire/Fired")
 /** How many removals of Burning Hiss has heard. */
-export const Heard = Descriptor.Resource<{ readonly count: number }>()("Fire/Heard")
+export const Heard = Descriptor.TransientResource<{ readonly count: number }>()("Fire/Heard")
 export const Rng = Descriptor.ConstructedResource(Random.codec)("Fire/Rng")
 
 const Root = Schema.defineRoot("Fire")

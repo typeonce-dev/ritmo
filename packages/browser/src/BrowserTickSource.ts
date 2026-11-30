@@ -23,7 +23,7 @@
  * const step = Clock.hz(60)
  * const Time = Clock.resource("Toy/Time", step)
  * const Input = Descriptor.TransientResource<InputCapture.SnapshotOf<typeof ControlsInput>>()("Toy/Input")
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Toy/Position")
+ * const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Toy/Position")
  * const Game = Schema.bind(Schema.fragment({ components: { Position }, resources: { Time, Input } }), Schema.defineRoot("Toy"))
  *
  * // Rules

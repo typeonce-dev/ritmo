@@ -71,25 +71,25 @@ describe("Clock", () => {
     const read = Game.Inspector("ClockRun/Read", { resources: { time: Game.System.readResource(Time) } }, ({ resources }) => resources.time.get())
     for (let index = 0; index < 600; index++) runtime.tick(Game.Schedule(AdvanceTime))
     expect(Clock.elapsed(runtime.inspect(read))).toBe(10)
-    expect(Clock.steps(second)).toBe(60)
+    expect(second.steps).toBe(60)
   })
 
   it("rounds durations to the nearest whole step, at least one", () => {
-    expect(Clock.steps(Clock.duration(step, 0.025))).toBe(2)
-    expect(Clock.steps(Clock.duration(step, 0.02))).toBe(1)
-    expect(Clock.steps(Clock.duration(Clock.hz(4), 0.25))).toBe(1)
+    expect(Clock.duration(step, 0.025).steps).toBe(2)
+    expect(Clock.duration(step, 0.02).steps).toBe(1)
+    expect(Clock.duration(Clock.hz(4), 0.25).steps).toBe(1)
     expect(Clock.durationRaw(step, 0.5)).toEqual(Result.success({ kind: "ClockDuration", steps: 30, hz: 60 }))
     expect(Clock.durationRaw(step, 0.001)).toEqual(Result.failure({ _tag: "InvalidDuration", seconds: 0.001, message: "0.001s is shorter than one step (1/60s)" }))
     expect(Clock.durationRaw(step, -1).ok).toBe(false)
     expect(Clock.durationRaw(step, Number.NaN).ok).toBe(false)
     expect(Clock.durationRaw(step, Number.MAX_VALUE).ok).toBe(false)
-    expect(Clock.steps(Clock.duration(Clock.hz(10000000), 1e-7))).toBe(1)
+    expect(Clock.duration(Clock.hz(10000000), 1e-7).steps).toBe(1)
   })
 
   it("rounds a decimal that is exactly a half step up, where the float product lands just below it", () => {
-    expect(Clock.steps(Clock.duration(step, 1.025))).toBe(62)
-    expect(Clock.steps(Clock.duration(Clock.hz(30), 2.05))).toBe(62)
-    expect(Clock.steps(Clock.duration(Clock.hz(100), 0.145))).toBe(15)
+    expect(Clock.duration(step, 1.025).steps).toBe(62)
+    expect(Clock.duration(Clock.hz(30), 2.05).steps).toBe(62)
+    expect(Clock.duration(Clock.hz(100), 0.145).steps).toBe(15)
     const bad: Array<string> = []
     for (const hz of [20, 30, 50, 60, 100, 120, 144, 240]) {
       for (let thousandths = 1; thousandths <= 5000; thousandths++) {
@@ -145,15 +145,15 @@ describe("Clock", () => {
     expect(runtime.restore(saved).ok).toBe(true)
   })
 
-  it("is not a component or other plain resource", () => {
-    const Plain = Descriptor.Resource<number>()("ClockRun/Plain")
-    expect(Plain.kind).toBe("resource")
+  it("is not a component or other transient resource", () => {
+    const Other = Descriptor.TransientResource<number>()("ClockRun/Other")
+    expect(Other.kind).toBe("resource")
   })
 })
 
 describe("Clock.durationOfSteps", () => {
   it("spans exactly the given steps", () => {
-    expect(Clock.steps(Clock.durationOfSteps(step, 3))).toBe(3)
+    expect(Clock.durationOfSteps(step, 3).steps).toBe(3)
   })
 
   it("throws on a count that is not a positive whole number, which only a cast reaches", () => {

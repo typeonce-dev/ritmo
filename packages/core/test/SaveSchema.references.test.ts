@@ -29,13 +29,12 @@ const zodCodec = <Z extends z.ZodType>(schema: Z) => {
 }
 
 describe("Save schema fingerprinting of Ritmo-owned schemas and reference helpers", () => {
-  it("describes every Ritmo-owned schema (Clock.resource, Random.codec, Tag, NumericRecord, EntityState) without save-schema-undescribable", () => {
+  it("describes every Ritmo-owned schema (Clock.resource, Random.codec, Tag, EntityState) without save-schema-undescribable", () => {
     const makeDesc = (hz: 60 | 30) => {
       const step = hz === 60 ? Clock.hz(60) : Clock.hz(30)
       const Time = Clock.resource("Owned/Time", step)
       const Rng = Descriptor.ConstructedResource(Random.codec)("Owned/Rng")
       const Hero = Descriptor.Tag("Owned/Hero")
-      const Pos = Descriptor.NumericRecord("Owned/Pos", ["x", "y"])
       const Mode = Descriptor.EntityState("Owned/Mode", {
         Idle: {},
         Dashing: z.object({ ticks: z.int().min(0) })
@@ -44,7 +43,7 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
       const Root = Schema.defineRoot("Owned")
       const Game = Schema.bind(
         Schema.fragment({
-          components: { Hero, Pos, Mode, Label },
+          components: { Hero, Mode, Label },
           resources: { Time, Rng }
         }),
         Root
@@ -64,7 +63,6 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
     expect(d30.saveSchema).toMatch(/^[0-9a-f]{16}$/)
     expect(d60.saveSchema).not.toBe(d30.saveSchema)
     expect(d60.lints.filter((l) => l.code === "save-schema-undescribable")).toEqual([])
-    expect(d60.lints.filter((l) => l.code === "use-numeric-record")).toEqual([])
   })
 
   it("produces describable codecs from the shipped Effect reference helper and tracks guard-refined Ritmo types", () => {

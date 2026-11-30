@@ -4,9 +4,9 @@ import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 import * as Codecs from "../test/codecs.ts"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("DebugTypes/Position")
-const Other = Descriptor.Component<{ readonly y: number }>()("DebugTypes/Other")
-const Score = Descriptor.Resource<number>()("DebugTypes/Score")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("DebugTypes/Position")
+const Other = Descriptor.TransientComponent<{ readonly y: number }>()("DebugTypes/Other")
+const Score = Descriptor.TransientResource<number>()("DebugTypes/Score")
 const Root = Schema.defineRoot("DebugTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position }, resources: { Score } }), Root)
 const OtherRoot = Schema.defineRoot("DebugTypes/Other")

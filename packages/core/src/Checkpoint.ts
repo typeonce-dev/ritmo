@@ -91,14 +91,13 @@
  * }
  * ```
  */
-import type * as Brand from "./Brand.ts"
 import type { Descriptor } from "./Descriptor.ts"
 import * as Internal from "./internal/checkpoint.ts"
 import * as RewindableInternal from "./internal/rewindable.ts"
 import * as Result from "./Result.ts"
 import type * as Requirement from "./Requirement.ts"
-import type * as Schedule from "./Schedule.ts"
-import type { SystemDefinition } from "./System.ts"
+import type * as Schedule from "./internal/modules/Schedule.ts"
+import type { SystemDefinition } from "./internal/modules/System.ts"
 
 declare const checkpointTypeId: unique symbol
 
@@ -115,26 +114,6 @@ export interface Checkpoint<out Root = unknown> {
 
 /** How many checkpoints a runtime keeps when `Game.Runtime.make` is not given `checkpoints`. */
 export const defaultWindow = 16
-
-/** A validated checkpoint window size (positive safe integer), built by {@link window} for dynamic sizes. */
-export type Window = Brand.Branded<number, "@typeonce/ritmo/Checkpoint/Window">
-
-/** Why a dynamic checkpoint window size given to {@link window} is invalid. */
-export interface InvalidWindow {
-  readonly _tag: "InvalidWindow"
-  readonly size: number
-}
-
-/**
- * Validates a dynamic checkpoint window size at runtime, returning a `Result`
- * instead of requiring a literal type or throwing. Pass `.value` to
- * `Game.Runtime.make({ checkpoints })`. For a constant size, pass the literal
- * directly (`checkpoints: 32`).
- */
-export const window = (size: number): Result.Result<Window, InvalidWindow> =>
-  Number.isSafeInteger(size) && size >= 1
-    ? Result.success(size as Window)
-    : Result.failure({ _tag: "InvalidWindow", size })
 
 /** The checkpoint was taken by another runtime. */
 export interface OtherRuntime {

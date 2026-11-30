@@ -29,7 +29,7 @@ Each animation frame runs as many fixed updates as the time owes, then one
 ```ts twoslash title="main.ts"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 const Root = Schema.defineRoot("Example")
-const Game = Schema.bind(Schema.fragment({ components: { Tag: Descriptor.Component<{}>()("Example/Tag") } }), Root)
+const Game = Schema.bind(Schema.fragment({ components: { Tag: Descriptor.TransientComponent<{}>()("Example/Tag") } }), Root)
 const update = Game.Schedule()
 const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value!
 declare const draw: (alpha: number) => void
@@ -255,9 +255,9 @@ node is.
 
 ```ts twoslash title="render.ts"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-const Position = Descriptor.Component<{ x: number; y: number }>()("TopDown/Position")
-const Collider = Descriptor.Component<{ width: number; height: number }>()("TopDown/Collider")
-const Wall = Descriptor.Component<{}>()("TopDown/Wall")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("TopDown/Position")
+const Collider = Descriptor.TransientComponent<{ width: number; height: number }>()("TopDown/Collider")
+const Wall = Descriptor.TransientComponent<{}>()("TopDown/Wall")
 const Root = Schema.defineRoot("TopDown")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Collider, Wall } }), Root)
 // ---cut---

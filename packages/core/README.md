@@ -9,12 +9,22 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
+Every component and resource is either saved or transient. A saved one is
+constructed from a schema the game brings (any
+[Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
+Effect), which validates raw input and saved values; a transient one has no
+schema, and saves leave it out.
+
 ```ts
 import { Descriptor, Schema } from "@typeonce/ritmo"
+import { z } from "zod"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Example/Position")
+// Game state a save keeps.
+const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Example/Position")
+// Rebuilt after a load, never saved.
+const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Example/Sprite")
 const Root = Schema.defineRoot("Example")
-const Game = Schema.bind(Schema.fragment({ components: { Position } }), Root)
+const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
 ```
 
 A component or resource can say what its number fields mean with `meta`:

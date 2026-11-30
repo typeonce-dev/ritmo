@@ -13,10 +13,14 @@
  * is the longest direction any device reports, so a stick and keys never add
  * up past length 1 or cancel each other. An analog action (a pedal) is the
  * highest value any device reports, so a half-pulled trigger and a held key
- * read 1. Device-specific data
- * (sticks, triggers, touch aim) stays in `devices`, under the names given to
- * `merge`; `lastUsed` names the device the player used last, for button
- * prompts.
+ * read 1: gameplay reads a pedal, a throttle, or a charge through an analog
+ * action (`snapshot.analogs.gas`), never from a device's raw trigger.
+ *
+ * Each device's raw snapshot stays in `devices`, under the names given to
+ * `merge`, for what an action cannot express: shaping one device's stick
+ * differently from another's, capturing the button a player presses to
+ * rebind, or a settings-screen meter of a trigger's pull. `lastUsed` names
+ * the device the player used last, for button prompts.
  *
  * Devices the player uses together (keyboard and mouse) go in one
  * `group(...)`: the group is one entry of the merge, so walking with the

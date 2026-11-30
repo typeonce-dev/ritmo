@@ -2,7 +2,7 @@
 import { Descriptor } from "@typeonce/ritmo"
 import { z } from "zod"
 
-// Breaking the rule: inverted range [100, 0] and empty unit/hint compile and throw at runtime!
+// Breaking the rule: a literal inverted range [100, 0] and empty unit/hint do not compile. Computed values compile, and the constructor throws if they are wrong.
 export const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Game/Health", {
   meta: { hp: { unit: "", range: [100, 0], hint: "" } }
 })

@@ -700,35 +700,6 @@ describe("Keyboard timelines", () => {
     expect(input.snapshot().actions.jump).toEqual({ held: true, pressed: false, released: false })
   })
 
-  it("records a live session that replays to the same snapshots", () => {
-    const fake = makeHost()
-    const recorder = Keyboard.recording(Keyboard.actions(fake.host, bindings))
-    const live: Array<Keyboard.Snapshot<typeof bindings>> = []
-    fake.down("a")
-    live.push(recorder.snapshot())
-    live.push(recorder.snapshot())
-    fake.down(" ")
-    fake.up(" ")
-    fake.up("a")
-    live.push(recorder.snapshot())
-    fake.down("a")
-    live.push(recorder.snapshot())
-
-    const parsed = Keyboard.parseTimeline(bindings, JSON.parse(JSON.stringify(recorder.timeline())))
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    const replay = Keyboard.scripted(bindings, parsed.value)
-    expect(live.map(() => replay.snapshot())).toEqual(live)
-  })
-
-  it("rejects malformed timelines with the offending path", () => {
-    expect(Keyboard.parseTimeline(bindings, {})).toMatchObject({ ok: false, error: { path: "" } })
-    expect(Keyboard.parseTimeline(bindings, [{ frame: -1 }])).toMatchObject({ ok: false, error: { path: "[0].frame" } })
-    expect(Keyboard.parseTimeline(bindings, [{ frame: 0, press: ["fly"] }])).toMatchObject({
-      ok: false,
-      error: { path: "[0].press[0]" }
-    })
-  })
 })
 
 describe("Keyboard physical keys", () => {
@@ -827,25 +798,13 @@ describe("Keyboard.rebind", () => {
     expect(Object.keys(input.snapshot().actions)).toEqual(["jump"])
   })
 
-  it("keeps a recording's timeline by action, so a rebind does not change a replay", () => {
-    const fake = makeHost()
-    const bindings = { jump: [" "] } as const
-    const recorder = Keyboard.recording(Keyboard.actions(fake.host, bindings))
-
-    recorder.rebind({ jump: ["w"] })
-    fake.down("w")
-    recorder.snapshot()
-    const replay = Keyboard.scripted(bindings, recorder.timeline())
-    replay.rebind({ jump: ["x"] })
-    expect(replay.snapshot().actions.jump.pressed).toBe(true)
-  })
 })
 
-describe("Keyboard.recording release and press within one update", () => {
-  it("replays an action released and pressed again between two snapshots", () => {
+describe("Keyboard release and press within one update", () => {
+  it("reports an action released and pressed again between two snapshots as pressed", () => {
     const fake = makeHost()
     const bindings = { jump: [" "] } as const
-    const recorder = Keyboard.recording(Keyboard.actions(fake.host, bindings))
+    const recorder = Keyboard.actions(fake.host, bindings)
     const live: Array<Keyboard.Snapshot<typeof bindings>> = []
 
     fake.down(" ")
@@ -854,10 +813,6 @@ describe("Keyboard.recording release and press within one update", () => {
     fake.down(" ")
     live.push(recorder.snapshot())
     expect(live[1]!.actions.jump).toEqual({ held: true, pressed: true, released: false })
-    expect(recorder.timeline()).toEqual([{ frame: 0, press: ["jump"] }, { frame: 1, press: ["jump"], release: ["jump"] }])
-
-    const replay = Keyboard.scripted(bindings, recorder.timeline())
-    expect(live.map(() => replay.snapshot())).toEqual(live)
   })
 })
 
@@ -937,25 +892,10 @@ describe("Keyboard vector actions", () => {
     expect(keys.snapshot().vectors.move).toEqual({ x: 1, y: 0 })
   })
 
-  it("scripts and records a vector by direction, and replays it", () => {
+  it("scripts a vector by direction", () => {
     const scripted = Keyboard.scripted(bindings, [{ frame: 0, press: ["move.up", "jump"] }, { frame: 1, release: ["move.up"] }])
     expect(scripted.snapshot().vectors.move).toEqual({ x: 0, y: -1 })
     expect(scripted.snapshot().vectors.move).toEqual({ x: 0, y: 0 })
-
-    const fake = makeHost()
-    const recorder = Keyboard.recording(Keyboard.actions(fake.host, bindings))
-    fake.down("a")
-    fake.down("d")
-    const live = [recorder.snapshot()]
-    fake.up("a")
-    live.push(recorder.snapshot())
-    expect(recorder.timeline()).toEqual([{ frame: 0, press: ["move.left", "move.right"] }, { frame: 1, release: ["move.left"] }])
-    const parsed = Keyboard.parseTimeline(bindings, JSON.parse(JSON.stringify(recorder.timeline())))
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
-    const replay = Keyboard.scripted(bindings, parsed.value)
-    expect(live.map(() => replay.snapshot())).toEqual(live)
-    expect(Keyboard.parseTimeline(bindings, [{ frame: 0, press: ["move"] }])).toMatchObject({ ok: false, error: { path: "[0].press[0]" } })
   })
 
   it("parses a saved vector binding", () => {

@@ -45,11 +45,15 @@
  *
  * @example
  * ```ts
- * // Components describe per-entity state that queries can match.
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
+ * // Components describe per-entity state that queries can match. Game state
+ * // a save must keep is constructed from a schema the game brings (Zod here):
+ * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
+ * // What is rebuilt each run or belongs to the host is transient: saves skip it.
+ * const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Game/Sprite")
  *
- * // Resources describe singleton world data shared across systems.
- * const DeltaTime = Descriptor.Resource<number>()("Game/DeltaTime")
+ * // Resources describe singleton world data shared across systems, saved or transient alike.
+ * const Score = Descriptor.ConstructedResource(z.int().min(0))("Game/Score")
+ * const DeltaTime = Descriptor.TransientResource<number>()("Game/DeltaTime")
  *
  * // Events describe messages between systems, read once per reader.
  * const DamageTaken = Descriptor.Event<{ amount: number }>()("Game/DamageTaken")
@@ -198,7 +202,7 @@ type HasUnknown<T, Depth extends ReadonlyArray<0> = []> =
   : false
 
 type UnknownTypeRejection<Type> = true extends HasUnknown<Type>
-  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): narrow the value with z.unknown().refine(guard) or a typed schema"
+  ? "this schema decodes to unknown (such as z.custom(guard), which types its output as unknown): give it a typed schema of the saved shape refined by the guard, such as z.int().min(0).refine(guard)"
   : never
 
 /** The message naming what is wrong with schema `S`, or `never` when Ritmo can validate and save with it. */
@@ -243,7 +247,7 @@ export interface ConstructedDescriptor<
  * Use it for state that should not be saved or cannot be serialized, such as
  * per-frame input, caches, or references to host objects. On restore,
  * transient components are absent from restored entities and transient
- * resources keep their current value.
+ * resources take the value the runtime was made with.
  */
 export interface TransientDescriptor<
   out Kind extends "component" | "resource",
@@ -264,8 +268,8 @@ export interface Immutable {
 }
 
 /**
- * Options of the component descriptor constructors (`Component`,
- * `ConstructedComponent`, `TransientComponent`).
+ * Options of the component descriptor constructors (`ConstructedComponent`,
+ * `TransientComponent`).
  */
 export interface ComponentOptions {
   /**
@@ -284,8 +288,8 @@ export interface ComponentOptions {
 }
 
 /**
- * Options of the resource descriptor constructors (`Resource`,
- * `ConstructedResource`, `TransientResource`).
+ * Options of the resource descriptor constructors (`ConstructedResource`,
+ * `TransientResource`).
  */
 export interface ResourceOptions {
   /** What each field of the value means, as on a component (see {@link FieldMeta}). */
@@ -300,6 +304,11 @@ export interface ResourceOptions {
  * - `range`: `[min, max]`, the values the field is expected to stay in;
  *   only on number fields.
  * - `hint`: one sentence on what the field is for, read by an agent.
+ *
+ * A literal that breaks these rules (an empty `unit`, a `range` with min
+ * above max) does not compile. A computed value (`range: [-SPEED, SPEED]`,
+ * a `unit` from a table) is accepted, and the constructor throws if it is
+ * wrong when it runs.
  *
  * Metadata never replaces validation: the schema (or the value's type)
  * decides what is valid, and `range` is advisory. A devtools session reports
@@ -335,23 +344,21 @@ export type MetaField<Value> = [Value] extends [ReadonlyArray<unknown>] ? never
   : never
 
 // Rejections are objects: a message string would intersect with the given literal to `never`.
+// A literal that is wrong does not compile; a computed value (`number`,
+// `string`) is checked when the constructor runs, which throws on a wrong one.
 type CheckedRange<Given> =
   Given extends readonly [infer Min extends number, infer Max extends number]
     ? CompareNum<Min, Max> extends "1"
       ? { readonly __fixMeta__: "`range` must be [min, max] with min <= max" }
-      : CompareNum<Min, Max> extends "unknown"
-        ? { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
-        : readonly [min: number, max: number]
-    : { readonly __fixMeta__: "`range` must be a pair of literal finite numbers [min, max] with min <= max" }
+      : readonly [min: number, max: number]
+    : { readonly __fixMeta__: "`range` must be a pair [min, max] of finite numbers with min <= max" }
 
 type CheckedFieldMeta<Field, Given> = {
   readonly [Key in keyof Given]: Key extends "unit" | "hint"
     ? Given[Key] extends ""
       ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty strings" }
       : Given[Key] extends string
-        ? string extends Given[Key]
-          ? { readonly __fixMeta__: "`unit` and `hint` must be non-empty literal strings" }
-          : string
+        ? string
         : { readonly __fixMeta__: "`unit` and `hint` are strings" }
     : Key extends "range" ? [Exclude<Field, undefined>] extends [number] ? CheckedRange<Given[Key]>
       : { readonly __fixMeta__: "`range` is only for number fields: describe this field with `unit` or `hint`" }
@@ -401,7 +408,7 @@ export namespace Descriptor {
   export type AnyConstructed = ConstructedDescriptor<DescriptorKind, string, any, any, any>
   /**
    * Any transient descriptor (`TransientComponent`, `TransientResource`):
-   * kept out of snapshots and checkpoints.
+   * kept out of snapshots (a rewind still puts its values back).
    */
   export type AnyTransient = TransientDescriptor<"component" | "resource", string, any>
   /**
@@ -414,15 +421,15 @@ export namespace Descriptor {
   export type Name<T extends Any> = T extends Descriptor<infer _Kind, infer Name, infer _Value> ? Name : never
   /**
    * The raw input a constructed descriptor's schema decodes (what
-   * `Game.Command.entryRaw` and `setRaw` accept); `never` for a descriptor
-   * without a schema.
+   * `Game.Command.entryRaw` and `setRaw` accept); `never` for a transient
+   * descriptor.
    */
   export type Raw<T extends Any> = T extends ConstructedDescriptor<infer _Kind, infer _Name, infer _Value, infer Raw, infer _Error>
     ? Raw
     : never
   /**
    * The error a constructed descriptor's schema reports when raw input does
-   * not decode; `never` for a descriptor without a schema.
+   * not decode; `never` for a transient descriptor.
    */
   export type ConstructionError<T extends Any> =
     T extends ConstructedDescriptor<infer _Kind, infer _Name, infer _Value, infer _Raw, infer Error>
@@ -507,7 +514,7 @@ export type NameFix = "a descriptor's name is a literal type: pass the name as a
 export type Named<Name extends string, D> = string extends Name ? { readonly __fixName__: NameFix } : D
 
 /**
- * The first call of `Descriptor.Component<Value>()` and its siblings takes no
+ * The first call of `Descriptor.TransientComponent<Value>()` and its siblings takes no
  * argument: the name goes in the second call. No value has this type; it
  * names the fix when the name is passed to the first call.
  */
@@ -515,63 +522,31 @@ type NameInSecondCall<Constructor extends string> =
   `the name goes in the second call: Descriptor.${Constructor}<Value>()(name)` & { readonly __never__: never }
 
 /**
- * Defines a component descriptor.
+ * Defines a saved component: per-entity data validated by a schema the game
+ * brings (any Standard Schema, see {@link Codec}). Raw input (`setRaw`,
+ * `Game.Command.entryRaw`) and saved values are decoded by it, and snapshots
+ * save its values through its `"~encode"`.
  *
- * Use this when declaring per-entity data that should participate in queries
- * and typed entity proofs.
- *
- * Components are the only descriptor kind that can be queried directly with
- * `Game.Query.read(...)`, `write(...)`, or `optional(...)`.
- *
- * The value is a real type: `any` and `never` do not compile (here and in
- * every other descriptor constructor). Use `unknown` for a value no system
- * reads, and `Descriptor.Tag` for a marker.
- *
- * For a flat record of 1–8 required `number` fields (such as positions,
- * velocities, or bounds), use {@link NumericRecord} instead: it stores fields
- * unboxed in planar `Float64Array` columns (identically in debug and release)
- * and `Game.Query.changed` compares each field by value so an equal value
- * written again is not a change. Use `Component` for unsaved primitives,
- * unions, or records with non-numeric/optional/nested fields.
- *
- * @example
- * ```ts
- * // What an entity is, replaced with commands.insert and never written by a query:
- * const EnemyKind = Descriptor.Component<"grunt" | "boss">()("Game/EnemyKind", { immutable: true })
- * const Label = Descriptor.Component<{ readonly text: string }>()("Game/Label")
- * ```
- */
-export const Component = <Value>(_name?: NameInSecondCall<"Component">): CheckedValue<"component", Value, <const Name extends string, const Options extends ComponentOptions = {}>(
-  name: Name,
-  options?: Options & CheckedOptions<Value, Options>
-) => Named<Name, WithComponentOptions<Descriptor<"component", Name, Value>, Options>>> =>
-  ((name: string, options?: ComponentOptions) => applyComponentOptions(makeDescriptor("component", name), options)) as never
-
-/**
- * Defines a component descriptor whose values are validated by a schema the
- * game brings (any Standard Schema, see {@link Codec}): raw input
- * (`setRaw`, `Game.Command.entryRaw`) and saved values are decoded by it,
- * and snapshots save its values through its `"~encode"`.
- *
- * Use {@link NumericRecord} instead when the component is a flat record of 1–8
- * required plain numbers with no custom refinements (positions, velocities,
- * sizes): `NumericRecord` is saveable out of the box, stores fields unboxed in
- * planar `Float64Array` columns, and compares fields by value on
- * `Game.Query.changed` (an equal value written again is not a change). Use
- * `ConstructedComponent` for records with non-numeric, optional, or nested
- * fields, or custom schema refinements (bounds, integers, brands). `Raw` (what
- * the raw APIs take) is the schema's saved form. The options are
+ * Every component is either this or {@link TransientComponent}. Use this for
+ * the game state a save must keep (positions, health, a unit's kind), and for
+ * values that should never exist in the world in an unvalidated shape
+ * (vectors, sizes, ids). Use `TransientComponent` for what is rebuilt after a
+ * load or belongs to the host, and {@link Tag} for a marker with no data.
+ * Components are the only descriptor kind queries match directly
+ * (`Game.Query.read(...)`, `write(...)`, `optional(...)`). `Raw` (what the
+ * raw APIs take) is the schema's saved form. The options are
  * {@link ComponentOptions}: `immutable`, and `meta` for each field's unit,
  * range, and hint ({@link FieldMeta}).
  *
  * @example
  * ```ts
+ * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
+ * // What an entity is, replaced with commands.insert and never written by a query:
+ * const EnemyKind = Descriptor.ConstructedComponent(z.enum(["grunt", "boss"]))("Game/EnemyKind", { immutable: true })
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
- * // A record with a non-numeric field or schema refinement:
- * const Loot = Descriptor.ConstructedComponent(z.object({ label: z.string(), amount: z.number().min(0) }))("Game/Loot")
  * // A tuning value that says what its number means:
- * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Game/Health", {
+ * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Game/Health", {
  *   meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left; 0 despawns the entity." } }
  * })
  * ```
@@ -585,10 +560,21 @@ export const ConstructedComponent = <const S extends Codec<any, any>>(
   applyComponentOptions(makeConstructedDescriptor("component", name, schema), options) as never
 
 /**
- * Defines a component descriptor that snapshots skip.
+ * Defines a transient component: per-entity data that snapshots skip, with
+ * no schema. A rewind (`runtime.checkpoint`) still puts it back.
  *
- * Restored entities come back without it, so systems that need it rebuild it,
- * for example from an `added(...)` query.
+ * Every component is either this or {@link ConstructedComponent}. Use this
+ * for what is rebuilt rather than saved (a sprite frame, a cached path, a
+ * reference to a host object), and for everything in a prototype that does
+ * not save yet. Restored entities come back without it, so a system that
+ * needs it inserts it again, for example from an `added(...)` query; a
+ * transient component set only at spawn is gone for good after a load (the
+ * `transient-component-never-inserted` lint of `debug.describe()` reports one).
+ * When a save must keep the value, use `ConstructedComponent(schema)`.
+ *
+ * The value is a real type: `any` and `never` do not compile (here and in
+ * every other descriptor constructor). Use `unknown` for a value no system
+ * reads, and `Descriptor.Tag` for a marker.
  *
  * @example
  * ```ts
@@ -604,8 +590,8 @@ export const TransientComponent = <Value>(_name?: NameInSecondCall<"TransientCom
 /**
  * Defines a marker component: no data, only presence (`[Player, {}]`).
  *
- * Tags validate on load like any constructed component, so they never block
- * snapshots.
+ * A tag is saved: snapshots keep it and validate it on load like any
+ * constructed component.
  *
  * @example
  * ```ts
@@ -618,182 +604,6 @@ export const Tag = <const Name extends string>(
 ): Named<Name, ConstructedDescriptor<"component", Name, {}, {}, SchemaIssues>> =>
   makeConstructedDescriptor("component", name, tagSchema) as never
 
-const tagSchema = standard<{}>(
-  (raw) => typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object"),
-  { type: "object", properties: {}, additionalProperties: false, description: "ritmo/Tag" }
-)
-
-/**
- * The record value of a {@link NumericRecord} component: one readonly `number`
- * field per declared name, with no optional or extra fields.
- */
-export type NumericRecordValue<Fields extends ReadonlyArray<string>> = {
-  readonly [Field in Fields[number]]: number
-}
-
-/**
- * A component descriptor built with {@link NumericRecord}: a saveable
- * constructed component stored unboxed in planar `Float64Array` columns in
- * both debug and release runtimes.
- */
-export interface NumericRecordDescriptor<
-  out Name extends string,
-  Fields extends ReadonlyArray<string>
-> extends ConstructedDescriptor<"component", Name, NumericRecordValue<Fields>, NumericRecordValue<Fields>, SchemaIssues> {
-  readonly numericRecord: true
-  readonly fields: Fields
-}
-
-type DuplicateField<Fields extends ReadonlyArray<string>, Seen extends string = never> =
-  Fields extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
-    ? Head extends Seen ? Head : DuplicateField<Tail, Seen | Head>
-    : never
-
-type NonLiteralField<Fields extends ReadonlyArray<string>> =
-  Fields extends readonly [infer Head extends string, ...infer Tail extends ReadonlyArray<string>]
-    ? string extends Head ? "field names must be non-empty literal strings"
-      : Head extends "" ? "field names must be non-empty literal strings"
-      : NonLiteralField<Tail>
-    : never
-
-/** Validates the field tuple of {@link NumericRecord}: 1..8 distinct non-empty literal field names. */
-type CheckedNumericFields<Fields extends ReadonlyArray<string>> =
-  number extends Fields["length"] ? "NumericRecord needs a literal tuple of 1 to 8 field names (e.g. [\"x\", \"y\"])"
-  : Fields["length"] extends 0 ? "NumericRecord needs at least one field name (e.g. [\"x\", \"y\"])"
-  : Fields["length"] extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
-    ? [NonLiteralField<Fields>] extends [never]
-      ? [DuplicateField<Fields>] extends [never]
-        ? Fields
-        : `NumericRecord lists field "${DuplicateField<Fields>}" more than once: each field name must be unique`
-      : NonLiteralField<Fields>
-    : "NumericRecord supports at most 8 numeric fields; split larger records into separate components or use ConstructedComponent"
-
-const makeNumericRecordSchema = <Fields extends ReadonlyArray<string>>(fields: Fields): StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>> => {
-  const properties: Record<string, { readonly type: "number" }> = {}
-  const allowed = new Set<string>()
-  for (const field of fields) {
-    properties[field] = { type: "number" }
-    allowed.add(field)
-  }
-  const fieldCount = fields.length
-  const jsonSchema = {
-    type: "object",
-    properties,
-    required: [...fields],
-    additionalProperties: false
-  }
-  const hasOwn = Object.prototype.hasOwnProperty
-  const fail = (message: string) => ({ issues: [{ message, path: [] as ReadonlyArray<PropertyKey> }] })
-  const validate: StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>>["~standard"]["validate"] =
-    fieldCount === 2 && fields[0] === "x" && fields[1] === "y"
-      ? (raw: unknown) => {
-          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("Expected an object")
-          const record = raw as { readonly x?: unknown; readonly y?: unknown }
-          const x = record.x
-          if (typeof x !== "number" || !Number.isFinite(x)) {
-            return hasOwn.call(record, "x") ? fail("Expected finite number for field \"x\"") : fail("Missing required field \"x\"")
-          }
-          const y = record.y
-          if (typeof y !== "number" || !Number.isFinite(y)) {
-            return hasOwn.call(record, "y") ? fail("Expected finite number for field \"y\"") : fail("Missing required field \"y\"")
-          }
-          let count = 0
-          for (const key in record) {
-            if (hasOwn.call(record, key)) count++
-          }
-          if (count !== 2) {
-            for (const key in record) {
-              if (hasOwn.call(record, key) && key !== "x" && key !== "y") return fail(`Unexpected field "${key}"`)
-            }
-          }
-          return { value: { x, y } as unknown as NumericRecordValue<Fields> }
-        }
-      : (raw: unknown) => {
-          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("Expected an object")
-          const record = raw as Record<string, unknown>
-          const out: Record<string, number> = {}
-          for (let i = 0; i < fieldCount; i++) {
-            const field = fields[i]!
-            const value = record[field]
-            if (typeof value !== "number" || !Number.isFinite(value)) {
-              return hasOwn.call(record, field)
-                ? fail(`Expected finite number for field "${field}"`)
-                : fail(`Missing required field "${field}"`)
-            }
-            out[field] = value
-          }
-          let count = 0
-          for (const key in record) {
-            if (hasOwn.call(record, key)) count++
-          }
-          if (count !== fieldCount) {
-            for (const key in record) {
-              if (hasOwn.call(record, key) && !allowed.has(key)) return fail(`Unexpected field "${key}"`)
-            }
-          }
-          return { value: out as NumericRecordValue<Fields> }
-        }
-  return {
-    "~standard": {
-      version: 1,
-      vendor: "ritmo",
-      validate,
-      jsonSchema: { input: () => jsonSchema }
-    } as StandardSchema<NumericRecordValue<Fields>, NumericRecordValue<Fields>>["~standard"]
-  }
-}
-
-/**
- * Defines a flat numeric record component stored unboxed in planar
- * `Float64Array` columns in both debug and release runtimes.
- *
- * Use `NumericRecord` for hot per-frame numeric records such as positions,
- * velocities, or bounds (`["x", "y"]`, `["x", "y", "z"]`, `["width", "height"]`).
- * Use {@link ConstructedComponent} for records with non-numeric, optional, or
- * nested fields, or custom schema refinements.
- *
- * Semantics (identical in debug and release):
- *
- * - Every declared field is a required `number`. Writes (`set`, `update`,
- *   `spawn`, `insert`) reject extra or optional fields at compile time.
- * - `Game.Query.changed` compares each numeric field by value (`NaN` equals
- *   `NaN`, `+0` equals `-0`): writing `{ x: p.x, y: p.y }` when no field moved
- *   is not a change.
- * - Saveable out of the box: `snapshot()` / `restore()` and `setRaw` / `updateRaw`
- *   validate that every declared field is a finite number with no extra keys.
- *
- * @example
- * ```ts
- * const Aim = Descriptor.NumericRecord("Game/Aim", ["x", "y"])
- * const Bounds = Descriptor.NumericRecord("Game/Bounds", ["width", "height"])
- * ```
- */
-export const NumericRecord = <
-  const Name extends string,
-  const Fields extends readonly [string, ...Array<string>],
-  const Options extends ComponentOptions = {}
->(
-  name: Name,
-  fields: Fields & CheckedNumericFields<Fields>,
-  options?: Options & CheckedOptions<NumericRecordValue<Fields>, Options>
-): Named<Name, WithComponentOptions<NumericRecordDescriptor<Name, Fields>, Options>> => {
-  if (!Array.isArray(fields) || fields.length === 0 || fields.length > 8) {
-    throw new Error(`Descriptor.NumericRecord("${name}") requires 1 to 8 field names`)
-  }
-  const seen = new Set<string>()
-  for (const field of fields) {
-    if (typeof field !== "string" || field.length === 0 || seen.has(field)) {
-      throw new Error(`Descriptor.NumericRecord("${name}") requires distinct non-empty string field names`)
-    }
-    seen.add(field)
-  }
-  const schema = makeNumericRecordSchema(fields)
-  const descriptor = makeConstructedDescriptor("component", name, schema)
-  Object.defineProperty(descriptor, "numericRecord", { value: true, enumerable: true })
-  Object.defineProperty(descriptor, "fields", { value: [...fields], enumerable: true })
-  attachNumericRecordLayout(descriptor, fields)
-  return applyComponentOptions(descriptor, options) as never
-}
 
 /**
  * One state of an {@link EntityState} component or a `Game.StateMachine(...)`:
@@ -982,35 +792,17 @@ export const isEntityState = (
   "states" in descriptor
 
 /**
- * Defines a resource descriptor.
+ * Defines a saved resource: one world-level value (a score, a level, the
+ * game's settings) validated by a schema the game brings (see
+ * {@link ConstructedComponent}). Raw values given to `Game.Runtime.make`,
+ * `setRaw`, and saved values are decoded by it, and snapshots save it
+ * through its `"~encode"`.
  *
- * Resources represent unique world-level values accessed through explicit
- * system specs.
- *
- * Use resources for singleton world data such as counters, configuration,
- * global timers, camera summaries, or transient per-frame aggregates that
- * should not be duplicated across entities. The options are
+ * Every resource is either this or {@link TransientResource}: use this for
+ * what a save must keep. Resources are singleton world data that systems
+ * request explicitly; per-entity data is a component. The options are
  * {@link ResourceOptions}: `meta` for each field's unit, range, and hint
- * ({@link FieldMeta}), as on every resource constructor.
- *
- * @example
- * ```ts
- * // Store shared world state once and request it explicitly from systems.
- * const Score = Descriptor.Resource<number>()("Game/Score")
- * const Tuning = Descriptor.Resource<{ speed: number }>()("Game/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
- * ```
- */
-export const Resource = <Value>(_name?: NameInSecondCall<"Resource">): CheckedValue<"resource", Value, <const Name extends string, const Options extends ResourceOptions = {}>(
-  name: Name,
-  options?: Options & CheckedOptions<Value, Options>
-) => Named<Name, Descriptor<"resource", Name, Value>>> =>
-  ((name: string, options?: ResourceOptions) => withMeta(makeDescriptor("resource", name), options?.meta)) as never
-
-/**
- * Defines a resource descriptor whose value is validated by a schema the
- * game brings (see {@link ConstructedComponent}): raw values given to
- * `Game.Runtime.make`, `setRaw`, and saved values are decoded by it, and
- * snapshots save it through its `"~encode"`.
+ * ({@link FieldMeta}).
  *
  * @example
  * ```ts
@@ -1026,12 +818,22 @@ export const ConstructedResource = <const S extends Codec<any, any>>(
   withMeta(makeConstructedDescriptor("resource", name, schema), options?.meta) as never
 
 /**
- * Defines a resource descriptor that snapshots skip. Restoring keeps its
- * current value.
+ * Defines a transient resource: one world-level value that snapshots skip,
+ * with no schema. After a restore it takes the value the runtime was made
+ * with (`Game.Runtime.make({ resources })`); a rewind (`runtime.checkpoint`)
+ * still puts its value back.
+ *
+ * Every resource is either this or {@link ConstructedResource}. Use this for
+ * per-frame input (`InputCapture.system` fills one each tick), caches, and
+ * aggregates a system recomputes; when a save must keep the value, use
+ * `ConstructedResource(schema)`. No lint can tell a resource that should
+ * have been saved: a save round trip in a test (snapshot, restore, compare
+ * the next ticks) catches it.
  *
  * @example
  * ```ts
  * const DeltaTime = Descriptor.TransientResource<number>()("Game/DeltaTime")
+ * const Tuning = Descriptor.TransientResource<{ speed: number }>()("Game/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
  * ```
  */
 export const TransientResource = <Value>(_name?: NameInSecondCall<"TransientResource">): CheckedValue<"resource", Value, <const Name extends string, const Options extends ResourceOptions = {}>(
@@ -1138,9 +940,8 @@ export const Relation = <const Name extends string, const RelatedName extends st
 ): Named<Name | RelatedName, RelationPair<Name, RelatedName, "relation">> => makePair("relation", name, relatedName) as never
 import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
-import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./Relation.ts"
-import { attachNumericRecordLayout, construction, constructionKey, standard } from "./internal/schema.ts"
+import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./internal/modules/Relation.ts"
+import { construction, constructionKey, tagSchema } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"
-import * as ResultModule from "./Result.ts"

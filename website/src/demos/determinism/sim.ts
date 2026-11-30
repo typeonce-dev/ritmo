@@ -13,10 +13,10 @@ export const FIRST_GUST = 60
 export const GUST_EVERY = 30
 export const LOOP = 600
 
-export const Position = Descriptor.Component<{ x: number; y: number }>()("Drift/Position")
-export const Velocity = Descriptor.Component<{ x: number; y: number }>()("Drift/Velocity")
+export const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Drift/Position")
+export const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Drift/Velocity")
 export const Rng = Descriptor.ConstructedResource(Random.codec)("Drift/Rng")
-export const Tick = Descriptor.Resource<number>()("Drift/Tick")
+export const Tick = Descriptor.TransientResource<number>()("Drift/Tick")
 
 const Root = Schema.defineRoot("Drift")
 export const Game = Schema.bind(Schema.fragment({

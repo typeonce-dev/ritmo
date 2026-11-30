@@ -26,13 +26,13 @@ export const codec = <S extends EffectSchema.Top & { readonly DecodingServices: 
 ) => {
   const json = EffectSchema.toCodecJson(schema)
   return {
-    "~standard": EffectSchema.toStandardSchemaV1(json)["~standard"],
+    "~standard": EffectSchema.toStandardJSONSchemaV1(EffectSchema.toStandardSchemaV1(json))["~standard"],
     "~encode": EffectSchema.toStandardSchemaV1(EffectSchema.flip(json))
   }
 }
 
-// Every component and resource is constructed from a schema (or transient),
-// so the world can be saved: `runtime.snapshot()` compiles.
+// Game state is constructed from a schema, so a save keeps it and a load
+// validates it; what is rebuilt is transient.
 export const Root = Schema.defineRoot("Game")
 export const step = Clock.hz(60)
 export const Time = Clock.resource("Game/Time", step)
@@ -41,7 +41,9 @@ const vector = z.object({ x: z.number(), y: z.number() })
 export const Position = Descriptor.ConstructedComponent(vector)("Game/Position")
 export const Velocity = Descriptor.ConstructedComponent(vector)("Game/Velocity")
 export const Health = Descriptor.ConstructedComponent(z.number())("Game/Health")
-export const Weapon = Descriptor.ConstructedComponent(z.object({ ready: z.unknown().refine(Clock.isDeadline(step)).nullable() }))("Game/Weapon")
+export const Weapon = Descriptor.ConstructedComponent(z.object({
+  ready: z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" }).nullable()
+}))("Game/Weapon")
 export const Contact = Descriptor.EntityState("Game/Contact", {
   ground: z.object({ platform: z.int().nullable() }),
   air: z.object({ vy: z.number(), coyote: z.int() })

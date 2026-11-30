@@ -1,4 +1,4 @@
-// Rule (references/schemas.md, references/zod.md): "Wrap the guard with z.unknown().refine(guard), not z.custom(guard) which types it unknown."
+// Rule (references/schemas.md, references/zod.md): "Refine the guard from the integer schema it saves as (z.int().min(1).refine(guard)), not z.custom(guard), which types it unknown."
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 

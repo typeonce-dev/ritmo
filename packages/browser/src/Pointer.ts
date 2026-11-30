@@ -59,10 +59,11 @@
  * mouse.dispose()
  * ```
  *
- * For tests, replays, and headless runs, `scripted(bindings, timeline)`
- * plays a timeline of moves, presses, and releases, and `recording(...)`
- * wraps a live pointer to capture the timeline a session produced.
- * `parseTimeline(...)` validates a timeline loaded from JSON.
+ * For tests and headless runs, `scripted(bindings, timeline)` plays a
+ * timeline written by hand (moves, presses, and releases by frame).
+ * To record a play session (every input service, with the world, so a bug
+ * found in the browser replays headless), use `Replay.recorder` from
+ * `@typeonce/ritmo-devtools`.
  */
 import type * as System from "@typeonce/ritmo/System"
 import * as Result from "@typeonce/ritmo/Result"
@@ -78,8 +79,6 @@ const physicalButtons = ["primary", "middle", "secondary", "back", "forward"] as
 
 /** A button that goes down and up, unlike the wheel's pulses: what a timeline presses and releases. */
 export type PhysicalButton = (typeof physicalButtons)[number]
-
-const isPhysical = (name: unknown): name is PhysicalButton => (physicalButtons as ReadonlyArray<unknown>).includes(name)
 
 /**
  * The buttons a snapshot reports: the main (usually left) button, the wheel
@@ -219,7 +218,7 @@ export interface Snapshot<B extends Bindings> {
 
 /**
  * A pointer bound to actions, built with {@link actions} (live),
- * {@link scripted}, or {@link recording}. Capture it with
+ * or {@link scripted}. Capture it with
  * `InputCapture.system(...)`, or group it with the keyboard in `Controls`.
  *
  * In a test, build one with {@link scripted} rather than writing the object
@@ -647,9 +646,8 @@ export interface TimelineEntry {
 }
 
 /**
- * Pointer changes by snapshot index. Plain data, so it round-trips through
- * JSON; load it back with `parseTimeline`. It names buttons, not actions, so
- * a replay follows the bindings as live play does.
+ * Pointer changes by snapshot index, written by hand for a test. It names
+ * buttons, not actions, so it follows the bindings as live play does.
  */
 export type Timeline = ReadonlyArray<TimelineEntry>
 
@@ -694,110 +692,6 @@ export const scripted = <const B extends Bindings>(bindings: B, timeline: Timeli
     dispose() {},
     frames: () => frame
   }
-}
-
-/** A live pointer that also records the timeline it produces. */
-export interface Recording<B extends Bindings> extends Actions<B> {
-  /** The recorded timeline; `scripted(bindings, timeline)` replays the same positions and buttons. */
-  readonly timeline: () => Timeline
-}
-
-/**
- * Wraps `pointer` and records, for every snapshot, the position when it moved
- * and the buttons pressed and released since the previous one.
- */
-export const recording = <B extends Bindings>(pointer: Actions<B>): Recording<B> => {
-  const entries: Array<TimelineEntry> = []
-  let frame = 0
-  let last: Position | undefined
-  let locked = false
-  const nonZero = (delta: Delta): boolean => delta.x !== 0 || delta.y !== 0
-  return {
-    snapshot() {
-      const snapshot = pointer.snapshot()
-      const moved = last === undefined || last.x !== snapshot.position.x || last.y !== snapshot.position.y
-      last = snapshot.position
-      // Wheel pulses replay from the recorded wheel.
-      const press = physicalButtons.filter((button) => snapshot.buttons[button].pressed)
-      const release = physicalButtons.filter((button) => snapshot.buttons[button].released)
-      const lockChanged = snapshot.locked !== locked
-      locked = snapshot.locked
-      if (moved || lockChanged || nonZero(snapshot.movement) || nonZero(snapshot.wheel) || press.length > 0 || release.length > 0) {
-        entries.push({
-          frame,
-          ...(moved ? { move: snapshot.position } : {}),
-          ...(nonZero(snapshot.movement) ? { movement: snapshot.movement } : {}),
-          ...(nonZero(snapshot.wheel) ? { wheel: snapshot.wheel } : {}),
-          ...(lockChanged ? { locked: snapshot.locked } : {}),
-          ...(press.length > 0 ? { press } : {}),
-          ...(release.length > 0 ? { release } : {})
-        })
-      }
-      frame += 1
-      return snapshot
-    },
-    rebind: (bindings) => pointer.rebind(bindings),
-    dispose: () => pointer.dispose(),
-    timeline: () => [...entries]
-  }
-}
-
-/**
- * Why loaded data is not a pointer timeline. `path` points at the offending
- * value, for example `[3].move.x`.
- */
-export interface InvalidTimeline {
-  readonly _tag: "InvalidTimeline"
-  readonly path: string
-  readonly message: string
-}
-
-/**
- * Validates untrusted data, such as a parsed JSON file, as a pointer
- * timeline: an array of entries with a non-negative integer `frame`,
- * optional finite `move`, `movement`, and `wheel`, an optional boolean
- * `locked`, and optional `press`/`release` arrays of physical buttons.
- */
-export const parseTimeline = (data: unknown): Result.Result<Timeline, InvalidTimeline> => {
-  const invalid = (path: string, message: string) => Result.failure<InvalidTimeline>({ _tag: "InvalidTimeline", path, message })
-  if (!Array.isArray(data)) return invalid("", "expected an array of entries")
-  const entries: Array<TimelineEntry> = []
-  for (let index = 0; index < data.length; index++) {
-    const entry: unknown = data[index]
-    const path = `[${index}]`
-    if (typeof entry !== "object" || entry === null) return invalid(path, "expected an object")
-    const fields = entry as Readonly<Record<string, unknown>>
-    const frame = fields["frame"]
-    if (typeof frame !== "number" || !Number.isInteger(frame) || frame < 0) {
-      return invalid(`${path}.frame`, "expected a non-negative integer")
-    }
-    const parsed: Record<string, unknown> = { frame }
-    for (const field of ["move", "movement", "wheel"] as const) {
-      const value = fields[field]
-      if (value === undefined) continue
-      if (typeof value !== "object" || value === null) return invalid(`${path}.${field}`, "expected an object with x and y")
-      const { x, y } = value as { readonly x?: unknown; readonly y?: unknown }
-      if (typeof x !== "number" || !Number.isFinite(x)) return invalid(`${path}.${field}.x`, "expected a finite number")
-      if (typeof y !== "number" || !Number.isFinite(y)) return invalid(`${path}.${field}.y`, "expected a finite number")
-      parsed[field] = { x, y }
-    }
-    const locked = fields["locked"]
-    if (locked !== undefined) {
-      if (typeof locked !== "boolean") return invalid(`${path}.locked`, "expected a boolean")
-      parsed["locked"] = locked
-    }
-    for (const field of ["press", "release"] as const) {
-      const value = fields[field]
-      if (value === undefined) continue
-      if (!Array.isArray(value)) return invalid(`${path}.${field}`, "expected an array of buttons")
-      for (let offset = 0; offset < value.length; offset++) {
-        if (!isPhysical(value[offset])) return invalid(`${path}.${field}[${offset}]`, `expected one of ${physicalButtons.join(", ")}`)
-      }
-      parsed[field] = [...value]
-    }
-    entries.push(parsed as unknown as TimelineEntry)
-  }
-  return Result.success(entries)
 }
 
 /**

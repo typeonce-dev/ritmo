@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { makeWorld } from "@typeonce/ritmo/internal/world"
 
-const Health = Descriptor.Component<number>()("WorldPages/Health")
-const Speed = Descriptor.Component<number>()("WorldPages/Speed")
-const Name = Descriptor.Component<string>()("WorldPages/Name")
-const Armor = Descriptor.Component<{ readonly value: number }>()("WorldPages/Armor")
+const Health = Descriptor.TransientComponent<number>()("WorldPages/Health")
+const Speed = Descriptor.TransientComponent<number>()("WorldPages/Speed")
+const Name = Descriptor.TransientComponent<string>()("WorldPages/Name")
+const Armor = Descriptor.TransientComponent<{ readonly value: number }>()("WorldPages/Armor")
 const Root = Schema.defineRoot("WorldPages")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Speed, Name, Armor } }), Root)
 

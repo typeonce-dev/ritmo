@@ -8,9 +8,9 @@ import { describe, expect, it } from "tstyche"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<{ readonly x: number }>()("DevtoolsTypes/Position")
-const Other = Descriptor.Component<{ readonly y: number }>()("DevtoolsTypes/Other")
-const Limit = Descriptor.Resource<number>()("DevtoolsTypes/Limit")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("DevtoolsTypes/Position")
+const Other = Descriptor.TransientComponent<{ readonly y: number }>()("DevtoolsTypes/Other")
+const Limit = Descriptor.TransientResource<number>()("DevtoolsTypes/Limit")
 const Request = Descriptor.Event<string>()("DevtoolsTypes/Request")
 const Foreign = Descriptor.Event<string>()("DevtoolsTypes/ForeignRequest")
 const Root = Schema.defineRoot("DevtoolsTypes")
@@ -209,19 +209,12 @@ describe("Replay.recorder", () => {
     Replay.recorder(runtime, { ...base, schedule: update })
   })
 
-  it("requires a runtime whose world can be saved", () => {
-    const Loose = Descriptor.Component<{ readonly x: number }>()("DevtoolsTypes/Loose")
-    const Unsaved = Schema.bind(Schema.fragment({ components: { Loose } }), Root)
-    const unsaved = Unsaved.Runtime.make({ services: Unsaved.Runtime.services(), debug: { hostClock } }).value
-    const update = Unsaved.Schedule(Unsaved.System("DevtoolsTypes/Unsaved", {}, () => {}))
-    expect(Replay.recorder).type.not.toBeCallableWith(unsaved, { ...base, schedule: update })
-  })
-
   it("requires a wall clock (HostClock.standard or HostClock.test()), rejecting page-relative clocks", () => {
     const update = Saved.Schedule(Saved.System("DevtoolsTypes/WallClockCheck", {}, () => {}))
     const pageClock: HostClock.HostClock = { now: () => 0 }
-    // @ts-expect-error WallClock
+    // @ts-expect-error pass hostClock: HostClock.standard (or HostClock.test() in tests)
     Replay.recorder(runtime, { ...base, schedule: update, hostClock: pageClock })
+    expect(Replay.recorder(runtime, { ...base, schedule: update, hostClock: HostClock.standard })).type.toBe<Replay.Recorder>()
   })
 
   it("tells plain data from the rest", () => {

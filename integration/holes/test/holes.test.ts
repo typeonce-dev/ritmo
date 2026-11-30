@@ -46,12 +46,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /local state|resource|component/i
   },
   {
-    file: "netcode-lockstep-unvalidated-save.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /needs a schema|Constructed|Transient/i
-  },
-  {
     file: "netcode-update-forwards-both-args.ts",
     status: "enforced",
     layer: "type",
@@ -189,6 +183,13 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /save-schema-undescribable|Standard JSON Schema/i
   },
   {
+    file: "save-schema-declare-field.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /save-schema-unconstrained Game\/Weapon: .*field "ready".*Schema\.refine\(Clock\.isDeadline\(step\)\)/
+  },
+  {
     file: "save-zod-custom-instead-of-refine.ts",
     status: "enforced",
     layer: "type",
@@ -221,7 +222,7 @@ const CASES: ReadonlyArray<CaseSpec> = [
     flag: "2-PLACES",
     runDevtools: true,
     checkOxlintConfig: true,
-    fixPattern: /missing-oxlint-rule|ritmo\//i
+    fixPattern: /missing-oxlint-rule {2}ritmo\/use-clock-for-time\n.*\n {2}Add "ritmo\/use-clock-for-time": "error" to the "rules" of the overrides entry/
   },
   {
     file: "upgrade-011-object-values-input-snapshot.ts",
@@ -249,12 +250,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     flag: "2-APIS",
     runDevtools: true,
     fixPattern: /no-rows-in-system|rows|each/i
-  },
-  {
-    file: "lang-intl-inside-message.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-intl-in-function|Intl|formatter|once/i
   },
 
   {
@@ -300,6 +295,12 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /RuntimeServices|any/i
   },
   {
+    file: "render-attach-two-params.ts",
+    status: "enforced",
+    layer: "type",
+    fixPattern: /move the two-parameter attach\(node, parent\) to attachChild\(node, parent\)/
+  },
+  {
     file: "render-attach-one-param.ts",
     status: "enforced",
     layer: "type",
@@ -338,6 +339,13 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /rendersync-written-renderable|renderable|immutable|redrawOn/i
   },
   {
+    file: "core-transient-component-never-inserted.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /transient-component-never-inserted.*ConstructedComponent.*inserts/i
+  },
+  {
     file: "upgrade-023-transient-read-before-write.ts",
     status: "enforced",
     layer: "devtools",
@@ -368,14 +376,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     status: "enforced",
     layer: "oxlint",
     fixPattern: /no-mutate-after-write|mutate|set/i
-  },
-  {
-    file: "core-constructed-numeric-record.ts",
-    status: "enforced",
-    layer: "devtools",
-    flag: "2-APIS",
-    runDevtools: true,
-    fixPattern: /use-numeric-record.*Descriptor\.NumericRecord.*equal value written again is not a change/i
   }
 ]
 

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-import * as Runtime from "@typeonce/ritmo/Runtime"
-import * as System from "@typeonce/ritmo/System"
+import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
+import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue } from "./utils/fixtures.ts"
 
-const Counter = Descriptor.Resource<number>()("StateMachineRuntime/Counter")
-const Log = Descriptor.Resource<ReadonlyArray<string>>()("StateMachineRuntime/Log")
+const Counter = Descriptor.TransientResource<number>()("StateMachineRuntime/Counter")
+const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("StateMachineRuntime/Log")
 
 const Root = Schema.defineRoot("StateMachineRuntime")
 const Game = Schema.bind(Schema.fragment({
