@@ -1,5 +1,88 @@
 # @typeonce/ritmo-browser
 
+## 0.28.0
+
+### Minor Changes
+
+- 6c155dc: **Analog actions: a value from 0 to 1, for a pedal, a charge, or a variable-strength press.** `Controls.actions` takes `analogs` next to `buttons` and `vectors`, and every device snapshot, merge, and player slot reports them in `analogs`:
+  
+  ```ts
+  const Driving = Controls.actions({ buttons: ["pause"], vectors: ["steer"], analogs: ["gas", "brake"] })
+  const pad = Gamepad.actions(window, { gas: Gamepad.analog(["rightTrigger", "south"]), brake: Gamepad.analog(["leftTrigger"]), steer: Gamepad.vector({ stick: "left" }), pause: ["start"] })
+  const keys = Keyboard.actions(window, { gas: Keyboard.analog(["w"]), brake: Keyboard.analog(["s"]), steer: Keyboard.vector({ up: ["i"], down: ["k"], left: ["a"], right: ["d"] }), pause: ["Escape"] })
+  const throttle = Driving.merge({ keyboard: keys, gamepad: pad }).snapshot().analogs.gas // 0.5 on a half pull
+  ```
+  
+  - `Gamepad.analog(buttons)`: a trigger gives how far it is pulled (1 while pressed on a pad without the standard mapping, or in a timeline that only presses it), any other button 1 while held. `triggerThreshold` still decides only a button action's `held`. A trigger bound to an analog action counts as use once pulled past `deadZone` (0.15 by default), so with two pads connected a light pull on the second one makes it the followed pad.
+  - `Keyboard.analog(keys)`: 1 while one of the keys is held. Keyboard timelines press and release an analog action by name.
+  - `Pointer.analog(buttons)`: mouse or pen buttons (`primary`, `secondary`, ..., not the wheel, which never holds), 1 while one is held. `rebind` and `parseRebinding` take it as `{ buttons }`, and pointer timelines and recordings cover it through the buttons they already press.
+  - `Touch.actions(target, window, layout, { analogs: ["gas"] })`: those layout buttons are pedals, 1 while a finger is on them, reported in `analogs` instead of `actions` (`Touch.idle` and `Touch.scripted` take the same `analogs` list).
+  - A merge reports the highest value any device gives. A device that binds an analog action as a button or a vector, or the other way round, does not compile, and the error names the fix (`gamepad binds gas as a button, but it is an analog action: bind it with analog(...)`). `rebind` and `parseRebinding` take analog bindings (`{ buttons }` for a pad or a pointer, `{ keys }` for a keyboard, as the constructors save), `join: "any"` also joins on an analog pushed past half way, and `random` draws analogs from 0 to 1.
+  
+  A snapshot written by hand (a test double for `Keyboard.Snapshot`, a custom `Controls.Device`) now needs the `analogs` field, `{}` when it binds none:
+  
+  ```diff
+  - { actions: { jump: idle }, vectors: {}, used: false }
+  + { actions: { jump: idle }, vectors: {}, analogs: {}, used: false }
+  ```
+- a9fbb07: Enforce core, render, browser, and devtools contracts at compile time and eliminate frozen-source crashes in `Replay.recorder`:
+  
+  - **Breaking (`@typeonce/ritmo`):** `RuntimeServices<any>` is rejected at compile time. **Fix:** bound generic parameters by `RuntimeServices` with no `<any>` (`<const S extends RuntimeServices>(services: S) => ...`).
+  - **Breaking (`@typeonce/ritmo`):** `Game.Schedule(...)` / `Schedule.Schedule(...)` reject duplicate systems (including via nested schedules) at compile time; `Game.Schedule.onEnter` / `onExit` / `onTransition` reject nested `applyStateTransitions()` (and nested `applyDeferred()` in `onExit`/`onTransition`) at compile time. **Fix:** list each system once per schedule (with a distinct name if needed) and remove forbidden markers from transition schedules.
+  - **Breaking (`@typeonce/ritmo`):** an invalid literal no longer compiles in `Game.Runtime.make({ checkpoints })` (`0`, negative, or fractional), in `Descriptor` `meta` (an empty `unit` or `hint`, a `range` with min above max), or as `Random.range(min, max)` / `Random.integer(min, maxExclusive)` bounds. A computed value (`checkpoints: window`, `range: [-TUNING.speed, TUNING.speed]`) compiles as before and throws at run time when it is wrong. **Fix:** correct the literal the error points at.
+  - **Breaking (`@typeonce/ritmo`):** `Game.Inspector` rejects returning live query entities or query `data` at compile time. **Fix:** return plain data such as `entity.id` or `queries.x.rows()`.
+  - **Breaking (`@typeonce/ritmo-render`, `@typeonce/ritmo-pixi`):** `NodeRegistry.make` splits root and child attachment into `attach(node)` and optional `attachChild(node, parent)`. Passing `attachChild` returns `HierarchicalNodeRegistry<Node>` (which `PixiNodeRegistry.make` also returns), required by `RenderSync.system` when `hierarchy` is set. Options written for the earlier two-parameter `attach(node, parent)` do not compile, and the error names `attachChild`. **Fix:** move the two-parameter `attach(node, parent)` to `attachChild: (node, parent) => ...`, give `attach(node)` the root case, and declare hierarchical registry services as `Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()`.
+  - **Breaking (`@typeonce/ritmo-browser`):** `InputCapture.system` rejects whole-device service descriptors (such as `Keyboard.Actions` or `Controls`). **Fix:** declare the source service as `Descriptor.Service<InputCapture.SourceOf<typeof device>>()`.
+  - **Breaking (`@typeonce/ritmo-devtools`):** `Replay.recorder` requires `hostClock: HostClock.WallClock` (`HostClock.standard` or `HostClock.test()`), rejecting page-relative clocks like `BrowserHostClock` with an error that names both. **Fix:** pass `hostClock: HostClock.standard` (or `HostClock.test()` in tests).
+  - **`@typeonce/ritmo-devtools`:** `Replay.recorder` wraps input sources on the runtime's service map via a non-mutating Proxy instead of mutating service objects, so frozen (`Object.freeze`) sources record and stop cleanly.
+- c685baf: - **Breaking (`@typeonce/ritmo-browser`):** `Keyboard.recording`, `Gamepad.recording`, and `Pointer.recording` (with their `Recording` types), and `Keyboard.parseTimeline`, `Gamepad.parseTimeline`, and `Pointer.parseTimeline` (with their `InvalidTimeline` errors) are removed: `Replay.recorder` from `@typeonce/ritmo-devtools` is the one way to record a play session, and it records every input service with the world. `scripted(bindings, timeline)` and the `Timeline` types stay, for timelines a test writes by hand. **Fix:** record the session with `Replay.recorder` instead of wrapping a device, and replay the file with `Replay.session`:
+  
+    ```diff
+    - const keyboard = Keyboard.recording(Keyboard.actions(window, bindings))
+    - copy(JSON.stringify(keyboard.timeline()))
+    + const keyboard = Keyboard.actions(window, bindings)
+    + const recorder = Replay.recorder(runtime, { schedule: simulate, name: "simulate", keep: 30, step, sink, hostClock: HostClock.standard })
+    ```
+  - **`@typeonce/ritmo-devtools`:** the README's "Recording a browser session" section, which taught device timelines, is gone; "Replays" is the way.
+- cfde5d9: **Gamepad rumble.** `Gamepad.actions(...).rumble({ duration, strong, weak })` shakes the followed pad's two motors (milliseconds, and each motor from 0 to 1, clamped at the boundary), `Gamepad.pads(...).rumble(place, ...)` one pad of the list by its own browser index, so two pads of the same model each rumble their own motors, and a player pool's `rumble(slot, ...)` the pad that player joined with. A merge lists `rumble` by device name next to `rebind` (`controls.rumble.gamepad(...)`). Before, a game had to call `navigator.getGamepads()[i].vibrationActuator.playEffect(...)` itself, and in a pool it could not tell two pads of one model apart, since a slot's snapshot carries the pad's `id` but not its browser index.
+  
+  ```ts
+  const sent = pool.rumble("p2", { duration: 300, strong: 1, weak: 0.6 })
+  if (!sent.ok && sent.error.reason === "no-motor") hideVibrationSetting("p2")
+  ```
+  
+  Every rumble returns a `Gamepad.RumbleResult`: the rumble as sent, or a `RumbleFailure` with `no-pad` (nothing connected there, an empty slot, a slot on a keyboard) or `no-motor` (no `vibrationActuator` with `"dual-rumble"`, no older `hapticActuators`, or a browser that throws). It never throws, and the pad's own promise is settled inside. `Gamepad.scripted` and `scriptedPads` succeed while connected and record each rumble with its frame (`rumbles()`, `rumbles(place)`), so a test can assert that a crash shook the right player's pad; `Gamepad.scripted(bindings, timeline, { motors: false })` and `scriptedPads(bindings, timelines, { motors: [true, false] })` script pads without motors, which report `no-motor`, to test a game's fallback; a recording passes rumbles through to the live pad. A `Controls.Pads` written by hand now needs `rumble(place, rumble)`.
+
+### Patch Changes
+
+- 1028e89: Update `BrowserVisibility` JSDoc examples for `HiddenOptions.policy`.
+- 2d52026: The `Controls` and `Gamepad` docs send a pedal to an analog action: gameplay reads `snapshot.analogs.<name>`, which merges a trigger's pull, held buttons, and other devices by the highest value, instead of rebuilding it from `devices.gamepad.rightTrigger`. Each device's raw snapshot in `devices` is for what an action cannot express (one device's stick shaped differently, capturing a button to rebind, a settings-screen meter). No API change.
+- 84591c9: Document that `Keyboard.actions` never presses an action on the keyboard's auto-repeat, and show the shortest way to repeat one while its key is held (in the simulation, from `held` and a saved `Clock` deadline), in the `Keyboard` JSDoc and the README.
+- 0d75ad0: The README and JSDoc examples declare each component with `Descriptor.ConstructedComponent(schema)` (saved) or `Descriptor.TransientComponent<T>()` (not saved).
+- 0dd9af9: Speed up core ECS storage, query execution, command queueing, resource/machine access, schedule dispatch, browser input snapshots, and render interpolation:
+  
+  - Replace per-entity `Map` records, per-entity held component arrays, and per-component `Set` membership tables with paged record arrays, 32-bit `heldMask` (+ lazy overflow words for >32 components), sorted page traversal with live-page bounds, and pooled page buffers.
+  - Share structural query caches (`StructuralCache`) across queries with identical component masks, share cross-system `changed(X)` results via `ChangedQueryCache`, precompile bitmask matchers, specialize monomorphic `rows()` builders, and page-cache `optional` slot accessors.
+  - Replace per-command closures and `Set` tracking with a flat structure-of-arrays command buffer (`CommandBuffer`), shared phantom draft proof, and contiguous same-run spawn range tracking.
+  - Index runtime resources, committed machine states, and emitted event batches into flat slots; precompile schedule steps with constant-folded conditions; convert `QueryHandle` to a class to eliminate `wrong call target` deoptimizations across rewinds; and skip snapshot encoder passes and rewind diffing when unused.
+  - Cache steady-state input snapshots across idle/held frames in `@typeonce/ritmo-browser` (`Keyboard`, `Pointer`, `Gamepad`, `Controls`) and hoist the `blend` branch out of the entity loop in `@typeonce/ritmo-render` (`RenderSync.interpolate`).
+- Updated dependencies [a9fbb07]
+- Updated dependencies [1028e89]
+- Updated dependencies [f90a68a]
+- Updated dependencies [622a2be]
+- Updated dependencies [6ad99bc]
+- Updated dependencies [ac949dc]
+- Updated dependencies [568ff57]
+- Updated dependencies [497364e]
+- Updated dependencies [f791874]
+- Updated dependencies [3d42a23]
+- Updated dependencies [322f61d]
+- Updated dependencies [b75a7d6]
+- Updated dependencies [72c7da6]
+- Updated dependencies [0dd9af9]
+- Updated dependencies [84591c9]
+  - @typeonce/ritmo@0.28.0
+
 ## 0.27.0
 
 ### Patch Changes

@@ -1,5 +1,35 @@
 # @typeonce/ritmo-math
 
+## 0.28.0
+
+### Minor Changes
+
+- 2297475: - **Breaking:** `Collide2.rayCircle(ox, oy, dx, dy, cx, cy, r)` is no longer exported: it was the one function of the module that took loose numbers, and `Collide2.sweepCircleCircle` answers the same question with points. **Fix:** sweep a point (radius 0) into the circle. A start inside the circle now returns `0` (already touching) where `rayCircle` returned `undefined`, so a caller that treated `undefined` as "inside or missed" checks `0` for inside:
+  
+    ```diff
+    - const t = Collide2.rayCircle(origin.x, origin.y, delta.x, delta.y, center.x, center.y, r)
+    + const t = Collide2.sweepCircleCircle(origin, delta, 0, center, r)
+    ```
+
+### Patch Changes
+
+- Updated dependencies [a9fbb07]
+- Updated dependencies [1028e89]
+- Updated dependencies [f90a68a]
+- Updated dependencies [622a2be]
+- Updated dependencies [6ad99bc]
+- Updated dependencies [ac949dc]
+- Updated dependencies [568ff57]
+- Updated dependencies [497364e]
+- Updated dependencies [f791874]
+- Updated dependencies [3d42a23]
+- Updated dependencies [322f61d]
+- Updated dependencies [b75a7d6]
+- Updated dependencies [72c7da6]
+- Updated dependencies [0dd9af9]
+- Updated dependencies [84591c9]
+  - @typeonce/ritmo@0.28.0
+
 ## 0.27.0
 
 ### Patch Changes

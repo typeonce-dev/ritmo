@@ -1,5 +1,92 @@
 # @typeonce/ritmo-netcode
 
+## 0.28.0
+
+### Minor Changes
+
+- 79e402e: **`session.leave()`: a seat leaves the match on purpose.** A page that quit a match (back to the lobby, on a socket the lobby keeps) had no way to end its session: the others stalled behind its seat until `timeoutMS`, or until the room called `drop` on their side, and the session stayed subscribed to its `hidden` visibility. Now:
+  
+  ```ts
+  loop.stop()
+  session.leave()
+  ```
+  
+  - The session tells the other peers at once (its last inputs, then that it leaves, a few times against loss) and ends: every later `advance` fails with `Disconnected` (`who: "self"`, `reason: "left"`), a `FixedLoop` driven by `update` stops, and it unsubscribes from the visibility. It closes no link. A second call does nothing.
+  - The others count the seat out about one round trip later, as after a `drop`, with the new `LeftReason` `"left"` in `status().left`, and play on; when the host leaves, the next seat hosts. A peer that missed the message hears it from the others. The last other seat in the match ends with `Disconnected` (`who: "others"`, `reason: "left"`).
+  - Before the match starts it ends the session too, and seat 0 forgets its hello: the match waits for a new session of that seat.
+  
+  **Breaking: every page of a match must run this version.** The session protocol changed (version 8): a peer on an older release ends with `ProtocolMismatch`. `LeftReason` (and `Disconnected["reason"]`) gained `"left"`: a `switch` over it that must be exhaustive gets a case for it, for example `case "left": return "left the race"`.
+  
+  `Fuzz.run` with `network.leave` in `@typeonce/ritmo-devtools` now makes about half the seats it draws quit with `session.leave()`, and the others close their link as before; `Found.left` names how each left (`how: "leave" | "close"`).
+- 5a0c4d3: Breaking changes in `@typeonce/ritmo-netcode` so a networked session owns its runtime and eliminates runtime throws:
+  
+  - **`Netcode.rollback`, `Netcode.lockstep`, and `Netcode.syncTest` now take a runtime factory `(source) => Runtime | Result<Runtime, MakeError>` instead of a pre-built `runtime`, and `Netcode.Seats` no longer exposes `.source`.** Fix: pass `(source) => Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, source), ...), ... })` directly as the first argument (a failed `Result` from `makeRuntime` returns `Result.failure({ _tag: "RuntimeFailed", error })`), and use `session.render(draw)`, `session.inspect(inspector)`, `session.snapshot()`, `session.checksum()`, and `session.events(Event)` on the returned session (`checkpoint`, `rewind`, `send`, `restore`, and raw `runtime.events` are no longer reachable). Host schedules and inspectors passed to `session.render` / `session.inspect` fail to compile if they read world events (`Game.System.readEvent`); read events via `session.events(...)` instead.
+  - **Session protocol bumped to version 8 with match-start option agreement (`OptionsMismatch`).** Peers now exchange `inputDelay` / `adaptiveDelay.max`, `hidden.afterMS`, and `hidden.policy` in `hello` and `sync` messages; peers that disagree end the session with `{ _tag: "OptionsMismatch", option, seat, mine, theirs }` instead of silently desyncing or timing out asymmetrically. Fix: ensure every peer passes matching values for `inputDelay` / `adaptiveDelay.max`, `hidden.afterMS`, and `hidden.policy`, and handle `"OptionsMismatch"` in `Netcode.Ended`.
+  - **`HiddenOptions.then` renamed to `HiddenOptions.policy`, and `hidden` is now required (`HiddenOptions | "none"`).** Fix: rename `then` to `policy` (avoiding `unicorn/no-thenable` lint disables) and pass `hidden: { visibility: BrowserVisibility.make(document), afterMS, policy }` in browsers or `hidden: "none"` in headless tests and bots. A session made without it does not compile, and the first line of the error prints the expected `hidden` as this fix.
+  - **`session.drop(seat)` rejects negative/non-whole literals at compile time and returns `Result<void, InvalidSeat>` instead of throwing.** Fix: check `result.ok` (or handle `InvalidSeat`).
+  - **`session.advance` and `syncTest.advance` return `Result.failure({ _tag: "InvalidLocalInput", reason })` instead of throwing when local input fails schema validation.** Fix: handle `"InvalidLocalInput"` in `SessionError` / `SyncTestError` (and `FixedLoop`'s `onFailure`).
+  - **`WebSocketNetworkLink.shared(socket).channel.send(text)` rejects literal `"\u0001..."` strings at compile time and returns `Result<void, ReservedPrefix>` instead of throwing.** Fix: check `result.ok` when sending dynamic strings.
+- daaa155: **`session.events(...)` hands out the runtime's `EventRecord`.** The record shape and the window moved to core, where `runtime.events(...)` uses them too, so a host reads both readers' events with one type. `Netcode.EventsLost` is `Runtime.EventsLost` with the session's reasons (`"unread" | "resync" | "save"`), unchanged in shape. The netcode docs say to read events only through the session: the runtime's own reader would report every rollback as a `"rewind"`.
+  
+  **Breaking (names only):** `Netcode.EventRecord` and `Netcode.eventWindow` are gone; use the core ones (same shape, same value, 1024).
+  
+  ```diff
+  +import * as Runtime from "@typeonce/ritmo/Runtime"
+  -const heard: Array<Netcode.EventRecord<Hit>> = []
+  +const heard: Array<Runtime.EventRecord<Hit>> = []
+  -const kept = Netcode.eventWindow
+  +const kept = Runtime.eventWindow
+  ```
+- 6085350: **`WebSocketNetworkLink.shared(socket)` shares one socket between a match and the game's own messages.** A page usually keeps one WebSocket to its room for the lobby and the match, and `make(socket)` takes every text message on the socket, so a game had to write its own `NetworkLink` to tell them apart. `shared` splits the socket into `link`, for the session, and `channel`, for the game's own texts (`GameChannel`: `send`, `receive`, `status`, polled like a link). Neither sees the other's messages:
+  
+  ```ts
+  const { link, channel } = WebSocketNetworkLink.shared(socket)
+  channel.send(JSON.stringify({ ready: true }))
+  for (const text of channel.receive()) lobby.show(JSON.parse(text))
+  ```
+  
+  The link frames each session message with a reserved first character, `"\u0001"`, that a JSON text never starts with; `channel.send` rejects literal strings starting with `"\u0001"` at compile time and returns `Result<void, ReservedPrefix>` for dynamic strings. The relay (the game's own server) needs one rule: forward a text for which `WebSocketNetworkLink.isSession(text)` holds to the other peers as it is, and handle the rest itself. The framing is part of the session protocol, so the relay and every page run the same release, as the protocol version already requires. `make(socket)` is unchanged, for a socket that carries the match alone. A game with its own splitting link can replace it with `shared`.
+
+### Patch Changes
+
+- ac949dc: - **Breaking:** a value that `Game.*` also exposes is no longer exported by a core module, from the root or a subpath (`@typeonce/ritmo/Runtime`, `/System`, `/Schedule`, `/Query`, `/Relation`, `/Command`, `/Machine`, `/Condition`, `/Inspector`, `/EntityScope`, `/Entity`). Imported directly they compiled and some did less: `Runtime.make({ schema, services })` tracked no sub-states and registered no scope triggers, so a restore with scopes failed with `UnknownScope`; `Command.spawns(Player)` skipped what `Player` requires; an `EntityScope.make` scope never fired its triggers. Every type stays importable from the same path (`Runtime.Runtime`, `Query.QueryEntity`, `Entity.EntityId`, ...), and so do the values with no twin: `Entity.isHandle`, `EntityScope.keyOf` / `nameOf`, `Query`'s lookup error constructors, `Runtime.eventWindow` / `streamCapacity`, `Schedule.isSystemStep`, `Command.makeCommands`, and every value of `Checkpoint`, `Clock`, `Random`, `Result`, `Snapshot`, `FixedLoop`, `HostClock`, `Ops`, `Descriptor`, `Debug`, `Brand`, `Requirement`, and `Schema`. A public module that exports a `Game.*` twin again fails `packages/core/dtslint/NoGameTwins.tst.ts`. **Fix:** use the bound game's member:
+  
+    ```text
+    before                                                  after
+    Runtime.make({ schema: Game.schema, services })         Game.Runtime.make({ services })
+    Runtime.service(Logger, logger) / Runtime.services(...) Game.Runtime.service(Logger, logger) / Game.Runtime.services(...)
+    Schedule.make(schema, [A, B]) / Schedule.Schedule(A, B) Game.Schedule(A, B)
+    Schedule.when(schema, conditions, entries)              Game.Schedule.when(conditions, ...entries)
+    System.System(name, { schema, ...spec }, run)           Game.System(name, spec, run)
+    System.readResource(R) (and every access helper)        Game.System.readResource(R)
+    Command.spawns(Player) / Command.spawn(...)             Game.System.spawns(Player) / Game.Command.spawn(...)
+    Query.Query({...}) / Query.read(Position)               Game.Query({...}) / Game.Query.read(Position)
+    Relation.read(ChildOf)                                  Game.Query.readRelation(ChildOf)
+    Machine.inState(Flow, "Playing")                        Game.Condition.inState(Flow, "Playing")
+    Condition.check(schema, name, spec, predicate)          Game.Condition.check(name, spec, predicate)
+    Inspector.make(name, { schema, ...spec }, read)         Game.Inspector(name, spec, read)
+    EntityScope.make(name, triggers)                        Game.EntityScope(name, { despawnOnExit: [Flow, "Playing"] })
+    Entity.handle(entity)                                   Game.Entity.handle(entity)
+    ```
+  - **`@typeonce/ritmo-netcode`:** the session's event ledger builds its inspector through `Schema.bind` on the runtime's schema instead of the unbound `Inspector.make`.
+- 2516865: `Netcode.rollback`, `Netcode.lockstep`, `Netcode.syncTest`, and `Fuzz.run` over a `network` no longer check at compile time that every component and resource has a schema or is transient: `@typeonce/ritmo` no longer has a descriptor that is neither, so every runtime can save and restore.
+- Updated dependencies [a9fbb07]
+- Updated dependencies [1028e89]
+- Updated dependencies [f90a68a]
+- Updated dependencies [622a2be]
+- Updated dependencies [6ad99bc]
+- Updated dependencies [ac949dc]
+- Updated dependencies [568ff57]
+- Updated dependencies [497364e]
+- Updated dependencies [f791874]
+- Updated dependencies [3d42a23]
+- Updated dependencies [322f61d]
+- Updated dependencies [b75a7d6]
+- Updated dependencies [72c7da6]
+- Updated dependencies [0dd9af9]
+- Updated dependencies [84591c9]
+  - @typeonce/ritmo@0.28.0
+
 ## 0.27.0
 
 ### Minor Changes
