@@ -1,5 +1,137 @@
 # @typeonce/ritmo
 
+## 0.28.0
+
+### Minor Changes
+
+- a9fbb07: Enforce core, render, browser, and devtools contracts at compile time and eliminate frozen-source crashes in `Replay.recorder`:
+  
+  - **Breaking (`@typeonce/ritmo`):** `RuntimeServices<any>` is rejected at compile time. **Fix:** bound generic parameters by `RuntimeServices` with no `<any>` (`<const S extends RuntimeServices>(services: S) => ...`).
+  - **Breaking (`@typeonce/ritmo`):** `Game.Schedule(...)` / `Schedule.Schedule(...)` reject duplicate systems (including via nested schedules) at compile time; `Game.Schedule.onEnter` / `onExit` / `onTransition` reject nested `applyStateTransitions()` (and nested `applyDeferred()` in `onExit`/`onTransition`) at compile time. **Fix:** list each system once per schedule (with a distinct name if needed) and remove forbidden markers from transition schedules.
+  - **Breaking (`@typeonce/ritmo`):** an invalid literal no longer compiles in `Game.Runtime.make({ checkpoints })` (`0`, negative, or fractional), in `Descriptor` `meta` (an empty `unit` or `hint`, a `range` with min above max), or as `Random.range(min, max)` / `Random.integer(min, maxExclusive)` bounds. A computed value (`checkpoints: window`, `range: [-TUNING.speed, TUNING.speed]`) compiles as before and throws at run time when it is wrong. **Fix:** correct the literal the error points at.
+  - **Breaking (`@typeonce/ritmo`):** `Game.Inspector` rejects returning live query entities or query `data` at compile time. **Fix:** return plain data such as `entity.id` or `queries.x.rows()`.
+  - **Breaking (`@typeonce/ritmo-render`, `@typeonce/ritmo-pixi`):** `NodeRegistry.make` splits root and child attachment into `attach(node)` and optional `attachChild(node, parent)`. Passing `attachChild` returns `HierarchicalNodeRegistry<Node>` (which `PixiNodeRegistry.make` also returns), required by `RenderSync.system` when `hierarchy` is set. Options written for the earlier two-parameter `attach(node, parent)` do not compile, and the error names `attachChild`. **Fix:** move the two-parameter `attach(node, parent)` to `attachChild: (node, parent) => ...`, give `attach(node)` the root case, and declare hierarchical registry services as `Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()`.
+  - **Breaking (`@typeonce/ritmo-browser`):** `InputCapture.system` rejects whole-device service descriptors (such as `Keyboard.Actions` or `Controls`). **Fix:** declare the source service as `Descriptor.Service<InputCapture.SourceOf<typeof device>>()`.
+  - **Breaking (`@typeonce/ritmo-devtools`):** `Replay.recorder` requires `hostClock: HostClock.WallClock` (`HostClock.standard` or `HostClock.test()`), rejecting page-relative clocks like `BrowserHostClock` with an error that names both. **Fix:** pass `hostClock: HostClock.standard` (or `HostClock.test()` in tests).
+  - **`@typeonce/ritmo-devtools`:** `Replay.recorder` wraps input sources on the runtime's service map via a non-mutating Proxy instead of mutating service objects, so frozen (`Object.freeze`) sources record and stop cleanly.
+- f90a68a: A debug runtime's declarations only add up, so no call loses one silently. `runtime.debug.nameSchedules({...})` and `runtime.debug.declareHostEvents([...])` replaced everything declared before, so a devtools `Session.make` or `Lint.run` that named its own schedules, or omitted `hostEvents`, wiped what the game had declared on the handle. Now each call adds: a schedule name given again moves to the new schedule and every other name stays, and host events stay declared. A game lists host events and host reads in `hostEvents` / `hostReads` of its devtools session or lint target, the one documented way; the handle methods are what devtools calls with them, and the lint fix texts name the options only.
+- 622a2be: Add static schedule/render devtools lints and two oxlint rules to close the remaining guardrail gaps:
+  
+  - **`@typeonce/ritmo` & `@typeonce/ritmo-devtools` & `@typeonce/ritmo-render`:**
+    - `debug.describe()` / `ritmo-devtools lint` now warns on `queued-commands-unapplied` (schedule queues commands without trailing `applyDeferred()` / `applyStateTransitions()`), `rendersync-written-renderable` (a simulation system writes a component used as `RenderSync`'s renderable), and `render-writes-saved-world` (a `describe`-only render schedule writes saved components/resources/machines), and promotes `read-before-write` on transient resources to a warning.
+  - **`@typeonce/oxlint-plugin-ritmo`:**
+    - `ritmo/no-duplicate-name`: reports duplicate literal `Game.StateMachine` / `Game.EntityScope` names in the same scope.
+    - `ritmo/no-mutate-after-write`: reports mutating a local object/array after passing it to `set`, `setRaw`, `emit`, or spawn/insert commands.
+- 6ad99bc: Add typed helpers to eliminate real-game casts and explicit generic workarounds:
+  
+  - **`@typeonce/ritmo`:**
+    - `Clock.hzRaw(hz)` validates a dynamic step rate and returns `Result<Clock.Step, Clock.InvalidHz>`, removing `as 120` casts when reading rates from config or replays.
+    - `Snapshot.resource(snapshot, descriptor)` and `Snapshot.components(snapshot, descriptor)` decode constructed resources and components from a `WorldSnapshot` through their descriptors' schemas, removing `WorldSnapshot` casts.
+  - **`@typeonce/ritmo-pixi`:**
+    - `PixiNodeRegistry.make(container)` infers narrower node types (`Sprite`, `Graphics`) contextually from the descriptor or service provision while keeping unannotated calls as `Container`, removing explicit `<Sprite>` / `<Graphics>` generic arguments.
+  - **`@typeonce/ritmo-devtools`:**
+    - `Playback.constant(descriptor)` now returns `Value | undefined` instead of `unknown`.
+    - `ReplaySession` exposes the typed `runtime` returned by `make(playback)`.
+    - `Replay.sent(record, eventDescriptor)` returns typed event payloads sent during a recorded tick.
+- ac949dc: - **Breaking:** a value that `Game.*` also exposes is no longer exported by a core module, from the root or a subpath (`@typeonce/ritmo/Runtime`, `/System`, `/Schedule`, `/Query`, `/Relation`, `/Command`, `/Machine`, `/Condition`, `/Inspector`, `/EntityScope`, `/Entity`). Imported directly they compiled and some did less: `Runtime.make({ schema, services })` tracked no sub-states and registered no scope triggers, so a restore with scopes failed with `UnknownScope`; `Command.spawns(Player)` skipped what `Player` requires; an `EntityScope.make` scope never fired its triggers. Every type stays importable from the same path (`Runtime.Runtime`, `Query.QueryEntity`, `Entity.EntityId`, ...), and so do the values with no twin: `Entity.isHandle`, `EntityScope.keyOf` / `nameOf`, `Query`'s lookup error constructors, `Runtime.eventWindow` / `streamCapacity`, `Schedule.isSystemStep`, `Command.makeCommands`, and every value of `Checkpoint`, `Clock`, `Random`, `Result`, `Snapshot`, `FixedLoop`, `HostClock`, `Ops`, `Descriptor`, `Debug`, `Brand`, `Requirement`, and `Schema`. A public module that exports a `Game.*` twin again fails `packages/core/dtslint/NoGameTwins.tst.ts`. **Fix:** use the bound game's member:
+  
+    ```text
+    before                                                  after
+    Runtime.make({ schema: Game.schema, services })         Game.Runtime.make({ services })
+    Runtime.service(Logger, logger) / Runtime.services(...) Game.Runtime.service(Logger, logger) / Game.Runtime.services(...)
+    Schedule.make(schema, [A, B]) / Schedule.Schedule(A, B) Game.Schedule(A, B)
+    Schedule.when(schema, conditions, entries)              Game.Schedule.when(conditions, ...entries)
+    System.System(name, { schema, ...spec }, run)           Game.System(name, spec, run)
+    System.readResource(R) (and every access helper)        Game.System.readResource(R)
+    Command.spawns(Player) / Command.spawn(...)             Game.System.spawns(Player) / Game.Command.spawn(...)
+    Query.Query({...}) / Query.read(Position)               Game.Query({...}) / Game.Query.read(Position)
+    Relation.read(ChildOf)                                  Game.Query.readRelation(ChildOf)
+    Machine.inState(Flow, "Playing")                        Game.Condition.inState(Flow, "Playing")
+    Condition.check(schema, name, spec, predicate)          Game.Condition.check(name, spec, predicate)
+    Inspector.make(name, { schema, ...spec }, read)         Game.Inspector(name, spec, read)
+    EntityScope.make(name, triggers)                        Game.EntityScope(name, { despawnOnExit: [Flow, "Playing"] })
+    Entity.handle(entity)                                   Game.Entity.handle(entity)
+    ```
+  - **`@typeonce/ritmo-netcode`:** the session's event ledger builds its inspector through `Schema.bind` on the runtime's schema instead of the unbound `Inspector.make`.
+- 568ff57: - **Breaking (`@typeonce/ritmo`):** `queries.x.getHandle(handle)` is removed: `queries.x.get(...)` takes an entity id or a stored handle, in systems and inspectors alike, with the same check `getHandle` made (a handle with an intent component needs a query that proves it, or the call does not compile with `this query does not prove the handle's intent component: select it, or add it to with`). **Fix:** rename the call, and pass the handle itself rather than `Game.Entity.id(handle)`, which skips the intent check:
+  
+    ```diff
+    - const owner = queries.players.getHandle(shot.owner)
+    + const owner = queries.players.get(shot.owner)
+    ```
+  
+    `Game.Entity.id(handle)` stays, to compare a handle with an entity id.
+  - **`@typeonce/oxlint-plugin-ritmo`:** `ritmo/no-kept-query-values` tells a game to keep the entity id or store a handle, and resolve either with `queries.x.get(...)`.
+- 497364e: - **Breaking:** `Clock.steps(duration)` is removed: it returned the duration's public `steps` field. **Fix:** read the field, as `step.hz`, `step.dt`, and `time.step` are read:
+  
+    ```diff
+    - const bar = Clock.remaining(time, ready) / Clock.steps(cooldown)
+    + const bar = Clock.remaining(time, ready) / cooldown.steps
+    ```
+- f791874: - **Breaking:** `Random.result(n)` and its `Random.InvalidState` error are removed: `Random.seed` and `Random.is` already cover both of its uses. **Fix:** build a state from a number with `Random.seed(n)` (any number, reduced to an unsigned 32-bit integer as `Random.make` does), and check one that must already be a state with the guard `Random.is(n)`:
+  
+    ```diff
+    - const rng = Random.result(seed)
+    - if (!rng.ok) return
+    - resources.rng.set(rng.value)
+    + resources.rng.set(Random.seed(seed))
+    ```
+- 3d42a23: **`runtime.events(Descriptor)`: the host reads what a tick published.** A host that ticks the runtime itself (no netcode session) had no way to read a tick's events for sounds, particles, or rumble: an inspector reads events, but they are not held for it, so a `FixedLoop` frame that ran several steps before the host inspected dropped them. Games copied the events into a resource, or pushed them into an array a system closed over. Now a reader holds every event a system publishes from the next tick on, however many ticks run before the host reads, and hands each out once:
+  
+  ```ts
+  const hits = runtime.events(Hit) // once, next to the runtime; an event of the schema
+  // In FixedLoop's render, after the frame's steps:
+  for (const { tick, value } of hits.take()) sounds.play(value.amount)
+  const lost = hits.lost() // EventsLost, or undefined
+  ```
+  
+  - Records are `Runtime.EventRecord` (`{ tick, value }`, read-only), the shape a netcode session's `session.events(...)` hands out too. `tick` counts the runtime's ticks from 1 and never goes back.
+  - Nothing is dropped silently: `lost()` reports `Runtime.EventsLost` with a `reason`: `"unread"` (not read for more than `Runtime.eventWindow` ticks, or one tick published more than `streamCapacity` events), `"restore"` (a restore dropped what was unread), or `"rewind"` (a rewind undid ticks the reader saw; the ticks run again are handed out again).
+  - Events the host sent with `runtime.send` are not handed back, and a failed tick's events are not handed out. `close()` lets a reader go. A runtime without readers does no extra work.
+  - Under a netcode session, read `session.events(...)`: a rollback would show up as a `"rewind"` on every rollback.
+  - Events the host reads count as read for `event-never-read` once they are listed in `hostReads` of a devtools session or lint target, so a game no longer needs a system that reads an event only to quiet the lint.
+  - The `ritmo` skill says the host reads a tick's events with this reader, never through a resource or a variable a system closes over.
+- 322f61d: Pin the current saved schema shape with a literal fingerprint in `Snapshot.migrations` and reject schemas decoding to `unknown`:
+  
+  - **Breaking:** `Snapshot.migrations(fingerprint, ...steps)` now takes one literal 16-character schema fingerprint string (the shape the code has now, printed by `ritmo-devtools lint` and `debug.describe(...).saveSchema`) as its first argument; `Snapshot.migration(to, migrate)` keeps its two-argument signature and now requires `to` to be a literal positive whole number (`1`, `2`, `3`, ...). `snapshot()` stamps `schema` when `saves` is configured, and `restore` fails with `SaveSchemaMismatch` only for a save at the latest `gameVersion` whose stamp differs from the pinned fingerprint. Saves written before, which carry no `schema` stamp, load as before, and so do older versions' saves. `ritmo-devtools lint` warns with `save-schema-changed`, `save-schema-unpinned` (when a game has saved state without `saves`), `save-schema-undescribable` (when a saved schema lacks Standard JSON Schema v1 support), and `save-schema-unconstrained` (when a part of a saved schema admits any value, so a change to it would not move the fingerprint). **Fix:** run `ritmo-devtools lint` and paste the printed fingerprint string as the first argument: `Snapshot.migrations("<fingerprint>", ...existingSteps)`, or `Snapshot.migrations("<fingerprint>")` for a game with no migrations yet. A test that hashes or compares a whole snapshot leaves out the new `schema` field.
+  - **Breaking (Effect games):** the save fingerprint reads each schema's Standard JSON Schema, which 0.27's `codec` helper from `references/effect.md` did not expose, so every saved descriptor reports `save-schema-undescribable`. **Fix:** wrap the Standard Schema in the helper:
+  
+    ```diff
+    - "~standard": Schema.toStandardSchemaV1(json)["~standard"],
+    + "~standard": Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(json))["~standard"],
+    ```
+  
+    This replaces 0.27's `Schema.declare(guard)` form for Ritmo's own types, which describes any value and now fails with `save-schema-unconstrained`: write a deadline as `Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)), Schema.annotate({ description: "ritmo/Clock.Deadline" }), Schema.refine(Clock.isDeadline(step)))` and a handle as `Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.annotate({ description: "ritmo/Entity.Handle" }), Schema.refine(Entity.isHandle(Root)))` (`references/effect.md` has the random state).
+  - **Breaking:** `Descriptor.ConstructedComponent` and `Descriptor.ConstructedResource` reject schemas that decode to `unknown` (including nested fields such as `z.custom(guard)`). **Fix:** give the field a typed schema of its saved shape refined by the guard, such as `z.int().min(0).refine(Clock.isDeadline(step)).meta({ description: "ritmo/Clock.Deadline" })` (`references/zod.md`).
+- b75a7d6: - **Breaking:** every component and resource says whether a save keeps it. `Descriptor.Component<T>()` and `Descriptor.Resource<T>()` are removed: they stored values exactly as the transient form does, and only meant "not decided yet", which made `runtime.snapshot()`, `checksum()`, and `restore()` uncallable until each one was decided. With no undecided descriptor left, that gate is removed too: `Snapshot.Gate`, `Snapshot.Unvalidated`, the `UnvalidatedDescriptor` restore error (no descriptor can produce it), and `"plain"` in `Debug.Storage` (`describe()` reports `constructed` or `transient`). `Descriptor.Tag` is unchanged and still saved. **Fix:** choose `ConstructedComponent(schema)` if a save must keep the value and `TransientComponent<T>()` if not; the same for resources, with `ConstructedResource(schema)` and `TransientResource<T>()`:
+  
+    ```diff
+    -const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
+    -const Score = Descriptor.Resource<number>()("Game/Score")
+    -const Sprite = Descriptor.Component<{ frame: number }>()("Game/Sprite")
+    +const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
+    +const Score = Descriptor.ConstructedResource(z.int().min(0))("Game/Score")
+    +const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Game/Sprite")
+    ```
+  
+    Code that behaved the same before and after picks `Transient*`: the storage is the same. A saved component that `Schema.requires` a transient one does not compile (it would load without it), so a component a saved one or a `Descriptor.Tag` requires is constructed. A game that had a plain descriptor now runs the save lints it used to skip: `ritmo-devtools lint` reports `save-schema-unpinned` once the game holds saved state (a tag, a relation, a machine, the clock, or the random state count), and `read-before-write` on a transient resource is a warning. This replaces the plain declarations in 0.23's fixes: a descriptor helper is `<const Name extends string>(name: Name) => Descriptor.TransientComponent<number>()(name)` (or `ConstructedComponent(schema)`), and `@typeonce/ritmo-render`'s `Sprite` / `Frame` split declares each with one of the two forms.
+  - `debug.describe()` (and `ritmo-devtools lint`) warns `transient-component-never-inserted`: in a game that saves entity data (a component with a schema other than a tag, or a pinned `Snapshot.migrations` fingerprint), a transient component a described query requires, that no described system inserts, on entities that also hold saved components. A restored entity keeps its saved components and has none of it, so those queries stop matching it. An entity kind that is transient throughout is not reported. The fix it names: declare the component with `ConstructedComponent(schema)`, or insert it again from a system that queries `added(...)` of a saved component.
+  - The `TransientResource` and `TransientDescriptor` JSDoc said a restore keeps a transient resource's current value; it takes the value the runtime was made with, as the `Snapshot` module says.
+  - Skills: `ritmo-prototype` says a prototype's components and resources are transient until graduation gives what a save must keep a schema, and the `ritmo` skill's `playbooks/state-and-upgrades.md` names the new lint and makes its save round trip assert transient values after a tick, the one check that catches a transient resource that should have been saved.
+- 0dd9af9: Speed up core ECS storage, query execution, command queueing, resource/machine access, schedule dispatch, browser input snapshots, and render interpolation:
+  
+  - Replace per-entity `Map` records, per-entity held component arrays, and per-component `Set` membership tables with paged record arrays, 32-bit `heldMask` (+ lazy overflow words for >32 components), sorted page traversal with live-page bounds, and pooled page buffers.
+  - Share structural query caches (`StructuralCache`) across queries with identical component masks, share cross-system `changed(X)` results via `ChangedQueryCache`, precompile bitmask matchers, specialize monomorphic `rows()` builders, and page-cache `optional` slot accessors.
+  - Replace per-command closures and `Set` tracking with a flat structure-of-arrays command buffer (`CommandBuffer`), shared phantom draft proof, and contiguous same-run spawn range tracking.
+  - Index runtime resources, committed machine states, and emitted event batches into flat slots; precompile schedule steps with constant-folded conditions; convert `QueryHandle` to a class to eliminate `wrong call target` deoptimizations across rewinds; and skip snapshot encoder passes and rewind diffing when unused.
+  - Cache steady-state input snapshots across idle/held frames in `@typeonce/ritmo-browser` (`Keyboard`, `Pointer`, `Gamepad`, `Controls`) and hoist the `blend` branch out of the entity loop in `@typeonce/ritmo-render` (`RenderSync.interpolate`).
+
+### Patch Changes
+
+- 1028e89: Expose Standard JSON Schema v1 (`~standard.jsonSchema.input`) on every Ritmo-owned schema (`Clock.resource`, `Random.codec`, `Descriptor.Tag`, `Descriptor.EntityState` / `StateMachine` codecs) so `ritmo-devtools lint` fingerprints them cleanly, update `references/effect.md` (`Schema.toStandardJSONSchemaV1`), `references/zod.md`, and `references/schemas.md` (guard-refined integer schemas), and update `playbooks/netcode.md`, `playbooks/state-and-upgrades.md`, and `playbooks/ui-and-render.md`.
+- 72c7da6: The `ritmo` skill's netcode playbook: a page that quits a match calls `session.leave()`, and one socket for a lobby and its match uses `WebSocketNetworkLink.shared(socket)`, with a relay that forwards the texts `isSession` names untouched.
+- 84591c9: `ritmo` skill: `playbooks/state-and-upgrades.md` shows `Snapshot.migrations("<fingerprint>")` for a game with no migrations yet, says that saves written before carry no `schema` stamp and load as before, and lists two more 0.28 changes that still compile (`missing-oxlint-rule`, and the `schema` stamp in a test that compares whole snapshots). `references/effect.md`, `zod.md`, and `schemas.md` drop the prose rule against `Schema.declare` and `z.unknown().refine`, which `ritmo-devtools lint` now reports as `save-schema-unconstrained`; `playbooks/languages.md` again says to make each `Intl` formatter once, outside a message.
+
 ## 0.27.0
 
 ### Minor Changes

@@ -1,5 +1,38 @@
 # @typeonce/oxlint-plugin-ritmo
 
+## 0.28.0
+
+### Minor Changes
+
+- 622a2be: Add static schedule/render devtools lints and two oxlint rules to close the remaining guardrail gaps:
+  
+  - **`@typeonce/ritmo` & `@typeonce/ritmo-devtools` & `@typeonce/ritmo-render`:**
+    - `debug.describe()` / `ritmo-devtools lint` now warns on `queued-commands-unapplied` (schedule queues commands without trailing `applyDeferred()` / `applyStateTransitions()`), `rendersync-written-renderable` (a simulation system writes a component used as `RenderSync`'s renderable), and `render-writes-saved-world` (a `describe`-only render schedule writes saved components/resources/machines), and promotes `read-before-write` on transient resources to a warning.
+  - **`@typeonce/oxlint-plugin-ritmo`:**
+    - `ritmo/no-duplicate-name`: reports duplicate literal `Game.StateMachine` / `Game.EntityScope` names in the same scope.
+    - `ritmo/no-mutate-after-write`: reports mutating a local object/array after passing it to `set`, `setRaw`, `emit`, or spawn/insert commands.
+- f40e179: Enforce oxlint rule completeness in `ritmo-devtools lint`, extend `ritmo/handle-runtime-result` to netcode sessions, and add five guardrail rules to `@typeonce/oxlint-plugin-ritmo`:
+  
+  - **`ritmo-devtools lint`** now checks `.oxlintrc.json` against every rule exported by the installed `@typeonce/oxlint-plugin-ritmo` package and exits with 1 (`missing-oxlint-rule`) if any rule is omitted. Each finding says where the rule goes: the top-level `rules`, or the `overrides` entry that lists the game's simulation files. **Fix:** add each named rule there as `"error"`.
+  - **`@typeonce/oxlint-plugin-ritmo`** exports `ruleScopes`: for every rule, `"simulation"` or `"everywhere"`, the place it belongs in `.oxlintrc.json`.
+  - **`ritmo/use-keyboard-for-game-keys`** says that a key listener moved onto an element gets keys only while that element has focus (`tabIndex` and `focus()`).
+  - **`ritmo/handle-runtime-result`** now also checks every `Result`-returning method on a netcode `Session` or `SyncTest` (`advance`, `drop`, `render`, `snapshot`, `checksum`).
+  - New simulation rules: `ritmo/no-module-state-in-simulation` (forbids mutating module-level/closed-over state inside systems), `ritmo/no-rows-in-system` (forbids per-tick `queries.x.rows()` inside `Game.System`), `ritmo/check-stream-lagged` (requires `.lagged()` alongside `removed`/`despawned` `.all()`).
+  - New everywhere rules: `ritmo/no-runtime-call-in-system` (forbids calling runtime methods inside systems or their callbacks), `ritmo/no-object-values-on-input-snapshot` (forbids walking input snapshots with `Object.values/keys/entries`).
+
+### Patch Changes
+
+- 568ff57: - **Breaking (`@typeonce/ritmo`):** `queries.x.getHandle(handle)` is removed: `queries.x.get(...)` takes an entity id or a stored handle, in systems and inspectors alike, with the same check `getHandle` made (a handle with an intent component needs a query that proves it, or the call does not compile with `this query does not prove the handle's intent component: select it, or add it to with`). **Fix:** rename the call, and pass the handle itself rather than `Game.Entity.id(handle)`, which skips the intent check:
+  
+    ```diff
+    - const owner = queries.players.getHandle(shot.owner)
+    + const owner = queries.players.get(shot.owner)
+    ```
+  
+    `Game.Entity.id(handle)` stays, to compare a handle with an entity id.
+  - **`@typeonce/oxlint-plugin-ritmo`:** `ritmo/no-kept-query-values` tells a game to keep the entity id or store a handle, and resolve either with `queries.x.get(...)`.
+- 0d75ad0: The README and JSDoc examples declare each component with `Descriptor.ConstructedComponent(schema)` (saved) or `Descriptor.TransientComponent<T>()` (not saved).
+
 ## 0.27.0
 
 No changes in this release.

@@ -1,5 +1,102 @@
 # @typeonce/ritmo-devtools
 
+## 0.28.0
+
+### Minor Changes
+
+- a9fbb07: Enforce core, render, browser, and devtools contracts at compile time and eliminate frozen-source crashes in `Replay.recorder`:
+  
+  - **Breaking (`@typeonce/ritmo`):** `RuntimeServices<any>` is rejected at compile time. **Fix:** bound generic parameters by `RuntimeServices` with no `<any>` (`<const S extends RuntimeServices>(services: S) => ...`).
+  - **Breaking (`@typeonce/ritmo`):** `Game.Schedule(...)` / `Schedule.Schedule(...)` reject duplicate systems (including via nested schedules) at compile time; `Game.Schedule.onEnter` / `onExit` / `onTransition` reject nested `applyStateTransitions()` (and nested `applyDeferred()` in `onExit`/`onTransition`) at compile time. **Fix:** list each system once per schedule (with a distinct name if needed) and remove forbidden markers from transition schedules.
+  - **Breaking (`@typeonce/ritmo`):** an invalid literal no longer compiles in `Game.Runtime.make({ checkpoints })` (`0`, negative, or fractional), in `Descriptor` `meta` (an empty `unit` or `hint`, a `range` with min above max), or as `Random.range(min, max)` / `Random.integer(min, maxExclusive)` bounds. A computed value (`checkpoints: window`, `range: [-TUNING.speed, TUNING.speed]`) compiles as before and throws at run time when it is wrong. **Fix:** correct the literal the error points at.
+  - **Breaking (`@typeonce/ritmo`):** `Game.Inspector` rejects returning live query entities or query `data` at compile time. **Fix:** return plain data such as `entity.id` or `queries.x.rows()`.
+  - **Breaking (`@typeonce/ritmo-render`, `@typeonce/ritmo-pixi`):** `NodeRegistry.make` splits root and child attachment into `attach(node)` and optional `attachChild(node, parent)`. Passing `attachChild` returns `HierarchicalNodeRegistry<Node>` (which `PixiNodeRegistry.make` also returns), required by `RenderSync.system` when `hierarchy` is set. Options written for the earlier two-parameter `attach(node, parent)` do not compile, and the error names `attachChild`. **Fix:** move the two-parameter `attach(node, parent)` to `attachChild: (node, parent) => ...`, give `attach(node)` the root case, and declare hierarchical registry services as `Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()`.
+  - **Breaking (`@typeonce/ritmo-browser`):** `InputCapture.system` rejects whole-device service descriptors (such as `Keyboard.Actions` or `Controls`). **Fix:** declare the source service as `Descriptor.Service<InputCapture.SourceOf<typeof device>>()`.
+  - **Breaking (`@typeonce/ritmo-devtools`):** `Replay.recorder` requires `hostClock: HostClock.WallClock` (`HostClock.standard` or `HostClock.test()`), rejecting page-relative clocks like `BrowserHostClock` with an error that names both. **Fix:** pass `hostClock: HostClock.standard` (or `HostClock.test()` in tests).
+  - **`@typeonce/ritmo-devtools`:** `Replay.recorder` wraps input sources on the runtime's service map via a non-mutating Proxy instead of mutating service objects, so frozen (`Object.freeze`) sources record and stop cleanly.
+- 622a2be: Add static schedule/render devtools lints and two oxlint rules to close the remaining guardrail gaps:
+  
+  - **`@typeonce/ritmo` & `@typeonce/ritmo-devtools` & `@typeonce/ritmo-render`:**
+    - `debug.describe()` / `ritmo-devtools lint` now warns on `queued-commands-unapplied` (schedule queues commands without trailing `applyDeferred()` / `applyStateTransitions()`), `rendersync-written-renderable` (a simulation system writes a component used as `RenderSync`'s renderable), and `render-writes-saved-world` (a `describe`-only render schedule writes saved components/resources/machines), and promotes `read-before-write` on transient resources to a warning.
+  - **`@typeonce/oxlint-plugin-ritmo`:**
+    - `ritmo/no-duplicate-name`: reports duplicate literal `Game.StateMachine` / `Game.EntityScope` names in the same scope.
+    - `ritmo/no-mutate-after-write`: reports mutating a local object/array after passing it to `set`, `setRaw`, `emit`, or spawn/insert commands.
+- 29bbc9d: **`hostReads` in a lint target and a session.** Events the host reads with `runtime.events(...)` or a netcode session's `session.events(...)` are listed there and count as read, so `event-never-read` no longer reports an event only the host reads (the lint target does not run the host code that makes the readers). Until now a game added a system that read the event and was never run, only to quiet the lint; delete it and list the event instead:
+  
+  ```ts
+  export const lintTarget = () => ({ runtime, schedules: { update }, hostReads: [Hit] })
+  ```
+- 6ad99bc: Add typed helpers to eliminate real-game casts and explicit generic workarounds:
+  
+  - **`@typeonce/ritmo`:**
+    - `Clock.hzRaw(hz)` validates a dynamic step rate and returns `Result<Clock.Step, Clock.InvalidHz>`, removing `as 120` casts when reading rates from config or replays.
+    - `Snapshot.resource(snapshot, descriptor)` and `Snapshot.components(snapshot, descriptor)` decode constructed resources and components from a `WorldSnapshot` through their descriptors' schemas, removing `WorldSnapshot` casts.
+  - **`@typeonce/ritmo-pixi`:**
+    - `PixiNodeRegistry.make(container)` infers narrower node types (`Sprite`, `Graphics`) contextually from the descriptor or service provision while keeping unannotated calls as `Container`, removing explicit `<Sprite>` / `<Graphics>` generic arguments.
+  - **`@typeonce/ritmo-devtools`:**
+    - `Playback.constant(descriptor)` now returns `Value | undefined` instead of `unknown`.
+    - `ReplaySession` exposes the typed `runtime` returned by `make(playback)`.
+    - `Replay.sent(record, eventDescriptor)` returns typed event payloads sent during a recorded tick.
+- 79e402e: **`session.leave()`: a seat leaves the match on purpose.** A page that quit a match (back to the lobby, on a socket the lobby keeps) had no way to end its session: the others stalled behind its seat until `timeoutMS`, or until the room called `drop` on their side, and the session stayed subscribed to its `hidden` visibility. Now:
+  
+  ```ts
+  loop.stop()
+  session.leave()
+  ```
+  
+  - The session tells the other peers at once (its last inputs, then that it leaves, a few times against loss) and ends: every later `advance` fails with `Disconnected` (`who: "self"`, `reason: "left"`), a `FixedLoop` driven by `update` stops, and it unsubscribes from the visibility. It closes no link. A second call does nothing.
+  - The others count the seat out about one round trip later, as after a `drop`, with the new `LeftReason` `"left"` in `status().left`, and play on; when the host leaves, the next seat hosts. A peer that missed the message hears it from the others. The last other seat in the match ends with `Disconnected` (`who: "others"`, `reason: "left"`).
+  - Before the match starts it ends the session too, and seat 0 forgets its hello: the match waits for a new session of that seat.
+  
+  **Breaking: every page of a match must run this version.** The session protocol changed (version 8): a peer on an older release ends with `ProtocolMismatch`. `LeftReason` (and `Disconnected["reason"]`) gained `"left"`: a `switch` over it that must be exhaustive gets a case for it, for example `case "left": return "left the race"`.
+  
+  `Fuzz.run` with `network.leave` in `@typeonce/ritmo-devtools` now makes about half the seats it draws quit with `session.leave()`, and the others close their link as before; `Found.left` names how each left (`how: "leave" | "close"`).
+- f40e179: Enforce oxlint rule completeness in `ritmo-devtools lint`, extend `ritmo/handle-runtime-result` to netcode sessions, and add five guardrail rules to `@typeonce/oxlint-plugin-ritmo`:
+  
+  - **`ritmo-devtools lint`** now checks `.oxlintrc.json` against every rule exported by the installed `@typeonce/oxlint-plugin-ritmo` package and exits with 1 (`missing-oxlint-rule`) if any rule is omitted. Each finding says where the rule goes: the top-level `rules`, or the `overrides` entry that lists the game's simulation files. **Fix:** add each named rule there as `"error"`.
+  - **`@typeonce/oxlint-plugin-ritmo`** exports `ruleScopes`: for every rule, `"simulation"` or `"everywhere"`, the place it belongs in `.oxlintrc.json`.
+  - **`ritmo/use-keyboard-for-game-keys`** says that a key listener moved onto an element gets keys only while that element has focus (`tabIndex` and `focus()`).
+  - **`ritmo/handle-runtime-result`** now also checks every `Result`-returning method on a netcode `Session` or `SyncTest` (`advance`, `drop`, `render`, `snapshot`, `checksum`).
+  - New simulation rules: `ritmo/no-module-state-in-simulation` (forbids mutating module-level/closed-over state inside systems), `ritmo/no-rows-in-system` (forbids per-tick `queries.x.rows()` inside `Game.System`), `ritmo/check-stream-lagged` (requires `.lagged()` alongside `removed`/`despawned` `.all()`).
+  - New everywhere rules: `ritmo/no-runtime-call-in-system` (forbids calling runtime methods inside systems or their callbacks), `ritmo/no-object-values-on-input-snapshot` (forbids walking input snapshots with `Object.values/keys/entries`).
+
+### Patch Changes
+
+- f90a68a: A debug runtime's declarations only add up, so no call loses one silently. `runtime.debug.nameSchedules({...})` and `runtime.debug.declareHostEvents([...])` replaced everything declared before, so a devtools `Session.make` or `Lint.run` that named its own schedules, or omitted `hostEvents`, wiped what the game had declared on the handle. Now each call adds: a schedule name given again moves to the new schedule and every other name stays, and host events stay declared. A game lists host events and host reads in `hostEvents` / `hostReads` of its devtools session or lint target, the one documented way; the handle methods are what devtools calls with them, and the lint fix texts name the options only.
+- c685baf: - **Breaking (`@typeonce/ritmo-browser`):** `Keyboard.recording`, `Gamepad.recording`, and `Pointer.recording` (with their `Recording` types), and `Keyboard.parseTimeline`, `Gamepad.parseTimeline`, and `Pointer.parseTimeline` (with their `InvalidTimeline` errors) are removed: `Replay.recorder` from `@typeonce/ritmo-devtools` is the one way to record a play session, and it records every input service with the world. `scripted(bindings, timeline)` and the `Timeline` types stay, for timelines a test writes by hand. **Fix:** record the session with `Replay.recorder` instead of wrapping a device, and replay the file with `Replay.session`:
+  
+    ```diff
+    - const keyboard = Keyboard.recording(Keyboard.actions(window, bindings))
+    - copy(JSON.stringify(keyboard.timeline()))
+    + const keyboard = Keyboard.actions(window, bindings)
+    + const recorder = Replay.recorder(runtime, { schedule: simulate, name: "simulate", keep: 30, step, sink, hostClock: HostClock.standard })
+    ```
+  - **`@typeonce/ritmo-devtools`:** the README's "Recording a browser session" section, which taught device timelines, is gone; "Replays" is the way.
+- 1028e89: Update `Fuzz.run` network fuzzing to construct sessions via the `makeRuntime(source)` factory and explicit `hidden: "none"` option.
+- 2516865: `Netcode.rollback`, `Netcode.lockstep`, `Netcode.syncTest`, and `Fuzz.run` over a `network` no longer check at compile time that every component and resource has a schema or is transient: `@typeonce/ritmo` no longer has a descriptor that is neither, so every runtime can save and restore.
+- Updated dependencies [a9fbb07]
+- Updated dependencies [1028e89]
+- Updated dependencies [f90a68a]
+- Updated dependencies [622a2be]
+- Updated dependencies [6ad99bc]
+- Updated dependencies [ac949dc]
+- Updated dependencies [79e402e]
+- Updated dependencies [5a0c4d3]
+- Updated dependencies [daaa155]
+- Updated dependencies [6085350]
+- Updated dependencies [568ff57]
+- Updated dependencies [497364e]
+- Updated dependencies [f791874]
+- Updated dependencies [3d42a23]
+- Updated dependencies [322f61d]
+- Updated dependencies [2516865]
+- Updated dependencies [b75a7d6]
+- Updated dependencies [72c7da6]
+- Updated dependencies [0dd9af9]
+- Updated dependencies [84591c9]
+  - @typeonce/ritmo@0.28.0
+  - @typeonce/ritmo-netcode@0.28.0
+
 ## 0.27.0
 
 ### Patch Changes
