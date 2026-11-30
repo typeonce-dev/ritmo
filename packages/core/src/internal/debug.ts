@@ -13,6 +13,7 @@ import type * as Query from "./modules/Query.ts"
 import type * as Relation from "./modules/Relation.ts"
 import * as Schedule from "./modules/Schedule.ts"
 import { metaOf } from "./meta.ts"
+import { isTag } from "./schema.ts"
 import * as OrderInternal from "./order.ts"
 import * as SaveSchema from "./saveSchema.ts"
 import type { Schema } from "../Schema.ts"
@@ -501,6 +502,8 @@ export const describe = (input: DescribeInput): Debug.Description => {
     )
     const describeOnly = input.describeOnlySchedules ?? new Set<string>()
 
+    lints.push(...transientNeverInsertedLints(componentDescriptors, systems, input.declaredSaveSchema !== undefined))
+
     lints.push(...readBeforeWriteLints(schedules, described, input.externallyWrittenEvents, transientResources))
 
     // Warn when a simulation schedule queues commands without a trailing applyDeferred() / applyStateTransitions().
@@ -833,6 +836,8 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `stop writing ${subject} from a render schedule: use a local Random.make stream for cosmetic randomness, or transient components/resources for render-only state`
     case "save-schema-unconstrained":
       return unconstrainedFix(subject, "", "")
+    case "transient-component-never-inserted":
+      return `if a save must keep ${subject}, declare it with Descriptor.ConstructedComponent(schema); if it is rebuilt from saved state, insert it from a system that queries added(...) of a saved component, with Game.System.inserts(${subject}) in its commands`
   }
 }
 
@@ -906,6 +911,55 @@ const readBeforeWriteLints = (
         })
       }
     }
+  }
+  return lints
+}
+
+/**
+ * Transient components that a save loses for good. Only for a game that
+ * saves entity data (a component with a schema other than a tag, or a pinned
+ * save fingerprint): a transient component a described query requires, that
+ * no described system inserts, on entities that also hold saved components
+ * (a described spawner of it may spawn a saved component, a described query
+ * requires it next to a saved one, or no spawner is described). A restored
+ * entity keeps its saved components and has none of it, so those queries
+ * stop matching it. An entity kind that is transient throughout (every
+ * described spawner spawns only transient components, and no query pairs it
+ * with a saved one) is skipped: none of it is saved.
+ */
+const transientNeverInsertedLints = (
+  componentDescriptors: ReadonlyArray<Descriptor.Any>,
+  systems: ReadonlyArray<Debug.SystemDescription>,
+  pinsSaves: boolean
+): Array<Omit<Debug.Lint, "fix">> => {
+  const saved = new Set(componentDescriptors.filter((descriptor) => !DescriptorModule.isTransient(descriptor)).map((descriptor) => descriptor.name))
+  const savesEntities = pinsSaves || componentDescriptors.some((descriptor) => !DescriptorModule.isTransient(descriptor) && !isTag(descriptor))
+  if (!savesEntities) return []
+  const inserted = new Set(systems.flatMap((system) => system.commands.inserts))
+  const lints: Array<Omit<Debug.Lint, "fix">> = []
+  for (const descriptor of componentDescriptors) {
+    const name = descriptor.name
+    if (!DescriptorModule.isTransient(descriptor) || inserted.has(name)) continue
+    const requiring = systems.flatMap((system) => system.queries
+      .map((query) => [...query.reads, ...query.writes, ...query.with, ...query.added, ...query.changed])
+      .filter((required) => required.includes(name))
+      .map((required) => ({ system: system.name, required })))
+    if (requiring.length === 0) continue
+    const spawners = systems.filter((system) => system.commands.spawns.includes(name))
+    const withSaved = spawners.length === 0 ||
+      spawners.some((system) => system.commands.spawns.some((spawned) => saved.has(spawned))) ||
+      requiring.some(({ required }) => required.some((other) => saved.has(other)))
+    if (!withSaved) continue
+    const requirers = [...new Set(requiring.map(({ system }) => system))]
+    const setBy = spawners.length > 0
+      ? `set only when ${spawners.map((system) => system.name).join(", ")} ${spawners.length === 1 ? "spawns" : "spawn"} it`
+      : "set only outside the described schedules"
+    lints.push({
+      severity: "warning",
+      code: "transient-component-never-inserted",
+      subject: name,
+      message: `${name} is transient and ${setBy}, and no described system inserts it: an entity restored from a save keeps its saved components but has no ${name}, and nothing puts it back, so the queries of ${requirers.join(", ")} stop matching it`
+    })
   }
   return lints
 }

@@ -372,6 +372,11 @@ export interface ScheduleDescription {
  * - `read-before-write` (`info`): a read placed before the first writer in
  *   the same schedule, so it sees the previous run's value.
  * - `component-never-read` (`info`): written, but read by no other system.
+ * - `transient-component-never-inserted`: in a game that saves entity data
+ *   (a component with a schema other than a tag, or a pinned save
+ *   fingerprint), a transient component a query requires that no system
+ *   inserts, on entities that also hold saved components: entities restored
+ *   from a save lack it, and those queries stop matching them.
  *
  * Also read from what the runtime has seen, so describe after the game has
  * run for a while:
@@ -432,6 +437,7 @@ export interface Lint {
     | "queued-commands-unapplied"
     | "rendersync-written-renderable"
     | "render-writes-saved-world"
+    | "transient-component-never-inserted"
   readonly message: string
   readonly subject: string
   /** What to change to resolve it (or, for `info`, when it is fine as it is). */

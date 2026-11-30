@@ -46,12 +46,6 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /local state|resource|component/i
   },
   {
-    file: "netcode-lockstep-unvalidated-save.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /needs a schema|Constructed|Transient/i
-  },
-  {
     file: "netcode-update-forwards-both-args.ts",
     status: "enforced",
     layer: "type",
@@ -343,6 +337,13 @@ const CASES: ReadonlyArray<CaseSpec> = [
     layer: "devtools",
     runDevtools: true,
     fixPattern: /rendersync-written-renderable|renderable|immutable|redrawOn/i
+  },
+  {
+    file: "core-transient-component-never-inserted.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /transient-component-never-inserted.*ConstructedComponent.*inserts/i
   },
   {
     file: "upgrade-023-transient-read-before-write.ts",
