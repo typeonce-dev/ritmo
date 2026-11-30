@@ -3,8 +3,8 @@ import type * as Query from "@typeonce/ritmo/Query"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
-const Value = Descriptor.Resource<number>()("StabilityTypes/Value")
-const Position = Descriptor.Component<{ x: number }>()("StabilityTypes/Position")
+const Value = Descriptor.TransientResource<number>()("StabilityTypes/Value")
+const Position = Descriptor.TransientComponent<{ x: number }>()("StabilityTypes/Position")
 const Root = Schema.defineRoot("StabilityTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position }, resources: { Value } }), Root)
 const OtherGame = Schema.bind(Schema.fragment({ resources: { Value } }), Schema.defineRoot("Other"))
@@ -130,7 +130,7 @@ describe("stability types", () => {
       "StabilityTypes/InvalidInspector",
       {
         queries: {
-          // @ts-expect-error Type 'QuerySpec<{ readonly position: WriteAccess<Descriptor<"component", "StabilityTypes/Position", { x
+          // @ts-expect-error Type 'QuerySpec<{ readonly position: WriteAccess<TransientDescriptor<"component", "StabilityTypes/Position", { x
           invalid: Game.Query({
             selection: { position: Game.Query.write(Position) }
           })

@@ -4,8 +4,8 @@ import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const hostClock = HostClock.test()
 
-const Freeze = Descriptor.Resource<{ readonly remaining: number }>()("Check/Freeze")
-const Log = Descriptor.Resource<ReadonlyArray<string>>()("Check/Log")
+const Freeze = Descriptor.TransientResource<{ readonly remaining: number }>()("Check/Freeze")
+const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("Check/Log")
 const Enemy = Descriptor.Tag("Check/Enemy")
 const Ping = Descriptor.Event<number>()("Check/Ping")
 

@@ -3,8 +3,8 @@ import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import type { Debug } from "@typeonce/ritmo"
 
-const Name = Descriptor.Component<string>()("Dropped/Name")
-const Gate = Descriptor.Resource<boolean>()("Dropped/Gate")
+const Name = Descriptor.TransientComponent<string>()("Dropped/Name")
+const Gate = Descriptor.TransientResource<boolean>()("Dropped/Gate")
 const { relation: Targeting } = Descriptor.Relation("Dropped/Targeting", "Dropped/TargetedBy")
 const { relation: ChildOf } = Descriptor.Hierarchy("Dropped/ChildOf", "Dropped/Children")
 

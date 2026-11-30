@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const Position = Descriptor.Component<{ x: number }>()("Immutable/Position")
-const Kind = Descriptor.Component<"wall" | "pickup">()("Immutable/Kind", { immutable: true })
+const Position = Descriptor.TransientComponent<{ x: number }>()("Immutable/Position")
+const Kind = Descriptor.TransientComponent<"wall" | "pickup">()("Immutable/Kind", { immutable: true })
 
 const Root = Schema.defineRoot("Immutable")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Kind } }), Root)

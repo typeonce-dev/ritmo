@@ -429,7 +429,7 @@ export const updateMachine = <M extends Machine.StateMachine.Any>(
  * not immediately switch the committed state; the queued value is applied only
  * at an explicit `Game.Schedule.applyStateTransitions(...)` boundary.
  *
- * Use this instead of writing a plain resource when the transition timing itself is
+ * Use this instead of writing a resource when the transition timing itself is
  * part of the gameplay model, such as restarting a round, leaving a menu, or
  * entering a results screen after reset/setup schedules run.
  */

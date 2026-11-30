@@ -673,14 +673,12 @@ export interface Runtime<
    *
    * Values without a `"~encode"` are shared with the world, not copied;
    * serialize the snapshot (for example with `JSON.stringify`) to detach it.
-   * Transient components and resources are skipped.
-   *
-   * Callable only when every component and resource is constructed or
-   * transient; see the `Snapshot` module. Take it between ticks: calling it
+   * Transient components and resources are skipped; see the `Snapshot`
+   * module. Take it between ticks: calling it
    * while a schedule is running (from a system, a service, or a trace
    * callback) throws.
    */
-  readonly snapshot: Snapshot.Gate<S, () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>>
+  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
   /**
    * A fingerprint of what `snapshot()` saves, as 16 hex digits: equal worlds
    * give equal checksums, on every device and however they were built (the
@@ -689,11 +687,10 @@ export interface Runtime<
    * checksums of confirmed ticks, and a replay compares them with the ones
    * it recorded. Like `snapshot`, it covers queued next states, skips
    * transient components and resources, fails with the value a `"~encode"`
-   * rejected and with `QueuedCommands`, is callable only
-   * when every component and resource is constructed or transient, and
-   * throws while a schedule is running.
+   * rejected and with `QueuedCommands`, and throws while a schedule is
+   * running.
    */
-  readonly checksum: Snapshot.Gate<S, () => Result.Result<string, Snapshot.SnapshotError>>
+  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
   /**
    * Replaces the world with a snapshot after validating it against the
    * schema. On failure nothing changes. See the `Snapshot` module. Restore
@@ -707,7 +704,7 @@ export interface Runtime<
    * reports `lagged()` on its next read. Every checkpoint taken before it is
    * released (`rewind` fails with `Released`).
    */
-  readonly restore: Snapshot.Gate<S, (data: unknown) => Result.Result<void, Snapshot.RestoreError>>
+  readonly restore: (data: unknown) => Result.Result<void, Snapshot.RestoreError>
   /**
    * Marks the world now, between ticks, so `rewind` can put it back exactly:
    * for rollback and client prediction, not for saving (use `snapshot`).
@@ -3366,7 +3363,7 @@ const makeValidatedRuntime = <
 
   interface ComponentRestoreInfo {
     readonly descriptor: Descriptor<"component", string, any>
-    readonly transient: boolean
+    /** The schema's validate; `undefined` for a transient component, which no save holds. */
     readonly validateFn: Construction["codec"]["~standard"]["validate"] | undefined
     readonly encode: Construction["encode"]
   }
@@ -3377,7 +3374,6 @@ const makeValidatedRuntime = <
     if (ctor?.encode !== undefined) anyComponentEncoder = true
     componentsByName.set(descriptor.name, {
       descriptor,
-      transient: DescriptorModule.isTransient(descriptor),
       validateFn: ctor?.codec["~standard"].validate,
       encode: ctor?.encode
     })
@@ -3502,8 +3498,7 @@ const makeValidatedRuntime = <
     issues: [{ message: "Asynchronous validation is not supported: Ritmo validates synchronously, so use a schema without async checks" }]
   }
 
-  // The public type only exposes `restore` when every saved descriptor has a
-  // schema; a descriptor without one still fails closed here.
+  // Every saved descriptor has a schema; one without (transient) is not in saves.
   const validate = (value: unknown, descriptor: Descriptor.Any): Result.Result<unknown, DescriptorModule.SchemaIssues> | undefined =>
     constructionOf(descriptor)?.decode(value)
 
@@ -3566,11 +3561,8 @@ const makeValidatedRuntime = <
       for (const name in rawComps) {
         if (!Object.prototype.hasOwnProperty.call(rawComps, name)) continue
         const info = componentsByName.get(name)
-        if (info === undefined || info.transient) {
-          return Result.failure({ _tag: "UnknownComponent", entityId: id, name })
-        }
-        const validateFn = info.validateFn
-        if (validateFn === undefined) return Result.failure({ _tag: "UnvalidatedDescriptor", name })
+        const validateFn = info?.validateFn
+        if (info === undefined || validateFn === undefined) return Result.failure({ _tag: "UnknownComponent", entityId: id, name })
         const outcome = validateFn(rawComps[name])
         if (outcome instanceof Promise) {
           outcome.catch(() => {})
@@ -3593,9 +3585,8 @@ const makeValidatedRuntime = <
     const validatedResources: Array<readonly [number, unknown]> = []
     for (const [name, raw] of Object.entries(saved.resources)) {
       const entry = resourcesByName.get(name)
-      if (!entry || DescriptorModule.isTransient(entry.descriptor)) return Result.failure({ _tag: "UnknownResource", name })
-      const value = validate(raw, entry.descriptor)
-      if (value === undefined) return Result.failure({ _tag: "UnvalidatedDescriptor", name })
+      const value = entry === undefined ? undefined : validate(raw, entry.descriptor)
+      if (entry === undefined || value === undefined) return Result.failure({ _tag: "UnknownResource", name })
       if (!value.ok) return Result.failure({ _tag: "InvalidResource", name, error: value.error })
       validatedResources.push([entry.slot, value.value])
     }
@@ -4041,9 +4032,9 @@ const makeValidatedRuntime = <
     }) as Runtime<S, Services, Resources, Root, Machines>["tick"],
     tryTick: tryRunSchedule,
     // The gate is type-only: the functions exist on every runtime.
-    snapshot: snapshot as unknown as Snapshot.Gate<S, typeof snapshot>,
-    checksum: checksum as unknown as Snapshot.Gate<S, typeof checksum>,
-    restore: tracedRestore as unknown as Snapshot.Gate<S, typeof restore>,
+    snapshot,
+    checksum,
+    restore: tracedRestore,
     checkpoint: checkpoint as Runtime<S, Services, Resources, Root, Machines>["checkpoint"],
     // Restore failures are typed per service in the interface; the runtime only knows their names.
     rewind: tracedRewind as Runtime<S, Services, Resources, Root, Machines>["rewind"],

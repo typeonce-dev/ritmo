@@ -36,7 +36,7 @@ Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.
 Random.draw({ get: () => Random.seed(1), set: () => {} }).range(10, 5)
 
 // ---case empty literal Descriptor meta unit---
-Descriptor.Component<{ readonly speed: number }>()("Game/Speed", { meta: { speed: { unit: "" } } })
+Descriptor.TransientComponent<{ readonly speed: number }>()("Game/Speed", { meta: { speed: { unit: "" } } })
 
 // ---case Game.Inspector returning live query entity---
 Game.Inspector("live", { queries: { q: Game.Query({ selection: { p: Game.Query.read(Position) } }) } }, ({ queries }) => queries.q.each()[0])

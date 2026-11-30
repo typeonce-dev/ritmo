@@ -11,8 +11,8 @@ import { describe, expect, it } from "tstyche"
 declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
 declare const SystemValues: typeof import("../src/internal/modules/System.ts")
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("StateMachine/Position")
-const Counter = Descriptor.Resource<number>()("StateMachine/Counter")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("StateMachine/Position")
+const Counter = Descriptor.TransientResource<number>()("StateMachine/Counter")
 
 const schema = Schema.fragment({
   components: {

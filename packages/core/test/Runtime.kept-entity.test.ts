@@ -4,7 +4,7 @@ import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Kept/Position")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Kept/Position")
 const Dead = Descriptor.Tag("Kept/Dead")
 const Enemy = Descriptor.Tag("Kept/Enemy")
 const Root = Schema.defineRoot("Kept")

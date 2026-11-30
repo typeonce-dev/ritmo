@@ -78,4 +78,4 @@ export const buildSchema = (fragments: ReadonlyArray<Schema.Any>): Schema.Any =>
 
 /** Why a saved component cannot require a transient one: a restore would bring it back without it. */
 export const transientRequirementMessage = (requirer: string, required: string): string =>
-  `${requirer} requires ${required}, which is transient and not saved: make ${requirer} transient too, or give ${required} a constructor`
+  `${requirer} requires ${required}, which is transient and not saved: make ${requirer} transient too, or declare ${required} with ConstructedComponent(schema)`

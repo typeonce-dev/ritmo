@@ -6,9 +6,9 @@ import { describe, expect, it } from "tstyche"
 // The unbound functions under test are internal: the public modules export their types only.
 declare const CommandValues: typeof import("../src/internal/modules/Command.ts")
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
-const Time = Descriptor.Resource<number>()("Time")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Velocity")
+const Time = Descriptor.TransientResource<number>()("Time")
 const SafePosition = Descriptor.ConstructedComponent(Codecs.safeVector)("SafePosition")
 
 const Root = Schema.defineRoot("Command")
@@ -102,10 +102,10 @@ describe("Command", () => {
     }, typeof Root>, readonly [Descriptor.SchemaIssues | null]>>()
   })
 
-  it("entryRaw rejects plain component descriptors", () => {
+  it("entryRaw rejects transient component descriptors", () => {
     const Game = Schema.bind(schema, Root)
 
-    // @ts-expect-error Type 'Descriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
+    // @ts-expect-error Type 'TransientDescriptor<"component", "Position", { x: number; y: number; }>' is missing the following properties
     Game.Command.entryRaw(Position, { x: 0, y: 0 })
   })
 })

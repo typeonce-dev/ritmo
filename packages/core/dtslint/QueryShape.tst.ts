@@ -5,10 +5,10 @@ import { describe, expect, it } from "tstyche"
 // The unbound functions under test are internal: the public modules export their types only.
 declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
 
-const Position = Descriptor.Component<{ readonly x: number }>()("QueryShape/Position")
-const Frozen = Descriptor.Component<{}>()("QueryShape/Frozen")
-const Tag = Descriptor.Component<{}>()("QueryShape/Tag")
-const Paved = Descriptor.Component<{}>()("QueryShape/Paved")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("QueryShape/Position")
+const Frozen = Descriptor.TransientComponent<{}>()("QueryShape/Frozen")
+const Tag = Descriptor.TransientComponent<{}>()("QueryShape/Tag")
+const Paved = Descriptor.TransientComponent<{}>()("QueryShape/Paved")
 
 const Root = Schema.defineRoot("QueryShape")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Frozen, Tag, Paved } }), Root)

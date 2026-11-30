@@ -9,11 +9,11 @@ import { describe, expect, it } from "tstyche"
 declare const SystemValues: typeof import("../src/internal/modules/System.ts")
 declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
-const Time = Descriptor.Resource<number>()("Time")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Velocity")
+const Time = Descriptor.TransientResource<number>()("Time")
 const TickEvent = Descriptor.Event<{ dt: number }>()("TickEvent")
-const Phase = Descriptor.Resource<"Running" | "Paused">()("Phase")
+const Phase = Descriptor.TransientResource<"Running" | "Paused">()("Phase")
 const Logger = Descriptor.Service<{ log: (message: string) => void }>()("Logger")
 const SafePosition = Descriptor.ConstructedComponent(Codecs.safeVector)("SafePosition")
 const Viewport = Descriptor.ConstructedResource(Codecs.safeSize)("Viewport")
@@ -177,7 +177,7 @@ describe("System", () => {
 })
 
 describe("redundant resource and event slots", () => {
-  const Score = Descriptor.Resource<number>()("Slots/Score")
+  const Score = Descriptor.TransientResource<number>()("Slots/Score")
   const Ping = Descriptor.Event<number>()("Slots/Ping")
   const Slots = Schema.bind(Schema.fragment({ resources: { Score }, events: { Ping } }), Root)
 

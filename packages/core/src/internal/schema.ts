@@ -70,3 +70,12 @@ export const standard = <Value>(
 /** Whether a value is a Standard Schema (a state with data) rather than `{}` (a state without). */
 export const isStandardSchema = (value: unknown): value is StandardSchema<unknown, unknown> =>
   typeof value === "object" && value !== null && "~standard" in value
+
+/** The schema of every `Descriptor.Tag`: an empty object. */
+export const tagSchema = standard<{}>(
+  (raw) => typeof raw === "object" && raw !== null && !Array.isArray(raw) ? Result.success({}) : Result.failure("Expected an object"),
+  { type: "object", properties: {}, additionalProperties: false, description: "ritmo/Tag" }
+)
+
+/** Whether a descriptor was built with `Descriptor.Tag`. */
+export const isTag = (descriptor: object): boolean => constructionOf(descriptor)?.codec === tagSchema

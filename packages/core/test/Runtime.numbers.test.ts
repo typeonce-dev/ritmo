@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest"
 import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
-const Health = Descriptor.Component<number>()("Numbers/Health")
+const Health = Descriptor.TransientComponent<number>()("Numbers/Health")
 const Speed = Descriptor.ConstructedComponent(Codecs.number)("Numbers/Speed")
-const Shield = Descriptor.Component<number>()("Numbers/Shield")
-const Target = Descriptor.Component<number | { readonly x: number }>()("Numbers/Target")
+const Shield = Descriptor.TransientComponent<number>()("Numbers/Shield")
+const Target = Descriptor.TransientComponent<number | { readonly x: number }>()("Numbers/Target")
 const Label = Descriptor.ConstructedComponent(Codecs.string)("Numbers/Label")
 const Root = Schema.defineRoot("Numbers")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Speed, Shield, Target, Label } }), Root)
@@ -93,7 +93,7 @@ describe("number values", () => {
   })
 
   it("round-trip through a snapshot", () => {
-    // Every component validated on load, so the world can be saved.
+    // Every component is validated on load.
     const Saved = Schema.bind(Schema.fragment({ components: { Speed, Label } }), Root)
     const make = () => Saved.Runtime.make({ services: Saved.Runtime.services() }).value
     const Spawn = Saved.System("Numbers/SpawnSaved", { commands: Saved.System.commands(Saved.System.spawns(Speed, Label)) }, ({ commands }) => {

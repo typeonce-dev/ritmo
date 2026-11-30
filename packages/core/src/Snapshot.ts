@@ -19,11 +19,11 @@
  * state schemas). On failure the world is unchanged, and the error carries
  * the schema library's issues.
  *
- * Both methods exist only when every component and resource in the schema is
- * either constructed with a schema (`Descriptor.ConstructedComponent(schema)`)
- * or transient (`Descriptor.TransientComponent<T>()`, which is not saved).
- * Otherwise calling them is a compile error naming the descriptors without a
- * schema, so no unvalidated value can enter the world through a save file.
+ * What a save holds is decided where each value is declared: a component or
+ * resource constructed with a schema (`Descriptor.ConstructedComponent(schema)`)
+ * is saved and validated on load, and a transient one
+ * (`Descriptor.TransientComponent<T>()`) is not saved. No value enters the
+ * world from a save file without its schema's check.
  *
  * A load leaves nothing of the world it replaced, so the same save restored
  * in two runtimes gives the same world, whatever each held before (peers of
@@ -80,37 +80,9 @@
  * }
  * ```
  */
-import type { ConstructedDescriptor, Descriptor, SchemaIssues, TransientDescriptor } from "./Descriptor.ts"
+import type { ConstructedDescriptor, Descriptor, SchemaIssues } from "./Descriptor.ts"
 import { constructionOf } from "./internal/schema.ts"
 import * as Result from "./Result.ts"
-import type { Schema } from "./Schema.ts"
-
-// Loadable: transient, or constructed with a schema.
-type UnvalidatedName<D> = D extends TransientDescriptor<any, any, any> ? never
-  : D extends Descriptor.AnyConstructed ? never
-  : D extends Descriptor.Any ? D["name"]
-  : never
-
-type UnvalidatedIn<R> = { readonly [K in keyof R]: UnvalidatedName<R[K]> }[keyof R]
-
-/**
- * Names of the schema's components and resources that a snapshot could not
- * validate on load: neither transient nor constructed with a schema.
- */
-export type Unvalidated<S extends Schema.Any> = UnvalidatedIn<S["components"]> | UnvalidatedIn<S["resources"]>
-
-/**
- * The `snapshot`/`restore` member type for schema `S`.
- *
- * When some component or resource is neither constructed nor transient, the
- * member is an object with no call signature, so calling it fails to compile
- * and the error lists each descriptor to fix, for example
- * `{ "Game/Position needs a schema": "..." }`.
- */
-export type Gate<S extends Schema.Any, Method> = Unvalidated<S> extends infer Names extends string
-  ? [Names] extends [never] ? Method
-  : { readonly [Name in Names as `${Name} needs a schema`]: "Use a Constructed* descriptor given a Standard Schema (validated on load) or a Transient* one (not saved)" }
-  : never
 
 /** One entity in a {@link WorldSnapshot}. Transient components are left out. */
 export interface EntitySnapshot {
@@ -259,7 +231,6 @@ export type RestoreError =
   | { readonly _tag: "UnknownScope"; readonly name: string }
   /** A scope member that is not a saved entity, or is already in another scope. */
   | { readonly _tag: "InvalidScope"; readonly name: string; readonly entityId: number }
-  | { readonly _tag: "UnvalidatedDescriptor"; readonly name: string }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)

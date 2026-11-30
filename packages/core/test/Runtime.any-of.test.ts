@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
-const Position = Descriptor.Component<{ x: number }>()("AnyOf/Position")
-const Sprite = Descriptor.Component<string>()("AnyOf/Sprite")
-const Paved = Descriptor.Component<{}>()("AnyOf/Paved")
+const Position = Descriptor.TransientComponent<{ x: number }>()("AnyOf/Position")
+const Sprite = Descriptor.TransientComponent<string>()("AnyOf/Sprite")
+const Paved = Descriptor.TransientComponent<{}>()("AnyOf/Paved")
 
 const Root = Schema.defineRoot("AnyOf")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite, Paved } }), Root)

@@ -23,9 +23,7 @@ type AnySchedule = { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }
 type TransitionSchedule = Machine.StateMachine.AnyTransitionSchedule<any, any>
 
 export const storageOf = (descriptor: Descriptor.Any): Debug.Storage =>
-  DescriptorModule.isTransient(descriptor) ? "transient"
-  : DescriptorModule.hasConstructor(descriptor) ? "constructed"
-  : "plain"
+  DescriptorModule.isTransient(descriptor) ? "transient" : "constructed"
 
 /** A machine value as text: its state's name, then its fields when it has any (`Talking {"page":2}`). */
 export const renderState = (value: Machine.AnyValue): string => {

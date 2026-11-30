@@ -207,10 +207,10 @@ export interface StepOutcome {
 
 /**
  * How a component or resource descriptor treats its values: `constructed`
- * values go through the descriptor's constructor, `transient` ones are left
- * out of snapshots, `plain` ones are neither.
+ * values go through the descriptor's schema and are saved, `transient` ones
+ * are left out of snapshots and checkpoints.
  */
-export type Storage = "constructed" | "transient" | "plain"
+export type Storage = "constructed" | "transient"
 
 /** One schema component, in `Description.components`. */
 export interface ComponentDescription {

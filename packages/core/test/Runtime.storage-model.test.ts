@@ -1311,11 +1311,11 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
   })
 
   it("handles >32 components (heldMask + heldExtra) across queries, mutations, and rewinds", () => {
-    const C0 = Descriptor.Component<number>()("Over32/C0")
-    const C31 = Descriptor.Component<number>()("Over32/C31")
-    const C32 = Descriptor.Component<number>()("Over32/C32")
-    const C37 = Descriptor.Component<number>()("Over32/C37")
-    const C39 = Descriptor.Component<number>()("Over32/C39")
+    const C0 = Descriptor.TransientComponent<number>()("Over32/C0")
+    const C31 = Descriptor.TransientComponent<number>()("Over32/C31")
+    const C32 = Descriptor.TransientComponent<number>()("Over32/C32")
+    const C37 = Descriptor.TransientComponent<number>()("Over32/C37")
+    const C39 = Descriptor.TransientComponent<number>()("Over32/C39")
     const extra = {
       C1: Descriptor.Tag("Over32/C1"), C2: Descriptor.Tag("Over32/C2"), C3: Descriptor.Tag("Over32/C3"), C4: Descriptor.Tag("Over32/C4"),
       C5: Descriptor.Tag("Over32/C5"), C6: Descriptor.Tag("Over32/C6"), C7: Descriptor.Tag("Over32/C7"), C8: Descriptor.Tag("Over32/C8"),

@@ -2,7 +2,7 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as EntityScope from "@typeonce/ritmo/EntityScope"
 import { describe, expect, it } from "tstyche"
 
-const Name = Descriptor.Component<string>()("ScopeTriggersTypes/Name")
+const Name = Descriptor.TransientComponent<string>()("ScopeTriggersTypes/Name")
 const Root = Schema.defineRoot("ScopeTriggersTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Name } }), Root)
 const OtherRoot = Schema.defineRoot("ScopeTriggersTypes/Other")

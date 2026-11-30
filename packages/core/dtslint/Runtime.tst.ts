@@ -10,9 +10,9 @@ declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
 declare const ScheduleValues: typeof import("../src/internal/modules/Schedule.ts")
 declare const SystemValues: typeof import("../src/internal/modules/System.ts")
 
-const Time = Descriptor.Resource<number>()("Time")
-const Counter = Descriptor.Resource<number>()("Counter")
-const Phase = Descriptor.Resource<"Running" | "Paused">()("Phase")
+const Time = Descriptor.TransientResource<number>()("Time")
+const Counter = Descriptor.TransientResource<number>()("Counter")
+const Phase = Descriptor.TransientResource<"Running" | "Paused">()("Phase")
 const Viewport = Descriptor.ConstructedResource(Codecs.safeSize)("Viewport")
 const Camera = Descriptor.ConstructedResource(Codecs.safeVector)("Camera")
 const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("Logger")
@@ -333,31 +333,17 @@ describe("Runtime", () => {
 
 describe("Runtime snapshots", () => {
   const Root = Schema.defineRoot("SnapshotTypes")
-  const Label = Descriptor.Component<string>()("SnapshotTypes/Label")
+  const Label = Descriptor.TransientComponent<string>()("SnapshotTypes/Label")
   const Place = Descriptor.ConstructedComponent(Codecs.safeVector)("SnapshotTypes/Place")
   const Sprite = Descriptor.TransientComponent<{ readonly frame: number }>()("SnapshotTypes/Sprite")
   const Frame = Descriptor.TransientResource<number>()("SnapshotTypes/Frame")
-  const Score = Descriptor.Resource<number>()("SnapshotTypes/Score")
 
-  it("exposes snapshot, checksum, and restore only when every value can be validated on load", () => {
-    const Valid = Schema.bind(Schema.fragment({ components: { Place, Sprite }, resources: { Frame } }), Root)
-    const valid = Valid.Runtime.make({ services: Valid.Runtime.services(), resources: { Frame: 0 } }).value
-    expect(valid.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
-    expect(valid.restore(null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
-    expect(valid.checksum()).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
-
-    const Invalid = Schema.bind(Schema.fragment({ components: { Place, Label }, resources: { Score } }), Root)
-    const invalid = Invalid.Runtime.make({ services: Invalid.Runtime.services(), resources: { Score: 0 } }).value
-    expect(invalid.snapshot).type.toBe<{
-      readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema (validated on load) or a Transient* one (not saved)"
-      readonly "SnapshotTypes/Score needs a schema": "Use a Constructed* descriptor given a Standard Schema (validated on load) or a Transient* one (not saved)"
-    }>()
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.snapshot()
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.restore(null)
-    // @ts-expect-error Type '{ readonly "SnapshotTypes/Label needs a schema": "Use a Constructed* descriptor given a Standard Schema
-    invalid.checksum()
+  it("snapshot, checksum, and restore take every schema: saved and transient values alike", () => {
+    const Mixed = Schema.bind(Schema.fragment({ components: { Place, Sprite }, resources: { Frame } }), Root)
+    const mixed = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Frame: 0 } }).value
+    expect(mixed.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(mixed.restore(null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
+    expect(mixed.checksum()).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
   })
 
   it("saves components with a schema and guards stored handles", () => {

@@ -6,8 +6,8 @@ const Root = Schema.defineRoot("Stability")
 
 describe("Runtime stabilization APIs", () => {
   it("rolls back ECS writes and commands from an expected system failure", () => {
-    const Position = Descriptor.Component<{ x: number }>()("Stability/Position")
-    const Count = Descriptor.Resource<number>()("Stability/Count")
+    const Position = Descriptor.TransientComponent<{ x: number }>()("Stability/Position")
+    const Count = Descriptor.TransientResource<number>()("Stability/Count")
     const Signal = Descriptor.Event<number>()("Stability/Signal")
     const Game = Schema.bind(Schema.fragment({
       components: { Position },
@@ -98,7 +98,7 @@ describe("Runtime stabilization APIs", () => {
   })
 
   it("despawns one entity scope without affecting persistent entities", () => {
-    const Actor = Descriptor.Component<{ name: string }>()("Scopes/Actor")
+    const Actor = Descriptor.TransientComponent<{ name: string }>()("Scopes/Actor")
     const Game = Schema.bind(Schema.fragment({ components: { Actor } }), Root)
     const Level = Game.EntityScope("Scopes/Level")
     const Actors = Game.Query({
@@ -133,8 +133,8 @@ describe("Runtime stabilization APIs", () => {
   })
 
   it("evaluates reusable read-only inspectors without advancing the world", () => {
-    const Position = Descriptor.Component<{ x: number }>()("Inspector/Position")
-    const Score = Descriptor.Resource<number>()("Inspector/Score")
+    const Position = Descriptor.TransientComponent<{ x: number }>()("Inspector/Position")
+    const Score = Descriptor.TransientResource<number>()("Inspector/Score")
     const Game = Schema.bind(Schema.fragment({
       components: { Position },
       resources: { Score }

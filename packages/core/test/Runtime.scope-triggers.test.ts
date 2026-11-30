@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Debug from "@typeonce/ritmo/Debug"
 
-const Name = Descriptor.Component<string>()("ScopeTriggers/Name")
-const Player = Descriptor.Component<{}>()("ScopeTriggers/Player")
+const Name = Descriptor.TransientComponent<string>()("ScopeTriggers/Name")
+const Player = Descriptor.TransientComponent<{}>()("ScopeTriggers/Player")
 const Root = Schema.defineRoot("ScopeTriggers")
 const Game = Schema.bind(Schema.fragment({
   components: { Name, Player },

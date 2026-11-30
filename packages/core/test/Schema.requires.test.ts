@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const Position = Descriptor.Component<{ x: number }>()("Requires/Position")
-const Velocity = Descriptor.Component<{ x: number }>()("Requires/Velocity")
-const Body = Descriptor.Component<{}>()("Requires/Body")
-const Player = Descriptor.Component<{}>()("Requires/Player")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Requires/Position")
+const Velocity = Descriptor.TransientComponent<{ x: number }>()("Requires/Velocity")
+const Body = Descriptor.TransientComponent<{}>()("Requires/Body")
+const Player = Descriptor.TransientComponent<{}>()("Requires/Player")
 
 const Root = Schema.defineRoot("Requires")
 const Game = Schema.bind(
@@ -41,7 +41,7 @@ describe("Schema.requires", () => {
 
 describe("fragments from erased types", () => {
   it("throw on a descriptor in the registry of another kind, naming where it belongs", () => {
-    const Score = Descriptor.Resource<number>()("Erased/Score")
+    const Score = Descriptor.TransientResource<number>()("Erased/Score")
     const erased = Schema.fragment as (definition: Record<string, unknown>) => unknown
     expect(() => erased({ components: { Score } })).toThrow("Score is a resource, not a component: move it to resources: { ... }")
   })

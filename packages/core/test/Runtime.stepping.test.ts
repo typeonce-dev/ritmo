@@ -3,7 +3,7 @@ import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Stepping/Position")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Stepping/Position")
 const Ping = Descriptor.Event<number>()("Stepping/Ping")
 const Clock = Descriptor.Service<{ readonly now: () => number }>()("Stepping/Clock")
 const Root = Schema.defineRoot("Stepping")

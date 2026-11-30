@@ -23,7 +23,7 @@ describe("Result", () => {
 
 describe("Codecs", () => {
   const Root = Schema.defineRoot("Values")
-  const Health = Descriptor.Component<number>()("Values/Health")
+  const Health = Descriptor.TransientComponent<number>()("Values/Health")
 
   it("infers the decoded type of each test codec", () => {
     expect(Codecs.literal("idle", "run")).type.toBe<Codecs.TestCodec<"idle" | "run">>()
@@ -75,20 +75,20 @@ describe("Codecs", () => {
 
 describe("Descriptor values", () => {
   it("infers the descriptor of a typed value", () => {
-    const Health = Descriptor.Component<number>()("Values/TypedHealth")
-    expect(Health).type.toBe<Descriptor.Descriptor<"component", "Values/TypedHealth", number>>()
-    expect(Descriptor.Resource<unknown>()("Values/Blob")).type.toBe<Descriptor.Descriptor<"resource", "Values/Blob", unknown>>()
+    const Health = Descriptor.TransientComponent<number>()("Values/TypedHealth")
+    expect(Health).type.toBe<Descriptor.TransientDescriptor<"component", "Values/TypedHealth", number>>()
+    expect(Descriptor.TransientResource<unknown>()("Values/Blob")).type.toBe<Descriptor.TransientDescriptor<"resource", "Values/Blob", unknown>>()
   })
 
   it("rejects any and never as a value", () => {
     // @ts-expect-error a component value cannot be `any`
-    Descriptor.Component<any>()("Values/Anything")
+    Descriptor.TransientComponent<any>()("Values/Anything")
     // @ts-expect-error a component value cannot be `never`
-    Descriptor.Component<never>()("Values/Gone")
+    Descriptor.TransientComponent<never>()("Values/Gone")
     // @ts-expect-error a component value cannot be `any`
     Descriptor.TransientComponent<any>()("Values/AnyTrail")
     // @ts-expect-error a resource value cannot be `any`
-    Descriptor.Resource<any>()("Values/AnyScore")
+    Descriptor.TransientResource<any>()("Values/AnyScore")
     // @ts-expect-error a resource value cannot be `never`
     Descriptor.TransientResource<never>()("Values/NoTime")
     // @ts-expect-error an event value cannot be `any`

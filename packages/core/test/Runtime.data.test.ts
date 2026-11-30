@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
-const Health = Descriptor.Component<number>()("Data/Health")
-const Position = Descriptor.Component<{ readonly x: number; readonly y: number }>()("Data/Position")
-const Mixed = Descriptor.Component<number | { readonly n: number }>()("Data/Mixed")
+const Health = Descriptor.TransientComponent<number>()("Data/Health")
+const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Data/Position")
+const Mixed = Descriptor.TransientComponent<number | { readonly n: number }>()("Data/Mixed")
 const Root = Schema.defineRoot("Data")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Position, Mixed } }), Root)
 

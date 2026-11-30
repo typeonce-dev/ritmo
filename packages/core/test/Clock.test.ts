@@ -145,9 +145,9 @@ describe("Clock", () => {
     expect(runtime.restore(saved).ok).toBe(true)
   })
 
-  it("is not a component or other plain resource", () => {
-    const Plain = Descriptor.Resource<number>()("ClockRun/Plain")
-    expect(Plain.kind).toBe("resource")
+  it("is not a component or other transient resource", () => {
+    const Other = Descriptor.TransientResource<number>()("ClockRun/Other")
+    expect(Other.kind).toBe("resource")
   })
 })
 

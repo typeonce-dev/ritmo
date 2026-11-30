@@ -4,10 +4,10 @@ import type { EntityId } from "@typeonce/ritmo/Entity"
 import { readResourceValue } from "./utils/fixtures.ts"
 import * as Codecs from "./codecs.ts"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
-const Count = Descriptor.Resource<number>()("Count")
-const LastX = Descriptor.Resource<number>()("LastX")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Velocity")
+const Count = Descriptor.TransientResource<number>()("Count")
+const LastX = Descriptor.TransientResource<number>()("LastX")
 const SafePosition = Descriptor.ConstructedComponent(Codecs.safeVector)("SafePosition")
 const SafeVelocity = Descriptor.ConstructedComponent(Codecs.struct({ x: Codecs.number, y: Codecs.number }))("SafeVelocity")
 const badVelocity = { _tag: "SchemaIssues", issues: [{ message: "Expected a finite number", path: ["x"] }] }

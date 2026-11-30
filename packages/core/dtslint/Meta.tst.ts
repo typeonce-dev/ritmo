@@ -13,17 +13,17 @@ describe("descriptor meta", () => {
     expect(Descriptor.ConstructedComponent(HealthSchema)("MetaTypes/Health", {
       meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left." }, name: { hint: "Shown above the bar." } }
     })).type.toBe<DescriptorTypes.ConstructedDescriptor<"component", "MetaTypes/Health", { readonly hp: number; readonly name: string }, { readonly hp: number; readonly name: string }, DescriptorTypes.SchemaIssues>>()
-    expect(Descriptor.Component<Health>()("MetaTypes/Plain", { meta: { armor: { range: [0, 10] } } })).type.toBe<
-      DescriptorTypes.Descriptor<"component", "MetaTypes/Plain", Health>
+    expect(Descriptor.TransientComponent<Health>()("MetaTypes/Armored", { meta: { armor: { range: [0, 10] } } })).type.toBe<
+      DescriptorTypes.TransientDescriptor<"component", "MetaTypes/Armored", Health>
     >()
-    expect(Descriptor.Component<Health>()("MetaTypes/Fixed", { immutable: true, meta: { hp: { unit: "points" } } })).type.toBe<
-      DescriptorTypes.Descriptor<"component", "MetaTypes/Fixed", Health> & DescriptorTypes.Immutable
+    expect(Descriptor.TransientComponent<Health>()("MetaTypes/Fixed", { immutable: true, meta: { hp: { unit: "points" } } })).type.toBe<
+      DescriptorTypes.TransientDescriptor<"component", "MetaTypes/Fixed", Health> & DescriptorTypes.Immutable
     >()
     expect(Descriptor.TransientComponent<Health>()("MetaTypes/Cache", { meta: { hp: { unit: "points" } } })).type.toBe<
       DescriptorTypes.TransientDescriptor<"component", "MetaTypes/Cache", Health>
     >()
-    expect(Descriptor.Resource<Health>()("MetaTypes/Boss", { meta: { hp: { range: [0, 500] } } })).type.toBe<
-      DescriptorTypes.Descriptor<"resource", "MetaTypes/Boss", Health>
+    expect(Descriptor.TransientResource<Health>()("MetaTypes/Boss", { meta: { hp: { range: [0, 500] } } })).type.toBe<
+      DescriptorTypes.TransientDescriptor<"resource", "MetaTypes/Boss", Health>
     >()
     expect(Descriptor.ConstructedResource(z.object({ speed: z.number() }))("MetaTypes/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })).type.toBe<
       DescriptorTypes.ConstructedDescriptor<"resource", "MetaTypes/Tuning", { speed: number }, { speed: number }, DescriptorTypes.SchemaIssues>
@@ -45,13 +45,13 @@ describe("descriptor meta", () => {
     // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
     Descriptor.ConstructedComponent(HealthSchema)("MetaTypes/Typo", { meta: { hpp: { unit: "points" } } })
     // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
-    Descriptor.Resource<Health>()("MetaTypes/TypoResource", { meta: { mana: { unit: "points" } } })
+    Descriptor.TransientResource<Health>()("MetaTypes/TypoResource", { meta: { mana: { unit: "points" } } })
     // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
     Descriptor.ConstructedResource(HealthSchema)("MetaTypes/TypoConstructedResource", { meta: { mana: { unit: "points" } } })
     // @ts-expect-error not a field of this value: meta keys are the value's top-level fields
     Descriptor.TransientResource<Health>()("MetaTypes/TypoTransientResource", { meta: { mana: { unit: "points" } } })
     // @ts-expect-error this value has no fields: meta describes the top-level fields of an object value
-    Descriptor.Resource<number>()("MetaTypes/Gold", { meta: { toFixed: { unit: "coins" } } })
+    Descriptor.TransientResource<number>()("MetaTypes/Gold", { meta: { toFixed: { unit: "coins" } } })
   })
 
   it("allows range only on number fields", () => {
@@ -63,13 +63,13 @@ describe("descriptor meta", () => {
 
   it("rejects keys a field's meta does not have", () => {
     // @ts-expect-error a field's meta has only `unit`, `range`, and `hint`
-    Descriptor.Component<Health>()("MetaTypes/Units", { meta: { hp: { unit: "points", units: "points" } } })
+    Descriptor.TransientComponent<Health>()("MetaTypes/Units", { meta: { hp: { unit: "points", units: "points" } } })
     // @ts-expect-error `unit` and `hint` are strings
-    Descriptor.Component<Health>()("MetaTypes/UnitNumber", { meta: { hp: { unit: 1 } } })
+    Descriptor.TransientComponent<Health>()("MetaTypes/UnitNumber", { meta: { hp: { unit: 1 } } })
   })
 
   it("rejects options a resource does not have", () => {
     // @ts-expect-error Object literal may only specify known properties
-    Descriptor.Resource<Health>()("MetaTypes/ImmutableResource", { immutable: true })
+    Descriptor.TransientResource<Health>()("MetaTypes/ImmutableResource", { immutable: true })
   })
 })

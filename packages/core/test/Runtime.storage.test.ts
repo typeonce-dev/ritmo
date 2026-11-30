@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
-const Position = Descriptor.Component<{ x: number }>()("Storage/Position")
-const Tag = Descriptor.Component<{}>()("Storage/Tag")
-const Log = Descriptor.Resource<ReadonlyArray<string>>()("Storage/Log")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Storage/Position")
+const Tag = Descriptor.TransientComponent<{}>()("Storage/Tag")
+const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("Storage/Log")
 const { relation: ChildOf } = Descriptor.Hierarchy("Storage/ChildOf", "Storage/Children")
 
 const Root = Schema.defineRoot("Storage")
@@ -192,7 +192,7 @@ describe("Runtime storage", () => {
   })
 
   it("guards duplicate descriptor names when types are erased", () => {
-    const Other = Descriptor.Component<{ x: number }>()("Storage/Position")
+    const Other = Descriptor.TransientComponent<{ x: number }>()("Storage/Position")
     const bindErased = Schema.bind as (...args: ReadonlyArray<Schema.Schema.Any | Schema.RootToken>) => unknown
     expect(() => bindErased(
       Schema.fragment({ components: { Position } }),

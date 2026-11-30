@@ -4,7 +4,7 @@ import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
 const Damage = Descriptor.Event<{ readonly amount: number }>()("ThisTick/Damage")
-const Score = Descriptor.Resource<number>()("ThisTick/Score")
+const Score = Descriptor.TransientResource<number>()("ThisTick/Score")
 const Root = Schema.defineRoot("ThisTick")
 const Game = Schema.bind(Schema.fragment({ resources: { Score }, events: { Damage } }), Root)
 const Flow = Game.StateMachine("ThisTick/Flow", { Playing: {}, Paused: {} })

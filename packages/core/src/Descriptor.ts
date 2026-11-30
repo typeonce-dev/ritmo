@@ -45,11 +45,15 @@
  *
  * @example
  * ```ts
- * // Components describe per-entity state that queries can match.
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
+ * // Components describe per-entity state that queries can match. Game state
+ * // a save must keep is constructed from a schema the game brings (Zod here):
+ * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
+ * // What is rebuilt each run or belongs to the host is transient: saves skip it.
+ * const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Game/Sprite")
  *
- * // Resources describe singleton world data shared across systems.
- * const DeltaTime = Descriptor.Resource<number>()("Game/DeltaTime")
+ * // Resources describe singleton world data shared across systems, saved or transient alike.
+ * const Score = Descriptor.ConstructedResource(z.int().min(0))("Game/Score")
+ * const DeltaTime = Descriptor.TransientResource<number>()("Game/DeltaTime")
  *
  * // Events describe messages between systems, read once per reader.
  * const DamageTaken = Descriptor.Event<{ amount: number }>()("Game/DamageTaken")
@@ -243,7 +247,7 @@ export interface ConstructedDescriptor<
  * Use it for state that should not be saved or cannot be serialized, such as
  * per-frame input, caches, or references to host objects. On restore,
  * transient components are absent from restored entities and transient
- * resources keep their current value.
+ * resources take the value the runtime was made with.
  */
 export interface TransientDescriptor<
   out Kind extends "component" | "resource",
@@ -264,8 +268,8 @@ export interface Immutable {
 }
 
 /**
- * Options of the component descriptor constructors (`Component`,
- * `ConstructedComponent`, `TransientComponent`).
+ * Options of the component descriptor constructors (`ConstructedComponent`,
+ * `TransientComponent`).
  */
 export interface ComponentOptions {
   /**
@@ -284,8 +288,8 @@ export interface ComponentOptions {
 }
 
 /**
- * Options of the resource descriptor constructors (`Resource`,
- * `ConstructedResource`, `TransientResource`).
+ * Options of the resource descriptor constructors (`ConstructedResource`,
+ * `TransientResource`).
  */
 export interface ResourceOptions {
   /** What each field of the value means, as on a component (see {@link FieldMeta}). */
@@ -417,15 +421,15 @@ export namespace Descriptor {
   export type Name<T extends Any> = T extends Descriptor<infer _Kind, infer Name, infer _Value> ? Name : never
   /**
    * The raw input a constructed descriptor's schema decodes (what
-   * `Game.Command.entryRaw` and `setRaw` accept); `never` for a descriptor
-   * without a schema.
+   * `Game.Command.entryRaw` and `setRaw` accept); `never` for a transient
+   * descriptor.
    */
   export type Raw<T extends Any> = T extends ConstructedDescriptor<infer _Kind, infer _Name, infer _Value, infer Raw, infer _Error>
     ? Raw
     : never
   /**
    * The error a constructed descriptor's schema reports when raw input does
-   * not decode; `never` for a descriptor without a schema.
+   * not decode; `never` for a transient descriptor.
    */
   export type ConstructionError<T extends Any> =
     T extends ConstructedDescriptor<infer _Kind, infer _Name, infer _Value, infer _Raw, infer Error>
@@ -510,7 +514,7 @@ export type NameFix = "a descriptor's name is a literal type: pass the name as a
 export type Named<Name extends string, D> = string extends Name ? { readonly __fixName__: NameFix } : D
 
 /**
- * The first call of `Descriptor.Component<Value>()` and its siblings takes no
+ * The first call of `Descriptor.TransientComponent<Value>()` and its siblings takes no
  * argument: the name goes in the second call. No value has this type; it
  * names the fix when the name is passed to the first call.
  */
@@ -518,46 +522,27 @@ type NameInSecondCall<Constructor extends string> =
   `the name goes in the second call: Descriptor.${Constructor}<Value>()(name)` & { readonly __never__: never }
 
 /**
- * Defines a component descriptor.
+ * Defines a saved component: per-entity data validated by a schema the game
+ * brings (any Standard Schema, see {@link Codec}). Raw input (`setRaw`,
+ * `Game.Command.entryRaw`) and saved values are decoded by it, and snapshots
+ * save its values through its `"~encode"`.
  *
- * Use this when declaring per-entity data that should participate in queries
- * and typed entity proofs.
- *
- * Components are the only descriptor kind that can be queried directly with
- * `Game.Query.read(...)`, `write(...)`, or `optional(...)`.
- *
- * The value is a real type: `any` and `never` do not compile (here and in
- * every other descriptor constructor). Use `unknown` for a value no system
- * reads, and `Descriptor.Tag` for a marker.
- *
- * @example
- * ```ts
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
- * // What an entity is, replaced with commands.insert and never written by a query:
- * const EnemyKind = Descriptor.Component<"grunt" | "boss">()("Game/EnemyKind", { immutable: true })
- * ```
- */
-export const Component = <Value>(_name?: NameInSecondCall<"Component">): CheckedValue<"component", Value, <const Name extends string, const Options extends ComponentOptions = {}>(
-  name: Name,
-  options?: Options & CheckedOptions<Value, Options>
-) => Named<Name, WithComponentOptions<Descriptor<"component", Name, Value>, Options>>> =>
-  ((name: string, options?: ComponentOptions) => applyComponentOptions(makeDescriptor("component", name), options)) as never
-
-/**
- * Defines a component descriptor whose values are validated by a schema the
- * game brings (any Standard Schema, see {@link Codec}): raw input
- * (`setRaw`, `Game.Command.entryRaw`) and saved values are decoded by it,
- * and snapshots save its values through its `"~encode"`.
- *
- * Use this for every component a snapshot saves, and for values that should
- * never exist in the world in an unvalidated shape (vectors, sizes, ids).
- * `Raw` (what the raw APIs take) is the schema's saved form. The options
- * are {@link ComponentOptions}: `immutable`, and `meta` for each field's
- * unit, range, and hint ({@link FieldMeta}).
+ * Every component is either this or {@link TransientComponent}. Use this for
+ * the game state a save must keep (positions, health, a unit's kind), and for
+ * values that should never exist in the world in an unvalidated shape
+ * (vectors, sizes, ids). Use `TransientComponent` for what is rebuilt after a
+ * load or belongs to the host, and {@link Tag} for a marker with no data.
+ * Components are the only descriptor kind queries match directly
+ * (`Game.Query.read(...)`, `write(...)`, `optional(...)`). `Raw` (what the
+ * raw APIs take) is the schema's saved form. The options are
+ * {@link ComponentOptions}: `immutable`, and `meta` for each field's unit,
+ * range, and hint ({@link FieldMeta}).
  *
  * @example
  * ```ts
  * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
+ * // What an entity is, replaced with commands.insert and never written by a query:
+ * const EnemyKind = Descriptor.ConstructedComponent(z.enum(["grunt", "boss"]))("Game/EnemyKind", { immutable: true })
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
  * // A tuning value that says what its number means:
@@ -575,10 +560,21 @@ export const ConstructedComponent = <const S extends Codec<any, any>>(
   applyComponentOptions(makeConstructedDescriptor("component", name, schema), options) as never
 
 /**
- * Defines a component descriptor that snapshots skip.
+ * Defines a transient component: per-entity data that snapshots and
+ * checkpoints skip, with no schema.
  *
- * Restored entities come back without it, so systems that need it rebuild it,
- * for example from an `added(...)` query.
+ * Every component is either this or {@link ConstructedComponent}. Use this
+ * for what is rebuilt rather than saved (a sprite frame, a cached path, a
+ * reference to a host object), and for everything in a prototype that does
+ * not save yet. Restored entities come back without it, so a system that
+ * needs it inserts it again, for example from an `added(...)` query; a
+ * transient component set only at spawn is gone for good after a load (the
+ * `transient-component-never-inserted` lint of `debug.describe()` reports one).
+ * When a save must keep the value, use `ConstructedComponent(schema)`.
+ *
+ * The value is a real type: `any` and `never` do not compile (here and in
+ * every other descriptor constructor). Use `unknown` for a value no system
+ * reads, and `Descriptor.Tag` for a marker.
  *
  * @example
  * ```ts
@@ -594,8 +590,8 @@ export const TransientComponent = <Value>(_name?: NameInSecondCall<"TransientCom
 /**
  * Defines a marker component: no data, only presence (`[Player, {}]`).
  *
- * Tags validate on load like any constructed component, so they never block
- * snapshots.
+ * A tag is saved: snapshots keep it and validate it on load like any
+ * constructed component.
  *
  * @example
  * ```ts
@@ -608,10 +604,6 @@ export const Tag = <const Name extends string>(
 ): Named<Name, ConstructedDescriptor<"component", Name, {}, {}, SchemaIssues>> =>
   makeConstructedDescriptor("component", name, tagSchema) as never
 
-const tagSchema = standard<{}>(
-  (raw) => typeof raw === "object" && raw !== null && !Array.isArray(raw) ? ResultModule.success({}) : ResultModule.failure("Expected an object"),
-  { type: "object", properties: {}, additionalProperties: false, description: "ritmo/Tag" }
-)
 
 /**
  * One state of an {@link EntityState} component or a `Game.StateMachine(...)`:
@@ -800,35 +792,17 @@ export const isEntityState = (
   "states" in descriptor
 
 /**
- * Defines a resource descriptor.
+ * Defines a saved resource: one world-level value (a score, a level, the
+ * game's settings) validated by a schema the game brings (see
+ * {@link ConstructedComponent}). Raw values given to `Game.Runtime.make`,
+ * `setRaw`, and saved values are decoded by it, and snapshots save it
+ * through its `"~encode"`.
  *
- * Resources represent unique world-level values accessed through explicit
- * system specs.
- *
- * Use resources for singleton world data such as counters, configuration,
- * global timers, camera summaries, or transient per-frame aggregates that
- * should not be duplicated across entities. The options are
+ * Every resource is either this or {@link TransientResource}: use this for
+ * what a save must keep. Resources are singleton world data that systems
+ * request explicitly; per-entity data is a component. The options are
  * {@link ResourceOptions}: `meta` for each field's unit, range, and hint
- * ({@link FieldMeta}), as on every resource constructor.
- *
- * @example
- * ```ts
- * // Store shared world state once and request it explicitly from systems.
- * const Score = Descriptor.Resource<number>()("Game/Score")
- * const Tuning = Descriptor.Resource<{ speed: number }>()("Game/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
- * ```
- */
-export const Resource = <Value>(_name?: NameInSecondCall<"Resource">): CheckedValue<"resource", Value, <const Name extends string, const Options extends ResourceOptions = {}>(
-  name: Name,
-  options?: Options & CheckedOptions<Value, Options>
-) => Named<Name, Descriptor<"resource", Name, Value>>> =>
-  ((name: string, options?: ResourceOptions) => withMeta(makeDescriptor("resource", name), options?.meta)) as never
-
-/**
- * Defines a resource descriptor whose value is validated by a schema the
- * game brings (see {@link ConstructedComponent}): raw values given to
- * `Game.Runtime.make`, `setRaw`, and saved values are decoded by it, and
- * snapshots save it through its `"~encode"`.
+ * ({@link FieldMeta}).
  *
  * @example
  * ```ts
@@ -844,12 +818,21 @@ export const ConstructedResource = <const S extends Codec<any, any>>(
   withMeta(makeConstructedDescriptor("resource", name, schema), options?.meta) as never
 
 /**
- * Defines a resource descriptor that snapshots skip. Restoring keeps its
- * current value.
+ * Defines a transient resource: one world-level value that snapshots and
+ * checkpoints skip, with no schema. After a restore it takes the value the
+ * runtime was made with (`Game.Runtime.make({ resources })`).
+ *
+ * Every resource is either this or {@link ConstructedResource}. Use this for
+ * per-frame input (`InputCapture.system` fills one each tick), caches, and
+ * aggregates a system recomputes; when a save must keep the value, use
+ * `ConstructedResource(schema)`. No lint can tell a resource that should
+ * have been saved: a save round trip in a test (snapshot, restore, compare
+ * the next ticks) catches it.
  *
  * @example
  * ```ts
  * const DeltaTime = Descriptor.TransientResource<number>()("Game/DeltaTime")
+ * const Tuning = Descriptor.TransientResource<{ speed: number }>()("Game/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
  * ```
  */
 export const TransientResource = <Value>(_name?: NameInSecondCall<"TransientResource">): CheckedValue<"resource", Value, <const Name extends string, const Options extends ResourceOptions = {}>(
@@ -957,8 +940,7 @@ export const Relation = <const Name extends string, const RelatedName extends st
 import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./internal/modules/Relation.ts"
-import { construction, constructionKey, standard } from "./internal/schema.ts"
+import { construction, constructionKey, tagSchema } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"
-import * as ResultModule from "./Result.ts"

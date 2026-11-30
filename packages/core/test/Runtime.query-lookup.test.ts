@@ -8,16 +8,16 @@ import * as Schedule from "@typeonce/ritmo/internal/modules/Schedule"
 import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue, unknownEntityId } from "./utils/fixtures.ts"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Velocity")
-const Hidden = Descriptor.Component<{ hidden: true }>()("Hidden")
-const Count = Descriptor.Resource<number>()("Count")
-const LastX = Descriptor.Resource<number>()("LastX")
-const LastError = Descriptor.Resource<string>()("LastError")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Velocity")
+const Hidden = Descriptor.TransientComponent<{ hidden: true }>()("Hidden")
+const Count = Descriptor.TransientResource<number>()("Count")
+const LastX = Descriptor.TransientResource<number>()("LastX")
+const LastError = Descriptor.TransientResource<string>()("LastError")
 const HandleRoot = Schema.defineRoot("RuntimeQueryHandle")
-const StoredHandle = Descriptor.Resource<Entity.Handle<typeof HandleRoot, typeof Position> | null>()("StoredHandle")
+const StoredHandle = Descriptor.TransientResource<Entity.Handle<typeof HandleRoot, typeof Position> | null>()("StoredHandle")
 const FollowTarget = Descriptor.Event<{ target: Entity.Handle<typeof HandleRoot, typeof Position> }>()("FollowTarget")
-const Followed = Descriptor.Component<{
+const Followed = Descriptor.TransientComponent<{
   target: Entity.Handle<typeof HandleRoot, typeof Position> | null
 }>()("Followed")
 
@@ -825,8 +825,8 @@ const Root = Schema.defineRoot("Optional")
 
 describe("optional slots", () => {
   it("read their value, or undefined when the entity does not hold the component", () => {
-    const Hp = Descriptor.Component<number>()("Optional/Hp")
-    const Name = Descriptor.Component<string>()("Optional/Name")
+    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
+    const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Hp, Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "full"], [Hp, 3]))
@@ -841,8 +841,8 @@ describe("optional slots", () => {
   })
 
   it("tell an absent component from a held component whose value is undefined", () => {
-    const Note = Descriptor.Component<string | undefined>()("Optional/Note")
-    const Name = Descriptor.Component<string>()("Optional/Name")
+    const Note = Descriptor.TransientComponent<string | undefined>()("Optional/Note")
+    const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Note, Name } }), Root)
     const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Note, Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "blank"], [Note, undefined]))
@@ -857,8 +857,8 @@ describe("optional slots", () => {
   })
 
   it("follow the entity gaining and losing the component while it keeps matching", () => {
-    const Hp = Descriptor.Component<number>()("Optional/Hp")
-    const Name = Descriptor.Component<string>()("Optional/Name")
+    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
+    const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const Named = Local.Query({ selection: { name: Local.Query.read(Name), hp: Local.Query.optional(Hp) } })
     const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Name)) }, ({ commands }) => {
@@ -886,8 +886,8 @@ describe("optional slots", () => {
   })
 
   it("fail when read after the run that handed them out, held or not", () => {
-    const Hp = Descriptor.Component<number>()("Optional/Hp")
-    const Name = Descriptor.Component<string>()("Optional/Name")
+    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
+    const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Hp, Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "none"]))

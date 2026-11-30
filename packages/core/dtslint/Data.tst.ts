@@ -3,9 +3,9 @@ import type { EntityRef } from "@typeonce/ritmo/Entity"
 import type { EntityProving, QueryData, QueryEntity, ReadSlot, WriteSlot } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Data/Position")
-const Velocity = Descriptor.Component<{ x: number; y: number }>()("Data/Velocity")
-const Health = Descriptor.Component<number>()("Data/Health")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Data/Position")
+const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Data/Velocity")
+const Health = Descriptor.TransientComponent<number>()("Data/Health")
 const Root = Schema.defineRoot("Data")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity, Health } }), Root)
 

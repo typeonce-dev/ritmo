@@ -4,8 +4,8 @@ import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue } from "./utils/fixtures.ts"
 
-const Counter = Descriptor.Resource<number>()("StateMachineRuntime/Counter")
-const Log = Descriptor.Resource<ReadonlyArray<string>>()("StateMachineRuntime/Log")
+const Counter = Descriptor.TransientResource<number>()("StateMachineRuntime/Counter")
+const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("StateMachineRuntime/Log")
 
 const Root = Schema.defineRoot("StateMachineRuntime")
 const Game = Schema.bind(Schema.fragment({

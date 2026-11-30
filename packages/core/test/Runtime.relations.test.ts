@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
 import { readResourceValue, unknownEntityId } from "./utils/fixtures.ts"
 
-const Name = Descriptor.Component<{ value: string }>()("Name")
-const Summary = Descriptor.Resource<string>()("Summary")
+const Name = Descriptor.TransientComponent<{ value: string }>()("Name")
+const Summary = Descriptor.TransientResource<string>()("Summary")
 const { relation: ChildOf } = Descriptor.Hierarchy("ChildOf", "Children")
 const { relation: Targeting } = Descriptor.Relation("Targeting", "TargetedBy")
 

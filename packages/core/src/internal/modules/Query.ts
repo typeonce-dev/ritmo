@@ -538,7 +538,7 @@ export interface WriteCell<T, Name extends string = string> extends ReadCell<T> 
  * Writable cell for a resource backed by a constructed descriptor.
  *
  * This extends the normal write-cell surface with explicit raw-validation
- * helpers. It never appears for plain descriptors.
+ * helpers. It never appears for transient descriptors.
  */
 export interface ConstructedWriteCell<T, Raw, Error, Name extends string = string> extends WriteCell<T, Name> {
   /**
@@ -699,7 +699,7 @@ export interface WriteSlot<T, D> extends ReadSlot<T, D> {
 
 /**
  * Write slot of a component with a constructed descriptor: {@link WriteSlot},
- * and explicit raw validation. It never appears for plain descriptors.
+ * and explicit raw validation. It never appears for transient descriptors.
  */
 export interface ConstructedWriteSlot<T, Raw, Error, D> extends WriteSlot<T, D> {
   /**

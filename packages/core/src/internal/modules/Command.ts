@@ -85,7 +85,7 @@ type EntryOf<D> = D extends Descriptor<"component", string, any> ? Entry<D> : ne
 export type SchemaEntry<S extends Schema.Any> = EntryOf<SchemaComponentDescriptor<S>>
 
 /**
- * One entry accepted by `spawn(...)` and `insert(...)`: a plain descriptor/value
+ * One entry accepted by `spawn(...)` and `insert(...)`: a descriptor/value
  * pair, or a `Result` of one (from `entryRaw(...)`).
  */
 export type SpawnEntry<S extends Schema.Any> = SchemaEntry<S> | Result.Result<SchemaEntry<S>, any>

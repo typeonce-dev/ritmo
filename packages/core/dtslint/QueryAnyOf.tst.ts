@@ -2,9 +2,9 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ readonly x: number; readonly y: number }>()("AnyOfTypes/Position")
-const Sprite = Descriptor.Component<string>()("AnyOfTypes/Sprite")
-const Foreign = Descriptor.Component<number>()("AnyOfTypes/Foreign")
+const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("AnyOfTypes/Position")
+const Sprite = Descriptor.TransientComponent<string>()("AnyOfTypes/Sprite")
+const Foreign = Descriptor.TransientComponent<number>()("AnyOfTypes/Foreign")
 
 const Root = Schema.defineRoot("AnyOfTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
@@ -37,7 +37,7 @@ describe("Game.Query.anyOf", () => {
   })
 
   it("rejects a component of another game", () => {
-    // @ts-expect-error Argument of type 'Descriptor<"component", "AnyOfTypes/Foreign", number>' is not assignable to parameter
+    // @ts-expect-error Argument of type 'TransientDescriptor<"component", "AnyOfTypes/Foreign", number>' is not assignable to parameter
     Game.Query.anyOf(Game.Query.changed(Position), Game.Query.changed(Foreign))
   })
 

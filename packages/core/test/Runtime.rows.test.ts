@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
-const Position = Descriptor.Component<{ readonly x: number; readonly y: number }>()("Rows/Position")
-const Health = Descriptor.Component<number>()("Rows/Health")
-const Shield = Descriptor.Component<{ readonly charges: number }>()("Rows/Shield")
+const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Rows/Position")
+const Health = Descriptor.TransientComponent<number>()("Rows/Health")
+const Shield = Descriptor.TransientComponent<{ readonly charges: number }>()("Rows/Shield")
 const Enemy = Descriptor.Tag("Rows/Enemy")
 const Root = Schema.defineRoot("Rows")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Shield, Enemy } }), Root)

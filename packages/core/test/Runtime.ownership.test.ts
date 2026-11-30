@@ -5,9 +5,9 @@ import * as Codecs from "./codecs.ts"
 // A game's own types are often mutable; the world owns what it is handed.
 interface Body { x: number; trail: Array<{ x: number }> }
 
-const BodyC = Descriptor.Component<Body>()("Ownership/Body")
-const Samples = Descriptor.Component<{ readonly samples: Float32Array }>()("Ownership/Samples")
-const Tuning = Descriptor.Resource<{ speed: number }>()("Ownership/Tuning")
+const BodyC = Descriptor.TransientComponent<Body>()("Ownership/Body")
+const Samples = Descriptor.TransientComponent<{ readonly samples: Float32Array }>()("Ownership/Samples")
+const Tuning = Descriptor.TransientResource<{ speed: number }>()("Ownership/Tuning")
 const Hit = Descriptor.Event<{ x: number }>()("Ownership/Hit")
 
 const Root = Schema.defineRoot("Ownership")

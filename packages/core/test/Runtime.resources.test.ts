@@ -7,9 +7,9 @@ import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue } from "./utils/fixtures.ts"
 import * as Result from "@typeonce/ritmo/Result"
 
-const Time = Descriptor.Resource<number>()("Time")
-const Counter = Descriptor.Resource<number>()("Counter")
-const Phase = Descriptor.Resource<"Boot" | "Running">()("Phase")
+const Time = Descriptor.TransientResource<number>()("Time")
+const Counter = Descriptor.TransientResource<number>()("Counter")
+const Phase = Descriptor.TransientResource<"Boot" | "Running">()("Phase")
 const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("Logger")
 const PrefixedLogger = Descriptor.Service<{ readonly log: (message: string) => void }>()("RuntimeResources/Logger")
 const Viewport = Descriptor.ConstructedResource(Codecs.safeSize)("Viewport")

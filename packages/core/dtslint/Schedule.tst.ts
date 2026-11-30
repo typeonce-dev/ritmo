@@ -9,8 +9,8 @@ declare const ScheduleValues: typeof import("../src/internal/modules/Schedule.ts
 declare const SystemValues: typeof import("../src/internal/modules/System.ts")
 declare const QueryValues: typeof import("../src/internal/modules/Query.ts")
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Position")
-const Time = Descriptor.Resource<number>()("Time")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Position")
+const Time = Descriptor.TransientResource<number>()("Time")
 
 const Root = Schema.defineRoot("Schedule")
 const Game = Schema.bind(Schema.fragment({

@@ -3,8 +3,8 @@ import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
-const Health = Descriptor.Component<number>()("Pages/Health")
-const Position = Descriptor.Component<{ readonly x: number }>()("Pages/Position")
+const Health = Descriptor.TransientComponent<number>()("Pages/Health")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Pages/Position")
 const Root = Schema.defineRoot("Pages")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Position } }), Root)
 
@@ -85,7 +85,7 @@ describe("component storage in pages", () => {
   })
 
   it("counts an object value as changed only when a different object is written, identically in debug and release", () => {
-    const Label = Descriptor.Component<{ readonly name: string }>()("Pages/Label")
+    const Label = Descriptor.TransientComponent<{ readonly name: string }>()("Pages/Label")
     const LocalRoot = Schema.defineRoot("PagesBoxed")
     const LocalGame = Schema.bind(Schema.fragment({ components: { Position, Label } }), LocalRoot)
     const run = (debug: boolean) => {

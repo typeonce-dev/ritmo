@@ -3,10 +3,10 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Entity from "@typeonce/ritmo/Entity"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Identity/Position")
-const Label = Descriptor.Component<string>()("Identity/Position")
-const Health = Descriptor.Component<number>()("Identity/Health")
-const Score = Descriptor.Resource<number>()("Identity/Position")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Identity/Position")
+const Label = Descriptor.TransientComponent<string>()("Identity/Position")
+const Health = Descriptor.TransientComponent<number>()("Identity/Health")
+const Score = Descriptor.TransientResource<number>()("Identity/Position")
 
 const Root = Schema.defineRoot("Identity")
 
@@ -35,8 +35,8 @@ describe("descriptor identity", () => {
 
   it("rejects a look-alike descriptor whose value type differs from the registered one", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
-    const Narrowed = Descriptor.Component<1>()("Identity/Health")
-    const Widened = Descriptor.Component<number | string>()("Identity/Health")
+    const Narrowed = Descriptor.TransientComponent<1>()("Identity/Health")
+    const Widened = Descriptor.TransientComponent<number | string>()("Identity/Health")
     // @ts-expect-error Type 'number' is not assignable to type '1'.
     Game.Query.read(Narrowed)
     // @ts-expect-error Type 'string' is not assignable to type 'number'.

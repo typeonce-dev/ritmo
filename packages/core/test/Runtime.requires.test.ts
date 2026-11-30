@@ -140,7 +140,7 @@ describe("Schema.requires at runtime", () => {
     const fragment: Schema.Schema.Any = Schema.fragment({ components: { Saved, Trail } })
     const requirement: Schema.Schema.Any = Schema.fragment({ requires: [Schema.requires(Saved, Trail)] })
     expect(() => Schema.bind(fragment, requirement, Root)).toThrow(
-      "Requires/Saved requires Requires/Trail, which is transient and not saved: make Requires/Saved transient too, or give Requires/Trail a constructor"
+      "Requires/Saved requires Requires/Trail, which is transient and not saved: make Requires/Saved transient too, or declare Requires/Trail with ConstructedComponent(schema)"
     )
   })
 })

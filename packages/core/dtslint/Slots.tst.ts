@@ -5,9 +5,9 @@ import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { OptionalSlot, Query } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("Cells/Position")
-const Tags = Descriptor.Component<{ readonly names: Array<string> }>()("Cells/Tags")
-const Health = Descriptor.Component<number>()("Cells/Health")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Cells/Position")
+const Tags = Descriptor.TransientComponent<{ readonly names: Array<string> }>()("Cells/Tags")
+const Health = Descriptor.TransientComponent<number>()("Cells/Health")
 const Safe = Descriptor.ConstructedComponent(Codecs.safeVector)("Cells/Safe")
 const Label = Descriptor.ConstructedComponent(Codecs.string)("Cells/Label")
 const Frozen = Descriptor.Tag("Cells/Frozen")
@@ -111,8 +111,8 @@ describe("query slots", () => {
   })
 
   it("queries only accept descriptors of their schema", () => {
-    // @ts-expect-error Type '"Cells/Frozen"' is not assignable to type '"Cells/Health"'
-    Other.Query.read(Frozen)
+    // @ts-expect-error Type '"Cells/Position"' is not assignable to type '"Cells/Health"'
+    Other.Query.read(Position)
   })
 })
 
@@ -140,7 +140,7 @@ describe("commands", () => {
 
 describe("writes take what reads return", () => {
   it("writes a value read from another cell back without a copy", () => {
-    const Bag = Descriptor.Component<{ items: Array<number> }>()("Cells/Bag")
+    const Bag = Descriptor.TransientComponent<{ items: Array<number> }>()("Cells/Bag")
     const Hit = Descriptor.Event<{ amount: number }>()("Cells/Hit")
     const Game = Schema.bind(Schema.fragment({ components: { Bag }, events: { Hit } }), Root)
     const Bags = Game.Query({ selection: { bag: Game.Query.write(Bag) } })

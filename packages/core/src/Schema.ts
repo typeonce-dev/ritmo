@@ -36,9 +36,10 @@
  *
  * @example
  * ```ts
- * const Position = Descriptor.Component<{ x: number; y: number }>()("Game/Position")
- * const Velocity = Descriptor.Component<{ x: number; y: number }>()("Game/Velocity")
- * const Score = Descriptor.Resource<number>()("Game/Score")
+ * const vector = z.object({ x: z.number(), y: z.number() })
+ * const Position = Descriptor.ConstructedComponent(vector)("Game/Position")
+ * const Velocity = Descriptor.ConstructedComponent(vector)("Game/Velocity")
+ * const Score = Descriptor.ConstructedResource(z.int().min(0))("Game/Score")
  *
  * const Core = Schema.fragment({
  *   components: { Position, Velocity },
@@ -313,7 +314,7 @@ type TransientRequirements<S extends Schema.Any, Pairs = Schema.Requires<S>> =
   Pairs extends readonly [infer From extends string, infer To extends string]
     ? To extends TransientComponentName<S>
       ? From extends TransientComponentName<S> ? never
-      : `${From} requires ${To}, which is transient and not saved: make ${From} transient too, or give ${To} a constructor`
+      : `${From} requires ${To}, which is transient and not saved: make ${From} transient too, or declare ${To} with ConstructedComponent(schema)`
     : never
     : never
 
@@ -356,7 +357,7 @@ export type ValidateRequires<S extends Schema.Any> =
  * ```ts
  * const Root = Schema.defineRoot("Game")
  *
- * const Target = Descriptor.Component<{
+ * const Target = Descriptor.TransientComponent<{
  *   handle: Entity.Handle<typeof Root>
  * }>()("Game/Target")
  * ```

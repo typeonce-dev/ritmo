@@ -4,7 +4,7 @@ import type * as Result from "@typeonce/ritmo/Result"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import { describe, expect, it } from "tstyche"
 
-const Name = Descriptor.Component<string>()("SubStateTypes/Name")
+const Name = Descriptor.TransientComponent<string>()("SubStateTypes/Name")
 const Root = Schema.defineRoot("SubStateTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Name } }), Root)
 const OtherRoot = Schema.defineRoot("SubStateTypes/Other")

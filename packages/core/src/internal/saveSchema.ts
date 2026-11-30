@@ -238,9 +238,8 @@ const hash64 = (text: string): string => {
 }
 
 /**
- * Whether this game has saveable state: every non-transient component and
- * resource has a schema (so `runtime.snapshot()` / `restore()` are enabled),
- * and at least one saved component, resource, relation, or machine exists.
+ * Whether this game has saved state: at least one saved (constructed)
+ * component, resource, relation, or machine.
  */
 export const hasSavedState = (
   schema: Schema.Any,
@@ -248,12 +247,6 @@ export const hasSavedState = (
 ): boolean => {
   const allComponents = Object.values(schema.components) as ReadonlyArray<Descriptor.Any>
   const allResources = Object.values(schema.resources) as ReadonlyArray<Descriptor.Any>
-  for (const descriptor of allComponents) {
-    if (!DescriptorModule.isTransient(descriptor) && !DescriptorModule.hasConstructor(descriptor)) return false
-  }
-  for (const descriptor of allResources) {
-    if (!DescriptorModule.isTransient(descriptor) && !DescriptorModule.hasConstructor(descriptor)) return false
-  }
   const savedComponents = allComponents.some((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
   const savedResources = allResources.some((d) => !DescriptorModule.isTransient(d) && DescriptorModule.hasConstructor(d))
   const savedRelations = Object.keys(schema.relations).length > 0

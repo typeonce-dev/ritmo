@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Stale/Position")
-const Marker = Descriptor.Component<{}>()("Stale/Marker")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Stale/Position")
+const Marker = Descriptor.TransientComponent<{}>()("Stale/Marker")
 const Root = Schema.defineRoot("Stale")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Marker } }), Root)
 

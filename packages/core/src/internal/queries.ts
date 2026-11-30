@@ -244,7 +244,7 @@ export const makeQueryEngine = (world: World) => {
       DescriptorModule.hasConstructor(candidate) ? "constructed" : undefined,
       DescriptorModule.isImmutable(candidate) ? "immutable" : undefined,
       DescriptorModule.isTransient(candidate) ? "transient" : undefined
-    ].filter((trait) => trait !== undefined).join(", ") || "plain"
+    ].filter((trait) => trait !== undefined).join(", ")
     const expected = traits(registered)
     const actual = traits(descriptor)
     if (expected !== actual) {

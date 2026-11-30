@@ -4,8 +4,8 @@ import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<number>()("TickQuery/Position")
-const Enemy = Descriptor.Component<{}>()("TickQuery/Enemy")
+const Position = Descriptor.TransientComponent<number>()("TickQuery/Position")
+const Enemy = Descriptor.TransientComponent<{}>()("TickQuery/Enemy")
 const Root = Schema.defineRoot("TickQuery")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Enemy } }), Root)
 const Flow = Game.StateMachine("TickQuery/Flow", { Menu: {}, Playing: {} })

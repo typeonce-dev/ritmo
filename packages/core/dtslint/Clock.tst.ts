@@ -5,7 +5,7 @@ import { describe, expect, it } from "tstyche"
 const step = Clock.hz(60)
 const Time = Clock.resource("ClockTypes/Time", step)
 const Slow = Clock.resource("ClockTypes/Slow", Clock.hz(10))
-const Paused = Descriptor.Resource<boolean>()("ClockTypes/Paused")
+const Paused = Descriptor.TransientResource<boolean>()("ClockTypes/Paused")
 const Root = Schema.defineRoot("ClockTypes")
 const Game = Schema.bind(Schema.fragment({ resources: { Time, Slow, Paused } }), Root)
 const Flow = Game.StateMachine("ClockTypes/Flow", { Playing: {}, Menu: {} })

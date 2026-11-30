@@ -9,14 +9,14 @@ const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): v
 
 // One small game that touches everything a checkpoint has to put back.
 const Root = Schema.defineRoot("CheckpointTest")
-const Pos = Descriptor.Component<{ readonly x: number }>()("Checkpoint/Pos")
-const Health = Descriptor.Component<number>()("Checkpoint/Health")
+const Pos = Descriptor.TransientComponent<{ readonly x: number }>()("Checkpoint/Pos")
+const Health = Descriptor.TransientComponent<number>()("Checkpoint/Health")
 const Shield = Descriptor.Tag("Checkpoint/Shield")
-const Owner = Descriptor.Component<{ readonly id: number }>()("Checkpoint/Owner")
+const Owner = Descriptor.TransientComponent<{ readonly id: number }>()("Checkpoint/Owner")
 const Sprite = Descriptor.TransientComponent<{ readonly frame: number }>()("Checkpoint/Sprite")
-const Counter = Descriptor.Resource<number>()("Checkpoint/Counter")
-const Seed = Descriptor.Resource<number>()("Checkpoint/Seed")
-const Log = Descriptor.Resource<ReadonlyArray<string>>()("Checkpoint/Log")
+const Counter = Descriptor.TransientResource<number>()("Checkpoint/Counter")
+const Seed = Descriptor.TransientResource<number>()("Checkpoint/Seed")
+const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("Checkpoint/Log")
 const Input = Descriptor.TransientResource<number>()("Checkpoint/Input")
 const Hit = Descriptor.Event<{ readonly id: number; readonly left: number }>()("Checkpoint/Hit")
 const InputSource = Descriptor.Service<Source<number>>()("Checkpoint/InputSource")
@@ -451,8 +451,8 @@ describe("Runtime checkpoints", () => {
 // Numbers are kept unboxed, so a page can hold numbers and other values side
 // by side: a rewind across a write that swaps one for the other puts back both.
 describe("Runtime checkpoints of mixed pages", () => {
-  const Charge = Descriptor.Component<number | "full">()("CheckpointMixed/Charge")
-  const Turn = Descriptor.Resource<number>()("CheckpointMixed/Turn")
+  const Charge = Descriptor.TransientComponent<number | "full">()("CheckpointMixed/Charge")
+  const Turn = Descriptor.TransientResource<number>()("CheckpointMixed/Turn")
   const Mixed = Schema.bind(Schema.fragment({ components: { Charge }, resources: { Turn } }), Schema.defineRoot("CheckpointMixed"))
 
   const Setup = Mixed.System("CheckpointMixed/Setup", {
@@ -507,8 +507,8 @@ describe("Runtime checkpoints of mixed pages", () => {
   it("puts back a number and an object swapped within one run", () => {
     // Each slot stores a number unboxed and any other value as it is, so a rewind has both kinds to put back.
     const MixedRoot = Schema.defineRoot("CheckpointSwap")
-    const Target = Descriptor.Component<number | { readonly x: number }>()("CheckpointSwap/Target")
-    const Turn = Descriptor.Resource<number>()("CheckpointSwap/Turn")
+    const Target = Descriptor.TransientComponent<number | { readonly x: number }>()("CheckpointSwap/Target")
+    const Turn = Descriptor.TransientResource<number>()("CheckpointSwap/Turn")
     const Mixed = Schema.bind(Schema.fragment({ components: { Target }, resources: { Turn } }), MixedRoot)
     const Swap = Mixed.System("CheckpointSwap/Swap", {
       resources: { turn: Mixed.System.writeResource(Turn) },
