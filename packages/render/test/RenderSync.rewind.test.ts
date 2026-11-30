@@ -19,8 +19,8 @@ type Plan =
   | { readonly _tag: "Despawn" }
   | { readonly _tag: "Idle" }
 
-const Position = Descriptor.Component<{ x: number }>()("Rewind/Position")
-const Sprite = Descriptor.Component<{ label: string }>()("Rewind/Sprite")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Rewind/Position")
+const Sprite = Descriptor.TransientComponent<{ label: string }>()("Rewind/Sprite")
 const Plans = Descriptor.Service<Schedule.Source<Plan>>()("Rewind/Plans")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("Rewind/Nodes")
 const Root = Schema.defineRoot("Rewind")

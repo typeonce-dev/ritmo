@@ -18,7 +18,7 @@ const isModuleCall = (callee: ESTree.Node, module: string): callee is ESTree.Mem
 /** The string literals in `node` that Ritmo registers as names. */
 const namesIn = (node: ESTree.CallExpression): ReadonlyArray<ESTree.Node> => {
   const callee = node.callee
-  // Descriptor.Component<T>()("Name"), Descriptor.ConstructedResource(codec)("Name")
+  // Descriptor.TransientComponent<T>()("Name"), Descriptor.ConstructedResource(codec)("Name")
   if (callee.type === "CallExpression" && isModuleCall(callee.callee, "Descriptor")) return node.arguments.slice(0, 1)
   if (callee.type !== "MemberExpression") return []
   const method = propertyName(callee)

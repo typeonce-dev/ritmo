@@ -8,7 +8,7 @@ type Snapshot = Keyboard.Snapshot<typeof bindings>
 const KeyboardInput = Descriptor.Service<InputCapture.SourceOf<Keyboard.Actions<typeof bindings>>>()("CaptureTypes/Keyboard")
 const WholeKeyboard = Descriptor.Service<Keyboard.Actions<typeof bindings>>()("CaptureTypes/WholeKeyboard")
 const Input = Descriptor.TransientResource<Snapshot>()("CaptureTypes/Input")
-const Wrong = Descriptor.Resource<{ readonly jump: boolean }>()("CaptureTypes/Wrong")
+const Wrong = Descriptor.TransientResource<{ readonly jump: boolean }>()("CaptureTypes/Wrong")
 const Fewer = Descriptor.TransientResource<Keyboard.Snapshot<{ readonly jump: readonly [" "]; readonly left: readonly ["a"] }>>()("CaptureTypes/Fewer")
 const Optional = Descriptor.TransientResource<{
   readonly actions: { readonly jump: Controls.ActionState; readonly left?: Controls.ActionState }

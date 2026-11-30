@@ -7,9 +7,9 @@ interface Node {
   x: number
 }
 
-const Position = Descriptor.Component<{ x: number }>()("RenderTypes/Position")
-const Sprite = Descriptor.Component<{ label: string }>()("RenderTypes/Sprite")
-const Health = Descriptor.Component<number>()("RenderTypes/Health")
+const Position = Descriptor.TransientComponent<{ x: number }>()("RenderTypes/Position")
+const Sprite = Descriptor.TransientComponent<{ label: string }>()("RenderTypes/Sprite")
+const Health = Descriptor.TransientComponent<number>()("RenderTypes/Health")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Node>>()("RenderTypes/Nodes")
 const Root = Schema.defineRoot("RenderTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
@@ -74,8 +74,8 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("types resources as read cells and only accepts schema resources", () => {
-    const Zoom = Descriptor.Resource<number>()("RenderTypes/Zoom")
-    const Other = Descriptor.Resource<number>()("RenderTypes/Other")
+    const Zoom = Descriptor.TransientResource<number>()("RenderTypes/Zoom")
+    const Other = Descriptor.TransientResource<number>()("RenderTypes/Other")
     const Zoomed = Schema.bind(Schema.fragment({ components: { Position, Sprite }, resources: { Zoom } }), Root)
     RenderSync.system(Zoomed, {
       name: "RenderTypes/Zoom",
@@ -169,8 +169,8 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("types interpolate: planar components, a clock with alpha, and required services", () => {
-    const Planar = Descriptor.Component<{ x: number; y: number }>()("RenderTypes/Planar")
-    const Previous = Descriptor.Component<{ x: number; y: number }>()("RenderTypes/Previous")
+    const Planar = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderTypes/Planar")
+    const Previous = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderTypes/Previous")
     const Clock = Descriptor.Service<{ readonly alpha: number }>()("RenderTypes/Clock")
     const NoAlpha = Descriptor.Service<{ readonly now: number }>()("RenderTypes/NoAlpha")
     const Planet = Schema.bind(Schema.fragment({ components: { Planar, Previous, Position, Health } }), Root)
@@ -216,9 +216,9 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("types interpolate with blend: any values, and place receives what blend returns", () => {
-    const Spatial = Descriptor.Component<{ x: number; y: number; z: number }>()("RenderTypes/Spatial")
-    const PreviousSpatial = Descriptor.Component<{ x: number; y: number; z: number }>()("RenderTypes/PreviousSpatial")
-    const Labeled = Descriptor.Component<{ x: number; y: number; label: string }>()("RenderTypes/Labeled")
+    const Spatial = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("RenderTypes/Spatial")
+    const PreviousSpatial = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("RenderTypes/PreviousSpatial")
+    const Labeled = Descriptor.TransientComponent<{ x: number; y: number; label: string }>()("RenderTypes/Labeled")
     const Clock = Descriptor.Service<{ readonly alpha: number }>()("RenderTypes/Clock")
     const Space = Schema.bind(Schema.fragment({ components: { Spatial, PreviousSpatial, Labeled, Health } }), Root)
 

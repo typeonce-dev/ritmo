@@ -6,9 +6,9 @@ import * as Codecs from "../../core/test/codecs.ts"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.Component<{ readonly x: number }>()("Dev/Position")
-const Health = Descriptor.Component<number>()("Dev/Health")
-const Score = Descriptor.Resource<number>()("Dev/Score")
+const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Dev/Position")
+const Health = Descriptor.TransientComponent<number>()("Dev/Health")
+const Score = Descriptor.TransientResource<number>()("Dev/Score")
 const Hit = Descriptor.Event<number>()("Dev/Hit")
 const Root = Schema.defineRoot("Dev")
 const Game = Schema.bind(Schema.fragment({
@@ -102,7 +102,11 @@ describe("Session", () => {
     expect(run.data).toMatchObject({ ok: true, frames: 2, range: [2, 3] })
     expect(String(run).split("\n")[0]).toMatch(/^run update: 2 frames \(f2-f3\) in .*ms, completed$/)
     // The paused-only reader discards the hits emitted while playing.
-    expect(String(run).split("\n").slice(1)).toEqual(["warnings during the run (see report()): discarded-messages x2"])
+    // Flow is saved state, and the session's runtime pins no fingerprint.
+    expect(String(run).split("\n").slice(1)).toEqual([
+      `1 lint warnings (see describe() or report()): save-schema-unpinned ${session.describe().data.saveSchema}`,
+      "warnings during the run (see report()): discarded-messages x2"
+    ])
     expect(run.data).toMatchObject({ warnings: { "discarded-messages": 2 }, entities: { start: 1, peak: 1, end: 1 }, growing: [] })
     expect(inspect(run)).toBe(run.text)
     expect(JSON.parse(JSON.stringify(run))).toMatchObject({ schedule: "update", ok: true })
@@ -356,8 +360,8 @@ describe("Session next states and resources", () => {
     }).value
     const session = Session.make(runtime, { hostClock, schedules: { update: Game.Schedule(Play, Game.Schedule.applyDeferred()) } })
     const run = session.run("update", { frames: 3 })
-    expect(run.data.lintWarnings).toBe(1)
-    expect(run.text.split("\n")[1]).toBe("1 lint warnings (see describe() or report()): next-state-never-applied Dev/Flow")
+    expect(run.data.lintWarnings).toBe(2)
+    expect(run.text.split("\n")[1]).toBe(`2 lint warnings (see describe() or report()): next-state-never-applied Dev/Flow, save-schema-unpinned ${session.describe().data.saveSchema}`)
     const report = session.report()
     expect(report.data.warnings).toMatchObject([{ code: "pending-next-state", count: 3 }])
     expect(report.text.split("\n").slice(2, 4)).toEqual([
@@ -418,9 +422,9 @@ describe("describe-only schedules", () => {
 
 
 describe("Session risk checks", () => {
-  const Velocity = Descriptor.Component<{ readonly x: number }>()("Risk/Velocity")
-  const Shot = Descriptor.Component<{ readonly speed: number }>()("Risk/Shot")
-  const Total = Descriptor.Resource<{ readonly sum: number }>()("Risk/Total")
+  const Velocity = Descriptor.TransientComponent<{ readonly x: number }>()("Risk/Velocity")
+  const Shot = Descriptor.TransientComponent<{ readonly speed: number }>()("Risk/Shot")
+  const Total = Descriptor.TransientResource<{ readonly sum: number }>()("Risk/Total")
   const Blast = Descriptor.Event<{ readonly force: number }>()("Risk/Blast")
   const RiskGame = Schema.bind(Schema.fragment({ components: { Velocity, Shot }, resources: { Total }, events: { Blast } }), Root)
 
@@ -458,7 +462,7 @@ describe("Session risk checks", () => {
     const Health = Descriptor.ConstructedComponent(Codecs.struct({ hp: Codecs.number, name: Codecs.string }))("Range/Health", {
       meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left." } }
     })
-    const Tuning = Descriptor.Resource<{ readonly speed: number }>()("Range/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
+    const Tuning = Descriptor.TransientResource<{ readonly speed: number }>()("Range/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
     const RangeGame = Schema.bind(Schema.fragment({ components: { Health }, resources: { Tuning } }), Root)
     const SpawnHero = RangeGame.System("Range/SpawnHero", { commands: RangeGame.System.commands(RangeGame.System.spawns(Health)) }, ({ commands }) => {
       commands.spawn(RangeGame.Command.spawn([Health, { hp: 50, name: "hero" }]))
@@ -492,7 +496,7 @@ describe("Session risk checks", () => {
       ["Range/Tuning.speed written as 500, declared range [0, 400] by Range/Heal at frame 3", 2]
     ])
     expect(session.describe().text).toContain("Range/Health (constructed)\n  hp: points, range [0, 100], \"Hit points left.\"")
-    expect(session.describe().text).toContain("Range/Tuning (plain)\n  speed: px/s, range [0, 400]")
+    expect(session.describe().text).toContain("Range/Tuning (transient)\n  speed: px/s, range [0, 400]")
   })
 
   it("warns about counts that rise through a whole run, not about bursts that are cleaned up", () => {

@@ -35,10 +35,10 @@ const layer = () => {
   })
 }
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("RenderBench/Position")
-const Previous = Descriptor.Component<{ x: number; y: number }>()("RenderBench/Previous")
-const Frame = Descriptor.Component<number>()("RenderBench/Frame")
-const Sprite = Descriptor.Component<{ texture: string }>()("RenderBench/Sprite")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderBench/Position")
+const Previous = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderBench/Previous")
+const Frame = Descriptor.TransientComponent<number>()("RenderBench/Frame")
+const Sprite = Descriptor.TransientComponent<{ texture: string }>()("RenderBench/Sprite")
 const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()("RenderBench/Nodes")
 const Clock = Descriptor.Service<{ alpha: number }>()("RenderBench/Clock")
 

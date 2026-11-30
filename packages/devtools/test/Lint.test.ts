@@ -7,7 +7,7 @@ import { Lint } from "@typeonce/ritmo-devtools"
 const hostClock = HostClock.test()
 
 const Ping = Descriptor.Event<number>()("LintTest/Ping")
-const Score = Descriptor.Component<number>()("LintTest/Score")
+const Score = Descriptor.TransientComponent<number>()("LintTest/Score")
 const Root = Schema.defineRoot("LintTest")
 const Game = Schema.bind(Schema.fragment({ components: { Score }, events: { Ping } }), Root)
 const Emit = Game.System("LintTest/Emit", { events: { ping: Game.System.writeEvent(Ping) } }, ({ events }) => {

@@ -155,7 +155,7 @@ export const memorySink = (): Sink & { readonly files: ReadonlyArray<ReplayFile>
   return { files, save: (file) => { files.push(file) } }
 }
 
-/** What a recorder needs from a runtime: made with `debug: { hostClock }`, with snapshots available. */
+/** What a recorder needs from a runtime: one made with `debug: { hostClock }`. */
 export interface Recordable<S extends Schema.Any, Root> {
   readonly debug: Debug.Handle<S, Root>
   readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>

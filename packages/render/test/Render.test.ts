@@ -33,8 +33,8 @@ const inLayer = (layer: FakeLayer) =>
     }
   })
 
-const Position = Descriptor.Component<{ x: number; y: number }>()("RenderTest/Position")
-const Sprite = Descriptor.Component<{ label: string }>()("RenderTest/Sprite")
+const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderTest/Position")
+const Sprite = Descriptor.TransientComponent<{ label: string }>()("RenderTest/Sprite")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("RenderTest/Nodes")
 
 const Root = Schema.defineRoot("RenderTest")
@@ -135,7 +135,7 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("passes selected data, resources, and services to the callbacks", () => {
-    const Zoom = Descriptor.Resource<number>()("RenderTest/Zoom")
+    const Zoom = Descriptor.TransientResource<number>()("RenderTest/Zoom")
     const Prefix = Descriptor.Service<string>()("RenderTest/Prefix")
     const Zoomed = Schema.bind(Schema.fragment({ components: { Position, Sprite }, resources: { Zoom } }), Root)
     const layer = new FakeLayer()
@@ -169,7 +169,7 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("re-applies nodes when a redrawOn component changes, once per entity", () => {
-    const Frame = Descriptor.Component<number>()("RenderTest/Frame")
+    const Frame = Descriptor.TransientComponent<number>()("RenderTest/Frame")
     const Animated = Schema.bind(Schema.fragment({ components: { Position, Sprite, Frame } }), Root)
     const layer = new FakeLayer()
     const applied: Array<string> = []
@@ -306,7 +306,7 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("interpolates nodes between the previous and current positions at the clock's alpha", () => {
-    const Previous = Descriptor.Component<{ x: number; y: number }>()("RenderTest/Previous")
+    const Previous = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderTest/Previous")
     const Clock = Descriptor.Service<{ alpha: number }>()("RenderTest/Clock")
     const Moving = Schema.bind(Schema.fragment({ components: { Position, Previous, Sprite } }), Root)
     const layer = new FakeLayer()
@@ -345,8 +345,8 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("interpolates with blend, placing nodes at what blend returns", () => {
-    const Spatial = Descriptor.Component<{ x: number; y: number; z: number }>()("RenderTest/Spatial")
-    const PreviousSpatial = Descriptor.Component<{ x: number; y: number; z: number }>()("RenderTest/PreviousSpatial")
+    const Spatial = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("RenderTest/Spatial")
+    const PreviousSpatial = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("RenderTest/PreviousSpatial")
     const Clock = Descriptor.Service<{ alpha: number }>()("RenderTest/Clock")
     const Space = Schema.bind(Schema.fragment({ components: { Spatial, PreviousSpatial, Sprite } }), Root)
     const layer = new FakeLayer()

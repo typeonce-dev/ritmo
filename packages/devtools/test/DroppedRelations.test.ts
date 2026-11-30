@@ -4,7 +4,7 @@ import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
 
-const Name = Descriptor.Component<string>()("Game/Name")
+const Name = Descriptor.TransientComponent<string>()("Game/Name")
 const { relation: Targeting } = Descriptor.Relation("Game/Targeting", "Game/TargetedBy")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ components: { Name }, relations: { Targeting } }), Root)

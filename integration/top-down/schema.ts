@@ -11,8 +11,8 @@ const vector = struct({ x: finite, y: finite })
 export const Position = Descriptor.ConstructedComponent(vector)("TopDown/Position")
 export const Velocity = Descriptor.ConstructedComponent(vector)("TopDown/Velocity")
 export const Collider = Descriptor.ConstructedComponent(struct({ width: nonNegative, height: nonNegative }))("TopDown/Collider")
-// Every saved component and resource is constructed from a schema, so the
-// world can be saved and a replay can start from it.
+// Every component and resource the world keeps is constructed from a schema,
+// so a save and a replay start from it, validated.
 export const Player = Descriptor.ConstructedComponent(struct({}))("TopDown/Player")
 export const Wall = Descriptor.ConstructedComponent(struct({}))("TopDown/Wall")
 export const Collectable = Descriptor.ConstructedComponent(struct({ label: string, radius: finite }))("TopDown/Collectable")

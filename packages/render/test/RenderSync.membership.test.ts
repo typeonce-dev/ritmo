@@ -12,9 +12,9 @@ class FakeNode {
   }
 }
 
-const Position = Descriptor.Component<{ x: number }>()("Membership/Position")
-const Sprite = Descriptor.Component<{ label: string }>()("Membership/Sprite")
-const Visible = Descriptor.Component<{}>()("Membership/Visible")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Membership/Position")
+const Sprite = Descriptor.TransientComponent<{ label: string }>()("Membership/Sprite")
+const Visible = Descriptor.TransientComponent<{}>()("Membership/Visible")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("Membership/Nodes")
 const Root = Schema.defineRoot("Membership")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite, Visible } }), Root)

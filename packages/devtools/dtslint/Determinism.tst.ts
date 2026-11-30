@@ -2,7 +2,7 @@ import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Determinism } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "tstyche"
 
-const Count = Descriptor.Resource<number>()("DetTypes/Count")
+const Count = Descriptor.TransientResource<number>()("DetTypes/Count")
 const Root = Schema.defineRoot("DetTypes")
 const Game = Schema.bind(Schema.fragment({ resources: { Count } }), Root)
 const make = ({ hostClock }: Determinism.Context) => ({

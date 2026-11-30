@@ -4,8 +4,8 @@ import { describe, expect, it } from "tstyche"
 
 const hostClock = HostClock.test()
 
-const Health = Descriptor.Component<number>()("WhyTypes/Health")
-const Score = Descriptor.Resource<number>()("WhyTypes/Score")
+const Health = Descriptor.TransientComponent<number>()("WhyTypes/Health")
+const Score = Descriptor.TransientResource<number>()("WhyTypes/Score")
 const Root = Schema.defineRoot("WhyTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Health }, resources: { Score } }), Root)
 const update = Game.Schedule(Game.System("WhyTypes/Noop", {}, () => {}))

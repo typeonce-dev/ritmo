@@ -366,12 +366,12 @@ const simpler = (value: unknown, neutral: unknown): Array<unknown> => {
 }
 
 /**
- * Over a `network`: requires `Fuzz.seats` as the only input, a rewindable
- * schedule, and a saveable runtime (as for `Netcode.rollback`).
+ * Over a `network`: requires `Fuzz.seats` as the only input and a rewindable
+ * schedule (as for `Netcode.rollback`).
  */
-type NetworkChecks<Net, S extends Schema.Any, Fuzzed> =
+type NetworkChecks<Net, Fuzzed> =
   [Net] extends [Network]
-    ? { readonly inputs: readonly [Seats] } & Checkpoint.ValidateRewindable<Fuzzed> & Snapshot.Gate<S, unknown>
+    ? { readonly inputs: readonly [Seats] } & Checkpoint.ValidateRewindable<Fuzzed>
     : unknown
 
 /**
@@ -389,8 +389,8 @@ type NetworkChecks<Net, S extends Schema.Any, Fuzzed> =
  * peer (a fresh `make` each, seat 0 ticking `setup`) through
  * `Netcode.rollback` over a seeded `MemoryNetworkLink`, and the invariants
  * are checked on every peer after each frame. A session failure is a
- * `SessionFailed` violation; a schedule that cannot be rewound, or a
- * runtime that cannot save, does not compile.
+ * `SessionFailed` violation; a schedule that cannot be rewound does not
+ * compile.
  */
 export const run = <
   S extends Schema.Any,
@@ -411,7 +411,7 @@ export const run = <
       /** Fuzz every seat as its own peer over a seeded faulty network, with `Netcode.rollback` sessions. */
       readonly network?: Net
     }
-    & NetworkChecks<Net, S, Schedules[Name]>
+    & NetworkChecks<Net, Schedules[Name]>
 ): Result.Result<Rendered.Rendered<Passed>, FuzzError> => {
   const invalid = (message: string) => Result.failure<FuzzError>({ _tag: "InvalidOptions", message })
   const runs = options.runs ?? 10

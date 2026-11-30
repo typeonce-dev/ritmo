@@ -76,8 +76,8 @@ describe("@typeonce/ritmo-pixi", () => {
   })
 
   it("RenderSync with a hierarchy nests real Pixi containers, so Pixi composes the transforms", () => {
-    const Position = Descriptor.Component<{ x: number; y: number }>()("PixiTest/Position")
-    const Body = Descriptor.Component<{}>()("PixiTest/Body")
+    const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("PixiTest/Position")
+    const Body = Descriptor.TransientComponent<{}>()("PixiTest/Body")
     const { relation: Attached } = Descriptor.Hierarchy("PixiTest/Attached", "PixiTest/Attachments")
     const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiTest/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
@@ -115,8 +115,8 @@ describe("@typeonce/ritmo-pixi", () => {
 
   it("RenderSync makes a Pixi container again for a new renderable value and keeps its child's container under the new one", () => {
     const Root = Schema.defineRoot("PixiRemade")
-    const Position = Descriptor.Component<{ x: number; y: number }>()("PixiRemade/Position")
-    const Body = Descriptor.Component<{ kind: string }>()("PixiRemade/Body")
+    const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("PixiRemade/Position")
+    const Body = Descriptor.TransientComponent<{ kind: string }>()("PixiRemade/Body")
     const { relation: Attached } = Descriptor.Hierarchy("PixiRemade/Attached", "PixiRemade/Attachments")
     const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiRemade/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)

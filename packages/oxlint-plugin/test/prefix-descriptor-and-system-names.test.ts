@@ -5,7 +5,7 @@ const rule = plugin.rules["prefix-descriptor-and-system-names"]!
 
 tester.run("prefix-descriptor-and-system-names", rule, {
   valid: [
-    "const Position = Descriptor.Component<Vec2>()(\"Town/Position\")",
+    "const Position = Descriptor.TransientComponent<Vec2>()(\"Town/Position\")",
     "const Rng = Descriptor.ConstructedResource(Random.codec)(\"Town/Rng\")",
     "const Player = Descriptor.Tag(\"Shooter/Player\")",
     "const ChildOf = Descriptor.Hierarchy(\"Town/ChildOf\", \"Town/Children\")",
@@ -19,7 +19,7 @@ tester.run("prefix-descriptor-and-system-names", rule, {
     "const label = format(\"Position\")"
   ],
   invalid: [
-    { code: "const Position = Descriptor.Component<Vec2>()(\"Position\")", errors: [{ messageId: "unprefixed", data: { name: "Position" } }] },
+    { code: "const Position = Descriptor.TransientComponent<Vec2>()(\"Position\")", errors: [{ messageId: "unprefixed", data: { name: "Position" } }] },
     { code: "const Rng = Descriptor.ConstructedResource(Random.codec)(\"Rng\")", errors: [{ messageId: "unprefixed", data: { name: "Rng" } }] },
     { code: "const Enemy = Descriptor.Tag(\"Enemy\")", errors: [{ messageId: "unprefixed", data: { name: "Enemy" } }] },
     {

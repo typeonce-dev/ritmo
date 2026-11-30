@@ -679,9 +679,9 @@ interface InterpolateBase<
  * import type { Sprite } from "pixi.js"
  *
  * interface Mesh { readonly position: { set(x: number, y: number, z: number): void } }
- * const PrevPosition = Descriptor.Component<{ x: number; y: number }>()("Game/PrevPosition")
- * const Position3 = Descriptor.Component<{ x: number; y: number; z: number }>()("Game/Position3")
- * const PrevPosition3 = Descriptor.Component<{ x: number; y: number; z: number }>()("Game/PrevPosition3")
+ * const PrevPosition = Descriptor.TransientComponent<{ x: number; y: number }>()("Game/PrevPosition")
+ * const Position3 = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("Game/Position3")
+ * const PrevPosition3 = Descriptor.TransientComponent<{ x: number; y: number; z: number }>()("Game/PrevPosition3")
  * const Root = Schema.defineRoot("Game")
  * const Game = Schema.bind(Schema.fragment({ components: { Position, PrevPosition, Position3, PrevPosition3 } }), Root)
  * const Sprites = Descriptor.Service<NodeRegistry.NodeRegistry<Sprite>>()("Game/Sprites")

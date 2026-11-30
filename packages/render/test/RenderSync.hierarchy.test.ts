@@ -18,9 +18,9 @@ class FakeNode {
 const where = (node: FakeNode | undefined): string | undefined =>
   node === undefined ? undefined : node.parent === "root" ? "root" : node.parent?.label
 
-const Position = Descriptor.Component<{ x: number }>()("Hierarchy/Position")
-const Body = Descriptor.Component<{ label: string }>()("Hierarchy/Body")
-const Heavy = Descriptor.Component<{}>()("Hierarchy/Heavy")
+const Position = Descriptor.TransientComponent<{ x: number }>()("Hierarchy/Position")
+const Body = Descriptor.TransientComponent<{ label: string }>()("Hierarchy/Body")
+const Heavy = Descriptor.TransientComponent<{}>()("Hierarchy/Heavy")
 const { relation: Attached } = Descriptor.Hierarchy("Hierarchy/Attached", "Hierarchy/Attachments")
 const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("Hierarchy/Nodes")
 
