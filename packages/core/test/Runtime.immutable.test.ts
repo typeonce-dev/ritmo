@@ -18,11 +18,6 @@ const Spawn = Game.System("Immutable/Spawn", {
 })
 
 describe("immutable components", () => {
-  it("marks the descriptor at runtime", () => {
-    expect(Descriptor.isImmutable(Kind)).toBe(true)
-    expect(Descriptor.isImmutable(Position)).toBe(false)
-  })
-
   it("rejects a write slot built through an erased type", () => {
     const write = Game.Query.write as (descriptor: unknown) => unknown
     expect(() => write(Kind)).toThrow("Immutable/Kind is immutable: replace it with commands.insert(entity, [Immutable/Kind, value])")

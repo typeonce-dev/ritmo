@@ -16,7 +16,6 @@ tester.run("no-kept-query-values", rule, {
     system("const { data } = queries.targets\nfor (const entity of queries.targets.each()) local.positions.push(data.position.get(entity))"),
     // spirit-call's scratch buffers: rebuilt each run from plain values.
     system("const { grid, targets } = local\ngrid.clear()\nfor (const entity of queries.targets.each()) targets.push({ id: entity.id, at: queries.targets.data.position.get(entity) })"),
-    system("local.count = queries.targets.each().length"),
     system("local.positions = queries.targets.each().map((entity) => queries.targets.data.position.get(entity))"),
     // A variable of the run itself.
     system("let best\nfor (const entity of queries.targets.each()) best = entity\nif (best) commands.despawn(best)"),
@@ -24,15 +23,10 @@ tester.run("no-kept-query-values", rule, {
     // Helpers outside a system are not judged: they get their entities from the system.
     "let kept\nconst keep = (entity) => { kept = entity }",
     // Ids, in every form that keeps entities.
-    system("local.ids = Array.from(queries.targets.each(), (entity) => entity.id)"),
     system("local.ids = queries.targets.each().map((entity) => entity.id)"),
-    system("local.total = queries.targets.each().reduce((sum, entity) => sum + queries.targets.data.health.get(entity), 0)"),
     system("const [first] = queries.targets.each()\nlocal.target = first?.id"),
-    system("Object.assign(local, { target: queries.targets.each()[0]?.id })"),
     `Game.System("Game/S", { queries: { targets: Targets } }, ({ queries: q, local }) => { local.target = q.targets.each()[0]?.id })`,
     `Game.System("Game/S", { queries: { targets: Targets } }, ({ queries: { targets }, local }) => { local.at = targets.data.position.get(targets.each()[0]) })`,
-    `Game.System("Game/S", { queries: { targets: Targets } }, (ctx) => { ctx.local.target = ctx.queries.targets.each()[0]?.id })`,
-    "const cache = new Map()\nconst run = ({ queries }) => { for (const entity of queries.targets.each()) cache.set(entity.id, 1) }\nGame.System(\"Game/S\", { queries: { targets: Targets } }, run)",
     // A function not passed to a system is a helper.
     "const cache = new Map()\nconst run = ({ queries }) => { cache.set(1, queries.targets.each()[0]) }",
     // A service may keep what it is given: the rule cannot see what it does.

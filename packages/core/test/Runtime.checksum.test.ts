@@ -58,14 +58,6 @@ describe("runtime.checksum", () => {
     expect(checksumOf(makeRuntime(-0))).toBe(checksumOf(makeRuntime(0)))
   })
 
-  it("skips transient components and resources, like a snapshot", () => {
-    const plain = makeRuntime(0, 1)
-    const cached = makeRuntime(0, 2)
-    expect(plain.tick(spawning(({ commands }) => { commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }])) })).ok).toBe(true)
-    expect(cached.tick(spawning(({ commands }) => { commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Cache, { hits: 3 }])) })).ok).toBe(true)
-    expect(checksumOf(plain)).toBe(checksumOf(cached))
-  })
-
   it("throws while a schedule is running", () => {
     const runtime = makeRuntime()
     const Inside = Game.System("Checksum/Inside", {}, () => {

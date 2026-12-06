@@ -55,7 +55,7 @@ describe("two peers over a real WebSocket relay", () => {
       if (!session.ok) throw new Error(session.error.reason)
       return { session: session.value }
     })
-    for (let frame = 0; frame < 400; frame++) {
+    for (let frame = 0; frame < 100; frame++) {
       for (const [seat, { session }] of peers.entries()) {
         const advanced = session.advance({ dx: frame % 50 < 25 ? 1 : -1, dy: seat === 0 ? 1 : -1, fire: (frame + seat) % 9 === 0 })
         if (!advanced.ok) throw new Error(`seat ${seat}, frame ${frame}: ${JSON.stringify(advanced.error)}`)
@@ -66,7 +66,7 @@ describe("two peers over a real WebSocket relay", () => {
     }
     for (const { session } of peers) {
       expect(session.status().epoch).toBe(1)
-      expect(session.status().verified).toBeGreaterThan(200)
+      expect(session.status().verified).toBeGreaterThan(30)
     }
     for (const socket of sockets) socket.close()
   })

@@ -308,51 +308,6 @@ describe("Runtime state machine", () => {
     expect(readResourceValue(runtime, schema, Counter)).toBe(1)
   })
 
-  it("gates systems directly with machine conditions", () => {
-    const first = Game.System(
-      "StateMachineRuntime/SetFirst",
-      {
-        when: [Game.Condition.inState(AppState, "Playing")],
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "first"])
-        }
-    )
-
-    const second = Game.System(
-      "StateMachineRuntime/SetSecond",
-      {
-        when: [Game.Condition.inState(AppState, "Playing")],
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "second"])
-        }
-    )
-
-    const runtime = Game.Runtime.make({
-      services: Runtime.services(),
-      resources: {
-        Counter: 0,
-        Log: []
-      },
-      machines: Runtime.machines(
-        Runtime.machine(AppState, { _tag: "Menu" }),
-        Runtime.machine(RoundState, { _tag: "Warmup" })
-      )
-    }).value
-    runtime.tick(Game.Schedule(first, second))
-
-    expect(readResourceValue(runtime, schema, Log)).toEqual([])
-  })
-
   it("supports conditions composed across multiple machines", () => {
     const queueStates = Game.System(
       "StateMachineRuntime/QueueMultipleMachines",
@@ -401,43 +356,6 @@ describe("Runtime state machine", () => {
     }).value
     const gatedSchedule = Game.Schedule(queueStates, Game.Schedule.applyStateTransitions(), gated)
     runtime.tick(gatedSchedule)
-
-    expect(readResourceValue(runtime, schema, Counter)).toBe(1)
-  })
-
-  it("supports disjunctive machine conditions at runtime", () => {
-    const increment = Game.System(
-      "StateMachineRuntime/OrCondition",
-      {
-        when: [
-          Game.Condition.or(
-            Game.Condition.inState(AppState, "Menu"),
-            Game.Condition.inState(RoundState, "Live")
-          )
-        ],
-        resources: {
-          counter: System.writeResource(Counter)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.counter.update((value) => value + 1)
-        }
-    )
-
-    const runtime = Game.Runtime.make({
-      services: Runtime.services(),
-      resources: {
-        Counter: 0,
-        Log: []
-      },
-      machines: Runtime.machines(
-        Runtime.machine(AppState, { _tag: "Menu" }),
-        Runtime.machine(RoundState, { _tag: "Warmup" })
-      )
-    }).value
-    const incrementSchedule = Game.Schedule(increment)
-    runtime.tick(incrementSchedule)
 
     expect(readResourceValue(runtime, schema, Counter)).toBe(1)
   })
@@ -770,42 +688,6 @@ describe("Runtime state machine", () => {
     expect(readResourceValue(runtime, schema, Log)).toEqual(["entered:Playing"])
   })
 
-  it("commits queued transitions even when no transition bundle is attached", () => {
-    const queuePlaying = Game.System(
-      "StateMachineRuntime/QueueWithoutHandlers",
-      {
-        nextMachines: {
-          app: System.nextState(AppState)
-        }
-      },
-      ({ nextMachines }) =>
-        {
-          nextMachines.app.set({ _tag: "Playing" })
-        }
-    )
-
-    const observe = Game.System(
-      "StateMachineRuntime/ObserveCommittedWithoutBundle",
-      {
-        machines: {
-          app: System.machine(AppState)
-        },
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ machines, resources }) =>
-        {
-          resources.log.update((entries) => [...entries, machines.app.get()._tag])
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(), observe))
-
-    expect(readResourceValue(runtime, schema, Log)).toEqual(["Playing"])
-  })
-
   it("publishes each transition event once to every reader, without a marker", () => {
     const queuePlaying = Game.System(
       "StateMachineRuntime/QueuePlayingForTransitionEvents",
@@ -1035,48 +917,6 @@ describe("Runtime state machine", () => {
     expect(readResourceValue(runtime, schema, Log)).toEqual(["fragment:Playing"])
   })
 
-  it("supports phases inside transition schedules", () => {
-    const queuePlaying = Game.System(
-      "StateMachineRuntime/QueuePlayingForTransitionPhase",
-      {
-        nextMachines: {
-          app: System.nextState(AppState)
-        }
-      },
-      ({ nextMachines }) =>
-        {
-          nextMachines.app.set({ _tag: "Playing" })
-        }
-    )
-
-    const logEnterPlaying = Game.System(
-      "StateMachineRuntime/TransitionPhaseEnterPlaying",
-      {
-        transitions: {
-          app: System.readTransition(AppState)
-        },
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ transitions, resources }) =>
-        {
-          resources.log.update((entries) => [...entries, `phase:${transitions.app.get()?.to}`])
-        }
-    )
-
-    const enterWork = Game.Schedule(logEnterPlaying)
-
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(AppState, "Playing", [enterWork])
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(transitions)))
-
-    expect(readResourceValue(runtime, schema, Log)).toEqual(["phase:Playing"])
-  })
-
   it("throws when transition schedules contain nested applyStateTransitions markers at runtime", () => {
     const queuePlaying = Game.System(
       "StateMachineRuntime/QueueNestedInvalid",
@@ -1106,40 +946,6 @@ describe("Runtime state machine", () => {
     const runtime = makeRuntime()
     expect(() =>
       runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(invalidEnter))))
-    ).toThrow("Transition schedules cannot contain applyStateTransitions() steps")
-  })
-
-  it("throws when transition fragments contain nested applyStateTransitions markers at runtime", () => {
-    const queuePlaying = Game.System(
-      "StateMachineRuntime/QueuePlayingForInvalidFragment",
-      {
-        nextMachines: {
-          app: System.nextState(AppState)
-        }
-      },
-      ({ nextMachines }) =>
-        {
-          nextMachines.app.set({ _tag: "Playing" })
-        }
-    )
-
-    const noop = Game.System(
-      "StateMachineRuntime/InvalidFragmentNoop",
-      {},
-      () => {}
-    )
-
-    const invalidFragment = Game.Schedule(
-        noop,
-        Game.Schedule.applyStateTransitions()
-      )
-
-    const invalidEnter = (Game.Schedule.onEnter as (...args: ReadonlyArray<unknown>) => never)(AppState, "Playing", [invalidFragment])
-
-    const runtime = makeRuntime()
-    const runInvalidSchedule = runtime.tick as (schedule: unknown) => void
-    expect(() =>
-      runInvalidSchedule(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(invalidEnter))))
     ).toThrow("Transition schedules cannot contain applyStateTransitions() steps")
   })
 

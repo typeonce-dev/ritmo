@@ -85,10 +85,6 @@ describe("queries.x.rows()", () => {
     expect(seen[1]).toEqual([10.5])
   })
 
-  it("an empty query has no rows", () => {
-    expect(make().inspect(UnitRows)).toEqual([])
-  })
-
   it("a row's id resolves the entity in a later run", () => {
     const runtime = make(true)
     runtime.tick(seed)

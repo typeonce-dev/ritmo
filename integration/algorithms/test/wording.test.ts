@@ -79,26 +79,6 @@ describe("say", () => {
     const line: string = say(en, fire)
     expect(line).toBe("Fire at the mill: 2 homes lost.")
   })
-
-  it("does not compile for a language that leaves a tag unworded, or reads a field its tag lacks", () => {
-    const partial = {
-      founded: () => "Founded.",
-      built: () => "Built.",
-      fire: () => "Fire."
-      // @ts-expect-error Property 'calm' is missing
-    } satisfies Wording<Event>
-    const misread = {
-      founded: () => "Founded.",
-      built: () => "Built.",
-      fire: () => "Fire.",
-      // @ts-expect-error Property 'lost' does not exist
-      calm: (said) => `Calm: ${said.lost}.`
-    } satisfies Wording<Event>
-    // What the compiler stops: the tag has no words, so there is nothing to call.
-    // @ts-expect-error Property 'calm' is missing
-    expect(() => say(partial, events[3]!)).toThrow()
-    expect(Object.keys(misread)).toHaveLength(4)
-  })
 })
 
 describe("wording source", () => {

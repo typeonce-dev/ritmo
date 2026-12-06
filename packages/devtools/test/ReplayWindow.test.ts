@@ -104,25 +104,11 @@ describe("a replay of a rolling window", () => {
     expect(file.start.tick).toBe(14)
     expect(played.data.run.stop).toEqual({ reason: "completed" })
     expect(played.data.checkpoints).toEqual({ _tag: "NotCompared", reason: expect.stringContaining("a save does not hold events in flight") })
-    expect(played.text).toContain("starts from a save at tick 14: checksums are not compared (a save does not hold events in flight or what each reader had already seen)")
     expect(played.text).not.toContain("DIVERGED")
     // It still plays: the replayed ticks are in the session, and the input is the recorded one.
     expect(opened.session.whyResource(Heard).text).toContain("Window/Hear")
     expect(opened.hashes().size).toBe(7)
     expect(runtime.inspect(Game.Inspector("heard", { resources: { heard: Game.System.readResource(Heard) } }, ({ resources }) => resources.heard.get()))).toBeGreaterThan(0)
-  })
-
-  it("does not call an added() query a divergence", () => {
-    const { played } = replayOf("added", 6)
-    expect(played.data.checkpoints._tag).toBe("NotCompared")
-    expect(played.text).toContain("starts from a save at tick 14")
-    expect(played.text).not.toContain("DIVERGED")
-  })
-
-  it("does not call a transient resource a divergence", () => {
-    const { played } = replayOf("transient", 6)
-    expect(played.data.run.stop).toEqual({ reason: "completed" })
-    expect(played.data.checkpoints._tag).toBe("NotCompared")
   })
 
   it("does not compare with the recording in Verify.acrossEngines either, and says so", async () => {

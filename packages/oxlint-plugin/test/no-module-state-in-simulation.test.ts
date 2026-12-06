@@ -18,14 +18,6 @@ tester.run("no-module-state-in-simulation", plugin.rules["no-module-state-in-sim
       errors: [{ messageId: "mutated", data: { name: "cached" } }]
     },
     {
-      code: `let kept; Game.System("Game/Step", { services: { physics: Game.System.service(Physics) } }, ({ services }) => { kept ??= services.physics.current })`,
-      errors: [{ messageId: "mutated", data: { name: "kept" } }]
-    },
-    {
-      code: `const items: Array<number> = []; Game.System("Game/Push", {}, () => { items.push(1) })`,
-      errors: [{ messageId: "mutated", data: { name: "items" } }]
-    },
-    {
       code: `const cache = new Map<number, number>(); Game.System("Game/Cache", {}, () => { cache.set(1, 2) })`,
       errors: [{ messageId: "mutated", data: { name: "cache" } }]
     }

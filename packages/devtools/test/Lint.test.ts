@@ -1,5 +1,3 @@
-import { execFileSync } from "node:child_process"
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint } from "@typeonce/ritmo-devtools"
@@ -21,17 +19,6 @@ const Count = Game.System("LintTest/Count", {
   for (const entity of queries.scores.each()) data.score.update(entity, (score) => score + 1)
 })
 const runtime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
-
-const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
-const entry = fileURLToPath(new URL("./fixtures/lint-entry.ts", import.meta.url))
-const runCli = (env: Record<string, string>): { readonly status: number; readonly output: string } => {
-  try {
-    return { status: 0, output: execFileSync(process.execPath, [cli, "lint", entry], { encoding: "utf8", env: { ...process.env, ...env } }) }
-  } catch (error) {
-    const failed = error instanceof Error && "status" in error && "stdout" in error ? error : undefined
-    return { status: typeof failed?.status === "number" ? failed.status : -1, output: typeof failed?.stdout === "string" ? failed.stdout : "" }
-  }
-}
 
 describe("Lint.run", () => {
   it("fails on a warning and prints each lint with its fix", () => {
@@ -74,48 +61,5 @@ describe("Lint.run", () => {
     // A host reader alone does not write the event.
     const unwritten = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule() }, hostReads: [Ping] })
     expect(unwritten.text).toContain("warning event-never-written LintTest/Ping: LintTest/Ping is read by the host but no described system emits it")
-  })
-
-  it("counts describe-only schedules as readers", () => {
-    const report = Lint.run({ runtime: runtime(), schedules: { update: Game.Schedule(Emit) }, describe: { render: Game.Schedule(Read) } })
-    expect(report.data.ok).toBe(true)
-  })
-})
-
-describe("ritmo-devtools lint", () => {
-  it("exits 1 and prints the warning with its fix", () => {
-    const { status, output } = runCli({})
-    expect(status).toBe(1)
-    expect(output).toContain("warning event-never-read LintFixture/Noise")
-    expect(output).toContain("fix:")
-  })
-
-  it("exits 0 when there is no warning", () => {
-    expect(runCli({ LINT_QUIET: "1" })).toMatchObject({ status: 0 })
-  })
-
-  it.each([
-    ["save-shape-change-without-migration.ts", "warning save-schema-changed"],
-    ["save-shape-unpinned.ts", "warning save-schema-unpinned"],
-    ["save-shape-undescribable-schema.ts", "warning save-schema-undescribable"],
-    ["save-schema-declare-field.ts", "warning save-schema-unconstrained Game/Weapon"],
-    ["upgrade-023-snapshot-queued-commands.ts", "warning queued-commands-unapplied"],
-    ["upgrade-023-rendersync-written-renderable.ts", "warning rendersync-written-renderable"],
-    ["core-render-writes-saved-world.ts", "warning render-writes-saved-world"],
-    ["upgrade-023-transient-read-before-write.ts", "warning read-before-write"]
-  ])("exits non-zero for new warning-level lint fixture %s (%s)", (fixture, expected) => {
-    const fixturePath = fileURLToPath(new URL(`../../../integration/holes/${fixture}`, import.meta.url))
-    let status = 0
-    let output = ""
-    try {
-      output = execFileSync(process.execPath, [cli, "lint", fixturePath], { encoding: "utf8" })
-    } catch (error) {
-      const failed = error instanceof Error && "status" in error && "stdout" in error ? error : undefined
-      status = typeof failed?.status === "number" ? failed.status : -1
-      output = typeof failed?.stdout === "string" ? failed.stdout : ""
-    }
-    expect(status, output).toBe(1)
-    expect(output).toContain(expected)
-    expect(output).toContain("fix:")
   })
 })

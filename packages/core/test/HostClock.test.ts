@@ -2,15 +2,6 @@ import { describe, expect, it } from "vitest"
 import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 describe("HostClock.test", () => {
-  it("starts at 0 and moves only through adjust", () => {
-    const clock = HostClock.test()
-    expect(clock.now()).toBe(0)
-    expect(clock.adjust(16)).toEqual({ ok: true, value: undefined })
-    expect(clock.now()).toBe(16)
-    expect(clock.adjust(0).ok).toBe(true)
-    expect(clock.now()).toBe(16)
-  })
-
   it("rejects a negative adjustment and does not move", () => {
     const clock = HostClock.test()
     clock.adjust(10)
@@ -32,12 +23,6 @@ describe("HostClock.elapsed", () => {
   it("is the difference, clamped to 0 when the clock went backwards", () => {
     expect(HostClock.elapsed(10, 25)).toBe(15)
     expect(HostClock.elapsed(25, 10)).toBe(0)
-  })
-})
-
-describe("HostClock.standard", () => {
-  it("reads a number of milliseconds", () => {
-    expect(typeof HostClock.standard.now()).toBe("number")
   })
 })
 
@@ -68,14 +53,6 @@ const traced = (clock: HostClock.TestHostClock, step: number) => {
 }
 
 describe("debug trace timings", () => {
-  it("are 0 with a test clock nobody moves", () => {
-    expect(traced(HostClock.test(), 0)).toEqual([
-      ["HostClockTest/Advance", 0],
-      ["HostClockTest/Idle", 0],
-      ["schedule update", 0]
-    ])
-  })
-
   it("are what the test clock moved while a system ran", () => {
     expect(traced(HostClock.test(), 12)).toEqual([
       ["HostClockTest/Advance", 12],

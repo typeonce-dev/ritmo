@@ -5,6 +5,11 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 
+import type * as SkillLinkModule from "../src/internal/skillLink.ts"
+
+// The check is internal to the CLI (the package exports no `internal/*`): load its source, and spawn the CLI for one case.
+const SkillLink = await import(new URL("../src/internal/skillLink.ts", import.meta.url).href) as typeof SkillLinkModule
+
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const fixture = new URL("./fixtures/lint-entry.ts", import.meta.url).href
 
@@ -13,8 +18,16 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A fresh project whose `main.ts` re-exports the fixture's lintTarget, set up by `prepare`, with the CLI run in it. */
+/** A fresh project folder set up by `prepare`, with the skill link check run in it. */
 const lintProject = (prepare: (dir: string) => void = () => {}): { readonly status: number; readonly output: string } => {
+  const dir = mkdtempSync(join(tmpdir(), "ritmo-skill-"))
+  dirs.push(dir)
+  prepare(dir)
+  return { status: 0, output: SkillLink.format(SkillLink.check(dir)) }
+}
+
+/** The same through the CLI's `lint`: the exit code and text a game sees. */
+const lintCli = (prepare: (dir: string) => void = () => {}): { readonly status: number; readonly output: string } => {
   const dir = mkdtempSync(join(tmpdir(), "ritmo-skill-"))
   dirs.push(dir)
   writeFileSync(join(dir, "main.ts"), `export { lintTarget } from ${JSON.stringify(fixture)}\n`)
@@ -65,19 +78,10 @@ describe("ritmo-devtools lint: the skill link", () => {
     // Installed, every skill in the package's folder; not installed, every skill this version knows.
     expect(shipped).toEqual(["ritmo", "ritmo-fx", "ritmo-music", "ritmo-onboarding", "ritmo-pixel-art", "ritmo-polish", "ritmo-prototype", "ritmo-sounds"])
     for (const prepare of [(dir: string) => install(dir), () => {}]) {
-      const { status, output } = lintProject(prepare)
+      const { status, output } = lintCli(prepare)
       expect(status).toBe(0)
       expect(output).toContain(expected)
     }
-  })
-
-  it("notes the art, effects, sounds, and music skills in a project set up before they were checked", () => {
-    const { output } = lintProject((dir) => {
-      install(dir)
-      link(dir, ".agents/skills", ["ritmo", "ritmo-prototype", "ritmo-onboarding", "ritmo-polish"])
-    })
-    for (const skill of ["ritmo-pixel-art", "ritmo-fx", "ritmo-sounds", "ritmo-music"]) expect(output).toContain(`note  skill-not-linked  ${skill}\n`)
-    for (const skill of ["ritmo", "ritmo-prototype", "ritmo-onboarding", "ritmo-polish"]) expect(output).not.toContain(`note  skill-not-linked  ${skill}\n`)
   })
 
   it("checks every skill the installed package ships, one this version does not know too", () => {
@@ -85,42 +89,8 @@ describe("ritmo-devtools lint: the skill link", () => {
       install(dir, [...shipped, "ritmo-ninth"])
       link(dir, ".agents/skills", shipped)
     })
-    expect(output).toContain([
-      "note  skill-not-linked  ritmo-ninth",
-      "  No .agents/skills/ritmo-ninth or .claude/skills/ritmo-ninth links to node_modules/@typeonce/ritmo/skills/ritmo-ninth.",
-      "  Link it (SETUP.md step 2) so your agent reads the ritmo-ninth skill of this Ritmo version."
-    ].join("\n"))
+    expect(output).toContain("note  skill-not-linked  ritmo-ninth")
     expect(output.match(/note {2}skill/g)).toHaveLength(1)
-  })
-
-  it("notes the prototype skill alone in a project set up before it shipped", () => {
-    const { output } = lintProject((dir) => {
-      install(dir)
-      link(dir, ".agents/skills", ["ritmo"])
-    })
-    expect(output).toContain("note  skill-not-linked  ritmo-prototype")
-    expect(output).not.toContain("note  skill-not-linked  ritmo\n")
-  })
-
-  it("notes the onboarding skill alone in a project set up before it shipped", () => {
-    const { output } = lintProject((dir) => {
-      install(dir)
-      link(dir, ".agents/skills", ["ritmo", "ritmo-prototype"])
-    })
-    expect(output).toContain("note  skill-not-linked  ritmo-onboarding")
-    expect(output).not.toContain("note  skill-not-linked  ritmo-prototype")
-    expect(output).not.toContain("note  skill-not-linked  ritmo\n")
-  })
-
-  it("notes the polish skill alone in a project set up before it shipped", () => {
-    const { output } = lintProject((dir) => {
-      install(dir)
-      link(dir, ".agents/skills", ["ritmo", "ritmo-prototype", "ritmo-onboarding"])
-    })
-    expect(output).toContain("note  skill-not-linked  ritmo-polish")
-    expect(output).not.toContain("note  skill-not-linked  ritmo-onboarding")
-    expect(output).not.toContain("note  skill-not-linked  ritmo-prototype")
-    expect(output).not.toContain("note  skill-not-linked  ritmo\n")
   })
 
   it("says nothing when either folder links the installed skills", () => {

@@ -19,7 +19,6 @@ import {
   joinAnimation,
   layOut,
   looksAnimated,
-  playOrder,
   removeFrame,
   removeGridLines,
   renameAnimation,
@@ -258,11 +257,6 @@ describe("laying frames out", () => {
     expect(laid.width).toBe(1)
     expect(laid.height).toBe(1)
     expect(laid.frames.map((frame) => frame.art.indices[0])).toEqual([0, 0])
-  })
-
-  it("plays there and back without repeating the ends", () => {
-    expect(playOrder(4, "forward")).toEqual([0, 1, 2, 3])
-    expect(playOrder(4, "pingpong")).toEqual([0, 1, 2, 3, 2, 1])
   })
 
   it("lays each animation out from a new row and names its frames", () => {

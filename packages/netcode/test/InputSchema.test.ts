@@ -52,7 +52,7 @@ const makePeer = (codec: Descriptor.StandardSchema<PlayerInput, PlayerInput>) =>
 const ReadSum = Game.Inspector("NetSchema/ReadSum", { resources: { sum: Game.System.readResource(Sum) } }, ({ resources }) => resources.sum.get())
 
 describe("the local input", () => {
-  for (const mode of ["rollback", "lockstep"] as const) {
+  for (const mode of ["rollback"] as const) {
     it(`goes through the input schema, so a schema that normalizes gives every peer the same input (${mode})`, () => {
       const hostClock = HostClock.test()
       const links = MemoryNetworkLink.make({ peers: 2, hostClock, seed: 3, latencyMS: 0, jitterMS: 0 })

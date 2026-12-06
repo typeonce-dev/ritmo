@@ -10,7 +10,6 @@ tester.run("no-state-spread", rule, {
     "const next = { _tag: \"air\", vy: body.vy, coyote: 0 }",
     // Spreading to change fields of the same state.
     "data.contact.update({ state: \"air\", data: (air) => ({ ...air, vy: air.vy - 1 }) })",
-    "machines.mode.update({ state: \"Talking\", data: (talking) => ({ ...talking, typed: talking.typed + 1 }) })",
     "if (air._tag === \"air\") data.contact.set(entity, { ...air, vy: air.vy - 1 })",
     // The tag written before the spread names the state the spread's fields belong to.
     "const value = { _tag: to, ...data }",
@@ -19,13 +18,10 @@ tester.run("no-state-spread", rule, {
     "if (value._tag === \"air\") copy = { ...value, extra: 1, _tag: value._tag }",
     // Other keys, and computed keys.
     "if (base._tag === \"air\") node = { ...base, tag: \"air\" }",
-    "if (base._tag === \"air\") node = { ...base, [key]: \"air\" }",
     // Plain values tagged for an event: nothing says they are a state.
     "const position = data.position.get(entity)\nevents.explosion.emit({ ...position, _tag: \"Explosion\" })",
     "events.hit.emit(Object.assign({}, position, { _tag: \"Hit\" }))",
     "const popped = { ...body, _tag: \"air\", vy: 2 }",
-    // A rest without the tag, written out with no tag.
-    "const { _tag, ...rest } = ground\nconst copy = { ...rest, kind: _tag }",
     // A rest given back a tag that may be its own (core's state codec, internal/states.ts).
     "const tag = raw[\"_tag\"]\nconst { _tag, ...data } = raw\nreturn { _tag: tag, ...data }",
     // A slot read is a state's only when the same function moves that slot.

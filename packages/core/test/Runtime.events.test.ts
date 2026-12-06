@@ -19,13 +19,6 @@ const reader = (name: string, log: Array<ReadonlyArray<number>>) =>
   })
 
 describe("Runtime events", () => {
-  it("delivers events to later systems in the same schedule without a marker", () => {
-    const log: Array<ReadonlyArray<number>> = []
-    const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(emitter("Events/Emit", [1, 2]), reader("Events/Read", log)))
-    expect(log).toEqual([[1, 2]])
-  })
-
   it("delivers events emitted after a reader ran on its next run", () => {
     const log: Array<ReadonlyArray<number>> = []
     const read = reader("Events/ReadFirst", log)

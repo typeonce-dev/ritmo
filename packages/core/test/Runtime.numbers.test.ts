@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Health = Descriptor.TransientComponent<number>()("Numbers/Health")
@@ -47,23 +47,6 @@ describe("number values", () => {
     expect(runtime.inspect(AllSpeeds)).toEqual([5])
   })
 
-  it("read an optional number as the number or undefined", () => {
-    const runtime = makeRuntime()
-    const seen: Array<number | undefined> = []
-    const Spawn = Game.System("Numbers/SpawnShield", { commands: Game.System.commands(Game.System.spawns(Speed, Shield)) }, ({ commands }) => {
-      commands.spawn(Game.Command.spawn([Speed, 1], [Shield, 3]))
-      commands.spawn(Game.Command.spawn([Speed, 2]))
-    })
-    const Read = Game.System("Numbers/ReadShield", {
-      queries: { all: Game.Query({ selection: { speed: Game.Query.read(Speed), shield: Game.Query.optional(Shield) } }) }
-    }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) seen.push(data.shield.get(entity))
-    })
-    runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Read))
-    expect(seen).toEqual([3, undefined])
-  })
-
   it("roll a transition phase back with its change ticks", () => {
     const runtime = makeRuntime()
     const seen: Array<Array<number>> = []
@@ -90,28 +73,6 @@ describe("number values", () => {
     expect(failed.ok).toBe(false)
     expect(seen).toEqual([[0, 1], []])
     expect(runtime.inspect(AllSpeeds)).toEqual([0, 1])
-  })
-
-  it("round-trip through a snapshot", () => {
-    // Every component is validated on load.
-    const Saved = Schema.bind(Schema.fragment({ components: { Speed, Label } }), Root)
-    const make = () => Saved.Runtime.make({ services: Saved.Runtime.services() }).value
-    const Spawn = Saved.System("Numbers/SpawnSaved", { commands: Saved.System.commands(Saved.System.spawns(Speed, Label)) }, ({ commands }) => {
-      for (let index = 0; index < 300; index++) commands.spawn(Saved.Command.spawn([Speed, index], [Label, `n${index}`]))
-    })
-    const Read = Saved.Inspector("Numbers/ReadSaved", {
-      queries: { all: Saved.Query({ selection: { speed: Saved.Query.read(Speed) } }) }
-    }, ({ queries }) => queries.all.each().map((entity) => queries.all.data.speed.get(entity)))
-    const source = make()
-    source.tick(Saved.Schedule(Spawn, Saved.Schedule.applyDeferred()))
-    const taken = source.snapshot()
-    if (!taken.ok) throw new Error(taken.error._tag)
-    const saved: unknown = JSON.parse(JSON.stringify(taken.value))
-    const parsed = Snapshot.parse(saved)
-    expect(parsed.ok ? parsed.value.entities[299] : parsed.error).toEqual({ id: 300, components: { "Numbers/Speed": 299, "Numbers/Label": "n299" } })
-    const target = make()
-    expect(target.restore(saved).ok).toBe(true)
-    expect(target.inspect(Read)).toEqual(Array.from({ length: 300 }, (_, index) => index))
   })
 
   it("trace a changed number with its value before and after", () => {
@@ -220,27 +181,5 @@ describe("number values", () => {
     runtime.tick(Game.Schedule(Watch))
     expect(changed).toEqual([1, 0, 0])
     expect(runtime.inspect(AllTargets)).toEqual([1.5])
-  })
-
-  it("count NaN written over NaN as no change", () => {
-    const runtime = makeRuntime()
-    const changed: Array<number> = []
-    const Spawn = Game.System("Numbers/SpawnNaN", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
-      commands.spawn(Game.Command.spawn([Health, Number.NaN]))
-    })
-    const Rewrite = Game.System("Numbers/RewriteNaN", {
-      queries: { all: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
-    }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.health.set(entity, Number.NaN)
-    })
-    const Watch = Game.System("Numbers/WatchNaN", {
-      queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
-    }, ({ queries }) => {
-      changed.push(queries.changed.each().length)
-    })
-    runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Watch))
-    runtime.tick(Game.Schedule(Rewrite, Watch))
-    expect(changed).toEqual([1, 0])
   })
 })

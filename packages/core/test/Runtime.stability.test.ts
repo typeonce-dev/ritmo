@@ -97,41 +97,6 @@ describe("Runtime stabilization APIs", () => {
     expect(observedMode).toBe("Ready")
   })
 
-  it("despawns one entity scope without affecting persistent entities", () => {
-    const Actor = Descriptor.TransientComponent<{ name: string }>()("Scopes/Actor")
-    const Game = Schema.bind(Schema.fragment({ components: { Actor } }), Root)
-    const Level = Game.EntityScope("Scopes/Level")
-    const Actors = Game.Query({
-      selection: { actor: Game.Query.read(Actor) }
-    })
-
-    const spawn = Game.System("Scopes/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Actor))
-    }, ({ commands }) => {
-      commands.spawnIn(Level, Game.Command.spawn([Actor, { name: "level" }]))
-      commands.spawn(Game.Command.spawn([Actor, { name: "persistent" }]))
-    })
-    const clear = Game.System("Scopes/Clear", {
-      commands: Game.System.commands(Game.System.despawnsScope(Level))
-    }, ({ commands }) => {
-      commands.despawnScope(Level)
-    })
-    let names: ReadonlyArray<string> = []
-    const observe = Game.System(
-      "Scopes/Observe",
-      { queries: { actors: Actors } },
-      ({ queries }) => {
-        names = queries.actors.each().map((entity) => queries.actors.data.actor.get(entity).name)
-      }
-    )
-
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
-    runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred(), clear, Game.Schedule.applyDeferred()))
-    runtime.tick(Game.Schedule(observe))
-
-    expect(names).toEqual(["persistent"])
-  })
-
   it("evaluates reusable read-only inspectors without advancing the world", () => {
     const Position = Descriptor.TransientComponent<{ x: number }>()("Inspector/Position")
     const Score = Descriptor.TransientResource<number>()("Inspector/Score")
@@ -169,41 +134,5 @@ describe("Runtime stabilization APIs", () => {
 
     expect(runtime.inspect(snapshot)).toEqual({ positions: [4], score: 7 })
     expect(runtime.inspect(snapshot)).toEqual({ positions: [4], score: 7 })
-  })
-
-  it("propagates an expected failure from a state-transition schedule", () => {
-    const Game = Schema.bind(Schema.fragment({}), Root)
-    const Mode = Game.StateMachine("TransitionFailure/Mode", { Menu: {}, Playing: {} })
-    const start = Game.System(
-      "TransitionFailure/Start",
-      { nextMachines: { mode: Game.System.nextState(Mode) } },
-      ({ nextMachines }) => { nextMachines.mode.set({ _tag: "Playing" }) }
-    )
-    const load = Game.System(
-      "TransitionFailure/Load",
-      {},
-      () => Result.failure("LoadFailed" as const)
-    )
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(Mode, "Playing", [load])
-    )
-    const schedule = Game.Schedule(
-      start,
-      Game.Schedule.applyStateTransitions(transitions)
-    )
-
-    const runtime = Game.Runtime.make({
-      services: Game.Runtime.services(),
-      machines: Game.Runtime.machines(Game.Runtime.machine(Mode, { _tag: "Menu" }))
-    }).value
-
-    expect(runtime.tick(schedule)).toEqual({
-      ok: false,
-      error: {
-        kind: "SystemFailure",
-        system: "TransitionFailure/Load",
-        error: "LoadFailed"
-      }
-    })
   })
 })

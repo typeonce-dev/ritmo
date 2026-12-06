@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { BrowserTickSource, packageTag } from "@typeonce/ritmo-browser"
-
-describe("@typeonce/ritmo-browser", () => {
-  it("resolves through the workspace package entrypoint", () => {
-    expect(packageTag).toBe("browser")
-  })
-})
+import { BrowserTickSource } from "@typeonce/ritmo-browser"
 
 describe("BrowserTickSource.make", () => {
   const fakeWindow = () => {

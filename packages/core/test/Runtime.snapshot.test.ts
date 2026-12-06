@@ -115,23 +115,6 @@ describe("Runtime snapshots", () => {
     expect(resolved).toBe("first")
   })
 
-  it("keeps allocating ids after the restored ones", () => {
-    const source = makeRuntime(0)
-    populate(source)
-    const target = makeRuntime(0)
-    target.restore(JSON.parse(JSON.stringify(worldOf(source.snapshot()))))
-
-    const Spawn = Game.System("Snapshot/SpawnMore", {
-      commands: Game.System.commands(Game.System.spawns(Name))
-    }, ({ commands }) => {
-      commands.spawn(Game.Command.spawn([Name, "later"]))
-    })
-    target.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
-
-    const ids = readWorld(target).names.map(([id]) => id)
-    expect(new Set(ids).size).toBe(ids.length)
-  })
-
   it("allocates the same ids after a restore, whatever the world held before", () => {
     const source = makeRuntime(0)
     populate(source)

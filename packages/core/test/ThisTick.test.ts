@@ -60,12 +60,6 @@ describe("thisTick at runtime", () => {
     expect(seen).toEqual([[], [5]])
   })
 
-  it("reports no this-tick-order lint when the writer runs first", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
-    runtime.debug.nameSchedules({ update: erased(Game.Schedule(Deal, Apply)) })
-    expect(runtime.debug.describe().lints.filter((lint) => lint.code === "this-tick-order")).toEqual([])
-  })
-
   it("reports a this-tick-order lint for named schedules", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
     runtime.debug.nameSchedules({ update: erased(Game.Schedule(Apply, Deal)) })

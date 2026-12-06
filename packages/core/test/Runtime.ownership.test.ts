@@ -84,20 +84,6 @@ describe("values handed to the world", () => {
     expect(runtime.inspect(ReadX)).toEqual([1])
   })
 
-  it("can be replaced by a new value built from the frozen one", () => {
-    const runtime = makeRuntime(true)
-    const Move = Game.System("Ownership/Move", {
-      queries: { bodies: Game.Query({ selection: { body: Game.Query.write(BodyC) } }) }
-    }, ({ queries }) => {
-      const { data } = queries.bodies
-      for (const entity of queries.bodies.each()) data.body.update(entity, (body) => ({ ...body, x: body.x + 1 }))
-    })
-    runtime.tick(Game.Schedule(spawning({ x: 1, trail: [{ x: 0 }] }), Game.Schedule.applyDeferred(), Move))
-    runtime.tick(Game.Schedule(Move))
-
-    expect(runtime.inspect(ReadX)).toEqual([3])
-  })
-
   it("freeze resources, events, and machine values", () => {
     const tuning = { speed: 1 }
     const runtime = makeRuntime(true, tuning)

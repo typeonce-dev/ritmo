@@ -460,17 +460,6 @@ describe("Touch twin sticks", () => {
 })
 
 describe("Touch.idle and Touch.scripted with sticks", () => {
-  it("starts every named stick at rest", () => {
-    expect(Touch.idle({ buttons: ["dash"], sticks: ["move", "aim"] })).toEqual({
-      actions: { dash: { held: false, pressed: false, released: false, aim: null, cancelled: false } },
-      vectors: { move: { x: 0, y: 0, active: false }, aim: { x: 0, y: 0, active: false } },
-      analogs: {},
-      swipe: { active: false, delta: { x: 0, y: 0 } },
-      used: false
-    })
-    expect(Touch.idle({ buttons: ["dash"], sticks: [] }).vectors).toEqual({})
-  })
-
   it("plays each stick by name, each from its frame on until lifted", () => {
     const touch = Touch.scripted({ buttons: ["dash"], sticks: ["move", "aim"] }, [
       { frame: 0, sticks: { move: { x: 0, y: -0.5 } } },

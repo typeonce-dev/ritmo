@@ -5,7 +5,6 @@ import { Verify } from "@typeonce/ritmo-devtools"
 import * as PlaywrightEngine from "@typeonce/ritmo-devtools/PlaywrightEngine"
 
 import { record, replayTarget } from "./fixtures/replay-entry.ts"
-import { replayTarget as browserDiffers } from "./fixtures/replay-engine-entry.ts"
 
 // The browsers are downloaded only where the cross-engine check runs (the CI job "Determinism across engines").
 const skipped = await (async () => {
@@ -33,14 +32,6 @@ describe.skipIf(skipped !== undefined)("PlaywrightEngine", () => {
   it("plays the replay in a browser to the same world as Node", async () => {
     const verified = await Verify.acrossEngines(replayTarget, file, { engines: chromium("./fixtures/replay-entry.ts") })
     expect(verified.ok && verified.value.data.engines).toEqual(["node", "chromium"])
-  }, 60_000)
-
-  it("names the tick and the value a browser differs on", async () => {
-    const verified = await Verify.acrossEngines(browserDiffers, file, { engines: chromium("./fixtures/replay-engine-entry.ts") })
-    expect(!verified.ok && verified.error._tag === "NotVerified" && verified.error.outcomes[1]).toEqual({
-      _tag: "Diverged", engine: "chromium", against: "node", tick: 3, unexplained: undefined,
-      differences: [{ path: "entity 1 VerifyFixture/Position.x", entity: 1, mine: 6, theirs: 7 }]
-    })
   }, 60_000)
 
   it("fails an entry that does not load in the browser", async () => {

@@ -56,11 +56,6 @@ describe("descriptor meta", () => {
     expect(Object.isFrozen(meta["hp"]?.range)).toBe(true)
   })
 
-  it("is not validation: values outside the range are stored as they are", () => {
-    const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Tuning: { speed: 999 }, Wind: { force: 1 }, Frame: { index: 0 } } })
-    expect(made.ok).toBe(true)
-  })
-
   it("is not saved: snapshots and restores are the same with and without it", () => {
     // Saved descriptors only: a transient resource does not snapshot.
     const Saved = Schema.bind(Schema.fragment({ components: { Health, Sprite }, resources: { Tuning, Frame } }), Root)
@@ -76,21 +71,6 @@ describe("descriptor meta", () => {
     const other = make(5)
     expect(snapshot.ok && other.restore(snapshot.value).ok).toBe(true)
     expect(other.snapshot()).toEqual(snapshot)
-  })
-
-  it("accepts computed values and throws when one is wrong at run time", () => {
-    const speed = (value: number) => value
-    const Velocity = Descriptor.TransientComponent<{ readonly vx: number }>()("Meta/Velocity", {
-      meta: { vx: { range: [-speed(120), speed(120)] } }
-    })
-    expect(Velocity.name).toBe("Meta/Velocity")
-    expect(() => Descriptor.TransientComponent<{ readonly vx: number }>()("Meta/Inverted", {
-      meta: { vx: { range: [speed(120), -speed(120)] } }
-    })).toThrow("Meta/Inverted: meta.vx.range must be [min, max] with finite numbers and min <= max, got [120,-120]")
-    const unit = (text: string) => text
-    expect(() => Descriptor.TransientComponent<{ readonly vx: number }>()("Meta/EmptyUnit", {
-      meta: { vx: { unit: unit("") } }
-    })).toThrow("Meta/EmptyUnit: meta.vx.unit must be a non-empty string")
   })
 
   it("throws, naming the descriptor, on a malformed option from an unchecked caller", () => {

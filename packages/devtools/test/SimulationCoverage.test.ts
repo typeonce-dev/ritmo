@@ -50,8 +50,9 @@ describe("ritmo-devtools lint: simulation coverage", () => {
     const { status, output } = lintProject({
       ".oxlintrc.json": config([{ files: ["src/sim/**"], rules: simulationRules }]),
       "src/sim/move.ts": "export const speed = 1\n",
-      "src/ui.ts": "export const label = \"hp\"\n"
-    }, "import \"./src/sim/move.ts\"\nimport { label } from \"./src/ui.ts\"\nexport const used = label\n")
+      "src/ui.ts": "export const label = \"hp\"\n",
+      "src/types.ts": "export type Hp = number\nexport const unused = 0\n"
+    }, "import \"./src/sim/move.ts\"\nimport type { Hp } from \"./src/types.ts\"\nimport { label } from \"./src/ui.ts\"\nexport const used: Hp = label.length\n")
     expect(status).toBe(1)
     expect(uncovered(output)).toEqual(["src/ui.ts"])
     expect(output).toContain([
@@ -70,15 +71,6 @@ describe("ritmo-devtools lint: simulation coverage", () => {
     }, "import { a } from \"./src/a.ts\"\nexport const used = a\n")
     expect(uncovered(output)).toEqual([])
     expect(output).not.toContain("not checked")
-    expect(status).toBe(0)
-  })
-
-  it("does not report a type-only import", () => {
-    const { status, output } = lintProject({
-      ".oxlintrc.json": config([{ files: ["src/sim/**"], rules: simulationRules }]),
-      "src/types.ts": "export type Hp = number\nexport const unused = 0\n"
-    }, "import type { Hp } from \"./src/types.ts\"\nexport const hp: Hp = 1\n")
-    expect(uncovered(output)).toEqual([])
     expect(status).toBe(0)
   })
 
