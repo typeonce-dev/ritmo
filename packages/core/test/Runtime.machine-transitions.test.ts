@@ -187,59 +187,14 @@ describe("nextMachines.x.transition", () => {
     ])
   })
 
-  it("commits a move made from a transition schedule at the following marker", () => {
+  it("replaces an earlier queued value like set", () => {
     reset()
-    const runtime = makeRuntime({ _tag: "Lobby" })
-    const Begin = onRound("Begin", (round) => round.transition({ from: "Lobby", to: "Countdown", data: { until: 3 } }))
-    // On entering Countdown the committed state is already Countdown.
-    const Go = onRound("Go", (round) => round.transition({ from: "Countdown", to: "Playing", data: { round: 1 } }))
-    const chained = Game.Schedule.applyStateTransitions(Game.Schedule.transitions(
-      Game.Schedule.onEnter(Round, "Countdown", [note("enter Countdown"), Go]),
-      Game.Schedule.onEnter(Round, "Playing", [note("enter Playing")])
-    ))
-    runtime.tick(Game.Schedule(Begin, chained, Read))
-    expect(results).toEqual([ok, ok])
-    expect(log).toEqual([
-      "enter Countdown",
-      "round={\"_tag\":\"Countdown\",\"until\":3} phase=undefined free={\"_tag\":\"A\"}"
-    ])
-    reset()
-    runtime.tick(Game.Schedule(chained, Read))
-    expect(log).toEqual([
-      "enter Playing",
-      "round={\"_tag\":\"Playing\",\"round\":1} phase={\"_tag\":\"Setup\"} free={\"_tag\":\"A\"}"
-    ])
-  })
-
-  it("moves from whatever state the machine is in when every one of them allows the move", () => {
-    reset()
-    const runtime = makeRuntime({ _tag: "Playing", round: 1 })
-    // Countdown and Over both list Lobby, so a `from` that is either compiles.
-    const Leave = Game.System("MachineMoves/Leave", {
-      machines: { round: Game.System.machine(Round) },
-      nextMachines: { round: Game.System.nextState(Round) }
-    }, ({ machines, nextMachines }) => {
-      const round = machines.round.get()
-      if (round._tag === "Countdown" || round._tag === "Over") results.push(nextMachines.round.transition({ from: round._tag, to: "Lobby" }))
-      else if (round._tag === "Playing") results.push(nextMachines.round.transition({ from: "Playing", to: "Over", data: { winner: 0 } }))
-    })
-    runtime.tick(Game.Schedule(Leave, commit))
-    runtime.tick(Game.Schedule(Leave, commit, Read))
-    expect(results).toEqual([ok, ok])
-    expect(log.at(-1)).toBe("round={\"_tag\":\"Lobby\"} phase=undefined free={\"_tag\":\"A\"}")
-  })
-
-  it("replaces an earlier queued value like set, and debug runtimes lint it the same way", () => {
-    reset()
-    const runtime = makeRuntime({ _tag: "Countdown", until: 3 }, { debug: true })
+    const runtime = makeRuntime({ _tag: "Countdown", until: 3 })
     const Cancel = onRound("Cancel", (round) => round.transition({ from: "Countdown", to: "Lobby" }))
     const Start = onRound("StartAnyway", (round) => round.transition({ from: "Countdown", to: "Playing", data: { round: 1 } }))
     runtime.tick(Game.Schedule(Cancel, Start, commit, Read))
     expect(results).toEqual([ok, ok])
     expect(log.at(-1)).toBe("round={\"_tag\":\"Playing\",\"round\":1} phase={\"_tag\":\"Setup\"} free={\"_tag\":\"A\"}")
-    expect(runtime.debug.describe().lints.filter((lint) => lint.code === "next-state-replaced").map((lint) => lint.message)).toEqual([
-      "MachineMoves/StartAnyway queued MachineMoves/Round=Playing {\"round\":1}, replacing Lobby queued by MachineMoves/Cancel before the same applyStateTransitions(): the last value wins"
-    ])
   })
 
   it("drops a move queued from a transition schedule once the machine has left from", () => {

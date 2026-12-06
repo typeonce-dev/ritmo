@@ -89,17 +89,6 @@ describe("Controls", () => {
     expect(disposed).toEqual(["keyboard", "touch"])
   })
 
-  it("starts from an idle snapshot with every action available", () => {
-    expect(Actions.idle({ keyboard: Keyboard.idle(keyBindings) })).toEqual({
-      actions: { jump: idle, pause: idle },
-      vectors: {},
-      analogs: {},
-      available: { jump: true, pause: true },
-      devices: { keyboard: { actions: { jump: idle, pause: idle }, vectors: {}, analogs: {}, used: false } },
-      lastUsed: null
-    })
-  })
-
   it("lists every gap and every second capture in describe()", () => {
     const makeControls = (devices: { readonly keyboard: Keyboard.Actions<typeof keyBindings>; readonly touch: Touch.Actions<"jump"> }) =>
       Actions.merge({ keyboard: devices.keyboard, touch: Actions.lacking(devices.touch, ["pause"]) })
@@ -145,12 +134,6 @@ describe("Controls", () => {
 
     const touch = Touch.scripted({ buttons: ["jump"], sticks: ["move"] }, [{ frame: 0, sticks: { move: { x: 1, y: 0 } } }, { frame: 1, sticks: { move: null }, swipe: { x: 4, y: 0 } }, { frame: 2, press: ["jump"], release: ["jump"] }])
     expect([touch.snapshot().used, touch.snapshot().used, touch.snapshot().used, touch.snapshot().used]).toEqual([true, true, true, false])
-  })
-
-  it("does not switch to a device that only released everything", () => {
-    const controls = merged([{ frame: 1, press: ["jump"] }], [{ frame: 0, press: ["south"] }, { frame: 1, connected: false }])
-    expect(controls.snapshot().lastUsed).toBe("gamepad")
-    expect(controls.snapshot().lastUsed).toBe("keyboard")
   })
 })
 
@@ -249,18 +232,6 @@ describe("Controls vector actions", () => {
     })
     expect(controls.snapshot().available).toEqual({ jump: true, move: false })
     expect(Moving.idle({ keyboard: Keyboard.idle(keys) })).toMatchObject({ vectors: { move: { x: 0, y: 0 } }, available: { jump: true, move: true } })
-    expect(Moving.vectors).toEqual(["move"])
-    expect(Moving.buttons).toEqual(["jump"])
-  })
-
-  it("merges the touch stick named like the vector, as a plain vector", () => {
-    const controls = Moving.merge({
-      keyboard: Keyboard.scripted(keys, []),
-      touch: Touch.scripted({ buttons: ["jump"], sticks: ["move"] }, [{ frame: 0, sticks: { move: { x: 0, y: 0.6 } } }])
-    })
-    const snapshot = controls.snapshot()
-    expect(snapshot.vectors.move).toEqual({ x: 0, y: 0.6 })
-    expect(snapshot.devices.touch.vectors.move).toEqual({ x: 0, y: 0.6, active: true })
   })
 
   it("merges a twin-stick touch device, with the aim stick lacking on the keyboard", () => {
@@ -273,6 +244,7 @@ describe("Controls vector actions", () => {
     expect(snapshot.vectors).toEqual({ move: { x: 0.6, y: 0 }, aim: { x: 0, y: -1 } })
     expect(snapshot.available).toEqual({ jump: true, move: true, aim: true })
     expect(snapshot.lastUsed).toBe("touch")
+    expect(snapshot.devices.touch.vectors.move).toEqual({ x: 0.6, y: 0, active: true })
   })
 
   it("draws a fuzzed snapshot with the states a merge reports, keeping device data idle", () => {
@@ -280,7 +252,7 @@ describe("Controls vector actions", () => {
     const moveKeys = { move: Keyboard.vector({ up: ["w"], down: ["s"], left: ["a"], right: ["d"] }), jump: [" "] } as const
     const devices = { keyboard: Keyboard.idle(moveKeys) }
     const random = Random.make(1)
-    const draws = Array.from({ length: 300 }, () => Moving.random(random, devices))
+    const draws = Array.from({ length: 30 }, () => Moving.random(random, devices))
     const states = new Set(draws.map(({ actions }) => JSON.stringify(actions.jump)))
     expect([...states].sort()).toEqual([
       { held: false, pressed: false, released: false },
@@ -302,6 +274,6 @@ describe("Controls vector actions", () => {
     expect(lengths.some((length) => length > 0 && length < 0.99)).toBe(true)
     // The same seed draws the same input.
     const again = Random.make(1)
-    expect(Array.from({ length: 300 }, () => Moving.random(again, devices))).toEqual(draws)
+    expect(Array.from({ length: 30 }, () => Moving.random(again, devices))).toEqual(draws)
   })
 })

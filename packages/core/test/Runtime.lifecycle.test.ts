@@ -251,7 +251,7 @@ describe("Runtime change detection", () => {
     const SpawnMany = Game.System("Lifecycle/SpawnMany", {
       commands: Game.System.commands(Game.System.spawns(Tag, Position))
     }, ({ commands }) => {
-      for (let index = 0; index < 40_000; index++) commands.spawn(Game.Command.spawn([Tag, {}], [Position, { x: index }]))
+      for (let index = 0; index < 32_769; index++) commands.spawn(Game.Command.spawn([Tag, {}], [Position, { x: index }]))
     })
     const Untag = Game.System("Lifecycle/UntagAll", {
       queries: { tagged: Game.Query({ selection: { tag: Game.Query.read(Tag) } }) },

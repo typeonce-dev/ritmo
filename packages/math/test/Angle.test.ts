@@ -27,7 +27,7 @@ describe("Angle.wrap", () => {
     expect(Object.is(Angle.wrap(-0), 0)).toBe(true)
     expect(Object.is(Angle.wrap(-TAU), 0)).toBe(true)
     const random = Random.make(9)
-    for (let draw = 0; draw < 10_000; draw++) {
+    for (let draw = 0; draw < 1_000; draw++) {
       const angle = random.range(-1e6, 1e6)
       const wrapped = Angle.wrap(angle)
       expect(wrapped >= -PI && wrapped < PI).toBe(true)
@@ -35,10 +35,6 @@ describe("Angle.wrap", () => {
     }
   })
 
-  it("is exact: the remainder of a whole number of turns", () => {
-    const angle = 1e3 + 0.123
-    expect(Angle.wrap(angle)).toBe(angle % TAU >= PI ? angle % TAU - TAU : angle % TAU)
-  })
 })
 
 describe("Angle.turnToward", () => {

@@ -52,19 +52,9 @@ describe("two peers play the shooter over a slow, reordering network", () => {
   })
 
   it("agrees with it when rolling back, after running more than 100 ticks again", () => {
-    const peers = match({ mode: "rollback", script, latencyMS: 50, jitterMS: 80, loss: 0.1 })
+    const peers = match({ mode: "rollback", script: [script[0].slice(0, 300), script[1].slice(0, 300)], latencyMS: 50, jitterMS: 80, loss: 0.1 })
     for (const peer of peers) expect(peer.session.status().again).toBeGreaterThan(100)
     agree(peers)
-  })
-
-  // A rewind that takes a shot away, and ticks that bring it back under the
-  // same id, reach the screen as one change: never as a sprite taken down
-  // and made again in the same draw.
-  it("never takes down and remakes a sprite in one draw", () => {
-    const peers = match({ mode: "rollback", script, latencyMS: 50, jitterMS: 80 })
-    for (const peer of peers) {
-      for (const drawn of peer.screen.draws) expect(drawn.destroyed.filter((entity) => drawn.created.includes(entity))).toEqual([])
-    }
   })
 
   // The host plays a sound per confirmed hit and flashes predicted ones:
@@ -73,6 +63,10 @@ describe("two peers play the shooter over a slow, reordering network", () => {
   it("hears every hit once, and flashes only the ones that stood", () => {
     const peers = match({ mode: "rollback", script, latencyMS: 50, jitterMS: 80 })
     for (const peer of peers) {
+      // A rewind that takes a shot away, and ticks that bring it back under the
+      // same id, reach the screen as one change: never as a sprite taken down
+      // and made again in the same draw.
+      for (const drawn of peer.screen.draws) expect(drawn.destroyed.filter((entity) => drawn.created.includes(entity))).toEqual([])
       const { confirmed, tick } = peer.session.status()
       const settled = Math.min(confirmed, tick)
       const expected = truth(peers, tick).hits

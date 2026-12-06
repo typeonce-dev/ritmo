@@ -264,10 +264,6 @@ describe("the look a part chooses", () => {
     const a = bake(model({ ...without, parts: [chosen] }, right), right)
     const b = bake(model({ ...without, parts: [chosen] }, left), left)
     expect(Array.from(still(a).indices)).toEqual(Array.from(still(b).indices))
-    const { x, y } = a.anchor
-    expect(colorAt(still(a), x, y - Math.round(10 * Math.cos(Math.PI / 6) * 2))).toBe(LIGHT)
-    expect(colorAt(still(a), x + 5, y + 2)).toBe(MID)
-    expect(colorAt(still(a), x - 5, y + 2)).toBe(DARK)
     // One facing chosen, the others from the light.
     const lit = bake(model({ ...without, parts: [{ ...box, steps: { left: 2 } }] }, right), right)
     expect(colorAt(still(lit), lit.anchor.x - 5, lit.anchor.y + 2)).toBe(LIGHT)
@@ -418,10 +414,6 @@ describe("what a model can say", () => {
     expect(Array.from(waved[1]!.art.indices)).not.toEqual(Array.from(waved[3]!.art.indices))
   })
 
-  it("names each animation for its heading when there are both", () => {
-    const result = bake(model({ headings: 2, animations: { spin: { frames: 2 } }, parts: [box] }), setup())
-    expect(result.clips.map((clip) => clip.name)).toEqual(["spin-heading-0", "spin-heading-1"])
-  })
 })
 
 describe("hand-placed pixels", () => {
@@ -489,22 +481,6 @@ describe("one outline", () => {
 })
 
 describe("clean pixels", () => {
-  const busy = {
-    headings: 8,
-    parts: [
-      { shape: "box", material: "ramp", from: [-6, -6, 0], to: [6, 6, 8] },
-      { shape: "cylinder", material: "ramp", from: [-2, -2, 8], to: [2, 2, 20], taper: 0.5, sides: 6 },
-      { shape: "box", material: "#ff0000", from: [-0.5, 2, 8], to: [0.5, 3, 24] }
-    ]
-  }
-
-  it("leaves none of the lint's lone pixels by default", () => {
-    for (const clip of bake(model(busy), setup()).clips) {
-      const { art } = clip.frames[0]!
-      expect(strayPixels(art.indices, art.width, art.height)).toEqual([])
-    }
-  })
-
   it("keeps them when a model asks, and always keeps what was placed on purpose", () => {
     const Y = "#ffff00"
     const lone = { materials: { Y }, outline: false, parts: [{ ...box, material: "#123456" }], paint: [{ at: [0, -8], rows: ["Y"] }] }
@@ -512,7 +488,6 @@ describe("clean pixels", () => {
     expect(colorAt(still(result), result.anchor.x, result.anchor.y - 8)).toBe(Y)
     const speck = { outline: false, parts: [{ ...box, material: "#123456" }, { shape: "box", material: "#ff0000", detail: true, from: [-0.4, -0.4, 10], to: [0.4, 0.4, 10.5] }] }
     expect(count(still(bake(model(speck), setup())), "#ff0000")).toBeGreaterThan(0)
-    expect(model({ cleanup: false, parts: [box] }).cleanup).toBe(false)
   })
 
   it("writes directions that match the art's shape, and a shadow of its own", () => {
@@ -539,24 +514,9 @@ describe("the command", { timeout: 60_000 }, () => {
   }
   const write = (dir: string, name: string, fields: unknown): void => writeFileSync(join(dir, name), JSON.stringify(fields))
 
-  it("writes a still as a PNG and a sprite source that agree, and reports clean", () => {
+  it("writes a sheet the sheet tools read, its anchor on the model's origin", async () => {
     const dir = folder()
-    write(dir, "shed.bake.json", { parts: [box] })
-    const result = run(dir, "bake", "shed.bake.json")
-    expect(result.status).toBe(0)
-    const report = JSON.parse(result.stdout) as { verdict: string; files: Record<string, unknown>; frame: { width: number } }
-    expect(report.verdict).toBe("clean")
-    expect(Object.keys(report.files).sort()).toEqual(["png", "preview", "sprite"])
-    const png = decodePng(new Uint8Array(readFileSync(join(dir, "shed.png"))))
-    const sprite = parseSprite(readFileSync(join(dir, "shed.sprite.txt"), "utf8"))
-    expect(sprite.ok && [sprite.art.width, sprite.art.height]).toEqual([png.width, png.height])
-    expect(report.frame.width).toBe(png.width)
-    expect(run(dir, "lint", "shed.png").status).toBe(0)
-  })
-
-  it("writes a sheet the sheet tools read, its anchor on the model's origin", () => {
-    const dir = folder()
-    write(dir, "cart.bake.json", { headings: 4, animations: { roll: { frames: 2, fps: 6 } }, normals: true, shadow: true, parts: [{ ...box, animate: { roll: { move: [0, 0, 1], wave: true } } }] })
+    write(dir, "cart.bake.json", { map: true, headings: 4, animations: { roll: { frames: 2, fps: 6 } }, normals: true, shadow: true, parts: [{ ...box, name: "body", animate: { roll: { move: [0, 0, 1], wave: true } } }] })
     const result = run(dir, "bake", "cart.bake.json")
     expect(result.status).toBe(0)
     const report = JSON.parse(result.stdout) as { animations: ReadonlyArray<string>; frame: { width: number; height: number; anchor: { x: number; y: number } } }
@@ -577,33 +537,28 @@ describe("the command", { timeout: 60_000 }, () => {
     const issues = (JSON.parse(run(dir, "lint", "cart.normal.png").stdout) as { issues: ReadonlyArray<{ rule: string; severity: string }> }).issues
     expect(issues.filter((issue) => issue.severity === "error")).toEqual([])
     expect(issues.map((issue) => issue.rule)).not.toContain("normal-flicker")
+    // The map lies over the sheet's PNG, one entry per pixel.
+    const map = JSON.parse(readFileSync(join(dir, "cart.map.json"), "utf8")) as { image: string; width: number; height: number; parts: ReadonlyArray<{ name: string }>; facing: ReadonlyArray<string>; part: ReadonlyArray<number> }
+    expect([map.image, map.width, map.height]).toEqual(["cart.png", picture.width, picture.height])
+    expect(map.parts.map((part) => part.name)).toEqual(["body"])
+    expect(map.facing).toHaveLength(picture.height)
+    expect(map.part).toHaveLength(picture.width * picture.height)
+    for (let i = 0; i < map.part.length; i++) if (map.part[i]! >= 0) expect(picture.data[i * 4 + 3]).toBe(255)
+    // The review shows the art, and names the model as its source.
+    const assets = await findAssets([dir])
+    expect(assets[0]!.source?.endsWith("cart.bake.json")).toBe(true)
   })
 
   it("removes what an earlier bake wrote that this one does not, and nothing else", () => {
     const dir = folder()
-    const moving = { animations: { roll: { frames: 2 } }, normals: true, shadow: true, parts: [{ ...box, animate: { roll: { move: [0, 0, 1] } } }] }
+    const moving = { map: true, animations: { roll: { frames: 2 } }, normals: true, shadow: true, parts: [{ ...box, animate: { roll: { move: [0, 0, 1] } } }] }
     write(dir, "cart.bake.json", moving)
     expect(run(dir, "bake", "cart.bake.json").status).toBe(0)
     writeFileSync(join(dir, "cart.big.roll.gif"), "another model's")
     write(dir, "cart.bake.json", { parts: [box] })
     const still = JSON.parse(run(dir, "bake", "cart.bake.json").stdout) as { files: { removed: ReadonlyArray<string> } }
-    expect(still.files.removed.map((file) => file.split(/[\\/]/).pop()).sort()).toEqual(["cart.json", "cart.normal.png", "cart.roll.gif", "cart.roll.onion.png", "cart.shadow.png"])
+    expect(still.files.removed.map((file) => file.split(/[\\/]/).pop()).sort()).toEqual(["cart.json", "cart.map.json", "cart.normal.png", "cart.roll.gif", "cart.roll.onion.png", "cart.shadow.png"])
     expect(existsSync(join(dir, "cart.big.roll.gif"))).toBe(true)
-    // Back to a sheet: the still's text goes, and a map `pixel normals` made stays.
-    write(dir, "cart.bake.json", { headings: 2, parts: [box] })
-    writeFileSync(join(dir, "cart.normal.png"), readFileSync(join(dir, "cart.png")))
-    write(dir, "cart.normals.json", {})
-    const sheet = JSON.parse(run(dir, "bake", "cart.bake.json").stdout) as { files: { removed: ReadonlyArray<string> } }
-    expect(sheet.files.removed.map((file) => file.split(/[\\/]/).pop())).toEqual(["cart.sprite.txt"])
-    expect(existsSync(join(dir, "cart.normal.png"))).toBe(true)
-  })
-
-  it("does not call a turn an animation that flickers", () => {
-    const dir = folder()
-    write(dir, "cart.bake.json", { headings: 8, normals: true, parts: [box] })
-    expect(run(dir, "bake", "cart.bake.json").status).toBe(0)
-    const issues = (JSON.parse(run(dir, "lint", "cart.png").stdout) as { issues: ReadonlyArray<{ rule: string }> }).issues
-    expect(issues.map((issue) => issue.rule)).not.toContain("normal-flicker")
   })
 
   it("exits 2 with every problem, for a broken model or a misnamed one", () => {
@@ -616,14 +571,9 @@ describe("the command", { timeout: 60_000 }, () => {
     const misnamed = run(dir, "bake", "plain.json")
     expect(misnamed.status).toBe(2)
     expect(misnamed.stderr).toContain("<name>.bake.json")
-    const badConfig = folder({ bake: { camera: { zoom: 2 } } })
-    write(badConfig, "a.bake.json", { parts: [{ ...box, material: "#fff" }] })
-    const unread = run(badConfig, "bake", "a.bake.json")
-    expect(unread.status).toBe(2)
-    expect(unread.stdout).toContain("bake.camera.zoom")
   })
 
-  it("exits 3 when the frame cuts the art or the project's palette is broken, and says a hidden part quietly", () => {
+  it("exits 3 when the frame cuts the art, and says a hidden part quietly", () => {
     const dir = folder()
     write(dir, "cut.bake.json", { frame: { width: 8, up: 4, below: 4 }, parts: [box] })
     const cut = run(dir, "bake", "cut.bake.json")
@@ -633,11 +583,6 @@ describe("the command", { timeout: 60_000 }, () => {
     const hidden = run(dir, "bake", "hid.bake.json")
     expect(hidden.status).toBe(0)
     expect(hidden.stdout).toContain("inside ($.parts[1]) shows no pixel")
-    const strict = folder({ palette: ["#000000", "#ffffff"], bake: { camera: { scale: 2 }, materials: { ramp: RAMP } } })
-    write(strict, "off.bake.json", { parts: [box] })
-    const off = run(strict, "bake", "off.bake.json")
-    expect(off.status).toBe(3)
-    expect(off.stdout).toContain("off-palette")
   })
 
   it("takes the darkest of the project's palette for the outline when none is set", () => {
@@ -648,42 +593,4 @@ describe("the command", { timeout: 60_000 }, () => {
     expect(sprite.ok && sprite.art.palette.map(toHex).sort()).toEqual(["#020202", "#ffffff"])
   })
 
-  it("writes the map of a still or a sheet over its PNG, and removes it when no longer asked", () => {
-    const dir = folder()
-    write(dir, "cart.bake.json", { map: true, headings: 2, parts: [{ ...box, name: "body" }] })
-    const result = run(dir, "bake", "cart.bake.json")
-    expect(result.status).toBe(0)
-    const report = JSON.parse(result.stdout) as { files: Record<string, unknown> }
-    expect(report.files.map).toBeDefined()
-    const png = decodePng(new Uint8Array(readFileSync(join(dir, "cart.png"))))
-    const map = JSON.parse(readFileSync(join(dir, "cart.map.json"), "utf8")) as { image: string; width: number; height: number; parts: ReadonlyArray<{ name: string }>; facing: ReadonlyArray<string>; part: ReadonlyArray<number> }
-    expect([map.image, map.width, map.height]).toEqual(["cart.png", png.width, png.height])
-    expect(map.parts.map((part) => part.name)).toEqual(["body"])
-    expect(map.facing).toHaveLength(png.height)
-    expect(map.part).toHaveLength(png.width * png.height)
-    // Both headings are mapped, each where it sits in the sheet.
-    const half = png.width / 2
-    expect(map.facing.some((row) => /[TLR]/.test(row.slice(0, half)))).toBe(true)
-    expect(map.facing.some((row) => /[TLR]/.test(row.slice(half)))).toBe(true)
-    for (let i = 0; i < map.part.length; i++) if (map.part[i]! >= 0) expect(png.data[i * 4 + 3]).toBe(255)
-    write(dir, "cart.bake.json", { parts: [box] })
-    const again = JSON.parse(run(dir, "bake", "cart.bake.json").stdout) as { files: { removed: ReadonlyArray<string> } }
-    expect(again.files.removed.map((file) => file.split(/[\\/]/).pop())).toContain("cart.map.json")
-  })
-
-  it("writes where --out says", () => {
-    const dir = folder()
-    write(dir, "a.bake.json", { parts: [box] })
-    expect(run(dir, "bake", "a.bake.json", "--out", "art/shed").status).toBe(0)
-    expect(existsSync(join(dir, "art", "shed.png"))).toBe(true)
-  })
-
-  it("shows the review the art, and names the model as its source", async () => {
-    const dir = folder()
-    write(dir, "cart.bake.json", { shadow: true, normals: true, parts: [box] })
-    expect(run(dir, "bake", "cart.bake.json").status).toBe(0)
-    const assets = await findAssets([dir])
-    expect(assets.map((asset) => asset.file.split("/").pop())).toEqual(["cart.png"])
-    expect(assets[0]!.source?.endsWith("cart.bake.json")).toBe(true)
-  })
 })

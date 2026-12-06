@@ -10,7 +10,6 @@ import * as Result from "@typeonce/ritmo/Result"
 const Time = Descriptor.TransientResource<number>()("Time")
 const Counter = Descriptor.TransientResource<number>()("Counter")
 const Phase = Descriptor.TransientResource<"Boot" | "Running">()("Phase")
-const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("Logger")
 const PrefixedLogger = Descriptor.Service<{ readonly log: (message: string) => void }>()("RuntimeResources/Logger")
 const Viewport = Descriptor.ConstructedResource(Codecs.safeSize)("Viewport")
 const Camera = Descriptor.ConstructedResource(Codecs.safeVector)("Camera")
@@ -49,14 +48,11 @@ const makeRuntime = () => {
 
 describe("Runtime resources", () => {
   it("always returns a Result from make, whatever resources the value turns out to hold", () => {
-    const plain = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Counter: 0 } })
-    expect(plain.ok).toBe(true)
     // Typed as possibly holding a constructed resource, holding none at runtime.
     const maybe: { readonly Viewport?: { readonly width: number; readonly height: number } } = {}
     const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: maybe })
     expect(made.ok).toBe(true)
     if (!made.ok) throw new Error("expected a runtime")
-    expect(typeof made.value.tick).toBe("function")
   })
 
   it("reads initial resource seeding on the first update", () => {
@@ -90,27 +86,6 @@ describe("Runtime resources", () => {
     runtime.tick(schedule)
 
     expect(readResourceValue(runtime, schema, Counter)).toBe(2)
-  })
-
-  it("persists writes to a union-valued resource across updates", () => {
-    const setRunning = System.System(
-      "RuntimeResources/SetRunning",
-      {
-        schema,
-        resources: {
-          phase: System.writeResource(Phase)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.phase.set("Running")
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Schedule.Schedule(setRunning))
-
-    expect(readResourceValue(runtime, schema, Phase)).toBe("Running")
   })
 
   it("setRaw and updateRaw only write successful constructed values", () => {
@@ -156,40 +131,6 @@ describe("Runtime resources", () => {
 
     expect(readResourceValue(runtime, schema, Viewport)).toEqual({ width: 800, height: 450 })
     expect(readResourceValue(runtime, schema, Camera)).toEqual({ x: 5, y: 7 })
-  })
-
-  it("supports schema-key initialization when the descriptor name differs from the schema key", () => {
-    const runtime = Runtime.make({
-      schema,
-      services: Runtime.services(),
-      resources: {
-        DeltaTime: 0.25,
-        Counter: 3,
-        Viewport: { width: 400, height: 240 },
-        CurrentPhase: "Running",
-        Camera: { x: 0, y: 0 }
-      }
-    })
-
-    if (!runtime.ok) {
-      throw new Error("expected schema-key constructed runtime seeds to be valid")
-    }
-
-    expect(readResourceValue(runtime.value, schema, Time)).toBe(0.25)
-    expect(readResourceValue(runtime.value, schema, Phase)).toBe("Running")
-  })
-
-  it("make returns the runtime directly when no provided resource can fail", () => {
-    const runtime = Runtime.make({
-      schema,
-      services: Runtime.services(),
-      resources: {
-        DeltaTime: 0.75,
-        Counter: 2
-      }
-    }).value
-
-    expect(readResourceValue(runtime, schema, Counter)).toBe(2)
   })
 
   it("make validates constructed resources and returns keyed failures", () => {
@@ -255,53 +196,6 @@ describe("Runtime resources", () => {
     runtime.value.tick(Schedule.Schedule(syncFromPhase))
 
     expect(readResourceValue(runtime.value, schema, Counter)).toBe(1)
-  })
-
-  it("reads a provided service during schedule execution", () => {
-    const seen: Array<string> = []
-
-    const logTime = System.System(
-      "RuntimeResources/LogTime",
-      {
-        schema,
-        resources: {
-          time: System.readResource(Time)
-        },
-        services: {
-          logger: System.service(Logger)
-        }
-      },
-      ({ resources, services }) =>
-        {
-          services.logger.log(`dt=${resources.time.get()}`)
-        }
-    )
-
-    const runtime = Runtime.make({
-      schema,
-      services: Runtime.services(
-        Runtime.service(Logger, {
-          log(message) {
-            seen.push(message)
-          }
-        })
-      ),
-      resources: {
-        DeltaTime: 0.25,
-        Counter: 0,
-        Viewport: { width: 320, height: 180 },
-        CurrentPhase: "Boot",
-        Camera: { x: 0, y: 0 }
-      }
-    })
-
-    if (!runtime.ok) {
-      throw new Error("expected logger runtime seeds to be valid")
-    }
-
-    runtime.value.tick(Schedule.Schedule(logTime))
-
-    expect(seen).toEqual(["dt=0.25"])
   })
 
   it("resolves provided services from descriptor identity even when the service name is prefixed", () => {

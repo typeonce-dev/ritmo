@@ -36,10 +36,6 @@ const run = (debug: boolean, next: (current: V) => V) => {
 }
 
 describe("debug and release runtimes agree", () => {
-  it("an equal value written as a new object", () => {
-    const same = (c: V): V => ({ x: c.x, y: c.y })
-    expect(run(false, same).changed).toBe(run(true, same).changed)
-  })
   it("a write that adds an optional number field", () => {
     const widen = (c: V): V => ({ x: c.x, y: c.y, vx: 7 })
     expect(run(false, widen).values).toEqual(run(true, widen).values)

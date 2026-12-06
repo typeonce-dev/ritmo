@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { Clock, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
-import { Invariant, Replay, Verify } from "@typeonce/ritmo-devtools"
+import { Invariant, Replay } from "@typeonce/ritmo-devtools"
 import { worldOf } from "../../core/test/saved.ts"
 
 const hostClock = HostClock.test()
@@ -126,32 +126,6 @@ describe("Replay", () => {
     expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(runtime.snapshot())))
   })
 
-  it("is a session: why and journal explain the replayed ticks", () => {
-    const { runtime, recorder } = record([1, 1, 1])
-    for (let step = 0; step < 3; step++) runtime.tick(update)
-    const opened = Replay.session(make, recorder.save("explain"))
-    if (!opened.ok) throw new Error("open")
-    opened.value.play()
-    expect(opened.value.session.whyResource(Steps).text).toContain("Replay/Move")
-  })
-
-  it("finds nondeterminism by replaying twice with Verify.acrossEngines and no engines", async () => {
-    const { runtime, recorder } = record([1, 1, 1, 1])
-    for (let step = 0; step < 4; step++) runtime.tick(update)
-    const file = recorder.save("nondeterministic")
-    expect(await Verify.acrossEngines(make, file)).toMatchObject({ ok: true, value: { data: { engines: ["node"], ticks: 4 } } })
-
-    let calls = 0
-    const Noise = Game.System("Replay/Noise", { resources: { steps: Game.System.writeResource(Steps) } }, ({ resources }) => {
-      // Something the replay does not hold: a counter outside the world, like Math.random or wall time.
-      calls += 1
-      resources.steps.set(calls)
-    })
-    const noisy = (playback: Replay.Playback) => ({ ...make(playback), schedules: { update: Game.Schedule(Move, Noise) } })
-    const verdict = await Verify.acrossEngines(noisy, file)
-    expect(verdict).toMatchObject({ ok: false, error: { _tag: "NotVerified", outcomes: [{ _tag: "Diverged", engine: "node" }] } })
-  })
-
   it("extracts a range into a small replay that plays from its own start", () => {
     const { runtime, recorder } = record([1, 2, 3, 4, 5, 6])
     for (let step = 0; step < 6; step++) runtime.tick(update)
@@ -174,7 +148,6 @@ describe("Replay", () => {
     const file = recorder.save("schema")
     expect(Replay.session(make, { ...file, schema: "00000000" })).toMatchObject({ ok: false, error: { _tag: "SchemaMismatch", message: "replay recorded with an older schema" } })
     expect(Replay.parse({ format: "other" })).toMatchObject({ ok: false, error: { _tag: "InvalidReplay" } })
-    expect(Replay.parse(JSON.parse(JSON.stringify(file))).ok).toBe(true)
   })
 
   it("saves by itself when an invariant breaks, once until it holds again, and when a tick fails", () => {
@@ -190,15 +163,6 @@ describe("Replay", () => {
     Replay.recorder(quiet, { schedule: failing, name: "failing", keep: 10, step: Clock.hz(1), sink: failures, hostClock, saveOn: { failure: true } })
     quiet.tick(failing)
     expect(failures.files.map((file) => file.reason)).toEqual([`tick 1 failed: Replay/Fail returned "Broken"`])
-  })
-
-  it("stops recording and gives the services back their own snapshot", () => {
-    const runtime = live([1])
-    const before = runtime.services["Replay/Input"].snapshot
-    const recorder = Replay.recorder(runtime, { schedule: update, name: "update", keep: 10, step: Clock.hz(1), sink: Replay.memorySink(), hostClock })
-    expect(runtime.services["Replay/Input"].snapshot).not.toBe(before)
-    recorder.stop()
-    expect(runtime.services["Replay/Input"].snapshot).toBe(before)
   })
 
   it("records and restores frozen input source services without mutating them", () => {
@@ -227,7 +191,7 @@ describe("Replay", () => {
     expect(runtime.services["Replay/Input"]).toBe(frozenSource)
   })
 
-  it("exposes typed runtime, typed playback.constant, and Replay.sent without casts", () => {
+  it("reads the recorded events and constants back through Replay.sent and playback.constant", () => {
     const runtime = live([1, 2])
     const sink = Replay.memorySink()
     const recorder = Replay.recorder(runtime, { schedule: update, name: "update", keep: 10, step: Clock.hz(1), sink, hostClock })

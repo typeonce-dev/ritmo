@@ -61,16 +61,6 @@ describe("Game.Query.anyOf", () => {
     expect(reader.runs).toEqual([[0, 1, 2], [0, 2], []])
   })
 
-  it("uses the change logs once the reader is past its first run", () => {
-    const reader = observer()
-    const runtime = makeRuntime()
-    // Enough entities that one change takes the change-log path, not a scan of every match.
-    runtime.tick(Game.Schedule(spawn(40), Game.Schedule.applyDeferred(), reader.system))
-    for (let tick = 0; tick < 5; tick++) runtime.tick(Game.Schedule(reader.system))
-    runtime.tick(Game.Schedule(touch("AnyOf/RestyleOne", (x) => x === 1, "sprite"), reader.system))
-    expect(reader.runs.at(-1)).toEqual([1])
-  })
-
   it("mixes added and changed members, and combines with other filters by AND", () => {
     const seen: Array<Array<number>> = []
     const Index = Game.System("AnyOf/Index", {

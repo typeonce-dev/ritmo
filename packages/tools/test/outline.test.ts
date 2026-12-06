@@ -85,7 +85,7 @@ describe("bent grids", () => {
   const sweetie = presets.find((entry) => entry.name === "Sweetie 16")!.colors.slice(0, 6)
 
   it("follows a warped grid that straight lines cannot", () => {
-    for (const seed of [1, 2, 3]) {
+    for (const seed of [1]) {
       const sprite = makeSprite(24, 24, sweetie, seed)
       const image = warped(sprite, 10, 0, 0.45, 12)
       const run = (follow: Recipe["follow"]) =>

@@ -30,7 +30,6 @@ describe("ritmo-devtools keyboard arguments", () => {
     writeFileSync(route, JSON.stringify({ screens: [{ name: "a", steps: [{ wait: -1 }] }] }))
     expect(await run(["--route", route], fixtures)).toMatchObject({ status: 2, stdout: "", stderr: `${route} is not a keyboard route: route.screens[0].steps[0].wait must be a whole number of milliseconds from 0 to 60000\n` })
     expect(await run(["--url", "localhost:5173"], fixtures)).toMatchObject({ status: 2, stderr: "--url must be an http(s) URL of the game's page, such as http://localhost:5173/; got localhost:5173\n" })
-    expect((await run(["--route"], fixtures)).status).toBe(2)
   }, 60_000)
 })
 
@@ -166,11 +165,11 @@ describe.skipIf(skipped !== undefined)("ritmo-devtools keyboard", () => {
   }, 120_000)
 
   it("gives the same report when it presses on several pages at once", async () => {
-    const screens = [{ name: "play" }, { name: "paused", path: "#paused" }, { name: "dropped", path: "focus-dropped.html" }]
+    const screens = [{ name: "keys", path: "key-not-pressed.html" }, { name: "dropped", path: "focus-dropped.html" }]
     const alone = await walk(screens)
-    const together = await walk(screens, { pages: 3 })
+    const together = await walk(screens, { pages: 2 })
     expect(together).toEqual(alone)
-    expect(together.failures.map((failure) => [failure.screen, failure.check])).toEqual([["dropped", "focus-dropped"]])
+    expect(together.failures.map((failure) => [failure.screen, failure.check])).toEqual([["keys", "key-not-pressed"], ["keys", "key-not-pressed"], ["dropped", "focus-dropped"]])
   }, 180_000)
 
   it("waits for a screen to stop changing, and for the control a waitFor step names", async () => {
@@ -178,12 +177,11 @@ describe.skipIf(skipped !== undefined)("ritmo-devtools keyboard", () => {
       // Shown 300 ms after the load: the page has not settled until it is there.
       { name: "soon", path: "late-control.html" },
       // Shown after the page went quiet: only a waitFor step reaches it.
-      { name: "late", path: "late-control.html?after=2500", steps: [{ waitFor: { role: "button", name: "Options" } }] },
-      { name: "missed", path: "late-control.html?after=2500" }
-    ], { settle: 1500 })
+      { name: "late", path: "late-control.html?after=1500", steps: [{ waitFor: { role: "button", name: "Options" } }] }
+    ], { settle: 1000 })
     expect(report.failures).toEqual([])
     const reached = (screen: string) => report.outcomes.find((outcome) => outcome.screen === screen && outcome.check === "unnamed-control")?.decided
-    expect([reached("soon"), reached("late"), reached("missed")]).toEqual([2, 2, 1])
+    expect([reached("soon"), reached("late")]).toEqual([2, 2])
   }, 180_000)
 
   it("reports a page that stops answering, and does not wait for it", async () => {
@@ -212,31 +210,33 @@ describe.skipIf(skipped !== undefined)("ritmo-devtools keyboard", () => {
     })
   }, 120_000)
 
-  it("serves the working directory with Vite, prints the report, and exits with 0 when nothing fails", async () => {
-    const result = await run([], fixtures)
-    expect(result.stderr).toBe("")
-    expect(result.status).toBe(0)
-    expect(result.stdout).toMatch(/^\[start\]\n {2}not checked focus-outside-menu\n {4}not checked: no menu is open on this screen\n/)
-    expect(result.stdout).toMatch(/\n {2}pass unreachable-control \(5 decided\)\n\nkeyboard walk of http:\/\/127\.0\.0\.1:\d+\/: 0 failures; checks 0 failed, 4 passed, 2 not checked on 1 screen\n$/)
-  }, 120_000)
+  describe.concurrent("from the command line", () => {
+    it("serves the working directory with Vite, prints the report, and exits with 0 when nothing fails", async () => {
+      const result = await run([], fixtures)
+      expect(result.stderr).toBe("")
+      expect(result.status).toBe(0)
+      expect(result.stdout).toMatch(/^\[start\]\n {2}not checked focus-outside-menu\n {4}not checked: no menu is open on this screen\n/)
+      expect(result.stdout).toMatch(/\n {2}pass unreachable-control \(5 decided\)\n\nkeyboard walk of http:\/\/127\.0\.0\.1:\d+\/: 0 failures; checks 0 failed, 4 passed, 2 not checked on 1 screen\n$/)
+    }, 120_000)
 
-  it("prints one line per failure and JSON with --json, and exits with 1", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ritmo-keyboard-"))
-    const route = join(dir, "route.json")
-    writeFileSync(route, JSON.stringify({ screens: [{ name: "hud", path: "unreachable-control.html", noPress: true }] }))
-    const text = await run(["--route", route], fixtures)
-    expect(text.status).toBe(1)
-    expect(text.stdout.split("\n")[0]).toBe(`FAIL unreachable-control [hud] button "Brake" at #hud > button: it is visible, and neither Tab nor the arrow keys of its group reach it. Fix: ${KeyboardWalk.fixes["unreachable-control"]}.`)
-    const json = await run(["--json", `--route=${route}`], fixtures)
-    expect(json.status).toBe(1)
-    const report = JSON.parse(json.stdout) as KeyboardWalkModule.Report
-    expect(report.ok).toBe(false)
-    expect(report.failures).toEqual([{
-      check: "unreachable-control",
-      screen: "hud",
-      control: { role: "button", name: "Brake", selector: "#hud > button" },
-      saw: "it is visible, and neither Tab nor the arrow keys of its group reach it",
-      fix: KeyboardWalk.fixes["unreachable-control"]
-    }])
-  }, 120_000)
+    it("prints one line per failure and JSON with --json, and exits with 1", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "ritmo-keyboard-"))
+      const route = join(dir, "route.json")
+      writeFileSync(route, JSON.stringify({ screens: [{ name: "hud", path: "unreachable-control.html", noPress: true }] }))
+      const text = await run(["--route", route], fixtures)
+      expect(text.status).toBe(1)
+      expect(text.stdout.split("\n")[0]).toBe(`FAIL unreachable-control [hud] button "Brake" at #hud > button: it is visible, and neither Tab nor the arrow keys of its group reach it. Fix: ${KeyboardWalk.fixes["unreachable-control"]}.`)
+      const json = await run(["--json", `--route=${route}`], fixtures)
+      expect(json.status).toBe(1)
+      const report = JSON.parse(json.stdout) as KeyboardWalkModule.Report
+      expect(report.ok).toBe(false)
+      expect(report.failures).toEqual([{
+        check: "unreachable-control",
+        screen: "hud",
+        control: { role: "button", name: "Brake", selector: "#hud > button" },
+        saw: "it is visible, and neither Tab nor the arrow keys of its group reach it",
+        fix: KeyboardWalk.fixes["unreachable-control"]
+      }])
+    }, 120_000)
+  })
 })

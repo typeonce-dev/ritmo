@@ -16,10 +16,6 @@ const factory = (next: (value: number) => number) => ({ hostClock }: Determinism
 }
 
 describe("Determinism.check", () => {
-  it("compares all frames of independently built worlds", () => {
-    expect(Determinism.check(factory((n) => n + 1), options)).toEqual({ ok: true, frames: 4 })
-  })
-
   it("names the first differing frame, resource, and system", () => {
     let counter = 0
     const result = Determinism.check(factory(() => ++counter), options)

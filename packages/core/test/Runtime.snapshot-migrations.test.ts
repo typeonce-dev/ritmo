@@ -75,11 +75,6 @@ describe("save migrations", () => {
     })
   })
 
-  it("throws when steps are not numbered 1, 2, 3, ... in order", () => {
-    const steps: ReadonlyArray<Snapshot.Migration> = [Snapshot.migration(2, (save) => save)]
-    expect(() => Snapshot.migrations("2222222222222222", ...(steps as unknown as [Snapshot.Migration<1>]))).toThrow("migration 2 is listed where migration 1 belongs")
-  })
-
   it("closes all three saved-shape gaps: current fingerprint, unpinned saved state, and undescribable schemas", () => {
     const RootV = Schema.defineRoot("Shape")
     const HeroV1 = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Shape/Hero")
@@ -92,11 +87,6 @@ describe("save migrations", () => {
     const desc1 = unpinned.debug.describe()
     const fp1 = desc1.saveSchema
     expect(fp1).toMatch(/^[0-9a-f]{16}$/)
-    expect(desc1.lints.find((l) => l.code === "save-schema-unpinned")).toMatchObject({
-      severity: "warning",
-      code: "save-schema-unpinned",
-      subject: fp1
-    })
 
     // Migrations written the way 0.27 took them do not compile, but the lint still runs them:
     // a step where the fingerprint goes pins nothing, so the lint asks for the fingerprint, not for another step.

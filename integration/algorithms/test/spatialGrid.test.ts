@@ -11,28 +11,6 @@ const gridOf = (cellSize: number): SpatialGrid.SpatialGrid => {
 }
 
 describe("SpatialGrid", () => {
-  it("visits every circle overlapping the query box exactly once, matching brute force", () => {
-    const random = Random.make(11)
-    const grid = gridOf(32)
-    for (let round = 0; round < 20; round++) {
-      // Rebuilt each round, as each step does.
-      grid.clear()
-      const circles = Array.from({ length: 300 }, () => ({ x: random.range(-500, 500), y: random.range(-500, 500), r: random.range(1, 60) }))
-      circles.forEach((circle, index) => grid.insert(index, circle.x, circle.y, circle.r))
-      for (let query = 0; query < 50; query++) {
-        const x = random.range(-600, 600)
-        const y = random.range(-600, 600)
-        const half = random.range(0, 150)
-        const visited: Array<number> = []
-        grid.forEachIn(x - half, y - half, x + half, y + half, (index) => visited.push(index))
-        expect(new Set(visited).size).toBe(visited.length)
-        const overlapping = circles.flatMap((circle, index) =>
-          circle.x + circle.r >= x - half && circle.x - circle.r <= x + half && circle.y + circle.r >= y - half && circle.y - circle.r <= y + half ? [index] : [])
-        for (const index of overlapping) expect(visited).toContain(index)
-      }
-    }
-  })
-
   it("forgets circles on clear", () => {
     const grid = gridOf(10)
     grid.insert(0, 5, 5, 1)

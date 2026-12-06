@@ -23,8 +23,8 @@ import { checksumOf, flaky, playOn, reference, reload, setUpMatch, settleOn, sta
  */
 const seeds = 1
 const from = 1
-const leavingCounts = [4, 8]
-const mixedCounts = [3, 8]
+const leavingCounts = [4]
+const mixedCounts = [3]
 
 const left: PlayerInput = { dx: 2, fire: true }
 

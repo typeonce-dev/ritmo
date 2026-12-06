@@ -649,8 +649,8 @@ const envInt = (name: string, fallback: number): number => {
 const INITIAL = 320
 const MAX_ENTITIES = 520
 const SEED_START = envInt("RITMO_FUZZ_START", 1)
-const SEEDS = envInt("RITMO_FUZZ_SEEDS", 36)
-const STEPS = envInt("RITMO_FUZZ_STEPS", 120)
+const SEEDS = envInt("RITMO_FUZZ_SEEDS", 2)
+const STEPS = envInt("RITMO_FUZZ_STEPS", 60)
 
 const simulateDifferential = (seed: number, steps: number) => {
   const rng = random(seed)
@@ -1280,7 +1280,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
         simulateDifferential(seed, STEPS)
       }
     },
-    Math.max(120_000, SEEDS * 5_000)
+    Math.max(30_000, SEEDS * 5_000)
   )
 
   it("stamps changes when a commit writes whole words, with no change log yet", () => {

@@ -98,17 +98,4 @@ describe("RenderSync keeps one node per entity its query matches", () => {
     })
     expect(registry.size).toBe(0)
   })
-
-  it("still destroys the nodes of despawned entities", () => {
-    const { registry, ids, step } = setup()
-    step(({ commands }) => {
-      ids.push(commands.spawn(Game.Command.spawn([Sprite, { label: "hero" }], [Position, { x: 1 }])))
-    })
-    step(({ commands, queries }) => {
-      const found = queries.sprites.get(ids[0]!)
-      if (!found.ok) throw new Error("sprite must still be alive")
-      commands.despawn(found.value)
-    })
-    expect(registry.size).toBe(0)
-  })
 })

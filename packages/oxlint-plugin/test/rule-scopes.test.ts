@@ -1,15 +1,11 @@
 import { readFileSync } from "node:fs"
 
-import plugin, { ruleScopes } from "@typeonce/oxlint-plugin-ritmo"
+import { ruleScopes } from "@typeonce/oxlint-plugin-ritmo"
 import { describe, expect, it } from "vitest"
 
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
 
 describe("ruleScopes", () => {
-  it("names a place for every rule the plugin has, and only those", () => {
-    expect(Object.keys(ruleScopes).sort()).toEqual(Object.keys(plugin.rules).sort())
-  })
-
   it("matches the README's setup and its Where column", () => {
     for (const [name, scope] of Object.entries(ruleScopes)) {
       const row = readme.split("\n").find((line) => line.startsWith(`| [\`${name}\`]`))

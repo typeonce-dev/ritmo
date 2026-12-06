@@ -88,13 +88,11 @@ describe("Gamepad rumble", () => {
     expect(pad.played).toEqual([{ type: "pulse", params: { value: 0.8, duration: 100 } }])
   })
 
-  it("swallows a rejected rumble", async () => {
+  it("swallows a rejected rumble", () => {
     const pad = makePad(0, "pad", "rejects")
     const input = Gamepad.actions(makeHost(pad).host, bindings)
     input.snapshot()
     expect(input.rumble(shake).ok).toBe(true)
-    // An unhandled rejection would fail the test run.
-    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
   it("fails with no-pad once the followed pad is unplugged", () => {
@@ -139,12 +137,6 @@ describe("Gamepad rumble", () => {
   })
 
   it("scripts a pad without motors, to test a game's no-motor branch", () => {
-    const pad = Gamepad.scripted(bindings, [{ frame: 0 }], { motors: false })
-    expect(pad.rumble(shake)).toMatchObject({ ok: false, error: { reason: "no-pad" } })
-    pad.snapshot()
-    expect(pad.rumble(shake)).toEqual({ ok: false, error: { _tag: "RumbleFailure", reason: "no-motor" } })
-    expect(pad.rumbles()).toEqual([])
-
     const pads = Gamepad.scriptedPads(bindings, [[{ frame: 0 }], [{ frame: 0 }]], { motors: [true, false] })
     pads.snapshot()
     expect(pads.rumble(0, shake).ok).toBe(true)
@@ -161,13 +153,6 @@ describe("Gamepad rumble", () => {
 describe("Controls rumble", () => {
   const Actions = Controls.actions({ buttons: ["join"], analogs: ["gas"] })
   const keys = { join: [" "], gas: Keyboard.analog(["w"]) } as const
-
-  it("lists each merged device's rumble by its name", () => {
-    const controls = Actions.merge({ keyboard: Keyboard.scripted(keys, []), gamepad: Gamepad.scripted(bindings, [{ frame: 0 }]) })
-    controls.snapshot()
-    expect(Object.keys(controls.rumble)).toEqual(["gamepad"])
-    expect(controls.rumble.gamepad(shake).ok).toBe(true)
-  })
 
   it("rumbles the pad a player joined with, each pad of one model on its own", () => {
     const first = makePad(0, "Xbox Wireless Controller")

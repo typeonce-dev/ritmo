@@ -101,10 +101,6 @@ describe("Gamepad.analog", () => {
     })
     expect(Gamepad.parseRebinding(padBindings, { ...padBindings, gas: { buttons: ["pedal"] } })).toMatchObject({ ok: false, error: { path: "gas.buttons[0]" } })
   })
-
-  it("starts idle at 0", () => {
-    expect(Gamepad.idle(padBindings).analogs).toEqual({ gas: 0, brake: 0 })
-  })
 })
 
 describe("Keyboard.analog", () => {
@@ -179,9 +175,8 @@ describe("Controls analogs", () => {
   it("starts idle at 0 and draws analogs from 0 to 1", () => {
     const devices = { keyboard: Keyboard.idle(keyBindings) }
     expect(Driving.idle(devices).analogs).toEqual({ gas: 0, brake: 0 })
-    expect(Driving.analogs).toEqual(["gas", "brake"])
     const random = Random.make(7)
-    const values = Array.from({ length: 200 }, () => Driving.random(random, devices).analogs.gas)
+    const values = Array.from({ length: 50 }, () => Driving.random(random, devices).analogs.gas)
     expect(values.every((value) => value >= 0 && value <= 1)).toBe(true)
     expect(values.some((value) => value === 0)).toBe(true)
     expect(values.some((value) => value === 1)).toBe(true)

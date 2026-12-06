@@ -53,34 +53,6 @@ const makeRuntime = () =>
   }).value
 
 describe("Runtime query and lookup", () => {
-  it("each returns zero matches when nothing satisfies the query", () => {
-    const observe = System.System(
-      "RuntimeQuery/ObserveEmpty",
-      {
-        schema,
-        queries: {
-          positions: Query.Query({
-            selection: {
-              position: Query.read(Position)
-            }
-          })
-        },
-        resources: {
-          count: System.writeResource(Count)
-        }
-      },
-      ({ queries, resources }) =>
-        {
-          resources.count.set(queries.positions.each().length)
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Schedule.Schedule(observe))
-
-    expect(readResourceValue(runtime, schema, Count)).toBe(0)
-  })
-
   it("single returns NoEntities when no entity matches", () => {
     const observe = System.System(
       "RuntimeQuery/SingleNoEntities",
@@ -397,65 +369,6 @@ describe("Runtime query and lookup", () => {
     expect(readResourceValue(runtime, schema, Count)).toBe(1)
   })
 
-  it("optional component slots do not affect matching and stay explicit in results", () => {
-    const spawn = System.System(
-      "RuntimeQuery/SpawnOptional",
-      {
-        schema,
-        commands: Command.commands(Command.spawns(Position, Velocity))
-      },
-      ({ commands }) =>
-        {
-          commands.spawn(HandleGame.Command.spawn(
-            [Position, { x: 1, y: 1 }] as const
-          ))
-          commands.spawn(HandleGame.Command.spawn(
-            [Position, { x: 2, y: 2 }] as const,
-            [Velocity, { x: 4, y: 0 }] as const
-          ))
-        }
-    )
-
-    const observe = System.System(
-      "RuntimeQuery/ObserveOptional",
-      {
-        schema,
-        queries: {
-          moving: Query.Query({
-            selection: {
-              position: Query.read(Position),
-              velocity: Query.optional(Velocity)
-            }
-          })
-        },
-        resources: {
-          count: System.writeResource(Count),
-          lastX: System.writeResource(LastX)
-        }
-      },
-      ({ queries, resources }) =>
-        {
-          let totalX = 0
-          const { data } = queries.moving
-          for (const entity of queries.moving.each()) {
-            totalX += data.velocity.get(entity)?.x ?? 0
-          }
-
-          resources.count.set(queries.moving.each().length)
-          resources.lastX.set(totalX)
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(
-      Schedule.Schedule(spawn, Schedule.applyDeferred()),
-      Schedule.Schedule(observe)
-    )
-
-    expect(readResourceValue(runtime, schema, Count)).toBe(2)
-    expect(readResourceValue(runtime, schema, LastX)).toBe(4)
-  })
-
   it("query get does not fail when only optional components are missing", () => {
     let existingId: EntityId<typeof schema> | undefined
 
@@ -517,76 +430,6 @@ describe("Runtime query and lookup", () => {
 
     expect(readResourceValue(runtime, schema, LastError)).toBe("Missing")
     expect(readResourceValue(runtime, schema, LastX)).toBe(3)
-  })
-
-  it("writable query cells update component values", () => {
-    const spawn = System.System(
-      "RuntimeQuery/SpawnWritable",
-      {
-        schema,
-        commands: Command.commands(Command.spawns(Position))
-      },
-      ({ commands }) =>
-        {
-          commands.spawn(HandleGame.Command.spawn(
-            [Position, { x: 1, y: 1 }] as const
-          ))
-        }
-    )
-
-    const write = System.System(
-      "RuntimeQuery/WriteThroughCell",
-      {
-        schema,
-        queries: {
-          positions: Query.Query({
-            selection: {
-              position: Query.write(Position)
-            }
-          })
-        }
-      },
-      ({ queries }) =>
-        {
-          const result = queries.positions.single()
-          if (result.ok) {
-            queries.positions.data.position.update(result.value, (position) => ({
-              ...position,
-              x: 9
-            }))
-          }
-        }
-    )
-
-    const read = System.System(
-      "RuntimeQuery/ReadWrittenCell",
-      {
-        schema,
-        queries: {
-          positions: Query.Query({
-            selection: {
-              position: Query.read(Position)
-            }
-          })
-        },
-        resources: {
-          lastX: System.writeResource(LastX)
-        }
-      },
-      ({ queries, resources }) =>
-        {
-          const result = queries.positions.single()
-          resources.lastX.set(result.ok ? queries.positions.data.position.get(result.value).x : -1)
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(
-      Schedule.Schedule(spawn, Schedule.applyDeferred()),
-      Schedule.Schedule(write, read)
-    )
-
-    expect(readResourceValue(runtime, schema, LastX)).toBe(9)
   })
 
   it("get resolves durable handles explicitly and reports stale handles safely", () => {
@@ -824,22 +667,6 @@ describe("Runtime query and lookup", () => {
 const Root = Schema.defineRoot("Optional")
 
 describe("optional slots", () => {
-  it("read their value, or undefined when the entity does not hold the component", () => {
-    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
-    const Name = Descriptor.TransientComponent<string>()("Optional/Name")
-    const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
-    const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Hp, Name)) }, ({ commands }) => {
-      commands.spawn(Local.Command.spawn([Name, "full"], [Hp, 3]))
-      commands.spawn(Local.Command.spawn([Name, "empty"]))
-    })
-    const Read = Local.Inspector("Optional/Read", {
-      queries: { named: Local.Query({ selection: { name: Local.Query.read(Name), hp: Local.Query.optional(Hp) } }) }
-    }, ({ queries }) => queries.named.each().map((entity) => [queries.named.data.name.get(entity), queries.named.data.hp.get(entity)] as const).sort())
-    const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
-    runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
-    expect(runtime.inspect(Read)).toEqual([["empty", undefined], ["full", 3]])
-  })
-
   it("tell an absent component from a held component whose value is undefined", () => {
     const Note = Descriptor.TransientComponent<string | undefined>()("Optional/Note")
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")

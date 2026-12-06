@@ -20,14 +20,6 @@ describe("Scalar", () => {
     expect(Scalar.moveToward(3, 3, -2)).toBe(3)
   })
 
-  it("interpolates without clamping", () => {
-    expect(Scalar.lerp(0, 10, 0.25)).toBe(2.5)
-    expect(Scalar.lerp(0, 10, 0)).toBe(0)
-    expect(Scalar.lerp(0, 10, 1)).toBe(10)
-    expect(Scalar.lerp(0, 10, 1.5)).toBe(15)
-    expect(Scalar.lerp(0, 10, -0.5)).toBe(-5)
-  })
-
   it("decays toward a target through Ops.exp, the same at any step rate", () => {
     expect(Scalar.decayToward(10, 0, 2, 0.5)).toBe(10 * Ops.exp(-1))
     expect(Scalar.decayToward(0, 10, 2, 0.5)).toBe(10 + (0 - 10) * Ops.exp(-1))

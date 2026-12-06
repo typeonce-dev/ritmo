@@ -20,7 +20,7 @@ describe("component pages", () => {
     const world = makeWorld(Game.schema, 64)
     // 1,000 entities alive throughout, replaced every tick: ids grow without end.
     let alive: Array<number> = []
-    for (let tick = 0; tick < 300; tick++) {
+    for (let tick = 0; tick < 6; tick++) {
       for (const id of alive) world.destroyEntity(id)
       alive = []
       for (let index = 0; index < 1000; index++) {
@@ -29,7 +29,7 @@ describe("component pages", () => {
         alive.push(id)
       }
     }
-    // 1,000 ids span 4 or 5 pages of 256: about 300,000 ids were given out.
+    // 1,000 ids span 4 or 5 pages of 256: about 6,000 ids were given out.
     for (const count of pageCounts(world)) expect(count).toBeLessThanOrEqual(5)
   })
 

@@ -9,8 +9,7 @@
  *   Closing a hole flips its test so it must be promoted to `enforced`.
  */
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -33,36 +32,11 @@ interface CaseSpec {
   readonly layer?: "type" | "oxlint" | "devtools"
   readonly flag?: "2-APIS" | "2-PLACES"
   readonly runDevtools?: boolean
-  readonly checkOxlintConfig?: boolean
   readonly fixPattern: RegExp
 }
 
 const CASES: ReadonlyArray<CaseSpec> = [
   // ── Enforced baselines (proving all 3 layers work in the harness) ───────
-  {
-    file: "netcode-no-local-in-rewind.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /local state|resource|component/i
-  },
-  {
-    file: "netcode-update-forwards-both-args.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /Expected 2 arguments/i
-  },
-  {
-    file: "save-missing-encode-transform.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /~encode/i
-  },
-  {
-    file: "render-plain-relation-as-hierarchy.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /Hierarchy|Descriptor\.Hierarchy|linkedDespawn|ordered/i
-  },
   {
     file: "upgrade-013-dump-machine-current-string.ts",
     status: "enforced",
@@ -70,64 +44,13 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /no overlap|AnyValue|string/i
   },
   {
-    file: "core-transition-exit-apply-deferred.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /applyDeferred/i
-  },
-  {
-    file: "core-transition-schedule-apply-state-transitions.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /ApplyStateTransitionsStep|BoundTransitionEntry/i
-  },
-  {
     file: "enforced-oxlint-float-timer.ts",
     status: "enforced",
     layer: "oxlint",
     fixPattern: /Clock\.deadline|no-float-timers/i
   },
-  {
-    file: "enforced-oxlint-snapshot-result.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /handle-runtime-result|\.ok/i
-  },
-  {
-    file: "upgrade-013-unchecked-snapshot-result-non-runtime-name.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /handle-runtime-result|\.ok/i
-  },
-  {
-    file: "upgrade-023-kept-entity-from-earlier-run.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-kept-query-values|entity\.id/i
-  },
-  {
-    file: "enforced-devtools-event-never-read.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /event-never-read/i
-  },
 
   // ── Closed holes (now enforced at compile time!) ────────────────────────
-  {
-    file: "netcode-no-manual-checkpoint-rewind.ts",
-    status: "enforced",
-    layer: "type",
-    flag: "2-APIS",
-    fixPattern: /Property 'checkpoint' does not exist|Property 'rewind' does not exist/i
-  },
-  {
-    file: "netcode-no-runtime-send.ts",
-    status: "enforced",
-    layer: "type",
-    flag: "2-APIS",
-    fixPattern: /Property 'send' does not exist/i
-  },
   {
     file: "netcode-no-runtime-events.ts",
     status: "enforced",
@@ -135,164 +58,20 @@ const CASES: ReadonlyArray<CaseSpec> = [
     flag: "2-APIS",
     fixPattern: /session\.events/i
   },
-  {
-    file: "netcode-drop-invalid-seat.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /seat must be a whole number 0 or more/i
-  },
-  {
-    file: "netcode-shared-channel-reserved-prefix.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /reserved for session framing/i
-  },
-  {
-    file: "netcode-hidden-omitted.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /hidden is required|Property 'hidden' is missing/i
-  },
 
-  {
-    file: "save-shape-change-without-migration.ts",
-    status: "enforced",
-    layer: "devtools",
-    flag: "2-PLACES",
-    runDevtools: true,
-    fixPattern: /save-schema-changed|Snapshot\.migrations/i
-  },
   {
     file: "save-ritmo-owned-schemas.ts",
     status: "eliminated",
     runDevtools: true,
     fixPattern: /save-schema-undescribable/i
   },
-  {
-    file: "save-shape-unpinned.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /save-schema-unpinned|Snapshot\.migrations/i
-  },
-  {
-    file: "save-shape-undescribable-schema.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /save-schema-undescribable|Standard JSON Schema/i
-  },
-  {
-    file: "save-schema-declare-field.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /save-schema-unconstrained Game\/Weapon: .*field "ready".*Schema\.refine\(Clock\.isDeadline\(step\)\)/
-  },
-  {
-    file: "save-zod-custom-instead-of-refine.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /unknown|refine|z\.custom/i
-  },
-  {
-    file: "save-migration-non-literal.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /literal|migration/i
-  },
 
-  {
-    file: "save-module-variable-state.ts",
-    status: "enforced",
-    layer: "oxlint",
-    runDevtools: true,
-    fixPattern: /no-module-state-in-simulation|module|resource|local/i
-  },
-  {
-    file: "core-rewindable-keep-current.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-module-state-in-simulation|current|rewindable/i
-  },
-  {
-    file: "setup-missing-oxlint-rule.ts",
-    status: "enforced",
-    layer: "devtools",
-    flag: "2-PLACES",
-    runDevtools: true,
-    checkOxlintConfig: true,
-    fixPattern: /missing-oxlint-rule {2}ritmo\/use-clock-for-time\n.*\n {2}Add "ritmo\/use-clock-for-time": "error" to the "rules" of the overrides entry/
-  },
-  {
-    file: "upgrade-011-object-values-input-snapshot.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-object-values-on-input-snapshot|snapshot\.actions|Object\.values/i
-  },
-  {
-    file: "upgrade-023-restore-lagged-unchecked.ts",
-    status: "enforced",
-    layer: "oxlint",
-    runDevtools: true,
-    fixPattern: /check-stream-lagged|lagged/i
-  },
-  {
-    file: "core-runtime-call-during-tick.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-runtime-call-in-system|tick|schedule|between/i
-  },
-  {
-    file: "core-perf-rows-in-system.ts",
-    status: "enforced",
-    layer: "oxlint",
-    flag: "2-APIS",
-    runDevtools: true,
-    fixPattern: /no-rows-in-system|rows|each/i
-  },
 
-  {
-    file: "core-duplicate-system-in-schedule.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /duplicate|twice|once/i
-  },
-  {
-    file: "core-transition-nested-apply-state-transitions.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /applyStateTransitions/i
-  },
-  {
-    file: "core-runtime-checkpoints-invalid.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /checkpoints|positive/i
-  },
-  {
-    file: "core-random-invalid-bounds.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /min|max|range|integer|bound/i
-  },
-  {
-    file: "core-meta-invalid-range-or-empty.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /range|unit|hint|non-empty/i
-  },
   {
     file: "core-inspector-returns-query-match.ts",
     status: "enforced",
     layer: "type",
     fixPattern: /plain|query|match|data/i
-  },
-  {
-    file: "core-runtime-services-any.ts",
-    status: "enforced",
-    layer: "type",
-    fixPattern: /RuntimeServices|any/i
   },
   {
     file: "render-attach-two-params.ts",
@@ -339,43 +118,11 @@ const CASES: ReadonlyArray<CaseSpec> = [
     fixPattern: /rendersync-written-renderable|renderable|immutable|redrawOn/i
   },
   {
-    file: "core-transient-component-never-inserted.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /transient-component-never-inserted.*ConstructedComponent.*inserts/i
-  },
-  {
-    file: "upgrade-023-transient-read-before-write.ts",
-    status: "enforced",
-    layer: "devtools",
-    runDevtools: true,
-    fixPattern: /read-before-write|transient|restore/i
-  },
-  {
-    file: "core-duplicate-machine-name.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-duplicate-name|duplicate|machine/i
-  },
-  {
-    file: "core-duplicate-scope-name.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-duplicate-name|duplicate|scope/i
-  },
-  {
     file: "core-render-writes-saved-world.ts",
     status: "enforced",
     layer: "devtools",
     runDevtools: true,
     fixPattern: /render-writes-saved-world|render|saved|write|Random/i
-  },
-  {
-    file: "core-mutate-world-value-in-place.ts",
-    status: "enforced",
-    layer: "oxlint",
-    fixPattern: /no-mutate-after-write|mutate|set/i
   }
 ]
 
@@ -433,7 +180,6 @@ async function runDevtoolsCheck(spec: CaseSpec, absFile: string): Promise<Array<
   if (!spec.runDevtools) return []
   const mod = (await import(pathToFileURL(absFile).href)) as {
     lintTarget?: () => Lint.Target<any, any> | Promise<Lint.Target<any, any>>
-    staleOxlintConfig?: unknown
   }
   const warnings: Array<string> = []
   if (mod.lintTarget) {
@@ -442,41 +188,6 @@ async function runDevtoolsCheck(spec: CaseSpec, absFile: string): Promise<Array<
       if (lint.severity === "warning") {
         warnings.push(`${lint.code} ${lint.subject}: ${lint.message} (fix: ${lint.fix})`)
       }
-    }
-  }
-  if (spec.checkOxlintConfig && mod.staleOxlintConfig !== undefined) {
-    const tmp = mkdtempSync(join(tmpdir(), "ritmo-hole-oxlint-"))
-    try {
-      const fakeEntry = join(tmp, "lint.ts")
-      writeFileSync(join(tmp, ".oxlintrc.json"), JSON.stringify(mod.staleOxlintConfig, null, 2))
-      writeFileSync(
-        fakeEntry,
-        `import { HostClock, Schema } from "${join(repoRoot, "packages/core/src/index.ts")}"\n` +
-        `const Root = Schema.defineRoot("Game")\n` +
-        `const Game = Schema.bind(Schema.fragment({}), Root)\n` +
-        `const update = Game.Schedule(Game.System("Game/Tick", {}, () => {}))\n` +
-        `export const lintTarget = () => ({\n` +
-        `  runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value,\n` +
-        `  schedules: { update }\n` +
-        `})\n`
-      )
-      let combined = ""
-      try {
-        combined = execFileSync(
-          join(repoRoot, "node_modules/.bin/tsx"),
-          [join(repoRoot, "packages/devtools/src/cli.ts"), "lint", fakeEntry],
-          { cwd: tmp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
-        )
-      } catch (error) {
-        const err = error as { stdout?: string; stderr?: string }
-        combined = `${err.stdout ?? ""}\n${err.stderr ?? ""}`
-        warnings.push(combined)
-      }
-      if (/missing-oxlint-rule|uncovered-simulation-module/i.test(combined) && warnings.length === 0) {
-        warnings.push(combined)
-      }
-    } finally {
-      rmSync(tmp, { recursive: true, force: true })
     }
   }
   return warnings

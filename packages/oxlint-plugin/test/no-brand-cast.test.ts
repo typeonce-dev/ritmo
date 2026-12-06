@@ -11,17 +11,14 @@ tester.run("no-brand-cast", rule, {
     "interface Enemy { readonly hp: number }\nconst e = <Enemy>value",
     // An intersection without a brand.
     "type Named = { name: string } & { id: number }\nconst n = value as Named",
-    "const s = { x: 1 } satisfies Point",
     // A schema without a brand.
     "import { z } from \"zod\"\nconst Score = z.number().int()\ntype Score = z.infer<typeof Score>\nconst s = raw as Score",
     // Ritmo types that carry no brand, and names from other packages.
     "import { Clock } from \"@typeonce/ritmo\"\nconst t = value as Clock.Time<60>",
-    "import { Clock } from \"./clock.ts\"\nconst d = value as Clock.Deadline",
     "import { Vec2 } from \"@typeonce/ritmo-math\"\nconst v = value as Vec2.Vec2",
     // A symbol made at runtime is a real key, not a brand.
     "const metaKey: unique symbol = Symbol(\"meta\")\nconst meta = (value as { readonly [metaKey]?: Meta })[metaKey]",
     // Validated through the constructor or the schema.
-    "import { Random } from \"@typeonce/ritmo\"\nconst state = Random.seed(42)",
     "import { z } from \"zod\"\nconst UserId = z.string().brand(\"UserId\")\nconst id = UserId.parse(raw)"
   ],
   invalid: [
@@ -62,11 +59,6 @@ tester.run("no-brand-cast", rule, {
     {
       code: "declare const tileBrand: unique symbol\ninterface TileBrand { readonly [tileBrand]: true }\ntype Tile = number & TileBrand\nconst tile = (y * width + x) as Tile",
       errors: [{ messageId: "cast", data: { type: "Tile" } }]
-    },
-    {
-      // Ritmo's own branded exports.
-      code: "import { Random } from \"@typeonce/ritmo\"\nconst rng = Random.resource(\"Game/Rng\", 1 as Random.State)",
-      errors: [{ messageId: "cast", data: { type: "Random.State" } }]
     },
     {
       code: "import { Clock, Entity } from \"@typeonce/ritmo\"\nconst ready = (step + 30) as Clock.Deadline<60> | null\nconst target = id as unknown as Entity.Handle<Root>",

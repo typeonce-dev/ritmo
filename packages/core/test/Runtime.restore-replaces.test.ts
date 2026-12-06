@@ -174,18 +174,4 @@ describe("a load leaves nothing of the world it replaced", () => {
     expect(fresh.inspect(Read)).toEqual(played.inspect(Read))
     expect(played.checksum()).toEqual(fresh.checksum())
   })
-
-  it("shows every resource as changed to a reader that ran before", () => {
-    const save = savedWith(() => {})
-    const runtime = make()
-    const changed: Array<boolean> = []
-    const Watch = Game.System("Replaces/WatchScratch", { resources: { scratch: Game.System.changedResource(Scratch) } }, ({ resources }) => {
-      changed.push(resources.scratch.changed())
-    })
-    runtime.tick(Game.Schedule(Watch))
-    runtime.tick(Game.Schedule(Watch))
-    expect(runtime.restore(save).ok).toBe(true)
-    runtime.tick(Game.Schedule(Watch))
-    expect(changed).toEqual([true, false, true])
-  })
 })

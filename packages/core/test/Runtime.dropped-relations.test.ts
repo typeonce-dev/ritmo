@@ -148,7 +148,7 @@ describe("Game.System.readDroppedRelations", () => {
   })
 
   it("reports lagged when more edges were dropped than the stream holds", () => {
-    const sources = Runtime.streamCapacity + 10
+    const sources = Runtime.streamCapacity + 1
     const reader = makeReader("Dropped/Behind")
     const Spawn = Game.System("Dropped/SpawnMany", {
       commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting))

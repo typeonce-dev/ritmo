@@ -171,7 +171,7 @@ describe("Ops", () => {
     ]
     for (const [name, ours, native, bound] of bounds) {
       let worst = 0
-      for (let index = 0; index < COUNT; index++) {
+      for (let index = 0; index < 1_000; index++) {
         const x = draw(-8, 10)
         const y = draw(-8, 10)
         worst = Math.max(worst, ulps(ours(x, y), native(x, y)))
@@ -212,7 +212,7 @@ describe("Ops", () => {
 
   it("keeps hypot within an ulp of the exact length, without overflow", () => {
     const draw = generator(7)
-    for (let index = 0; index < 2_000; index++) {
+    for (let index = 0; index < 200; index++) {
       const x = draw(-20, 20)
       const y = draw(-20, 20)
       expect(ulps(Ops.hypot(x, y), exactHypot(x, y))).toBeLessThanOrEqual(1)

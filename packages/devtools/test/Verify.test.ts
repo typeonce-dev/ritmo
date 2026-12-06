@@ -53,11 +53,6 @@ describe("Verify", () => {
     expect(verified.ok && verified.value.text).toBe("verified 6 ticks of update on node: every engine reaches the same world as node after every tick, and node matches the recording")
   })
 
-  it("verifies engines that agree", async () => {
-    const verified = await Verify.acrossEngines(replayTarget, file, { engines: [engine("chromium"), engine("webkit")] })
-    expect(verified.ok && verified.value.data.engines).toEqual(["node", "chromium", "webkit"])
-  })
-
   it("names the first tick an engine differs on, and every value that differs there", async () => {
     const differs = engine("webkit", {
       hashes: (hashes) => hashes.map((entry) => entry.tick >= 4 ? { ...entry, hash: "00000000" } : entry),

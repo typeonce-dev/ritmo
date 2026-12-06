@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Entity, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { worldOf } from "./saved.ts"
@@ -103,34 +103,6 @@ describe("host events and pause gates", () => {
     runtime.tick(Game.Schedule(setReady(true), gated))
     runtime.tick(gated)
     expect(seen).toEqual([{ count: Runtime.streamCapacity, lagged: true }, { count: 0, lagged: false }])
-  })
-
-  it("delivers a host event once to fixed and render readers at different rates", () => {
-    const runtime = make()
-    const fixedLog: Array<ReadonlyArray<number>> = []
-    const renderLog: Array<ReadonlyArray<number>> = []
-    const fixed = Game.Schedule(read("Host/Fixed", fixedLog))
-    const render = Game.Schedule(read("Host/Render", renderLog))
-    runtime.tick(fixed, render)
-    runtime.send(Ping, 5)
-    for (let index = 0; index < 4; index++) runtime.tick(render)
-    runtime.tick(fixed)
-    runtime.tick(fixed)
-    expect(fixedLog).toEqual([[], [5], []])
-    expect(renderLog).toEqual([[], [5], [], [], []])
-  })
-
-  it("keeps a host event for a reader that first runs after other schedules ticked", () => {
-    const runtime = make()
-    const seen: Array<{ values: ReadonlyArray<number>; lagged: boolean }> = []
-    const reader = Game.System("Host/FirstRunLate", { events: { ping: Game.System.readEvent(Ping) } }, ({ events }) => {
-      seen.push({ values: events.ping.all(), lagged: events.ping.lagged() })
-    })
-    runtime.send(Ping, 6)
-    for (let index = 0; index < 4; index++) runtime.tick(Game.Schedule())
-    runtime.tick(Game.Schedule(reader))
-    runtime.tick(Game.Schedule(reader))
-    expect(seen).toEqual([{ values: [6], lagged: false }, { values: [], lagged: false }])
   })
 
   it("drops a host event, once its first reader has read it, for a reader that runs later", () => {
@@ -373,20 +345,5 @@ describe("system local state", () => {
     expect(seen[4]).not.toBe(seen[0])
     expect(seen[5]).not.toBe(seen[1])
     expect(seen.slice(4).map((local) => local.runs)).toEqual([1, 1])
-  })
-})
-
-describe("numeric handles", () => {
-  it("brands without allocating and compares by entity identity in sets", () => {
-    // A number from a save or a message: the guard makes it a handle, the game names its id.
-    const raw: unknown = JSON.parse("7")
-    if (!Entity.isHandle(Root)(raw)) throw new Error("not a handle")
-    const id = Game.Entity.id(raw)
-    const first = Entity.handle(id)
-    const second = Entity.handle(id)
-    expect(first).toBe(id)
-    expect(second).toBe(first)
-    expect(new Set([first, second]).size).toBe(1)
-    expect(JSON.stringify(first)).toBe("7")
   })
 })

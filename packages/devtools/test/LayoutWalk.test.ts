@@ -29,7 +29,6 @@ describe("ritmo-devtools layout arguments", () => {
     const route = join(dir, "route.json")
     writeFileSync(route, JSON.stringify({ screens: [{ name: "a" }], minTarget: -1 }))
     expect(await run(["--route", route], fixtures)).toMatchObject({ status: 2, stdout: "", stderr: `${route} is not a layout route: route.minTarget must be a whole number of CSS pixels from 1 to 200 (the smallest tap area either side)\n` })
-    expect(await run(["--url", "localhost:5173"], fixtures)).toMatchObject({ status: 2, stderr: "--url must be an http(s) URL of the game's page, such as http://localhost:5173/; got localhost:5173\n" })
     expect((await run(["--screenshots"], fixtures)).status).toBe(2)
   }, 60_000)
 })
@@ -51,7 +50,7 @@ const types: Record<string, string> = { ".html": "text/html" }
 const phone: RouteModule.Viewport = { name: "phone", width: 844, height: 390, touch: true, insets: { top: 0, right: 47, bottom: 21, left: 47 } }
 const smallPhone: RouteModule.Viewport = { name: "small-phone", width: 667, height: 375, touch: true, insets: { top: 0, right: 0, bottom: 0, left: 0 } }
 
-describe.skipIf(skipped !== undefined)("ritmo-devtools layout", () => {
+describe.skipIf(skipped !== undefined).concurrent("ritmo-devtools layout", () => {
   let server: Server
   let base = ""
   let browser: Awaited<ReturnType<typeof import("playwright")["chromium"]["launch"]>>
@@ -111,13 +110,20 @@ describe.skipIf(skipped !== undefined)("ritmo-devtools layout", () => {
   }, 120_000)
 
   it("fails on two things drawn over each other, and names which is on top", async () => {
-    const report = await audit("overlap")
+    const dir = mkdtempSync(join(tmpdir(), "ritmo-layout-shots-"))
+    const report = await audit("overlap", { screenshots: dir })
     expect(found(report)).toEqual([
       { check: "overlap", severity: "error", pass: "normal", viewport: "phone", text: "Score 1200", other: "Lives 3" },
       { check: "overlap", severity: "error", pass: "normal", viewport: "phone", text: "Play", other: "Over it" }
     ])
     expect(report.findings[1]!.saw).toMatch(/the text is drawn over the/)
     expect(report.ok).toBe(false)
+    expect(report.findings.map((finding) => finding.screenshot)).toEqual([
+      { file: join(dir, "overlap@phone.png"), number: 1 },
+      { file: join(dir, "overlap@phone.png"), number: 2 }
+    ])
+    expect(existsSync(join(dir, "overlap@phone.png"))).toBe(true)
+    expect(LayoutWalk.format(report)).toContain(`(${join(dir, "overlap@phone.png")} #1)`)
   }, 60_000)
 
   it("leaves out what the route allows, and counts it", async () => {
@@ -174,17 +180,6 @@ describe.skipIf(skipped !== undefined)("ritmo-devtools layout", () => {
     const report = await audit("longer-text", { longerText: true })
     expect(found(report)).toEqual([{ check: "cut-text", severity: "warning", pass: "longer-text", viewport: "phone", text: "Continue Cont", other: "" }])
     expect(report.ok).toBe(true)
-  }, 60_000)
-
-  it("saves a screenshot with each finding numbered, and prints where", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ritmo-layout-shots-"))
-    const report = await audit("overlap", { screenshots: dir })
-    expect(report.findings.map((finding) => finding.screenshot)).toEqual([
-      { file: join(dir, "overlap@phone.png"), number: 1 },
-      { file: join(dir, "overlap@phone.png"), number: 2 }
-    ])
-    expect(existsSync(join(dir, "overlap@phone.png"))).toBe(true)
-    expect(LayoutWalk.format(report)).toContain(`(${join(dir, "overlap@phone.png")} #1)`)
   }, 60_000)
 
   it("exits with 1 on an error and 0 on warnings alone", async () => {

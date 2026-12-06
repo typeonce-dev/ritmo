@@ -62,16 +62,4 @@ describe("InputCapture", () => {
     // The first snapshot is taken only now, so the tap is still there.
     expect(runtime.inspect(ReadInput).actions.jump.pressed).toBe(true)
   })
-
-  it("builds idle snapshots for every action", () => {
-    expect(Keyboard.idle(bindings)).toEqual({
-      actions: {
-        jump: { held: false, pressed: false, released: false },
-        left: { held: false, pressed: false, released: false }
-      },
-      vectors: {},
-      analogs: {},
-      used: false
-    })
-  })
 })

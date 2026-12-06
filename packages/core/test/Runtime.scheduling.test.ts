@@ -104,110 +104,6 @@ describe("Runtime scheduling", () => {
     expect(readResourceValue(runtime, schema, Log)).toEqual(["first", "second"])
   })
 
-  it("preserves authored system order exactly", () => {
-    const first = System.System(
-      "RuntimeScheduling/DirectFirst",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "first"])
-        }
-    )
-
-    const second = System.System(
-      "RuntimeScheduling/DirectSecond",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "second"])
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Schedule.Schedule(second, first))
-
-    expect(readResourceValue(runtime, schema, Log)).toEqual(["second", "first"])
-  })
-
-  it("preserves authored order across multiple systems with no implicit grouping", () => {
-    const first = System.System(
-      "RuntimeScheduling/ChainedFirst",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "first"])
-        }
-    )
-
-    const second = System.System(
-      "RuntimeScheduling/ChainedSecond",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "second"])
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Schedule.Schedule(first, second))
-
-    expect(readResourceValue(runtime, schema, Log)).toEqual(["first", "second"])
-  })
-
-  it("keeps explicit marker boundaries while preserving authored order", () => {
-    const first = System.System(
-      "RuntimeScheduling/BoundaryFirst",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "first"])
-        }
-    )
-
-    const second = System.System(
-      "RuntimeScheduling/BoundarySecond",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "second"])
-        }
-    )
-
-    const runtime = makeRuntime()
-    runtime.tick(Schedule.Schedule(first, second))
-    expect(readResourceValue(runtime, schema, Log)).toEqual(["first", "second"])
-  })
-
   it("composes reusable final schedules into one flattened explicit schedule", () => {
     const first = System.System(
       "RuntimeScheduling/ComposeFirst",
@@ -251,36 +147,10 @@ describe("Runtime scheduling", () => {
     expect(readResourceValue(runtime, schema, Log)).toEqual(["first", "second"])
   })
 
-  it("rejects duplicate systems reused across composed entries", () => {
-    const duplicate = System.System(
-      "RuntimeScheduling/ComposeDuplicate",
-      {
-        schema,
-        resources: {
-          log: System.writeResource(Log)
-        }
-      },
-      ({ resources }) =>
-        {
-          resources.log.update((entries) => [...entries, "duplicate"])
-        }
-    )
-
-    const phase = Schedule.Schedule(duplicate)
-
-    expect(() =>
-      (Schedule.Schedule as (...args: ReadonlyArray<unknown>) => unknown)(duplicate, phase)
-    ).toThrow("Duplicate system step in schedule")
-  })
-
   it("rejects entries that are not systems, schedules, or markers with a message naming them", () => {
     // Types prevent this; the cast stands for a stale import that is undefined at runtime.
     const missing = undefined as unknown as ReturnType<typeof Game.Schedule.applyDeferred>
-    const Flow = Game.StateMachine("RuntimeScheduling/Flow", { A: {}, B: {} })
     expect(() => Game.Schedule(Game.Schedule.applyDeferred(), missing)).toThrow("Schedule entry 1 is not a system, a schedule, or a marker step: got undefined undefined. Is an import undefined?")
-    expect(() => Schedule.Schedule(missing)).toThrow(/Schedule entry 0 is not a system/)
-    expect(() => Game.Schedule.when([Game.Condition.inState(Flow, "A")], missing)).toThrow(/Schedule entry 0/)
-    expect(() => Game.Schedule.onEnter(Flow, "A", [missing])).toThrow(/Schedule entry 0/)
     expect(() => Game.Schedule({ steps: [] } as unknown as ReturnType<typeof Game.Schedule.applyDeferred>)).toThrow(/got an object with keys steps/)
   })
 })

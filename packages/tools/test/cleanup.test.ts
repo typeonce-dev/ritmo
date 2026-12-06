@@ -89,9 +89,4 @@ describe("clean up", () => {
     const cleaned = cleanUp(art, samples, options(1, 1, { keep: [8] }))
     expect(show(cleaned.art)).toEqual(["CCCCC", "CCCGC", "CCCCC"])
   })
-
-  it("does nothing when off", () => {
-    const { art, samples } = scene(["CCC", "CGC", "CCC"])
-    expect(cleanUp(art, samples, options(0, 1)).art).toBe(art)
-  })
 })

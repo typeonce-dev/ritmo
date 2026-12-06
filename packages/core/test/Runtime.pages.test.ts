@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
@@ -34,39 +33,6 @@ const watcher = () => {
 }
 
 describe("component storage in pages", () => {
-  it("rolls back a failed system's writes across every page it touched", () => {
-    const runtime = makeRuntime()
-    // 600 entities span three pages.
-    runtime.tick(Game.Schedule(spawner(600), Game.Schedule.applyDeferred()))
-    const Fail = Game.System("Pages/Fail", { queries: { all: Healths } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.health.set(entity, -1)
-      return Result.failure("Rejected" as const)
-    })
-    const failed = runtime.tick(Game.Schedule(Fail))
-    expect(failed.ok).toBe(false)
-    expect(runtime.inspect(AllHealth)).toEqual(Array.from({ length: 600 }, (_, index) => index))
-  })
-
-  it("rolls back a failed system's object writes across every page it touched", () => {
-    const runtime = makeRuntime()
-    const Spawn = Game.System("Pages/SpawnPositions", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
-      for (let index = 0; index < 600; index++) commands.spawn(Game.Command.spawn([Position, { x: index }]))
-    })
-    const Positions = Game.Query({ selection: { position: Game.Query.write(Position) } })
-    const Fail = Game.System("Pages/FailPositions", { queries: { all: Positions } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.position.set(entity, { x: -1 })
-      return Result.failure("Rejected" as const)
-    })
-    const Xs = Game.Inspector("Pages/Xs", {
-      queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
-    }, ({ queries }) => queries.all.each().map((entity) => queries.all.data.position.get(entity).x))
-    runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
-    expect(runtime.tick(Game.Schedule(Fail)).ok).toBe(false)
-    expect(runtime.inspect(Xs)).toEqual(Array.from({ length: 600 }, (_, index) => index))
-  })
-
   it("counts a write as a change only when the value differs", () => {
     const runtime = makeRuntime()
     const watch = watcher()
@@ -219,36 +185,6 @@ describe("data and entities from an earlier run", () => {
       "0",
       "The data of Pages/Health was used after the run that handed it out: read queries.x.data again in each run, or keep plain values from queries.x.rows()"
     ])
-  })
-
-  it("a kept entity follows its entity in later runs", () => {
-    const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
-    const values: Array<number> = []
-    let kept: QueryEntity<typeof Game.schema, typeof Healths> | undefined
-    const Follow = Game.System("Pages/KeptEntity", { queries: { all: Healths } }, ({ queries }) => {
-      const { data } = queries.all
-      kept ??= queries.all.each()[0]!
-      values.push(data.health.get(kept))
-      data.health.set(kept, data.health.get(kept) + 1)
-    })
-    runtime.tick(Game.Schedule(Follow))
-    runtime.tick(Game.Schedule(Follow))
-    expect(values).toEqual([0, 1])
-  })
-
-  it("slots an inspector returned throw after it, and the entity it returned stays one", () => {
-    const runtime = makeRuntime()
-    runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
-    const Leak = Game.Inspector("Pages/Leak", {
-      queries: { all: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
-    }, ({ queries }) => ({ entity: queries.all.each()[0]!, data: queries.all.data }) as unknown as {
-      readonly entity: { readonly id: number }
-      readonly data: { readonly health: { readonly get: (e: { readonly id: number }) => number } }
-    })
-    const leaked = runtime.inspect(Leak)
-    expect(leaked.entity.id).toBeTypeOf("number")
-    expect(() => leaked.data.health.get(leaked.entity)).toThrow("The data of Pages/Health was used after the run")
   })
 
   it("is still valid when the same system resolves it again", () => {

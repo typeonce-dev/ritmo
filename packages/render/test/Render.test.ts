@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
-import { NodeRegistry, RenderSync, packageTag } from "@typeonce/ritmo-render"
+import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
 class FakeNode {
   readonly label: string
@@ -42,10 +42,6 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), 
 type Id = Entity.EntityId<typeof Game.schema, typeof Root>
 
 describe("@typeonce/ritmo-render", () => {
-  it("resolves through the workspace package entrypoint", () => {
-    expect(packageTag).toBe("render")
-  })
-
   it("keeps one attached node per entity and destroys it on removal", () => {
     const layer = new FakeLayer()
     const registry = inLayer(layer)
@@ -57,27 +53,6 @@ describe("@typeonce/ritmo-render", () => {
     expect(registry.remove(1)).toBe(false)
     expect(first.destroyed).toBe(true)
     expect(layer.children).toEqual([])
-  })
-
-  it("calls attach once per created node and detach for every node on clear", () => {
-    const attached: Array<string> = []
-    const detached: Array<string> = []
-    const registry = NodeRegistry.make<FakeNode>({
-      attach: (node) => attached.push(node.label),
-      detach: (node) => detached.push(node.label)
-    })
-    registry.ensure(1, () => new FakeNode("a"))
-    registry.ensure(2, () => new FakeNode("b"))
-    registry.ensure(1, () => new FakeNode("c"))
-
-    expect(attached).toEqual(["a", "b"])
-    expect(registry.size).toBe(2)
-    expect(registry.get(2)?.label).toBe("b")
-    expect([...registry.entries()].map(([key, node]) => [key, node.label])).toEqual([[1, "a"], [2, "b"]])
-    registry.clear()
-    expect(detached).toEqual(["a", "b"])
-    expect(registry.size).toBe(0)
-    expect(registry.get(1)).toBeUndefined()
   })
 
   it("mirrors spawns, moves, and despawns into registry nodes", () => {

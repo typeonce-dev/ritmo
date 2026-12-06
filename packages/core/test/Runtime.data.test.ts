@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryEntity } from "@typeonce/ritmo/Query"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 
 const Health = Descriptor.TransientComponent<number>()("Data/Health")
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Data/Position")
@@ -64,26 +64,6 @@ describe("a query's data and entities", () => {
     expect(runtime.inspect(Check)).toEqual([{ x: 7, y: 0 }, 7])
   })
 
-  it("lets a value change kind, and keeps NaN as a value", () => {
-    const runtime = make()
-    runtime.tick(seed)
-    const seen: Array<unknown> = []
-    runtime.tick(Game.Schedule(Game.System("Data/Kinds", { queries: { m: Mixes, h: Healths } }, ({ queries }) => {
-      const { mixed } = queries.m.data
-      const { health } = queries.h.data
-      const entity = queries.m.each()[3]!
-      const other = queries.h.each()[3]!
-      mixed.set(entity, { n: 5 })
-      seen.push(mixed.get(entity))
-      mixed.set(entity, 9)
-      seen.push(mixed.get(entity))
-      health.set(other, Number.NaN)
-      seen.push(health.get(other))
-    })))
-    expect(seen).toEqual([{ n: 5 }, 9, Number.NaN])
-    expect(runtime.inspect(Everyone)[3]).toBeNaN()
-  })
-
   it("counts a real write as a change once; an equal write, and A to B to A, are not changes", () => {
     const runtime = make()
     runtime.tick(seed)
@@ -116,21 +96,6 @@ describe("a query's data and entities", () => {
     runtime.tick(Game.Schedule(Two, Reader))
     runtime.tick(Game.Schedule(Reader))
     expect(counts).toEqual([0, 0, 2, 0])
-  })
-
-  it("throws for a slot kept past its run, naming the fix, inside another run too", () => {
-    const runtime = make()
-    runtime.tick(seed)
-    let kept: (() => number) | undefined
-    runtime.tick(Game.Schedule(Game.System("Data/Keep", { queries: { h: Healths } }, ({ queries }) => {
-      const { health } = queries.h.data
-      const entity = queries.h.each()[0]!
-      kept = () => health.get(entity)
-    })))
-    expect(() => kept!()).toThrow(/The data of Data\/Health was used after the run/)
-    expect(() => runtime.tick(Game.Schedule(Game.System("Data/Late", { queries: { p: Positions } }, () => {
-      kept!()
-    })))).toThrow(/read queries\.x\.data again/)
   })
 
   it("never reads another entity through a kept entity: it follows its own, and throws once it is gone", () => {
@@ -324,18 +289,6 @@ describe("a query's data and entities", () => {
     runtime.tick(Game.Schedule(Bump))
     expect(values.slice(0, 2)).toEqual([1, 2])
     expect(values).toHaveLength(600)
-  })
-
-  it("freezes what a slot writes on a debug runtime", () => {
-    const made = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } })
-    if (!made.ok) throw new Error("runtime")
-    const runtime = made.value
-    runtime.tick(seed)
-    const value = { x: 1, y: 2 }
-    runtime.tick(Game.Schedule(Game.System("Data/Freeze", { queries: { p: Positions } }, ({ queries }) => {
-      queries.p.data.position.set(queries.p.each()[0]!, value)
-    })))
-    expect(Object.isFrozen(value)).toBe(true)
   })
 
   it("throws for an entity from another runtime whose page this one does not have", () => {

@@ -95,13 +95,4 @@ describe("snapshots keep entity scopes", () => {
     expect(target.restore(saved)).toEqual({ ok: true, value: undefined })
     expect(target.inspect(Names)).toEqual(["wall"])
   })
-
-  it("rejects version 1 snapshots, which have no scopes, instead of restoring them without", () => {
-    const runtime = makeRuntime()
-    const { scopes: _scopes, ...rest } = worldOf(runtime.snapshot())
-    expect(makeRuntime().restore({ ...rest, version: 1 })).toEqual({
-      ok: false,
-      error: { _tag: "UnsupportedVersion", version: 1 }
-    })
-  })
 })

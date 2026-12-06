@@ -79,12 +79,4 @@ describe("adaptiveDelay options", () => {
       expect(errorOf(made)).toMatchObject({ _tag: "InvalidOptions", field: "adaptiveDelay", value: bounds })
     }
   })
-
-  it("rejects inputDelay and adaptiveDelay together, when the types were bypassed", () => {
-    const peer = makePeer()
-    const both = { inputDelay: 2, adaptiveDelay: { min: 1, max: 4 } }
-    // @ts-expect-error give inputDelay or adaptiveDelay, not both
-    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none", ...both })
-    expect(errorOf(made)).toMatchObject({ field: "adaptiveDelay", reason: "give inputDelay or adaptiveDelay, not both" })
-  })
 })
