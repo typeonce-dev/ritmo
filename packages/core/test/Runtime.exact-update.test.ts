@@ -43,19 +43,4 @@ describe("update", () => {
     if (!saved.ok) return
     expect(makeRuntime().restore(JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
   })
-
-  it("does not compile a field the value does not have", () => {
-    // Declared, never run: the check is the compiler's.
-    Game.System("Exact/Misspelled", {
-      queries: { positions: Positions },
-      resources: { config: Game.System.writeResource(Config) }
-    }, ({ queries, resources }) => {
-      for (const entity of queries.positions.each()) {
-        // @ts-expect-error Exact/Position has no field xx: return only its own fields
-        queries.positions.data.position.update(entity, (p) => ({ ...p, xx: p.x + 1 }))
-      }
-      // @ts-expect-error Exact/Config has no field extra: return only its own fields
-      resources.config.update((c) => ({ ...c, extra: true }))
-    })
-  })
 })

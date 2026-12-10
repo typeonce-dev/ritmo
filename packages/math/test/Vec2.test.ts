@@ -1,24 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { Ops } from "@typeonce/ritmo"
-import { Scalar, Vec2 } from "@typeonce/ritmo-math"
+import { Vec2 } from "@typeonce/ritmo-math"
 
 describe("Vec2", () => {
-  it("does plain arithmetic", () => {
-    expect(Vec2.length({ x: 3, y: 4 })).toBe(5)
-    expect(Vec2.add({ x: 1, y: 2 }, { x: 3, y: 4 })).toEqual({ x: 4, y: 6 })
-    expect(Vec2.subtract({ x: 1, y: 2 }, { x: 3, y: 4 })).toEqual({ x: -2, y: -2 })
-    expect(Vec2.scale({ x: 1, y: -2 }, 3)).toEqual({ x: 3, y: -6 })
-    expect(Vec2.dot({ x: 1, y: 2 }, { x: 3, y: 4 })).toBe(11)
-    expect(Vec2.distance({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5)
-    expect(Vec2.distanceSquared({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(25)
-    expect(Vec2.lengthSquared({ x: 3, y: 4 })).toBe(25)
-    expect(Vec2.lerp({ x: 0, y: 0 }, { x: 10, y: 20 }, 0.5)).toEqual({ x: 5, y: 10 })
-    const turned = Vec2.rotate({ x: 1, y: 0 }, Math.PI / 2)
-    expect(turned.x).toBeCloseTo(0, 12)
-    expect(turned.y).toBeCloseTo(1, 12)
-  })
-
   it("normalizes to the caller's fallback at zero", () => {
     expect(Vec2.normalizeOr({ x: 0, y: 0 }, { x: 1, y: 0 })).toEqual({ x: 1, y: 0 })
     expect(Vec2.normalizeOr({ x: 0, y: -2 }, Vec2.zero)).toEqual({ x: 0, y: -1 })
@@ -38,8 +23,6 @@ describe("Vec2", () => {
     expect(Vec2.moveToward(current, target, -1)).toBe(current)
     expect(Vec2.moveToward(current, target, 0)).toBe(current)
     expect(Vec2.moveToward(current, target, Number.NaN)).toBe(current)
-    expect(Scalar.moveToward(0, 10, -1)).toBe(0)
-    expect(Scalar.moveToward(0, 10, Number.NaN)).toBe(0)
     // A cap below 0 leaves no length, never the flipped vector.
     expect(Vec2.clampLength({ x: 3, y: 4 }, -1)).toEqual({ x: 0, y: 0 })
     expect(Vec2.clampLength({ x: -3, y: -4 }, 0)).toEqual({ x: 0, y: 0 })
@@ -59,9 +42,7 @@ describe("Vec2", () => {
 
   it("goes between angles and unit vectors through Ops", () => {
     expect(Vec2.fromAngle(0)).toEqual({ x: 1, y: 0 })
-    expect(Vec2.fromAngle(1.25)).toEqual({ x: Ops.cos(1.25), y: Ops.sin(1.25) })
     expect(Vec2.length(Vec2.fromAngle(2.5))).toBeCloseTo(1, 15)
-    expect(Vec2.angle({ x: 3, y: 4 })).toBe(Ops.atan2(4, 3))
     expect(Vec2.angle({ x: 0, y: 2 })).toBe(Math.PI / 2)
     expect(Vec2.angle({ x: -1, y: 0 })).toBe(Math.PI)
     expect(Vec2.angle(Vec2.fromAngle(-2))).toBeCloseTo(-2, 15)

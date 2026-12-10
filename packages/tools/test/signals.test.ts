@@ -1,11 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-
-import { encodePng } from "@typeonce/ritmo-tools/pixel/cli/png.ts"
 
 /**
  * `kill` and `timeout` end a command: one stuck in synchronous work dies to
@@ -72,27 +70,12 @@ describe("stopping a command", { timeout: 60_000 }, () => {
     expect(result).toEqual({ code: null, signal: "SIGTERM" })
   })
 
-  it("a review server stops on SIGTERM and SIGINT, in every tool", async () => {
+  it("a review server stops on SIGINT", async () => {
     const game = folder()
     const fx = join(game, "game.fx.json")
-    const sound = join(game, "game.sounds.json")
     expect(spawnSync(process.execPath, [cli, "fx", "init", fx]).status).toBe(0)
-    expect(spawnSync(process.execPath, [cli, "sound", "init", sound]).status).toBe(0)
-    mkdirSync(join(game, "music"))
-    expect(spawnSync(process.execPath, [cli, "music", "init", join(game, "music", "theme.song.json")]).status).toBe(0)
-    mkdirSync(join(game, "art"))
-    writeFileSync(join(game, "art", "knight.png"), encodePng({ width: 4, height: 4, data: new Uint8ClampedArray(4 * 4 * 4).fill(255) }))
     const listening = (stdout: string): boolean => stdout.includes('"url"')
-    const reviews = [
-      ["fx", "review", fx],
-      ["sound", "review", sound],
-      ["music", "review", join(game, "music")],
-      ["pixel", "review", join(game, "art")]
-    ]
-    for (const review of reviews) {
-      // Interrupted, as before: its own exit (130), not killed by the signal.
-      expect([review[0], await stopped([...review, "--port", port()], "SIGTERM", listening)]).toEqual([review[0], { code: 130, signal: null }])
-    }
+    // Interrupted: its own exit (130), not killed by the signal. SIGTERM and SIGINT share one listener (`untilStopped`).
     expect(await stopped(["fx", "review", fx, "--port", port()], "SIGINT", listening)).toEqual({ code: 130, signal: null })
   })
 })

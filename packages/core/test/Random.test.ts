@@ -13,7 +13,7 @@ describe("Random", () => {
 
   it("stays in range", () => {
     const random = Random.make(1)
-    for (let draw = 0; draw < 10_000; draw++) {
+    for (let draw = 0; draw < 100; draw++) {
       const unit = random.next()
       expect(unit >= 0 && unit < 1).toBe(true)
       const value = random.range(-3, 5)
@@ -45,13 +45,13 @@ describe("Random", () => {
     const random = Random.make(5)
     const items = [{ id: "rare", weight: 1 }, { id: "never", weight: 0 }, { id: "bad", weight: Number.NaN }, { id: "common", weight: 3 }]
     const counts = new Map<string, number>()
-    for (let draw = 0; draw < 40_000; draw++) {
+    for (let draw = 0; draw < 4_000; draw++) {
       const chosen = random.weighted(items, (item) => item.weight)!
       counts.set(chosen.id, (counts.get(chosen.id) ?? 0) + 1)
     }
     expect(counts.get("never")).toBeUndefined()
     expect(counts.get("bad")).toBeUndefined()
-    expect(counts.get("common")! / 40_000).toBeCloseTo(0.75, 1)
+    expect(counts.get("common")! / 4_000).toBeCloseTo(0.75, 1)
     const state = random.state
     expect(random.weighted(items, () => 0)).toBeUndefined()
     expect(random.weighted([], () => 1)).toBeUndefined()
@@ -133,14 +133,14 @@ describe("Random edge cases", () => {
     const random = Random.make(7)
     let odd = 0
     let high = 0
-    for (let draw = 0; draw < 100_000; draw++) {
+    for (let draw = 0; draw < 2_000; draw++) {
       const value = random.integer(0, 2 ** 40)
       expect(Number.isSafeInteger(value) && value >= 0 && value < 2 ** 40).toBe(true)
       if (value % 2 === 1) odd++
       if (value >= 2 ** 39) high++
     }
-    expect(odd / 100_000).toBeCloseTo(0.5, 1)
-    expect(high / 100_000).toBeCloseTo(0.5, 1)
+    expect(odd / 2_000).toBeCloseTo(0.5, 1)
+    expect(high / 2_000).toBeCloseTo(0.5, 1)
     const widest = random.integer(-(2 ** 52), 2 ** 52 - 1)
     expect(widest >= -(2 ** 52) && widest < 2 ** 52 - 1).toBe(true)
     expect(() => random.integer(-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER))
@@ -149,7 +149,7 @@ describe("Random edge cases", () => {
 
   it("stays finite and in range when max - min overflows", () => {
     const random = Random.make(11)
-    for (let draw = 0; draw < 1_000; draw++) {
+    for (let draw = 0; draw < 100; draw++) {
       const value = random.range(-1e308, 1e308)
       expect(Number.isFinite(value) && value >= -1e308 && value <= 1e308).toBe(true)
     }

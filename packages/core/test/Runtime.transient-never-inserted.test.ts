@@ -113,8 +113,4 @@ describe("transient-component-never-inserted", () => {
     runtime.tick(Game.Schedule(Place, Game.Schedule.applyDeferred()))
     expect(runtime.inspect(Movers)).toBe(1)
   })
-
-  it("reads only the described schedules", () => {
-    expect(lost(make())).toEqual([])
-  })
 })

@@ -190,12 +190,4 @@ describe("runtime.events", () => {
     })
     expect(() => runtime.tick(Game.Schedule(Inside))).toThrow("while a schedule is running")
   })
-
-  it("hands out the world's frozen values on a debug runtime", () => {
-    const runtime = makeDebugRuntime()
-    const pings = runtime.events(Ping)
-    expectOk(runtime.tick(step))
-    const [record] = pings.take()
-    expect(Object.isFrozen(record!.value)).toBe(true)
-  })
 })

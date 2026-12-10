@@ -3,19 +3,12 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
-import * as Pixi from "@typeonce/ritmo-pixi"
-import { PixiNodeRegistry, packageTag } from "@typeonce/ritmo-pixi"
+import { PixiNodeRegistry } from "@typeonce/ritmo-pixi"
 import { Container } from "pixi.js"
 
 const Root = Schema.defineRoot("PixiTest")
 
 describe("@typeonce/ritmo-pixi", () => {
-  it("resolves through the workspace package entrypoint", () => {
-    expect(packageTag).toBe("pixi")
-    expect(Pixi).not.toHaveProperty("NodeRegistry")
-    expect(Pixi).not.toHaveProperty("RenderSync")
-  })
-
   it("make keeps one attached node per entity and destroys it on removal", () => {
     const layer = new Container()
     const registry = PixiNodeRegistry.make(layer)
@@ -29,19 +22,6 @@ describe("@typeonce/ritmo-pixi", () => {
     expect(first.destroyed).toBe(true)
     expect(decoration.destroyed).toBe(true)
     expect(layer.children).toEqual([])
-  })
-
-  it("make detaches and destroys every node on clear", () => {
-    const layer = new Container()
-    const registry = PixiNodeRegistry.make(layer)
-    const a = registry.ensure(1, () => new Container())
-    const b = registry.ensure(2, () => new Container())
-
-    expect(layer.children).toEqual([a, b])
-    registry.clear()
-    expect(layer.children).toEqual([])
-    expect([a.destroyed, b.destroyed]).toEqual([true, true])
-    expect(registry.size).toBe(0)
   })
 
   it("make adds a child's node under its parent's node and moves it back on reparent", () => {

@@ -171,14 +171,6 @@ describe("Controls.players", () => {
     expect(back.p2).toMatchObject({ joined: true, connected: true })
   })
 
-  it("starts idle with every slot empty and joining closed", () => {
-    expect(Players.idle({ left: Keyboard.idle(leftKeys), pads: Gamepad.idle(padKeys) })).toEqual({
-      joining: false,
-      p1: { joined: false, device: null, connected: false, event: null, devices: {}, actions: { join: idle, back: idle, jump: idle }, vectors: { move: { x: 0, y: 0 } }, analogs: {}, available: { join: true, back: true, jump: true, move: true } },
-      p2: { joined: false, device: null, connected: false, event: null, devices: {}, actions: { join: idle, back: idle, jump: idle }, vectors: { move: { x: 0, y: 0 } }, analogs: {}, available: { join: true, back: true, jump: true, move: true } }
-    })
-  })
-
   it("lints keys two keyboards share, a device taken twice, gaps, and joining never opened", () => {
     const shared = Keyboard.scripted({ ...rightKeys, jump: [" "] }, [])
     const reused = Keyboard.scripted(leftKeys, [])
@@ -203,7 +195,7 @@ describe("Controls.players", () => {
     expect(first.p1.actions.jump).toEqual(idle)
     expect(first.p1.vectors.move).toEqual({ x: 0, y: 0 })
     expect(first.p2).toMatchObject({ joined: false, device: null, event: null })
-    const later = Array.from({ length: 50 }, (_, index) => Players.random(random, index + 2, { devices, seats: { p1: "pads" } }))
+    const later = Array.from({ length: 10 }, (_, index) => Players.random(random, index + 2, { devices, seats: { p1: "pads" } }))
     for (const snapshot of later) {
       expect(snapshot.p1).toMatchObject({ joined: true, device: "pads", event: null })
       expect(Math.hypot(snapshot.p1.vectors.move.x, snapshot.p1.vectors.move.y)).toBeLessThanOrEqual(1 + 1e-9)

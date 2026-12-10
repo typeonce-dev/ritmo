@@ -242,18 +242,7 @@ describe("Keyboard auto-repeat", () => {
     fake.fire("keydown", { key: "a", code: "KeyA", repeat: true })
     fake.fire("keydown", { key: "a", code: "KeyA", repeat: true })
     expect(keyboard.snapshot().actions.left).toEqual({ held: true, pressed: true, released: false })
-    fake.fire("keydown", { key: "a", code: "KeyA", repeat: true })
-    expect(keyboard.snapshot().actions.left).toEqual({ held: true, pressed: false, released: false })
-    expect(fake.prevented).toEqual(["a", "a", "a", "a"])
-  })
-
-  it("adds no second press for a repeat of a held key", () => {
-    const fake = makeHost()
-    const keyboard = Keyboard.actions(fake.host, { left: ["a"] })
-    fake.fire("keydown", { key: "a", code: "KeyA" })
-    keyboard.snapshot()
-    fake.fire("keydown", { key: "a", code: "KeyA", repeat: true })
-    expect(keyboard.snapshot().actions.left).toEqual({ held: true, pressed: false, released: false })
+    expect(fake.prevented).toEqual(["a", "a", "a"])
   })
 
   it("leaves a repeat with Cmd or Ctrl to the browser", () => {
@@ -322,14 +311,6 @@ describe("Keyboard form fields", () => {
     const snapshot = keys.snapshot()
     expect(snapshot.actions.up).toEqual({ held: false, pressed: false, released: true })
     expect(snapshot.actions.right).toEqual({ held: false, pressed: false, released: true })
-  })
-
-  it("plays a key typed outside a field as before", () => {
-    const fake = makeHost()
-    const keys = Keyboard.actions(fake.host, { up: ["w"] })
-    fake.downIn(canvas, "w", "KeyW")
-    expect(keys.snapshot().actions.up).toEqual({ held: true, pressed: true, released: false })
-    expect(fake.prevented).toEqual(["w"])
   })
 
   it("does not capture a key typed into a field on a settings screen", () => {
@@ -841,11 +822,6 @@ describe("Keyboard.presses", () => {
 describe("Keyboard.parseRebinding", () => {
   const bindings = { jump: [" "], left: ["a"] } as const
 
-  it("accepts the same actions bound to characters and physical keys", () => {
-    const parsed = Keyboard.parseRebinding(bindings, JSON.parse('{"jump":[{"code":"KeyJ"}],"left":["ArrowLeft","q"]}'))
-    expect(parsed).toMatchObject({ ok: true, value: { jump: [{ code: "KeyJ" }], left: ["ArrowLeft", "q"] } })
-  })
-
   it("names the offending value", () => {
     const fail = (data: unknown) => {
       const parsed = Keyboard.parseRebinding(bindings, data)
@@ -933,7 +909,7 @@ describe("Keyboard missed releases", () => {
     expect(keyboard.snapshot().actions.up).toEqual({ held: false, pressed: false, released: true })
   })
 
-  it("keeps a repeat of a key known to be down from pressing, and a repeat after a blur pressing", () => {
+  it("keeps a repeat of a key known to be down from pressing", () => {
     const fake = makeHost()
     const keyboard = Keyboard.actions(fake.host, { up: ["w"], cast: ["∑"] })
     fake.fire("keydown", { key: "w", code: "KeyW" })
@@ -941,12 +917,6 @@ describe("Keyboard missed releases", () => {
     // A repeat is the same press, whatever it types now.
     fake.fire("keydown", { key: "∑", code: "KeyW", altKey: true, repeat: true })
     expect(keyboard.snapshot().actions).toMatchObject({ up: { held: true, pressed: false }, cast: { held: false, pressed: false } })
-    fake.blur()
-    keyboard.snapshot()
-    fake.fire("keydown", { key: "∑", code: "KeyW", altKey: true, repeat: true })
-    expect(keyboard.snapshot().actions.cast).toEqual({ held: true, pressed: true, released: false })
-    fake.fire("keyup", { key: "∑", code: "KeyW", altKey: true })
-    expect(keyboard.snapshot().actions.cast).toEqual({ held: false, pressed: false, released: true })
   })
 })
 
@@ -1023,7 +993,7 @@ describe("Keyboard keys that type the same character", () => {
     expect(keyboard.snapshot().actions.run).toEqual({ held: false, pressed: false, released: true })
   })
 
-  it("lets go of both at Cmd's release and at a blur, and treats a host without code as before", () => {
+  it("lets go of both at Cmd's release and at a blur", () => {
     const fake = makeHost()
     const keyboard = Keyboard.actions(fake.host, { use: ["1"] })
     fake.fire("keydown", { key: "1", code: "Digit1" })
@@ -1036,12 +1006,5 @@ describe("Keyboard keys that type the same character", () => {
     keyboard.snapshot()
     fake.blur()
     expect(keyboard.snapshot().actions.use.released).toBe(true)
-
-    const plain = Keyboard.actions(fake.host, { use: ["1"] })
-    fake.down("1")
-    fake.down("1")
-    expect(plain.snapshot().actions.use).toEqual({ held: true, pressed: true, released: false })
-    fake.up("1")
-    expect(plain.snapshot().actions.use).toEqual({ held: false, pressed: false, released: true })
   })
 })

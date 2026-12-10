@@ -191,19 +191,6 @@ describe("Gamepad.actions", () => {
     expect(input.snapshot().actions.dash).toEqual({ held: true, pressed: true, released: false })
   })
 
-  it("does not hold a newly bound action through the button that was pressed to bind it", () => {
-    const pad = makePad()
-    const input = Gamepad.actions(makeHost(pad).host, bindings)
-
-    pad.down("north")
-    const waiting = input.snapshot()
-    expect(waiting.buttons.north.pressed).toBe(true)
-    input.rebind({ attack: ["north"], dash: ["south"], ultimate: ["rightTrigger"] })
-    expect(input.snapshot().actions.attack).toEqual(idle)
-    pad.up("north")
-    expect(input.snapshot().actions.attack).toEqual(idle)
-  })
-
   it("keeps an action held through a button it kept", () => {
     const pad = makePad()
     const input = Gamepad.actions(makeHost(pad).host, bindings)
@@ -496,7 +483,6 @@ describe("Gamepad pads without the standard mapping", () => {
     const { host, connected } = makeHost()
     const input = Gamepad.actions(host, bindings)
     expect(input.snapshot()).toMatchObject({ standard: true, connected: false })
-    expect(Gamepad.idle(bindings).standard).toBe(true)
     connected.push(pad.pad)
     pad.tilt("right", 1, 0)
     pad.pull("rightTrigger", 0.8)

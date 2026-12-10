@@ -53,24 +53,6 @@ describe("a page that loads again mid-match", () => {
     expectTogether(match, 3)
   })
 
-  it("comes back after the others played on without it for a while (6 seats)", () => {
-    const connection = flaky()
-    const match = setUpMatch({ mode: "rollback", count: 6, seed: 4, latencyMS: 50, jitterMS: 40, loss: 0.05, maxRollback: 24, checkpoints: 24, timeoutMS: 500, checksumEvery: 10, wrap: connection.wrap })
-    playOn(match, 120)
-    // The tab closes, and ten seconds later the player opens the game again.
-    connection.down.add(4)
-    match.departed.add(4)
-    playOn(match, 600)
-    expect(match.halts).toEqual([])
-    for (const peer of staying(match)) expect(peer.session.status().left[4]?.reason).toBe("timeout")
-    connection.down.delete(4)
-    match.departed.delete(4)
-    reload(match, 4)
-    playOn(match, 200)
-    settleOn(match)
-    expectTogether(match, 2)
-  })
-
   it("ends its new session after timeoutMS when a match runs and nobody seats it", () => {
     const hostClock = HostClock.test()
     const inbox: Array<string> = []

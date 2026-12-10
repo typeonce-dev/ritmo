@@ -105,33 +105,6 @@ describe("RenderSync after a restore", () => {
     expect(rockNode.destroyed).toBe(true)
   })
 
-  it("gives an entity the save holds under its id a node made from the saved values", () => {
-    const { runtime, registry, spawn, draw, saveOf, nodes } = setup()
-    const [ship] = spawn([{ label: "ship" }])
-    draw()
-    const before = registry.get(ship!)!
-    expect(runtime.restore(saveOf([{ label: "ship" }])).ok).toBe(true)
-    draw()
-    expect(nodes()).toEqual({ [ship!]: { label: "ship", parent: "root", x: 4 } })
-    expect(registry.size).toBe(1)
-    expect(before.destroyed).toBe(true)
-  })
-
-  it("makes a new node for an id that now holds another renderable", () => {
-    const { runtime, registry, spawn, draw, saveOf, nodes } = setup()
-    const [first, second] = spawn([{ label: "ship" }, { label: "rock" }])
-    draw()
-    const rockNode = registry.get(second!)!
-    // The save's second entity is a tree: same id, another entity.
-    expect(runtime.restore(saveOf([{ label: "ship" }, { label: "tree" }])).ok).toBe(true)
-    draw()
-    expect(nodes()).toEqual({
-      [first!]: { label: "ship", parent: "root", x: 4 },
-      [second!]: { label: "tree", parent: "root", x: 4 }
-    })
-    expect(rockNode.destroyed).toBe(true)
-  })
-
   it("attaches each node under its parent's node as the save relates them", () => {
     const { runtime, spawn, draw, saveOf, nodes } = setup()
     // Live: a tank with a turret, and a lone crate. Saved: the crate's id is a

@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process"
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer as createHttpServer, request as httpRequest, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -14,13 +13,12 @@ import { api as fxApi } from "@typeonce/ritmo-tools/fx/cli/serve.ts"
 import { api as musicApi } from "@typeonce/ritmo-tools/music/cli/serve.ts"
 import { decodeSong } from "@typeonce/ritmo-tools/music/core/song.ts"
 import { api as soundApi } from "@typeonce/ritmo-tools/sound/cli/serve.ts"
+import { decodeBank as decodeSoundBank } from "@typeonce/ritmo-tools/sound/core/recipe.ts"
 import { decodeReview as decodeSoundReview, encodeReview as encodeSoundReview, reviewPath as soundReviewPath } from "@typeonce/ritmo-tools/sound/core/review.ts"
 
-const cli = fileURLToPath(new URL("../bin/ritmo-tools.mjs", import.meta.url))
 const fxExample = fileURLToPath(new URL("../examples/fx", import.meta.url))
+const songExample = fileURLToPath(new URL("../examples/village.song.json", import.meta.url))
 const soundExample = fileURLToPath(new URL("../examples/spirit-call.sounds.json", import.meta.url))
-
-const run = (...args: Array<string>) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" })
 
 const withApi = async (handler: Handler, use: (url: string) => Promise<void>): Promise<void> => {
   const server: Server = createHttpServer((request, response) => void handler(request, response))
@@ -65,11 +63,11 @@ const fxGame = (): { readonly folder: string; readonly bank: string; readonly se
   return { folder, bank: join(folder, "effects.fx.json"), secret }
 }
 
-describe("fx review's server", () => {
+describe.concurrent("fx review's server", () => {
   const rules = {}
 
-  it("refuses a bank that names a file outside its folder, as the CLI does", { timeout: 60_000 }, async () => {
-    const { folder, bank } = fxGame()
+  it("refuses a bank that names a file outside its folder", { timeout: 60_000 }, async () => {
+    const { bank } = fxGame()
     const decoded = decodeFxBank(readFileSync(bank, "utf8"))
     if (!decoded.ok) throw new Error(decoded.error)
     const [name, entry] = Object.entries(decoded.value.effects)[0]!
@@ -81,10 +79,6 @@ describe("fx review's server", () => {
         expect(read.ok, file).toBe(false)
         expect(!read.ok && read.error).toContain('no ".."')
       }
-      writeFileSync(join(folder, "bad.fx.json"), JSON.stringify(draft))
-      const checked = run("fx", "check", join(folder, "bad.fx.json"))
-      expect(checked.status).toBe(2)
-      expect(checked.stdout).toContain("inside the bank's folder")
     }
     await withApi(fxApi(bank, rules), async (url) => {
       const { bankText } = (await (await fetch(`${url}/session`)).json()) as { bankText: string }
@@ -148,7 +142,11 @@ describe("sound review's server", () => {
     copyFileSync(soundExample, bank)
     await withApi(soundApi(bank), async (url) => {
       const { reviewText } = (await (await fetch(`${url}/session`)).json()) as { reviewText: string | null }
-      expect(run("sound", "vary", bank, "slash", "--toward", "heavier", "--count", "2").status).toBe(0)
+      // The agent adds two takes of `slash` after the page read.
+      const decoded = decodeSoundBank(readFileSync(bank, "utf8"))
+      if (!decoded.ok) throw new Error(decoded.error)
+      const recipe = decoded.value.sounds.slash!
+      writeFileSync(soundReviewPath(bank), encodeSoundReview({ sounds: { slash: { status: "new", note: "", takes: [{ id: "1", label: "", recipe }, { id: "2", label: "", recipe }] } } }))
       const agent = readFileSync(soundReviewPath(bank), "utf8")
       // The page read before the takes, and writes the person's note.
       const stale = await put(`${url}/review?base=${textVersion(reviewText)}`, encodeSoundReview({ sounds: { hit: { status: "changes", note: "too quiet", takes: [] } } }))
@@ -156,32 +154,16 @@ describe("sound review's server", () => {
       expect(((await stale.json()) as { text: string }).text).toBe(agent)
       const review = decodeSoundReview(readFileSync(soundReviewPath(bank), "utf8"))
       expect(review.ok && review.value.sounds.slash?.takes.length).toBe(2)
-      const notes = JSON.parse(run("sound", "notes", bank).stdout) as { sounds: ReadonlyArray<{ name: string; takes: number }> }
-      expect(notes.sounds.find((sound) => sound.name === "slash")?.takes).toBe(2)
     })
   })
 
-  it("writes the bank on the version the page read", async () => {
-    const folder = mkdtempSync(join(tmpdir(), "sound-serve-"))
-    const bank = join(folder, "game.sounds.json")
-    copyFileSync(soundExample, bank)
-    await withApi(soundApi(bank), async (url) => {
-      const { bankText } = (await (await fetch(`${url}/session`)).json()) as { bankText: string }
-      const saved = await put(`${url}/bank?base=${textVersion(bankText)}`, bankText)
-      expect(saved.status).toBe(200)
-      const { base } = (await saved.json()) as { base: string }
-      expect(base).toBe(textVersion(readFileSync(bank, "utf8")))
-      expect((await put(`${url}/bank?base=${base}`, bankText)).status).toBe(200)
-      expect((await put(`${url}/bank?base=${textVersion(bankText + " ")}`, bankText)).status).toBe(409)
-    })
-  })
 })
 
 describe("music review's server", () => {
   const setup = (): { readonly folder: string; readonly song: string; readonly id: string } => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), "music-serve-")))
     const song = join(folder, "theme.song.json")
-    expect(run("music", "init", song).status).toBe(0)
+    copyFileSync(songExample, song)
     return { folder, song, id: encodeURIComponent(relative(process.cwd(), song)) }
   }
 

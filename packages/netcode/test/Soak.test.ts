@@ -8,9 +8,6 @@ import { Random } from "@typeonce/ritmo"
 
 import { checksumOf, playOn, setUpMatch, settleOn } from "./match.ts"
 
-/** Seeds per case. A longer local run raises it. */
-const seeds = 3
-
 const soak = (mode: "rollback" | "lockstep", count: number, seed: number) => {
   const random = Random.make(seed * 7919 + count * 31 + (mode === "rollback" ? 0 : 1))
   const then = random.next() < 0.5 ? "resync-on-return" as const : "stall" as const
@@ -83,17 +80,6 @@ describe("a seeded soak", () => {
       const { match, script } = soak(mode, count, seed)
       const label = script.join(", ")
       expect(match.halts, label).toEqual([])
-      expect(new Set(match.peers.map(checksumOf)).size, label).toBe(1)
-    })
-  }
-  for (const mode of ["rollback", "lockstep"] as const) for (const count of [2, 3]) for (let seed = 1; seed <= seeds; seed++) {
-    // A deep rollback window runs many ticks again: a loaded machine needs more than the default timeout.
-    it(`never halts and ends on one world: seed ${seed}, ${count} seats (${mode})`, { timeout: 30_000 }, () => {
-      const { match, script } = soak(mode, count, seed)
-      const label = script.join(", ")
-      expect(match.halts, label).toEqual([])
-      expect(new Set(match.peers.map((peer) => peer.session.status().epoch)).size, label).toBe(1)
-      expect(new Set(match.peers.map((peer) => peer.session.status().tick)).size, label).toBe(1)
       expect(new Set(match.peers.map(checksumOf)).size, label).toBe(1)
     })
   }

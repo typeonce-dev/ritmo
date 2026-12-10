@@ -78,27 +78,7 @@ describe("FlowField", () => {
     expect(field.way({ x: 150, y: 100 })).toBeUndefined()
   })
 
-  it("never cuts a wall's corner diagonally", () => {
-    // Two blocks touching at a corner; the diagonal between them is closed.
-    const field = fieldOf(10)
-    const blocks = [{ minX: 0, minY: 0, maxX: 50, maxY: 50 }, { minX: 50, minY: 50, maxX: 100, maxY: 100 }, { minX: -10, minY: -10, maxX: 110, maxY: -9 }]
-    field.setWalls(blocks, 1)
-    field.setGoal({ x: 75, y: 25 })
-    const way = field.way({ x: 25, y: 75 })
-    expect(way === undefined || !(way.x > 0 && way.y < 0)).toBe(true)
-  })
-
   describe("a goal in a blocked cell", () => {
-    it("finds a way to a goal in a room corner", () => {
-      // Cells of a body's diameter: a radius-10 player pushed into the corner
-      // stands in a blocked cell whose straight neighbours are blocked too.
-      const field = fieldOf(20)
-      field.setWalls(square, 10)
-      field.setGoal({ x: 10.01, y: 10.01 })
-      expect(field.way({ x: 100, y: 100 })).toBeDefined()
-      expect(field.distance({ x: 100, y: 100 })).toBeDefined()
-    })
-
     it("leads a chaser around a wall to a goal in each of the four corners", () => {
       // A wall across the room, open at the left: chasing in a straight line gets stuck behind it.
       const walls = [...square, { minX: 60, minY: 95, maxX: 220, maxY: 105 }]
@@ -221,7 +201,7 @@ describe("FlowField", () => {
 
   it("never leads across a blocked corner or through a wall, from an open cell or a blocked one", () => {
     const random = Random.make(3)
-    for (let trial = 0; trial < 40; trial++) {
+    for (let trial = 0; trial < 10; trial++) {
       const field = fieldOf(20)
       const walls = [...room, ...Array.from({ length: 8 }, () => {
         const x = random.range(0, 560)

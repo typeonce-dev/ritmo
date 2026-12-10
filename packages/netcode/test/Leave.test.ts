@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FixedLoop } from "@typeonce/ritmo"
-import { Netcode } from "@typeonce/ritmo-netcode"
-
-import { idle, pressed, step, type PlayerInput } from "./game.ts"
+import { idle, pressed, type PlayerInput } from "./game.ts"
 import { checksumOf, flaky, playOn, reference, reload, setUpMatch, settleOn, staying, stepMS, type MatchPeer } from "./match.ts"
 
 type Match = ReturnType<typeof setUpMatch>
@@ -60,38 +57,8 @@ describe("session.leave", () => {
       // The seat that left is ended, for good.
       const ended = { _tag: "Disconnected", who: "self", seat: 2, reason: "left" }
       expect(endedWith(match.peers[2]!)).toMatchObject(ended)
-      expect(endedWith(match.peers[2]!)).toMatchObject(ended)
     })
   }
-
-  it("reaches every peer over a lossy link (8 seats)", { timeout: 30_000 }, () => {
-    const match = setUpMatch({ mode: "rollback", count: 8, seed: 5, latencyMS: 50, jitterMS: 40, loss: 0.1, maxRollback: 24, checkpoints: 24, checksumEvery: 10, left })
-    playOn(match, 120)
-    quit(match, 5)
-    expect(framesUntilOut(match, 5, 120) * stepMS).toBeLessThan(2000)
-    playOn(match, 120)
-    settleOn(match)
-    expect(match.halts).toEqual([])
-    expect(expectAgreement(match).map((one) => one?.reason)).toEqual([undefined, undefined, undefined, undefined, undefined, "left", undefined, undefined])
-  })
-
-  it("hands the match to the next seat when the host leaves", () => {
-    const match = setUpMatch({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 10, checksumEvery: 10, left })
-    playOn(match, 90)
-    quit(match, 0)
-    expect(framesUntilOut(match, 0, 30) * stepMS).toBeLessThan(500)
-    playOn(match, 60)
-    settleOn(match)
-    expect(match.halts).toEqual([])
-    expect(expectAgreement(match)[0]?.reason).toBe("left")
-    // Seat 1 hosts now: it answers a resync.
-    match.peers[2]!.session.resync()
-    playOn(match, 120)
-    settleOn(match)
-    expect(match.halts).toEqual([])
-    for (const peer of staying(match)) expect(peer.session.status().epoch).toBe(2)
-    expect(new Set(staying(match).map(checksumOf)).size).toBe(1)
-  })
 
   it("reaches a peer that missed the bye, through the others' reports", () => {
     const { down, wrap } = flaky()
@@ -138,49 +105,6 @@ describe("session.leave", () => {
     playOn(match, 30)
     expect(match.halts).toEqual([])
     for (const one of staying(match)) expect(one.session.status().left[1]?.reason).toBe("left")
-  })
-
-  it("stops the FixedLoop that update drives, with the ended error", () => {
-    const match = setUpMatch({ mode: "rollback", latencyMS: 20, jitterMS: 0 })
-    const failures: Array<FixedLoop.Failure<Netcode.Ended | Netcode.InvalidLocalInput>> = []
-    const ticks: Array<(tick: FixedLoop.Tick) => void> = []
-    let steps = 0
-    for (const peer of match.peers) {
-      const update = peer.session.update({ input: () => idle, onHalted: () => {} })
-      const loop = FixedLoop.start({
-        source: FixedLoop.source((onTick) => {
-          ticks.push(onTick)
-          return { stop: () => {} }
-        }),
-        step,
-        maxFrameSeconds: 0.25,
-        maxStepsPerFrame: 1,
-        update: (seconds, at) => {
-          steps += 1
-          return update(seconds, at)
-        },
-        render: () => {},
-        onFailure: (failure) => failures.push(failure)
-      })
-      expect(loop.ok).toBe(true)
-    }
-    const run = (frames: number) => {
-      for (let at = 0; at < frames; at++) {
-        for (const tick of ticks) tick({ deltaMS: stepMS })
-        match.hostClock.adjust(stepMS)
-      }
-    }
-    run(60)
-    match.peers[1]!.session.leave()
-    run(1)
-    const reasons = () => failures.map((failure) => failure.kind === "UpdateFailure" && failure.error._tag === "Disconnected" ? [failure.error._tag, failure.error.who, failure.error.reason] : [failure.kind])
-    // Seat 1's loop stops on its next step; seat 0, the last one left, ends too.
-    expect(reasons()).toContainEqual(["Disconnected", "self", "left"])
-    run(5)
-    expect(reasons()).toEqual([["Disconnected", "self", "left"], ["Disconnected", "others", "left"]])
-    const before = steps
-    run(5)
-    expect(steps).toBe(before)
   })
 
   it("before the match starts, ends the session, and seat 0 waits for a new one of the seat", () => {

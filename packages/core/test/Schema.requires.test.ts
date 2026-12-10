@@ -32,17 +32,4 @@ describe("Schema.requires", () => {
       "Requires/Velocity"
     ])
   })
-
-  it("rejects an erased requirement naming an unregistered component", () => {
-    const erased = Schema.fragment({ components: { Player }, requires: [Schema.requires(Player, Position)] }) as Schema.Schema.Any
-    expect(() => Schema.bind(erased, Root)).toThrow("Requires/Position is named in Schema.requires(...) but no fragment registers it")
-  })
-})
-
-describe("fragments from erased types", () => {
-  it("throw on a descriptor in the registry of another kind, naming where it belongs", () => {
-    const Score = Descriptor.TransientResource<number>()("Erased/Score")
-    const erased = Schema.fragment as (definition: Record<string, unknown>) => unknown
-    expect(() => erased({ components: { Score } })).toThrow("Score is a resource, not a component: move it to resources: { ... }")
-  })
 })

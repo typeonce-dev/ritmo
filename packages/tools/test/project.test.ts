@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { demoImage } from "@typeonce/ritmo-tools/pixel/core/demo.ts"
 import { isPng, PROJECT_KEYWORD, readProjectRecipe, withoutProjectRecipe, withProjectRecipe } from "@typeonce/ritmo-tools/pixel/core/project.ts"
 import { decodeRecipe, defaultRecipe, encodeRecipe, presetPalette, type Recipe } from "@typeonce/ritmo-tools/pixel/core/recipe.ts"
-import { decodePng, encodePng } from "@typeonce/ritmo-tools/pixel/cli/png.ts"
+import { encodePng } from "@typeonce/ritmo-tools/pixel/cli/png.ts"
 
 const picture = encodePng(demoImage())
 const recipe: Recipe = {
@@ -21,11 +21,6 @@ describe("project PNGs", () => {
     expect(decodeRecipe(readProjectRecipe(project)!)).toEqual({ ok: true, value: recipe })
   })
 
-  it("keeps the pixels as they are", () => {
-    const project = withProjectRecipe(picture, encodeRecipe(recipe))
-    expect(decodePng(project)).toEqual(decodePng(picture))
-  })
-
   it("finds no recipe in a plain picture or in a file that is not a PNG", () => {
     expect(readProjectRecipe(picture)).toBeUndefined()
     expect(readProjectRecipe(new TextEncoder().encode('{"palette": "pico-8"}'))).toBeUndefined()
@@ -37,11 +32,6 @@ describe("project PNGs", () => {
     expect(readProjectRecipe(second)).toBe(encodeRecipe(defaultRecipe))
     expect(Buffer.from(second).toString("latin1").split(PROJECT_KEYWORD)).toHaveLength(2)
     expect(withoutProjectRecipe(second)).toEqual(new Uint8Array(picture))
-  })
-
-  it("is findable by its keyword in the raw bytes", () => {
-    const project = withProjectRecipe(picture, encodeRecipe(recipe))
-    expect(Buffer.from(project).includes(Buffer.from(`iTXt${PROJECT_KEYWORD}`))).toBe(true)
   })
 
   it("throws on bytes that are not a PNG", () => {

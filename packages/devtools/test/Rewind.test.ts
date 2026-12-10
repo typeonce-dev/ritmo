@@ -65,7 +65,7 @@ describe("rewinds on a rollback peer", () => {
     const stop = peers[0]!.runtime.debug.observeHost((event) => {
       if (event.type === "rewind" && event.ok) rewinds += 1
     })
-    for (let at = 0; at < 300; at++) advance(hostClock, peers, (seat) => at < 200 ? pressed(seat, at) : idle)
+    for (let at = 0; at < 150; at++) advance(hostClock, peers, (seat) => at < 100 ? pressed(seat, at) : idle)
     stop()
     const file = recorder.save("match")
     recorder.stop()

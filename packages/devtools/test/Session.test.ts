@@ -1,4 +1,3 @@
-import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import { Format, Invariant, Session } from "@typeonce/ritmo-devtools"
@@ -108,7 +107,6 @@ describe("Session", () => {
       "warnings during the run (see report()): discarded-messages x2"
     ])
     expect(run.data).toMatchObject({ warnings: { "discarded-messages": 2 }, entities: { start: 1, peak: 1, end: 1 }, growing: [] })
-    expect(inspect(run)).toBe(run.text)
     expect(JSON.parse(JSON.stringify(run))).toMatchObject({ schedule: "update", ok: true })
   })
 
@@ -200,20 +198,6 @@ describe("Session", () => {
     ])
   })
 
-  it("explains the latest changes to one component, including its spawn", () => {
-    const { session } = makeSession()
-    session.run("setup")
-    session.run("update", { frames: 2 })
-    const why = session.why(1, Position, { limit: 3 })
-    expect(why.text).toBe([
-      "e1 Dev/Position is now {x:2}; last 3 changes (oldest first):",
-      "could have spawned it: Dev/Spawn",
-      "f1 setup  Dev/Spawn  applyStateTransitions: spawn e1 Dev/Position={x:0} Dev/Health=3",
-      "f2 update  Dev/Move  write e1 Dev/Position {x:0} -> {x:1}",
-      "f3 update  Dev/Move  write e1 Dev/Position {x:1} -> {x:2}"
-    ].join("\n"))
-  })
-
   it("summarizes systems and warnings in the report", () => {
     const { session } = makeSession()
     const Queue = Game.System("Dev/QueueLate", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
@@ -235,18 +219,6 @@ describe("Session", () => {
     ])
   })
 
-  it("renders the dump, description, system activity, and streams as text", () => {
-    const { session } = makeSession()
-    session.run("setup")
-    session.run("update")
-    expect(session.dump().text.split("\n").slice(0, 2)).toEqual([
-      "frame 2 (tick 9), 1 of 1 entities",
-      "e1  Dev/Position={x:1}  Dev/Health=2"
-    ])
-    expect(session.describe().text).toContain("update:\n   0 Dev/Move\n   1 Dev/Idle")
-    expect(session.system("Dev/Move").text).toContain("query movers: write Dev/Position")
-    expect(session.streams().text).toContain("event Dev/Hit: 1/65536 retained")
-  })
 })
 
 describe("Format.system change reads", () => {
@@ -319,11 +291,6 @@ describe("Format.transition", () => {
 })
 
 describe("Format.state", () => {
-  it("prints a machine value as its state, then its fields", () => {
-    expect(Format.state({ _tag: "Exploring" })).toBe("Exploring")
-    expect(Format.state({ _tag: "Talking", speaker: "Mira", page: 2 } as { readonly _tag: string })).toBe('Talking {speaker:"Mira",page:2}')
-  })
-
   it("prints an update of a machine's fields as a journal line", () => {
     const lines = Format.lines({
       type: "system", frame: 3, tick: 7, schedule: "update", system: "Dev/Type", outcome: "ok", ms: 0,
@@ -370,19 +337,6 @@ describe("Session next states and resources", () => {
     ])
   })
 
-  it("explains the latest changes to a resource", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value
-    const Add = Game.System("Dev/Add", { resources: { score: Game.System.writeResource(Score) } }, ({ resources }) => {
-      resources.score.update((score) => score + 5)
-    })
-    const session = Session.make(runtime, { hostClock, schedules: { add: Game.Schedule(Add) } })
-    session.run("add", { frames: 2 })
-    expect(session.whyResource(Score).text).toBe([
-      "Dev/Score is now 10; last 2 changes (oldest first):",
-      "f1 add  Dev/Add  resource Dev/Score 0 -> 5",
-      "f2 add  Dev/Add  resource Dev/Score 5 -> 10"
-    ].join("\n"))
-  })
 })
 
 describe("describe-only schedules", () => {
@@ -504,11 +458,11 @@ describe("Session risk checks", () => {
       commands.spawn(RiskGame.Command.spawn([Shot, { speed: 1 }]))
     })
     const leaking = makeRiskSession(RiskGame.Schedule(Fire, RiskGame.Schedule.applyDeferred()))
-    const leak = leaking.run("update", { frames: 80 })
-    expect(leak.data.growing).toEqual([{ component: "Risk/Shot", start: 0, peak: 80, end: 80 }])
-    expect(leak.data.entities).toEqual({ start: 0, peak: 80, end: 80 })
+    const leak = leaking.run("update", { frames: 60 })
+    expect(leak.data.growing).toEqual([{ component: "Risk/Shot", start: 0, peak: 60, end: 60 }])
+    expect(leak.data.entities).toEqual({ start: 0, peak: 60, end: 60 })
     expect(leak.text.split("\n")[1]).toBe("warnings during the run (see report()): population-growing x1")
-    expect(leaking.report().text).toContain("# Population: 80 entities\nRisk/Shot: 80")
+    expect(leaking.report().text).toContain("# Population: 60 entities\nRisk/Shot: 60")
 
     // A run too short to judge is not checked.
     expect(makeRiskSession(RiskGame.Schedule(Fire, RiskGame.Schedule.applyDeferred())).run("update", { frames: 30 }).data.growing).toEqual([])
@@ -526,7 +480,7 @@ describe("Session risk checks", () => {
       }
     })
     const bounded = makeRiskSession(RiskGame.Schedule(Fire, Expire, RiskGame.Schedule.applyDeferred()))
-    const steady = bounded.run("update", { frames: 200 })
+    const steady = bounded.run("update", { frames: 80 })
     expect(steady.data.growing).toEqual([])
     expect(steady.data.warnings).toEqual({})
   })

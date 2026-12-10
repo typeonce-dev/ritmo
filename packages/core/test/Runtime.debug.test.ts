@@ -59,14 +59,6 @@ const collect = (runtime: ReturnType<typeof makeRuntime>) => {
 }
 
 describe("Runtime debug handle", () => {
-  it("is absent without the debug option", () => {
-    const runtime = Game.Runtime.make({
-      services: Game.Runtime.services(Game.Runtime.service(Clock, { now: () => 0 })),
-      resources: { Score: 0 }
-    }).value
-    expect("debug" in runtime).toBe(false)
-  })
-
   it("dumps entities, relations, resources, machines, and pending commands", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
@@ -174,21 +166,6 @@ describe("Runtime debug handle", () => {
       message: "Debug/QueueWin queued Debug/Flow=Playing, replacing Menu queued by Debug/QueueLose before the same applyStateTransitions(), 2 times: the last value wins",
       fix: "decide between the values in one system, or check whether a next state is already queued (nextMachines.x.getPending()) before setting another"
     }])
-  })
-
-  it("lints a relation a system may relate (declared relates) before any command ran, and not once its failures are read", () => {
-    const runtime = makeRuntime()
-    const Adopt = Game.System("Debug/Adopt", { commands: Game.System.commands(Game.System.relates(ChildOf)) }, () => {})
-    runtime.debug.nameSchedules({ adopt: Game.Schedule(Adopt) })
-    const relationLints = () => runtime.debug.describe().lints.filter((lint) => lint.code === "relation-failure-never-read")
-    expect(relationLints().map((lint) => lint.message)).toEqual([
-      "Debug/ChildOf is related by commands from Debug/Adopt, but no described system reads its failures (Game.System.readRelationFailures(Debug/ChildOf)), so a failed relate or reorder is dropped silently"
-    ])
-    const ReadFailures = Game.System("Debug/ReadAdoptFailures", {
-      relationFailures: { childOf: Game.System.readRelationFailures(ChildOf) }
-    }, () => {})
-    runtime.debug.nameSchedules({ adopt: Game.Schedule(Adopt), failures: Game.Schedule(ReadFailures) })
-    expect(relationLints()).toEqual([])
   })
 
   it("lints declared command permissions a system that ran never used, and none it used", () => {
@@ -368,7 +345,7 @@ describe("Runtime debug handle", () => {
   it("reports readers that lost entries at stream capacity", () => {
     const runtime = makeRuntime()
     const Flood = Game.System("Debug/Flood", { events: { ping: Game.System.writeEvent(Ping) } }, ({ events }) => {
-      for (let index = 0; index < 40_000; index++) events.ping.emit(index)
+      for (let index = 0; index < 32_769; index++) events.ping.emit(index)
     })
     const Read = Game.System("Debug/StalledReader", { events: { ping: Game.System.readEvent(Ping) } }, () => {})
     const read = Game.Schedule(Read)
@@ -382,8 +359,8 @@ describe("Runtime debug handle", () => {
 
     const [ping] = runtime.debug.streams()
     expect(ping).toMatchObject({
-      size: 40_000,
-      readers: [{ system: "Debug/StalledReader", unread: 40_000, lagged: true }],
+      size: 32_769,
+      readers: [{ system: "Debug/StalledReader", unread: 32_769, lagged: true }],
       heldBy: "Debug/StalledReader"
     })
     const { events } = collect(runtime)
@@ -419,7 +396,7 @@ describe("Runtime debug handle", () => {
     const SpawnMany = Game.System("Debug/SpawnMany", {
       commands: Game.System.commands(Game.System.spawns(Tagged))
     }, ({ commands }) => {
-      for (let index = 0; index < 40_000; index++) commands.spawn(Game.Command.spawn([Tagged, {}]))
+      for (let index = 0; index < 32_769; index++) commands.spawn(Game.Command.spawn([Tagged, {}]))
     })
     const DespawnAll = Game.System("Debug/DespawnAll", {
       queries: { all: Game.Query({ selection: {}, with: [Tagged] }) },

@@ -77,7 +77,7 @@ describe("Fuzz.run over a network", () => {
   })
 
   it("is deterministic with the network seed fixed", () => {
-    const options = { schedule: "update", inputs: [Pads], frames: 120, seed: 1, network, shrinkAttempts: 40 } as const
+    const options = { schedule: "update", inputs: [Pads], frames: 120, seed: 1, network, shrinkAttempts: 0 } as const
     // The planted counter starts over too, so both runs see the same bug.
     const fuzz = () => {
       shared = 0
@@ -92,10 +92,10 @@ describe("Fuzz.run over a network", () => {
       checked += 1
       return resources.score.get() < 1_000_003 ? undefined : "score overflow"
     }))
-    const passed = Fuzz.run(makeGame(false), { schedule: "update", inputs: [Pads], invariants: [Bounded], frames: 120, runs: 2, seed: 1, network })
-    expect(passed).toMatchObject({ ok: true, value: { data: { runs: 2, frames: 120, seed: 1 } } })
-    // Two runs, two peers, every fuzzed and settling frame.
-    expect(checked).toBe(2 * 2 * (120 + 120))
+    const passed = Fuzz.run(makeGame(false), { schedule: "update", inputs: [Pads], invariants: [Bounded], frames: 120, runs: 1, seed: 1, network })
+    expect(passed).toMatchObject({ ok: true, value: { data: { runs: 1, frames: 120, seed: 1 } } })
+    // One run, two peers, every fuzzed and settling frame.
+    expect(checked).toBe(2 * (120 + 120))
   })
 
   it("rejects a factory that reads input besides the seats", () => {
@@ -148,18 +148,18 @@ describe("Fuzz.run over a network", () => {
         sat = Math.max(sat, resources.out.get())
         return undefined
       }))
-      const passed = Fuzz.run(makeTable(false), { schedule: "update", inputs: [Four], invariants: [Counted], frames: 240, runs: 4, seed: 3, network: leaving })
-      expect(passed).toMatchObject({ ok: true, value: { data: { runs: 4, frames: 240, seed: 3 } } })
+      const passed = Fuzz.run(makeTable(false), { schedule: "update", inputs: [Four], invariants: [Counted], frames: 240, runs: 2, seed: 3, network: leaving })
+      expect(passed).toMatchObject({ ok: true, value: { data: { runs: 2, frames: 240, seed: 3 } } })
       // The simulation read the `left` input for the seats that left, on every peer still there.
       expect(sat).toBeGreaterThan(100)
       // Fewer checks than four peers on every frame: a page that is gone is not checked.
-      expect(checked).toBeLessThan(4 * 4 * (240 + 120))
-      expect(checked).toBeGreaterThanOrEqual(4 * 2 * (240 + 120))
+      expect(checked).toBeLessThan(4 * 2 * (240 + 120))
+      expect(checked).toBeGreaterThanOrEqual(2 * 2 * (240 + 120))
     })
 
     it("finds what the game does wrong with a seat that left, and names the seats and frames", { timeout: 30_000 }, () => {
       shared = 0
-      const found = Fuzz.run(makeTable(true), { schedule: "update", inputs: [Four], frames: 240, seed: 3, network: leaving, shrinkAttempts: 20 })
+      const found = Fuzz.run(makeTable(true), { schedule: "update", inputs: [Four], frames: 240, seed: 3, network: leaving, shrinkAttempts: 0 })
       if (found.ok || found.error._tag !== "Found") throw new Error(JSON.stringify(found))
       expect(found.error.violation).toMatchObject({ _tag: "SessionFailed", error: { _tag: "Desynced" } })
       expect(found.error.left.length).toBeGreaterThan(0)

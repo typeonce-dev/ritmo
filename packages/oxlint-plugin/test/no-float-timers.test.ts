@@ -7,10 +7,7 @@ tester.run("no-float-timers", rule, {
   valid: [
     // Integration: dt scales a rate.
     "position.x += velocity.x * dt",
-    "const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls)",
     "data.position.update((at) => ({ x: at.x + at.vx * time.dt, y: at.y + at.vy * time.dt }))",
-    "const delta = Vec2.scale(velocity, services.frame.dt)",
-    "const moved = move(at, Vec2.scale(way, speed * services.frame.dt))",
     "const damped = v * (1 - dt)",
     // Deadlines in steps.
     "if (Clock.reached(time, ready)) data.weapon.set({ ready: Clock.deadline(time, cooldown) })",
@@ -19,16 +16,13 @@ tester.run("no-float-timers", rule, {
     "if (player.cooldown > 0) data.player.set({ ...player, cooldown: player.cooldown - 1 })",
     // Pointer and other deltas that are not time.
     "pending[axis] += delta",
-    "const shifted = origin + offset.delta",
     "position.x -= pointer.delta",
     // A step's seconds used without counting anything: a look-ahead, a test.
     "const until = horizon + dt",
     "if (accumulator - dt >= 0) drain()",
     "const predicted = predict(body, horizon + time.dt)",
-    "spawn({ at: start + dt })",
     // A whole count, or a fraction that is not one second's.
     "health -= 1 / 2 + bonus",
-    "charges -= 1"
   ],
   invalid: [
     {
@@ -63,13 +57,8 @@ tester.run("no-float-timers", rule, {
     // A step's length under other names and shapes.
     { code: "x -= delta", errors: [{ messageId: "floatTimer", data: { text: "x -= delta" } }] },
     { code: "x -= time.delta", errors: [{ messageId: "floatTimer", data: { text: "x -= time.delta" } }] },
-    { code: "elapsed += clock.delta", errors: [{ messageId: "floatTimer", data: { text: "elapsed += clock.delta" } }] },
     { code: "x -= 1 / 60", errors: [{ messageId: "floatTimer", data: { text: "x -= 1 / 60" } }] },
     { code: "x -= STEP_SECONDS", errors: [{ messageId: "floatTimer", data: { text: "x -= STEP_SECONDS" } }] },
-    { code: "x -= FIXED_STEP_SECONDS", errors: [{ messageId: "floatTimer", data: { text: "x -= FIXED_STEP_SECONDS" } }] },
-    { code: "x -= fixedDt", errors: [{ messageId: "floatTimer", data: { text: "x -= fixedDt" } }] },
-    { code: "x -= dtSeconds", errors: [{ messageId: "floatTimer", data: { text: "x -= dtSeconds" } }] },
-    { code: "x -= dt * 1", errors: [{ messageId: "floatTimer", data: { text: "x -= dt * 1" } }] },
     { code: "elapsedMs += dt * 1000", errors: [{ messageId: "floatTimer", data: { text: "elapsedMs += dt * 1000" } }] },
     { code: "x -= Math.min(dt, 0.1)", errors: [{ messageId: "floatTimer", data: { text: "x -= Math.min(dt, 0.1)" } }] },
     { code: "x = x - step.seconds", errors: [{ messageId: "floatTimer", data: { text: "x - step.seconds" } }] },

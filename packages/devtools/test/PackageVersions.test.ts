@@ -5,6 +5,11 @@ import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 
+import type * as PackageVersionsModule from "../src/internal/packageVersions.ts"
+
+// The check is internal to the CLI (the package exports no `internal/*`): load its source, and spawn the CLI for one case.
+const PackageVersions = await import(new URL("../src/internal/packageVersions.ts", import.meta.url).href) as typeof PackageVersionsModule
+
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
 const fixture = new URL("./fixtures/lint-entry.ts", import.meta.url).href
 
@@ -13,13 +18,25 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A fresh folder laid out by `prepare`, with the CLI's lint run in `game` (relative to it). */
-const lintIn = (prepare: (dir: string) => void, game = "."): { readonly status: number; readonly output: string } => {
+/** A fresh folder laid out by `prepare`; the game is `game`, relative to it. */
+const fresh = (prepare: (dir: string) => void, game: string): string => {
   const dir = mkdtempSync(join(tmpdir(), "ritmo-versions-"))
   dirs.push(dir)
   prepare(dir)
   const cwd = join(dir, game)
   mkdirSync(cwd, { recursive: true })
+  return cwd
+}
+
+/** The version check on a fresh folder laid out by `prepare`, run in `game` (relative to it). */
+const lintIn = (prepare: (dir: string) => void, game = "."): { readonly status: number; readonly output: string } => {
+  const versions = PackageVersions.check(fresh(prepare, game))
+  return { status: versions._tag === "Mismatched" ? 1 : 0, output: PackageVersions.format(versions) }
+}
+
+/** The same, through the CLI's `lint`: the exit code and text a game sees. */
+const lintCli = (prepare: (dir: string) => void): { readonly status: number; readonly output: string } => {
+  const cwd = fresh(prepare, ".")
   writeFileSync(join(cwd, "main.ts"), `export { lintTarget } from ${JSON.stringify(fixture)}\n`)
   try {
     return { status: 0, output: execFileSync(process.execPath, [cli, "lint", "main.ts"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LINT_QUIET: "1" } }) }
@@ -60,7 +77,7 @@ const finding = "warning mismatched-versions @typeonce packages: @typeonce/ritmo
 
 describe("ritmo-devtools lint: the versions of @typeonce packages", () => {
   it("names each copy and the fix when npm nests a second core under an older package, and fails", () => {
-    const { status, output } = lintIn((dir) => {
+    const { status, output } = lintCli((dir) => {
       pkg(join(dir, "node_modules", "@typeonce", "ritmo"), "@typeonce/ritmo", "0.23.0")
       pkg(join(dir, "node_modules", "@typeonce", "ritmo-browser"), "@typeonce/ritmo-browser", "0.22.0", ["@typeonce/ritmo"])
       pkg(join(dir, "node_modules", "@typeonce", "ritmo-browser", "node_modules", "@typeonce", "ritmo"), "@typeonce/ritmo", "0.22.0")

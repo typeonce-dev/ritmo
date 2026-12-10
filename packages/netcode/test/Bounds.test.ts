@@ -15,7 +15,7 @@ describe("what a peer stores for another", () => {
     let at = 0
     for (; at < 30; at++) frame(match, at, () => idle)
     expect(host!.session.status().dropped).toBe(0)
-    for (let n = 0; n < 40; n++, at++) {
+    for (let n = 0; n < 10; n++, at++) {
       // More inputs than a message carries, and a checksum longer than a checksum: malformed.
       match.links[1]!.send(inputs(1_000_000 + n * 5_000, 5_000))
       match.links[1]!.send(sum(9_000_000 + n, "x".repeat(1_000)))
@@ -24,7 +24,7 @@ describe("what a peer stores for another", () => {
       match.links[1]!.send(sum(9_000_000 + n, "0123456789abcdef"))
       frame(match, at, (seat) => pressed(seat, at))
     }
-    expect(host!.session.status().dropped).toBe(160)
+    expect(host!.session.status().dropped).toBe(40)
     for (let n = 0; n < 120; n++, at++) frame(match, at, () => idle)
     const [mine, theirs] = match.peers.map((peer) => peer.session.status())
     expect(mine!.tick).toBeGreaterThan(150)

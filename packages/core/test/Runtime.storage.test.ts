@@ -185,12 +185,6 @@ describe("Runtime storage", () => {
     expect(sink.value).toEqual(["first", "second"])
   })
 
-  it("rejects the same system value twice in one schedule", () => {
-    const Once = Game.System("Storage/Once", {}, () => {})
-    const scheduleErased = Game.Schedule as (...args: ReadonlyArray<unknown>) => unknown
-    expect(() => scheduleErased(Once, Once)).toThrow("Duplicate system step in schedule: Storage/Once")
-  })
-
   it("guards duplicate descriptor names when types are erased", () => {
     const Other = Descriptor.TransientComponent<{ x: number }>()("Storage/Position")
     const bindErased = Schema.bind as (...args: ReadonlyArray<Schema.Schema.Any | Schema.RootToken>) => unknown

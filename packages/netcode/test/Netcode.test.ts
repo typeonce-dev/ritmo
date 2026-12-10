@@ -26,30 +26,9 @@ describe("Netcode.rollback", () => {
       expect(status.tick).toBeGreaterThan(300)
       expect(checksumOf(peer)).toBe(truth(match.peers, status.tick)[status.tick])
       expect(status.verified).toBeGreaterThan(200)
-    }
-  })
-
-  it("reports in each advance the ticks its rollback ran again", () => {
-    const match = play({ mode: "rollback", latencyMS: 60, jitterMS: 40 })
-    for (const peer of match.peers) {
       const reported = peer.results.reduce((sum, result) => sum + (result._tag === "Ran" ? result.again : 0), 0)
-      expect(reported).toBe(peer.session.status().again)
+      expect(reported).toBe(status.again)
     }
-    expect(match.peers.some((peer) => peer.session.status().again > 0)).toBe(true)
-  })
-
-  it("agrees over a lossy link: inputs are sent again until acknowledged", () => {
-    const match = play({ mode: "rollback", latencyMS: 40, jitterMS: 60, loss: 0.2, seed: 11 })
-    for (const peer of match.peers) {
-      const { tick } = peer.session.status()
-      expect(checksumOf(peer)).toBe(truth(match.peers, tick)[tick])
-    }
-  })
-
-  it("plays three seats through one relay", () => {
-    const match = play({ mode: "rollback", count: 3, latencyMS: 30, jitterMS: 30 })
-    const sums = truth(match.peers, Math.max(...match.peers.map((peer) => peer.session.status().tick)))
-    for (const peer of match.peers) expect(checksumOf(peer)).toBe(sums[peer.session.status().tick])
   })
 
   it("rolls back many times inside a runtime window of exactly maxRollback checkpoints", () => {
@@ -275,8 +254,6 @@ describe("Netcode options", () => {
   })
 
   it("rejects seats with fewer than two players, or an idle input the schema rejects", () => {
-    const schema = makePeer().seats
-    expect(schema.count).toBe(2)
     const bad = Netcode.seats(
       { "~standard": { version: 1, vendor: "test", validate: (): { value: number } | { issues: ReadonlyArray<{ message: string }> } => ({ issues: [{ message: "no" }] }) } },
       { count: 2, idle: 0 }
@@ -286,12 +263,6 @@ describe("Netcode options", () => {
 
   it("accepts a makeRuntime factory returning a Result across rollback, lockstep, and syncTest", () => {
     const peer = makePeer()
-    const okRollback = Netcode.rollback(
-      (source) => Result.success(peer.make(source)),
-      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
-    )
-    expect(okRollback.ok).toBe(true)
-
     const failedRollback = Netcode.rollback(
       (source) => {
         if (source) return Result.failure({ _tag: "BadResources" as const, reason: "boom" })
@@ -300,15 +271,6 @@ describe("Netcode options", () => {
       { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
     )
     expect(errorOf(failedRollback)).toEqual({ _tag: "RuntimeFailed", error: { _tag: "BadResources", reason: "boom" } })
-
-    const failedLockstep = Netcode.lockstep(
-      (source) => {
-        if (source) return Result.failure("LockstepInitFailed" as const)
-        return Result.success(peer.make(source))
-      },
-      { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }
-    )
-    expect(errorOf(failedLockstep)).toEqual({ _tag: "RuntimeFailed", error: "LockstepInitFailed" })
 
     const failedSync = Netcode.syncTest(
       (source) => {

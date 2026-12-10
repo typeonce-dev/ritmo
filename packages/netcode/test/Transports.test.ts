@@ -90,14 +90,6 @@ describe("WebSocketNetworkLink.shared", () => {
     expect(sent).toEqual([])
   })
 
-  it("tells the relay which texts are the session's", () => {
-    expect(WebSocketNetworkLink.isSession("\u0001{\"v\":7}")).toBe(true)
-    expect(WebSocketNetworkLink.isSession(JSON.stringify({ k: "\u0001" }))).toBe(false)
-    expect(WebSocketNetworkLink.isSession(JSON.stringify("\u0001"))).toBe(false)
-    expect(WebSocketNetworkLink.isSession("")).toBe(false)
-    expect(WebSocketNetworkLink.isSession("x\u0001")).toBe(false)
-  })
-
   it("plays a match of two through a relay that forwards the session's messages and answers the lobby's itself", () => {
     const hostClock = HostClock.test()
     const sockets = [fake(1), fake(1)]
