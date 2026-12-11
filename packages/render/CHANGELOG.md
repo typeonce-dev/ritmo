@@ -1,5 +1,12 @@
 # @typeonce/ritmo-render
 
+## 0.29.1
+
+### Patch Changes
+
+- Updated dependencies [2ff6778]
+  - @typeonce/ritmo@0.29.1
+
 ## 0.29.0
 
 ### Patch Changes

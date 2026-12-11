@@ -1,5 +1,14 @@
 # @typeonce/ritmo-devtools
 
+## 0.29.1
+
+### Patch Changes
+
+- 2ff6778: Fix `Replay.recorder` attached after the recorded schedule already ran: systems captured their services on their first run, so they kept calling the unwrapped `snapshot()` sources, the recorder saved no input, and the replay fed the game nothing. Systems now read their services from the runtime on every access.
+- Updated dependencies [2ff6778]
+  - @typeonce/ritmo@0.29.1
+  - @typeonce/ritmo-netcode@0.29.1
+
 ## 0.29.0
 
 ### Patch Changes

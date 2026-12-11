@@ -1,6 +1,6 @@
 {
   "name": "@typeonce/ritmo",
-  "version": "0.29.0",
+  "version": "0.29.1",
   "description": "The agent-first, type-safe ECS runtime for TypeScript",
   "author": "Sandro Maglione",
   "license": "MIT",
