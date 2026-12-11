@@ -583,26 +583,32 @@ type MethodNotDeclared<Method extends string, Builder extends string> =
 
 type Fix<Message extends string> = { readonly __fixCommands__: Message }
 
-type Names<D> = D extends { readonly name: infer Name extends string } ? Name : never
+type Names<D> = D extends { readonly name: string } ? D["name"] : never
 
 /** Every key of every member of a union of proofs (a draft with a conditional entry is a union). */
 type AllKeys<P> = P extends unknown ? keyof P & string : never
 
 /** Relations staged on a draft need `relates`, like `commands.relate`. */
 type DraftRelationsAllowed<Relates, Declared> =
-  [Exclude<Relates, Declared>] extends [never]
-    ? unknown
-    : Fix<`${Names<Exclude<Relates, Declared>>} is related by this draft but not declared in this system's commands: add it to Game.System.relates(...)`>
+  Exclude<Relates, Declared> extends infer Missing
+    ? [Missing] extends [never]
+      ? unknown
+      : Fix<`${Names<Missing>} is related by this draft but not declared in this system's commands: add it to Game.System.relates(...)`>
+    : unknown
 
 type DraftAllowed<P, Spawns> =
-  [Exclude<AllKeys<P>, Names<Spawns>>] extends [never]
-    ? unknown
-    : Fix<`${Exclude<AllKeys<P>, Names<Spawns>>} is not declared in this system's commands: add it to Game.System.spawns(...)`>
+  Exclude<AllKeys<P>, Names<Spawns>> extends infer Missing extends string
+    ? [Missing] extends [never]
+      ? unknown
+      : Fix<`${Missing} is not declared in this system's commands: add it to Game.System.spawns(...)`>
+    : unknown
 
 type EntriesAllowed<Entries extends ReadonlyArray<readonly [unknown, unknown]>, Inserts> =
-  [Exclude<Entries[number][0], Inserts>] extends [never]
-    ? unknown
-    : Fix<`${Names<Exclude<Entries[number][0], Inserts>>} is not declared in this system's commands: add it to Game.System.inserts(...)`>
+  Exclude<Entries[number][0], Inserts> extends infer Missing
+    ? [Missing] extends [never]
+      ? unknown
+      : Fix<`${Names<Missing>} is not declared in this system's commands: add it to Game.System.inserts(...)`>
+    : unknown
 
 /** The entries of an insert: each checked on its own first, then together against the permission and the requirements. */
 type InsertEntries<S extends Schema.Any, E, Entries extends ReadonlyArray<readonly [unknown, unknown]>, Inserts> =
@@ -639,7 +645,9 @@ type DespawnRejections<E, Despawns> =
       : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass the entity from each()`
 
 type DespawnAllowed<E, Despawns> =
-  [DespawnRejections<E, Despawns>] extends [never] ? unknown : Fix<DespawnRejections<E, Despawns>>
+  DespawnRejections<E, Despawns> extends infer Rejection extends string
+    ? [Rejection] extends [never] ? unknown : Fix<Rejection>
+    : unknown
 
 declare const spawnedTypeId: unique symbol
 
@@ -661,7 +669,8 @@ type MissingMessages<Pairs> = Pairs extends readonly [infer From extends string,
 
 /** The requirements (`[requirer, required]`) of the components in `From` that `Held` lacks. */
 type MissingPairsFrom<S extends Schema.Any, From extends string, Held extends string> =
-  Extract<Schema.Requires<S>, readonly [From, string]> extends infer Pair
+  [Schema.Requires<S>] extends [never] ? never
+  : Extract<Schema.Requires<S>, readonly [From, string]> extends infer Pair
     ? Pair extends readonly [string, infer To extends string]
       ? To extends Held ? never : Pair
       : never
@@ -678,9 +687,12 @@ type DraftViolations<S extends Schema.Any, P> =
   P extends unknown ? MissingPairsFrom<S, keyof P & string, RequiredKeys<P>> : never
 
 type DraftRequirementsMet<S extends Schema.Any, P> =
-  [DraftViolations<S, P>] extends [never]
-    ? unknown
-    : Fix<`${MissingMessages<DraftViolations<S, P>>}: add the missing entries to the draft`>
+  [Schema.Requires<S>] extends [never] ? unknown
+  : DraftViolations<S, P> extends infer Violations
+    ? [Violations] extends [never]
+      ? unknown
+      : Fix<`${MissingMessages<Violations>}: add the missing entries to the draft`>
+    : unknown
 
 /** What one possible target holds: a query's proof, or a `SpawnedId`'s draft. A raw id proves nothing. */
 type HeldBy<E> =
@@ -705,10 +717,12 @@ type MissingFromLacked<E, All> = E extends unknown ? Exclude<All, LackedBy<E>> :
  * from several queries (`cond ? a : b`), only what every one
  * of them proves.
  */
-type TargetHolds<E> = Exclude<HeldBy<E>, MissingFromHeld<E, HeldBy<E>>>
+type TargetHolds<E> =
+  HeldBy<E> extends infer All extends string ? Exclude<All, MissingFromHeld<E, All>> : never
 
 /** What a remove target is known to lack: its query's `without` (for several queries, what all of them exclude). */
-type TargetLacks<E> = Exclude<LackedBy<E>, MissingFromLacked<E, LackedBy<E>>>
+type TargetLacks<E> =
+  LackedBy<E> extends infer All extends string ? Exclude<All, MissingFromLacked<E, All>> : never
 
 type EntryNames<Entries extends ReadonlyArray<readonly [unknown, unknown]>> = Names<Entries[number][0]>
 
@@ -733,9 +747,12 @@ type InsertViolations<S extends Schema.Any, E, Entries extends ReadonlyArray<rea
   MissingPairsFrom<S, EntryNames<Entries>, SurelyInserted<Entries> | TargetHolds<E>>
 
 type InsertRequirementsMet<S extends Schema.Any, E, Entries extends ReadonlyArray<readonly [unknown, unknown]>> =
-  [InsertViolations<S, E, Entries>] extends [never]
-    ? unknown
-    : Fix<`${MissingMessages<InsertViolations<S, E, Entries>>}: insert it in the same call, or pass an entity from a query that proves it`>
+  [Schema.Requires<S>] extends [never] ? unknown
+  : InsertViolations<S, E, Entries> extends infer Violations
+    ? [Violations] extends [never]
+      ? unknown
+      : Fix<`${MissingMessages<Violations>}: insert it in the same call, or pass an entity from a query that proves it`>
+    : unknown
 
 /**
  * Removing `Removed` is sound when every component that requires one of
@@ -746,14 +763,19 @@ type InsertRequirementsMet<S extends Schema.Any, E, Entries extends ReadonlyArra
 type RemoveViolations<S extends Schema.Any, E, Removed extends string> =
   Extract<Schema.Requires<S>, readonly [string, Removed]> extends infer Pair
     ? Pair extends readonly [infer From extends string, infer To extends string]
-      ? From extends Removed | TargetLacks<E>
+      ? From extends Removed
         ? never
-        : `${To} is required by ${From}: remove ${From} in the same call, or match the entity with a query that has without: [${From}]`
+        : From extends TargetLacks<E>
+          ? never
+          : `${To} is required by ${From}: remove ${From} in the same call, or match the entity with a query that has without: [${From}]`
       : never
     : never
 
 type RemoveRequirementsMet<S extends Schema.Any, E, Removed extends string> =
-  [RemoveViolations<S, E, Removed>] extends [never] ? unknown : Fix<RemoveViolations<S, E, Removed>>
+  [Schema.Requires<S>] extends [never] ? unknown
+  : RemoveViolations<S, E, Removed> extends infer Violations extends string
+    ? [Violations] extends [never] ? unknown : Fix<Violations>
+    : unknown
 
 /** A remove target: an entity from a query, or the id `spawn` returned in this run (raw ids are rejected, even in a union). */
 type RemoveTargetRejections<S extends Schema.Any, Root, E> =
@@ -764,13 +786,17 @@ type RemoveTargetRejections<S extends Schema.Any, Root, E> =
       : "remove needs an entity from a query (pass the entity from each()) or the id spawn returned in this run, not a raw id"
 
 type RemoveTargetAllowed<S extends Schema.Any, Root, E> =
-  [RemoveTargetRejections<S, Root, E>] extends [never] ? unknown : Fix<RemoveTargetRejections<S, Root, E>>
+  RemoveTargetRejections<S, Root, E> extends infer Rejection extends string
+    ? [Rejection] extends [never] ? unknown : Fix<Rejection>
+    : unknown
 
 /** The transitive closure of the names `N` require (cycles stop). */
 type RequiredClosure<Pairs extends RequirementPair, N extends string, Seen extends string = never> =
-  [Exclude<N, Seen>] extends [never]
-    ? Seen
-    : RequiredClosure<Pairs, Extract<Pairs, readonly [Exclude<N, Seen>, string]>[1], Seen | N>
+  Exclude<N, Seen> extends infer Fresh extends string
+    ? [Fresh] extends [never]
+      ? Seen
+      : RequiredClosure<Pairs, Extract<Pairs, readonly [Fresh, string]>[1], Seen | N>
+    : Seen
 
 /**
  * The component descriptors that `Names` require, transitively

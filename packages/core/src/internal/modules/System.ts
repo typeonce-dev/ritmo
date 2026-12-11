@@ -1253,8 +1253,8 @@ type UnknownCategory<Key extends PropertyKey> = Key extends "pauseWhen"
   : `${Key & string} is not a system spec key: use queries, resources, events, services, machines, nextMachines, transitionEvents, removed, despawned, relationFailures, droppedRelations, commands, when, pauseWhile, transitions, or local`
 
 type SlotOf<A> =
-  A extends { readonly mode: infer Mode extends string; readonly descriptor: { readonly name: infer Name extends string } } ? readonly [Mode, Name]
-  : A extends { readonly mode: infer Mode extends string; readonly machine: { readonly name: infer Name extends string } } ? readonly [Mode, Name]
+  A extends { readonly mode: string; readonly descriptor: { readonly name: string } } ? readonly [A["mode"], A["descriptor"]["name"]]
+  : A extends { readonly mode: string; readonly machine: { readonly name: string } } ? readonly [A["mode"], A["machine"]["name"]]
   : never
 
 /**
@@ -1263,24 +1263,28 @@ type SlotOf<A> =
  * view already reads).
  */
 type RedundantSlots<Record, ReadMode extends string> = {
-  readonly [K in keyof Record]: SlotOf<Record[K]> extends readonly [infer Mode, infer Name]
-    ? [Extract<SlotOf<Omit<Record, K>[keyof Omit<Record, K>]>, readonly [Mode extends ReadMode ? string : Mode, Name]>] extends [never] ? never : K
-    : never
+  readonly [K in keyof Record]: [Exclude<keyof Record, K>] extends [never]
+    ? never
+    : SlotOf<Record[K]> extends readonly [infer Mode, infer Name]
+      ? [Extract<SlotOf<Record[Exclude<keyof Record, K>]>, readonly [Mode extends ReadMode ? string : Mode, Name]>] extends [never] ? never : K
+      : never
 }[keyof Record]
 
 type RedundantSlotsFix<Access, Category extends "resources" | "events" | "machines", ReadMode extends string> =
-  Access extends { readonly [C in Category]?: infer Record }
-    ? [RedundantSlots<Record, ReadMode>] extends [never]
-      ? unknown
-      : {
-        readonly [C in Category]: {
-          readonly [K in RedundantSlots<Record, ReadMode>]: {
-            readonly __fixSystem__: Category extends "machines"
-              ? `${K & string} repeats a machine another slot of this system declares: keep one slot (an update view reads too)`
-              : `${K & string} repeats ${Category extends "resources" ? "a resource" : "an event"} another slot of this system declares: keep one slot (a write or changed view reads too)`
+  Category extends keyof Access
+    ? RedundantSlots<NonNullable<Access[Category]>, ReadMode> extends infer Redundant extends PropertyKey
+      ? [Redundant] extends [never]
+        ? unknown
+        : {
+          readonly [C in Category]: {
+            readonly [K in Redundant]: {
+              readonly __fixSystem__: Category extends "machines"
+                ? `${K & string} repeats a machine another slot of this system declares: keep one slot (an update view reads too)`
+                : `${K & string} repeats ${Category extends "resources" ? "a resource" : "an event"} another slot of this system declares: keep one slot (a write or changed view reads too)`
+            }
           }
         }
-      }
+      : unknown
     : unknown
 
 type AccessField<

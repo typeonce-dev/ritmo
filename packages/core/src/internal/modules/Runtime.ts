@@ -340,8 +340,10 @@ type RegistryKeysForDescriptor<
   D extends Descriptor.Any
 > = {
   readonly [K in keyof Values]:
-    [Values[K]] extends [D]
-      ? [D] extends [Values[K]] ? K : never
+    Values[K]["name"] extends D["name"]
+      ? [Values[K]] extends [D]
+        ? [D] extends [Values[K]] ? K : never
+        : never
       : never
 }[keyof Values]
 
@@ -474,23 +476,29 @@ export type ValidateScheduleArray<
   Services extends Record<string, unknown>,
   Resources extends object,
   Machines extends object
-> = [RequirementErrorsOfSchedule<Schedules[number], Services, Resources, Machines>] extends [never]
-  ? unknown
-  : MissingRequirements<RequirementErrorsOfSchedule<Schedules[number], Services, Resources, Machines>>
+> = RequirementErrorsOfSchedule<Schedules[number], Services, Resources, Machines> extends infer Errors extends string
+  ? [Errors] extends [never]
+    ? unknown
+    : MissingRequirements<Errors>
+  : unknown
 
 type ValidateScheduleArgs<
   Schedules extends ReadonlyArray<ExecutableScheduleDefinition<any, any, any, any, any>>,
   Services extends Record<string, unknown>,
   Resources extends object,
   Machines extends object
-> = [RequirementErrorsOfSchedule<NoInfer<Schedules[number]>, Services, Resources, Machines>] extends [never]
-  ? [Schedule.TickOrderErrors<NoInfer<Schedules>>] extends [never]
-    ? Schedules
-    : Schedules & {
-        /** `Game.System.thisTick` reads whose writers do not all run earlier in this call. */
-        readonly __fixTickOrder__: Schedule.TickOrderErrors<NoInfer<Schedules>>
-      }
-  : Schedules & MissingRequirements<RequirementErrorsOfSchedule<NoInfer<Schedules[number]>, Services, Resources, Machines>>
+> = RequirementErrorsOfSchedule<NoInfer<Schedules[number]>, Services, Resources, Machines> extends infer ReqErrors extends string
+  ? [ReqErrors] extends [never]
+    ? Schedule.TickOrderErrors<NoInfer<Schedules>> extends infer OrderErrors extends string
+      ? [OrderErrors] extends [never]
+        ? Schedules
+        : Schedules & {
+            /** `Game.System.thisTick` reads whose writers do not all run earlier in this call. */
+            readonly __fixTickOrder__: OrderErrors
+          }
+      : Schedules
+    : Schedules & MissingRequirements<ReqErrors>
+  : Schedules
 
 type RequirementErrorsOfInspector<
   Selected extends Inspector.Inspector.Any,
@@ -512,9 +520,11 @@ export type ValidateInspector<
   Services extends Record<string, unknown>,
   Resources extends object,
   Machines extends object
-> = [RequirementErrorsOfInspector<Selected, Services, Resources, Machines>] extends [never]
-  ? unknown
-  : MissingRequirements<RequirementErrorsOfInspector<Selected, Services, Resources, Machines>>
+> = RequirementErrorsOfInspector<Selected, Services, Resources, Machines> extends infer Errors extends string
+  ? [Errors] extends [never]
+    ? unknown
+    : MissingRequirements<Errors>
+  : unknown
 
 /** One runtime requirement that is not currently provisioned. */
 export interface MissingRuntimeRequirement {
@@ -925,13 +935,14 @@ const makeValidatedRuntime = <
   }
   /** The values the runtime was made with: what `restore` gives every resource the save does not hold, and every transient one. */
   const initialResourceValues = resourceStore.values.slice()
+  const initialResourceNumbers = resourceStore.numbers.slice()
   const initialResourcePresent = resourceStore.present.slice()
   const watchedResourceSlots = new Uint8Array(resourceDescriptors.length)
   let anyWatchedResource = false
   const resourceChangedAt = new Float64Array(resourceDescriptors.length)
   const hasResourceKey = (key: symbol): boolean => {
     const slot = resourceSlotByKey.get(key)
-    return slot !== undefined && resourceStore.present[slot] === 1
+    return slot !== undefined && resourceStore.present[slot] !== 0
   }
 
   /**
@@ -1714,7 +1725,7 @@ const makeValidatedRuntime = <
         for (let i = 0; i < rDirty; i++) {
           const slot = dirty[i]!
           if (watchedResourceSlots[slot] === 0) continue
-          const hadBefore = resourceStore.originalPresent[slot] === 1
+          const hadBefore = resourceStore.originalPresent[slot] !== 0
           const before = hadBefore ? Cells.readOriginalSlotValue(resourceStore, slot) : undefined
           if (!hadBefore || !sameValue(before, Cells.readSlotValue(resourceStore, slot))) {
             if (phase !== undefined && !phase.resourceChangedAt.has(slot)) phase.resourceChangedAt.set(slot, resourceChangedAt[slot]!)
@@ -1761,6 +1772,7 @@ const makeValidatedRuntime = <
       for (let i = 0; i < rDirty; i++) {
         const slot = dirty[i]!
         resourceStore.savedIn[slot] = 0
+        resourceStore.numericTx[slot] = 0
         if (resourceStore.originalPresent[slot] === 0) {
           resourceStore.present[slot] = 0
           resourceStore.values[slot] = undefined
@@ -1825,6 +1837,7 @@ const makeValidatedRuntime = <
         for (const [slot, [present, value]] of opened.resources) {
           if (present === 0) {
             resourceStore.present[slot] = 0
+            resourceStore.numericTx[slot] = 0
             resourceStore.values[slot] = undefined
           } else {
             Cells.writeSlotDirect(resourceStore, slot, value)
@@ -3699,7 +3712,9 @@ const makeValidatedRuntime = <
     for (let slot = 0; slot < resourceDescriptors.length; slot++) {
       resourceStore.values[slot] = initialResourceValues[slot]
     }
+    resourceStore.numbers.set(initialResourceNumbers)
     resourceStore.present.set(initialResourcePresent)
+    resourceStore.numericTx.fill(0)
     for (let i = 0; i < validatedResources.length; i++) {
       const entry = validatedResources[i]!
       Cells.writeSlotDirect(resourceStore, entry[0], entry[1])
@@ -3729,6 +3744,7 @@ const makeValidatedRuntime = <
     /** How many ticks the runtime had begun when it was taken. */
     readonly frame: number
     readonly resourceValues: Array<unknown>
+    readonly resourceNumbers: Float64Array
     readonly resourcePresent: Uint8Array
     readonly resourceChangedAt: Float64Array
     readonly currentMachines: Array<unknown>
@@ -3827,6 +3843,7 @@ const makeValidatedRuntime = <
       world: world.takeMark(),
       frame: frameCount,
       resourceValues: resourceStore.values.slice(),
+      resourceNumbers: resourceStore.numbers.slice(),
       resourcePresent: resourceStore.present.slice(),
       resourceChangedAt: resourceChangedAt.slice(),
       currentMachines: machineCurrent.slice(),
@@ -3961,7 +3978,9 @@ const makeValidatedRuntime = <
     for (let slot = 0; slot < savedResValues.length; slot++) {
       resourceStore.values[slot] = savedResValues[slot]
     }
+    resourceStore.numbers.set(mark.resourceNumbers)
     resourceStore.present.set(mark.resourcePresent)
+    resourceStore.numericTx.fill(0)
     resourceChangedAt.set(mark.resourceChangedAt)
     const savedMachines = mark.currentMachines
     for (let slot = 0; slot < machineCurrent.length; slot++) {
@@ -4089,7 +4108,7 @@ const makeValidatedRuntime = <
     })
     const dumpedResources: Record<string, unknown> = {}
     for (let slot = 0; slot < resourceDescriptors.length; slot++) {
-      if (resourceStore.present[slot] === 1) {
+      if (resourceStore.present[slot] !== 0) {
         dumpedResources[resourceDescriptors[slot]!.name] = Cells.readSlotValue(resourceStore, slot)
       }
     }

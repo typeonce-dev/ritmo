@@ -252,8 +252,8 @@
     "tolerance": 0.05,
     "typescript": "Version 7.0.2",
     "metrics": {
-      "types": 147456,
-      "instantiations": 1556165
+      "types": 118922,
+      "instantiations": 1076712
     }
   }
 }

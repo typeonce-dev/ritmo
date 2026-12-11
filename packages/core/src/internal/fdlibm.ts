@@ -20,6 +20,7 @@
 
 const scratch = new Float64Array(1)
 const words = new Uint32Array(scratch.buffer)
+const iwords = new Int32Array(scratch.buffer)
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 const HI = LITTLE_ENDIAN ? 1 : 0
 const LO = LITTLE_ENDIAN ? 0 : 1
@@ -27,7 +28,7 @@ const LO = LITTLE_ENDIAN ? 0 : 1
 /** The high 32 bits of `x`, as a signed integer (sign, exponent, top of the mantissa). */
 const highWord = (x: number): number => {
   scratch[0] = x
-  return words[HI]! | 0
+  return iwords[HI]!
 }
 
 /** The low 32 bits of `x`, unsigned. */
@@ -81,8 +82,8 @@ const scalbn = (x: number, n: number): number => {
 // ---------------------------------------------------------------------------
 // Argument reduction: x = n·(π/2) + (y0 + y1), |y0 + y1| <= π/4
 
-let reducedHigh = 0
-let reducedLow = 0
+// Unboxed 2-slot Float64Array avoids HeapNumber allocation on module-slot writes in remPio2.
+const reduced = new Float64Array(2)
 
 const TO_INT = 1.5 / 2.220446049250313e-16
 const PIO4 = 7.85398163397448278999e-01
@@ -94,7 +95,7 @@ const PIO2_2T = 2.02226624879595063154e-21
 const PIO2_3 = 2.02226624871116645580e-21
 const PIO2_3T = 8.47842766036889956997e-32
 
-/** Sets `reducedHigh`/`reducedLow` and returns n (only n mod 4 is meaningful for huge x). */
+/** Sets `reduced[0]`/`reduced[1]` and returns n (only n mod 4 is meaningful for huge x). */
 const remPio2 = (x: number): number => {
   const ix = highWord(x) & 0x7fffffff
   if (ix < 0x413921fb) {
@@ -132,13 +133,13 @@ const remPio2 = (x: number): number => {
         y0 = r - w
       }
     }
-    reducedHigh = y0
-    reducedLow = (r - y0) - w
+    reduced[0] = y0
+    reduced[1] = (r - y0) - w
     return n
   }
   if (ix >= 0x7ff00000) {
-    reducedHigh = x - x
-    reducedLow = reducedHigh
+    reduced[0] = x - x
+    reduced[1] = reduced[0]!
     return 0
   }
   return remPio2Large(x)
@@ -196,8 +197,8 @@ const remPio2Large = (x: number): number => {
   const scale = fromWords((380 + 1023) << 20, 0)
   const high = Number(r) / scale
   const low = Number(r - BigInt(high * scale)) / scale
-  reducedHigh = negative ? -high : high
-  reducedLow = negative ? -low : low
+  reduced[0] = negative ? -high : high
+  reduced[1] = negative ? -low : low
   return negative ? -n : n
 }
 
@@ -302,13 +303,13 @@ export const sin = (x: number): number => {
   const n = remPio2(x)
   switch (n & 3) {
     case 0:
-      return kernelSin(reducedHigh, reducedLow, true)
+      return kernelSin(reduced[0]!, reduced[1]!, true)
     case 1:
-      return kernelCos(reducedHigh, reducedLow)
+      return kernelCos(reduced[0]!, reduced[1]!)
     case 2:
-      return -kernelSin(reducedHigh, reducedLow, true)
+      return -kernelSin(reduced[0]!, reduced[1]!, true)
     default:
-      return -kernelCos(reducedHigh, reducedLow)
+      return -kernelCos(reduced[0]!, reduced[1]!)
   }
 }
 
@@ -322,13 +323,13 @@ export const cos = (x: number): number => {
   const n = remPio2(x)
   switch (n & 3) {
     case 0:
-      return kernelCos(reducedHigh, reducedLow)
+      return kernelCos(reduced[0]!, reduced[1]!)
     case 1:
-      return -kernelSin(reducedHigh, reducedLow, true)
+      return -kernelSin(reduced[0]!, reduced[1]!, true)
     case 2:
-      return -kernelCos(reducedHigh, reducedLow)
+      return -kernelCos(reduced[0]!, reduced[1]!)
     default:
-      return kernelSin(reducedHigh, reducedLow, true)
+      return kernelSin(reduced[0]!, reduced[1]!, true)
   }
 }
 
@@ -340,7 +341,7 @@ export const tan = (x: number): number => {
   }
   if (ix >= 0x7ff00000) return x - x
   const n = remPio2(x)
-  return kernelTan(reducedHigh, reducedLow, (n & 1) !== 0)
+  return kernelTan(reduced[0]!, reduced[1]!, (n & 1) !== 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -501,15 +502,13 @@ const PI_LO = 1.2246467991473531772e-16
 
 export const atan2 = (y: number, x: number): number => {
   if (x !== x || y !== y) return x + y
+  if (x === 1) return atan(y) // x = 1
   const hx = highWord(x)
-  const lx = lowWord(x)
   const hy = highWord(y)
-  const ly = lowWord(y)
-  if (((hx - 0x3ff00000) | lx) === 0) return atan(y) // x = 1
   const m = ((hy >>> 31) & 1) | ((hx >>> 30) & 2) // 2·sign(x) + sign(y)
   const ix = hx & 0x7fffffff
   const iy = hy & 0x7fffffff
-  if ((iy | ly) === 0) {
+  if (y === 0) {
     // y = ±0
     switch (m) {
       case 0:
@@ -521,7 +520,7 @@ export const atan2 = (y: number, x: number): number => {
         return -PI
     }
   }
-  if ((ix | lx) === 0) return m & 1 ? -PI / 2 : PI / 2 // x = ±0
+  if (x === 0) return m & 1 ? -PI / 2 : PI / 2 // x = ±0
   if (ix === 0x7ff00000) {
     // x = ±Infinity
     if (iy === 0x7ff00000) {
@@ -918,10 +917,12 @@ export const pow = (x: number, y: number): number => {
 // hypot
 
 const SPLIT = 134217729 // 2^27 + 1
+const TWO_510 = fromWords((510 + 1023) << 20, 0)
+const TWO_M450 = fromWords((-450 + 1023) << 20, 0)
 const TWO_700 = fromWords((700 + 1023) << 20, 0)
 const TWO_M700 = fromWords((-700 + 1023) << 20, 0)
 
-export const hypot = (xIn: number, yIn: number): number => {
+const hypotSlow = (xIn: number, yIn: number): number => {
   let hx = highWord(xIn) & 0x7fffffff
   let lx = lowWord(xIn)
   let hy = highWord(yIn) & 0x7fffffff
@@ -965,6 +966,26 @@ export const hypot = (xIn: number, yIn: number): number => {
   const hyy = y * y
   const lyy = yh * yh - hyy + 2 * yh * yl + yl * yl
   return z * Math.sqrt(lyy + lxx + hyy + hxx)
+}
+
+export const hypot = (xIn: number, yIn: number): number => {
+  const ax = xIn < 0 ? -xIn : xIn
+  const ay = yIn < 0 ? -yIn : yIn
+  const x = ax >= ay ? ax : ay
+  const y = ax >= ay ? ay : ax
+  // Normal finite range (2^-450 < min <= max < 2^510): no scaling or bit reassembly needed.
+  if (!(x < TWO_510 && y > TWO_M450)) return hypotSlow(xIn, yIn)
+  let c = x * SPLIT
+  const xh = x - c + c
+  const xl = x - xh
+  const hxx = x * x
+  const lxx = xh * xh - hxx + 2 * xh * xl + xl * xl
+  c = y * SPLIT
+  const yh = y - c + c
+  const yl = y - yh
+  const hyy = y * y
+  const lyy = yh * yh - hyy + 2 * yh * yl + yl * yl
+  return Math.sqrt(lyy + lxx + hyy + hxx)
 }
 
 // ---------------------------------------------------------------------------

@@ -172,4 +172,23 @@ describe("Game.StateMachine transitions", () => {
     // @ts-expect-error MachineMoves/OtherFlow is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)
     Game.StateMachine("MachineMoves/Foreign", { A: {}, B: {} }, { within: [OtherFlow, "Idle"], transitions: { A: ["B"], B: [] } })
   })
+
+  it("checks Game.Schedule.onTransition against the machine's transition graph", () => {
+    expect(Game.Schedule.onTransition(Round, ["Lobby", "Countdown"], [])).type.toBeAssignableTo<
+      Machine.StateMachine.AnyTransitionSchedule<typeof Game.schema, typeof Root>
+    >()
+    expect(Game.Schedule.onTransition(Round, ["Over", "Over"], [])).type.not.toRaiseError()
+    expect(Game.Schedule.onTransition(Free, ["A", "B"], [])).type.not.toRaiseError()
+    expect(Game.Schedule.onTransition(Free, ["B", "B"], [])).type.not.toRaiseError()
+    // Disallowed edge on a machine with transitions.
+    // @ts-expect-error Type '"Over"' is not assignable to type '"Countdown"'.
+    Game.Schedule.onTransition(Round, ["Lobby", "Over"], [])
+    // Terminal state with no outgoing edges.
+    // @ts-expect-error Type 'string' is not assignable to type 'never'.
+    Game.Schedule.onTransition(Phase, ["Battle", "Setup"], [])
+    // Unknown source or target state.
+    expect(Game.Schedule.onTransition).type.not.toBeCallableWith(Round, ["Paused", "Lobby"], [])
+    // @ts-expect-error Type '"C"' is not assignable to type '"A" | "B"'.
+    Game.Schedule.onTransition(Free, ["A", "C"], [])
+  })
 })

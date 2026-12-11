@@ -83,12 +83,12 @@ export type UnknownOrderError =
 type IsErased<T> = 0 extends 1 & T ? true : false
 
 type SpecAccessValues<Spec> =
-  Spec extends { readonly events: infer Events; readonly resources: infer Resources }
-    ? Events[keyof Events] | Resources[keyof Resources]
+  Spec extends { readonly events: unknown; readonly resources: unknown }
+    ? Spec["events"][keyof Spec["events"]] | Spec["resources"][keyof Spec["resources"]]
     : never
 
 type SpecQueryValues<Spec> =
-  Spec extends { readonly queries: infer Queries } ? Queries[keyof Queries] : never
+  Spec extends { readonly queries: unknown } ? Spec["queries"][keyof Spec["queries"]] : never
 
 type CarriedOrder<Entry> =
   "__order" extends keyof Entry
@@ -97,8 +97,8 @@ type CarriedOrder<Entry> =
 
 /** The order an entry carries: a schedule's, or the bundle of an `applyStateTransitions(...)` step. */
 type OrderOf<Entry> =
-  Entry extends { readonly kind: "applyStateTransitions"; readonly bundle?: infer Bundle }
-    ? CarriedOrder<NonNullable<Bundle>>
+  Entry extends { readonly kind: "applyStateTransitions"; readonly bundle?: unknown }
+    ? CarriedOrder<NonNullable<Entry["bundle"]>>
     : CarriedOrder<Entry>
 
 /**
@@ -106,7 +106,7 @@ type OrderOf<Entry> =
  * schedule. `"unknown"` is a nested schedule whose type was widened.
  */
 type EntryHasReads<Entry> =
-  Entry extends AnySystem
+  Entry extends { readonly spec: unknown }
     ? IsErased<Entry["spec"]> extends true ? "no"
       : [Extract<SpecAccessValues<Entry["spec"]> | SpecQueryValues<Entry["spec"]>, ThisTick>] extends [never] ? "no" : "yes"
     : OrderOf<Entry>["reads"] extends infer Reads
@@ -123,14 +123,26 @@ type HasReads<Entries extends ReadonlyArray<unknown>> =
 export type CompositionOrder<Entries extends ReadonlyArray<unknown>> = ScheduleOrder<Entries, HasReads<Entries>>
 
 // The detailed check below runs only from `TickOrderErrors`, for ticks with a
-// read. It never walks a tuple element by element: per read it finds the
-// reader's position at each nesting level, slices the entries after it once,
-// and looks for writers in the union of the systems there. A query read also
-// walks back from the reader to the nearest marker, which is usually close.
+// read. It walks the schedule tree in a single tail-recursive pass using
+// indexed tuple access (`Entries[Idx]`) and flat string-union short-circuit
+// filters (`PendingDataTags`, `PendingQueryNames`, `UnflushedNames`). All
+// system checks use indexed property access rather than object-pattern `infer`
+// so `SystemRun`/`SystemContext` is never instantiated.
 
-/** An event or resource read. */
-interface DataRead<Kind, Key, Reader, ReaderSystem> {
-  readonly kind: Kind
+/** Lightweight structural constraint for a system step without touching `run` (`SystemContext`). */
+type SystemShape = {
+  readonly name: string
+  readonly spec: {
+    readonly queries: unknown
+    readonly resources: unknown
+    readonly events: unknown
+    readonly commands: unknown
+  }
+}
+
+/** An event or resource read, tagged with `${kind}:${name}` for fast write matching. */
+interface DataRead<Tag extends string, Key extends string, Reader extends string, ReaderSystem> {
+  readonly tag: Tag
   readonly key: Key
   readonly reader: Reader
   /** The reader itself: systems may share a display name, so writers are told apart by type. */
@@ -142,8 +154,7 @@ interface DataRead<Kind, Key, Reader, ReaderSystem> {
  * component it names (`Named`: selection slots, optional ones included,
  * `with`, `without`, and filters).
  */
-interface QueryRead<Slot, Required, Named, Reader, ReaderSystem> {
-  readonly kind: "query"
+interface QueryRead<Slot extends string, Required extends string, Named extends string, Reader extends string, ReaderSystem> {
   readonly slot: Slot
   readonly required: Required
   readonly named: Named
@@ -151,35 +162,37 @@ interface QueryRead<Slot, Required, Named, Reader, ReaderSystem> {
   readonly readerSystem: ReaderSystem
 }
 
-type DescriptorKind<D> = D extends { readonly kind: infer Kind } ? Kind : never
+/** Compact summary of one command-writing system carried in `Unflushed`. */
+type CommandWriter<WriterName extends string, Spawns extends string, Changes extends string, WriterSystem> =
+  readonly [WriterName, Spawns, Changes, WriterSystem]
 
-type Names<D> = D extends { readonly name: infer Name extends string } ? Name : never
+type Names<D> = D extends { readonly name: string } ? D["name"] : never
 
 type DescriptorsOf<Access> =
-  Access extends { readonly descriptor: infer D } ? D
+  Access extends { readonly descriptor: unknown } ? Access["descriptor"]
   // A Query.anyOf filter names the components of its member filters.
-  : Access extends { readonly kind: "anyOf"; readonly filters: ReadonlyArray<infer Member> } ? DescriptorsOf<Member>
+  : Access extends { readonly kind: "anyOf"; readonly filters: ReadonlyArray<unknown> } ? DescriptorsOf<Access["filters"][number]>
   : never
 
 /** Every system an entry runs, nested schedules and transition bundles included, as a union. */
 export type SystemsIn<Entry> =
-  Entry extends AnySystem ? Entry
+  Entry extends { readonly spec: unknown } ? Entry
   : OrderOf<Entry> extends infer Order extends AnyScheduleOrder
     ? [Order] extends [never] ? never : SystemsIn<Order["entries"][number]>
     : never
 
 /** Every step entry inside `Entry`, walking recursively into nested schedules (not into transition bundles). */
 export type EntriesIn<Entry> =
-  Entry extends ScheduleDefinition<any, any, any, any, any, infer Order>
-    ? Order extends AnyScheduleOrder ? Entry | EntriesIn<Order["entries"][number]> : Entry
+  Entry extends { readonly kind: "schedule"; readonly __order?: (_: never) => infer Order extends AnyScheduleOrder }
+    ? Entry | EntriesIn<Order["entries"][number]>
     : Entry
 
 type ConcreteNames<S extends string> =
   S extends unknown ? ({} extends { [K in S]: 1 } ? never : S) : never
 
 type EntrySystemNames<Entry> =
-  Entry extends { readonly name: infer Name extends string }
-    ? (string extends Name ? never : Name)
+  Entry extends { readonly name: string }
+    ? (string extends Entry["name"] ? never : Entry["name"])
     : Entry extends { readonly kind: "schedule"; readonly __order?: (_: never) => { readonly entries: ReadonlyArray<infer Sub> } }
       ? EntrySystemNames<Sub>
       : never
@@ -214,8 +227,8 @@ type DuplicateInGroups<
     ? DuplicateInGroups<Tail, Seen | Head, Found | Extract<Head, Seen>>
     : ConcreteNames<Found>
 
-type SameSystemInSeen<Candidate extends AnySystem, Seen> =
-  Seen extends AnySystem
+type SameSystemInSeen<Candidate extends { readonly name: string }, Seen> =
+  Seen extends { readonly name: string }
     ? Candidate["name"] extends Seen["name"]
       ? SameSystem<Candidate, Seen> extends true ? Candidate["name"] : never
       : never
@@ -228,16 +241,14 @@ type ConfirmDuplicateSystem<
   Seen = never,
   Found extends string = never
 > = Entries extends readonly [infer Head, ...infer Tail]
-  ? Head extends AnySystem
+  ? Head extends { readonly name: string; readonly spec: unknown }
     ? Head["name"] extends Names
       ? ConfirmDuplicateSystem<Tail, Names, Seen | Head, Found | SameSystemInSeen<Head, Seen>>
       : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
-    : Head extends ScheduleDefinition<any, any, any, any, any, infer Order>
-      ? Order extends AnyScheduleOrder
-        ? number extends Order["entries"]["length"]
-          ? ConfirmDuplicateSystem<Tail, Names, Seen, Found>
-          : ConfirmDuplicateSystem<[...Order["entries"], ...Tail], Names, Seen, Found>
-        : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+    : Head extends { readonly kind: "schedule"; readonly __order?: (_: never) => infer Order extends AnyScheduleOrder }
+      ? number extends Order["entries"]["length"]
+        ? ConfirmDuplicateSystem<Tail, Names, Seen, Found>
+        : ConfirmDuplicateSystem<[...Order["entries"], ...Tail], Names, Seen, Found>
       : ConfirmDuplicateSystem<Tail, Names, Seen, Found>
   : Found
 
@@ -252,77 +263,125 @@ export type ValidateUniqueScheduleSystems<Entries extends ReadonlyArray<unknown>
         : unknown
     : unknown
 
-type QueryReadOf<Slot, Q, Reader, ReaderSystem> =
-  Q extends { readonly selection: infer Selection; readonly with: infer With extends ReadonlyArray<unknown>; readonly without: infer Without extends ReadonlyArray<unknown>; readonly filters: infer Filters extends ReadonlyArray<unknown> }
+type QueryReadOf<Slot extends string, Q, Reader extends string, ReaderSystem> =
+  Q extends { readonly selection: unknown; readonly with: ReadonlyArray<unknown>; readonly without: ReadonlyArray<unknown>; readonly filters: ReadonlyArray<unknown> }
     ? QueryRead<
         Slot,
-        Names<{ readonly [K in keyof Selection]: Selection[K] extends { readonly mode: "read" | "write"; readonly descriptor: infer D } ? D : never }[keyof Selection] | With[number]>,
-        Names<DescriptorsOf<Selection[keyof Selection]> | With[number] | Without[number] | DescriptorsOf<Filters[number]>>,
+        Names<{ readonly [K in keyof Q["selection"]]: Q["selection"][K] extends { readonly mode: "read" | "write"; readonly descriptor: unknown } ? Q["selection"][K]["descriptor"] : never }[keyof Q["selection"]] | Q["with"][number]>,
+        Names<DescriptorsOf<Q["selection"][keyof Q["selection"]]> | Q["with"][number] | Q["without"][number] | DescriptorsOf<Q["filters"][number]>>,
         Reader,
         ReaderSystem
       >
     : never
 
-type SystemReads<Sys> =
-  Sys extends AnySystem
-    ? IsErased<Sys["spec"]> extends true ? never
-      :
-        | (Extract<SpecAccessValues<Sys["spec"]>, ThisTick> extends infer Access
-          ? Access extends { readonly descriptor: infer D extends { readonly name: string } }
-            ? DataRead<DescriptorKind<D>, D["name"], Sys["name"], Sys>
-            : never
-          : never)
-        | (Sys["spec"] extends { readonly queries: infer Queries }
-          ? { readonly [K in keyof Queries]: Queries[K] extends ThisTick ? QueryReadOf<K, Queries[K], Sys["name"], Sys> : never }[keyof Queries]
-          : never)
+/** Event/resource `thisTick` reads of one system. */
+type SystemDataReads<Sys extends SystemShape> =
+  [keyof Sys["spec"]["events"] | keyof Sys["spec"]["resources"]] extends [never] ? never
+  : Extract<Sys["spec"]["events"][keyof Sys["spec"]["events"]] | Sys["spec"]["resources"][keyof Sys["spec"]["resources"]], ThisTick> extends infer Access
+    ? Access extends { readonly descriptor: { readonly kind: string; readonly name: string } }
+      ? DataRead<`${Access["descriptor"]["kind"]}:${Access["descriptor"]["name"]}`, Access["descriptor"]["name"], Sys["name"], Sys>
+      : never
+    : never
+
+/** Query `thisTick` reads of one system. */
+type SystemQueryReads<Sys extends SystemShape> =
+  [keyof Sys["spec"]["queries"]] extends [never] ? never
+  : { readonly [K in keyof Sys["spec"]["queries"] & string]: Sys["spec"]["queries"][K] extends ThisTick ? QueryReadOf<K, Sys["spec"]["queries"][K], Sys["name"], Sys> : never }[keyof Sys["spec"]["queries"] & string]
+
+/** `${kind}:${name}` tags of every event/resource a system writes. */
+type DataWriteTags<Access> =
+  Access extends { readonly mode: "write"; readonly descriptor: { readonly kind: string; readonly name: string } }
+    ? `${Access["descriptor"]["kind"]}:${Access["descriptor"]["name"]}`
+    : never
+
+type SystemDataWrites<Sys extends SystemShape> =
+  [keyof Sys["spec"]["events"] | keyof Sys["spec"]["resources"]] extends [never] ? never
+  : DataWriteTags<Sys["spec"]["events"][keyof Sys["spec"]["events"]] | Sys["spec"]["resources"][keyof Sys["spec"]["resources"]]>
+
+type CommandPermsOf<Cmd> =
+  Cmd extends { readonly __permissions?: (_: never) => ReadonlyArray<unknown> }
+    ? NonNullable<Cmd["__permissions"]> extends ((_: never) => infer Perms)
+      ? Perms extends readonly [unknown, unknown, unknown, ...Array<unknown>] ? Perms : never
+      : never
+    : never
+
+/** Compact command writer summary of one system, or `never` when it declares no spawns/inserts/removes. */
+type SystemCommandWriter<Sys extends SystemShape> =
+  CommandPermsOf<Sys["spec"]["commands"]> extends infer Perms extends readonly [unknown, unknown, unknown, ...Array<unknown>]
+    ? [Perms] extends [never] ? never
+      : [Perms[0] | Perms[1] | Perms[2]] extends [never] ? never
+        : CommandWriter<Sys["name"], Names<Perms[0]>, Names<Perms[1] | Perms[2]>, Sys>
     : never
 
 /** Whether two system types are the same system (mutually assignable): a shared display name is not enough. */
 type SameSystem<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false
 
-/** Names of the systems among `Systems` that write `Key` (other than the reader itself). */
-type WritersOf<Systems, Kind, Key, ReaderSystem> =
-  Systems extends AnySystem
-    ? IsErased<Systems["spec"]> extends true ? never
-      : SameSystem<Systems, ReaderSystem> extends true ? never
-      : [Extract<SpecAccessValues<Systems["spec"]>, { readonly mode: "write"; readonly descriptor: { readonly kind: Kind; readonly name: Key } }>] extends [never]
-        ? never
-        : Systems["name"]
+/** Whether `Writer` is a different system than `ReaderSystem`, checking names first to avoid structural checks. */
+type DifferentSystem<WriterName extends string, ReaderName extends string, Writer, ReaderSystem> =
+  ReaderName extends WriterName
+    ? SameSystem<Writer, ReaderSystem> extends true ? false : true
+    : true
+
+type RawOrderError =
+  | readonly ["d", string, string, string]
+  | readonly ["q", string, string, string]
+  | readonly ["u", string, string, string]
+
+type FormatDataOne<Reader extends string, Key extends string, Writer extends string> =
+  `${Reader} needs ${Key} from this tick, but its writer ${Writer} runs after it: move ${Writer} before ${Reader}, or read ${Key} without thisTick`
+
+type FormatOrderErrors<Raw, All = Raw> =
+  Raw extends readonly ["d", infer Reader extends string, infer Key extends string, string]
+    ? FormatDataOne<Reader, Key, Extract<All, readonly ["d", Reader, Key, string]>[3]>
+  : Raw extends readonly ["q", infer WriterName extends string, infer Reader extends string, infer Slot extends string]
+    ? `${WriterName} queues commands that ${Reader} needs this tick (queries.${Slot}), but it runs after ${Reader}: move ${WriterName} before the applyDeferred() that precedes ${Reader}, or read queries.${Slot} without thisTick`
+  : Raw extends readonly ["u", infer Reader extends string, infer Slot extends string, infer WriterName extends string]
+    ? `${Reader} needs this tick's commands for queries.${Slot}, but ${WriterName} queues them with no applyDeferred() in between: add Game.Schedule.applyDeferred() after ${WriterName}`
+  : never
+
+type LateDataErrors<PendingData, PendingDataTags extends string, WriteTags extends string, WriterName extends string, Writer> =
+  [Extract<WriteTags, PendingDataTags>] extends [never] ? never
+  : Extract<PendingData, { readonly tag: WriteTags }> extends infer Matched
+    ? Matched extends DataRead<any, any, any, any>
+      ? DifferentSystem<WriterName, Matched["reader"], Writer, Matched["readerSystem"]> extends true
+        ? readonly ["d", Matched["reader"], Matched["key"], WriterName]
+        : never
+      : never
     : never
 
-/**
- * Whether declared command permissions can change what a query read sees:
- * `spawns` covering every component it requires, or `inserts` / `removes` of
- * any component it names. `despawns` never count.
- */
-type CommandsCount<Commands, Required, Named> =
-  CommandNames<Commands> extends readonly [infer Spawns, infer Changes]
-    ? [Extract<Changes, Named>] extends [never]
-      ? [Spawns] extends [never] ? false
-        : [Exclude<Required, Spawns>] extends [never] ? true : false
-      : true
-    : false
+type CommandAffectsQuery<Spawns extends string, Changes extends string, Required extends string, Named extends string> =
+  [Extract<Changes, Named>] extends [never]
+    ? [Spawns] extends [never] ? false
+      : [Exclude<Required, Spawns>] extends [never] ? true : false
+    : true
 
-/** The component names a system may spawn, and may insert or remove: computed once per system, shared by every read. */
-type CommandNames<Commands> =
-  Commands extends { readonly __permissions?: (_: never) => readonly [infer Spawns, infer Inserts, infer Removes, ...Array<unknown>] }
-    ? readonly [Names<Spawns>, Names<Inserts | Removes>]
-    : readonly [never, never]
-
-/** Names of the systems among `Systems` whose commands count for a query read (other than its reader). */
-type CommandWritersOf<Systems, Required, Named, ReaderSystem> =
-  Systems extends AnySystem
-    ? IsErased<Systems["spec"]> extends true ? never
-      : SameSystem<Systems, ReaderSystem> extends true ? never
-      : Systems["spec"] extends { readonly commands: infer Commands }
-        ? CommandsCount<Commands, Required, Named> extends true ? Systems["name"] : never
+type LateQueryErrors<PendingQueries, PendingQueryNames extends string, CmdWriter> =
+  [PendingQueryNames] extends [never] ? never
+  : CmdWriter extends CommandWriter<infer WriterName, infer Spawns, infer Changes, infer Writer>
+    ? [Extract<Spawns | Changes, PendingQueryNames>] extends [never] ? never
+      : PendingQueries extends QueryRead<any, any, any, any, any>
+        ? [Extract<Spawns | Changes, PendingQueries["named"]>] extends [never] ? never
+          : CommandAffectsQuery<Spawns, Changes, PendingQueries["required"], PendingQueries["named"]> extends true
+            ? DifferentSystem<WriterName, PendingQueries["reader"], Writer, PendingQueries["readerSystem"]> extends true
+              ? readonly ["q", WriterName, PendingQueries["reader"], PendingQueries["slot"]]
+              : never
+            : never
         : never
     : never
 
-type WritersFor<Systems, R> =
-  R extends QueryRead<any, infer Required, infer Named, any, infer ReaderSystem> ? CommandWritersOf<Systems, Required, Named, ReaderSystem>
-  : R extends DataRead<infer Kind, infer Key, any, infer ReaderSystem> ? WritersOf<Systems, Kind, Key, ReaderSystem>
-  : never
+type UnflushedQueryErrors<QReads, Unflushed, UnflushedNames extends string> =
+  [UnflushedNames] extends [never] ? never
+  : QReads extends QueryRead<any, any, any, any, any>
+    ? [Extract<QReads["named"], UnflushedNames>] extends [never] ? never
+      : Unflushed extends CommandWriter<infer WriterName, infer Spawns, infer Changes, infer Writer>
+        ? [Extract<Spawns | Changes, QReads["named"]>] extends [never] ? never
+          : CommandAffectsQuery<Spawns, Changes, QReads["required"], QReads["named"]> extends true
+            ? DifferentSystem<WriterName, QReads["reader"], Writer, QReads["readerSystem"]> extends true
+              ? readonly ["u", QReads["reader"], QReads["slot"], WriterName]
+              : never
+            : never
+        : never
+    : never
 
 /**
  * Some level of the entries is a widened array that may contain a read.
@@ -339,129 +398,101 @@ type UnknownInOne<Entries extends ReadonlyArray<unknown>, MayRead extends boolea
       ? Order extends AnyScheduleOrder ? UnknownIn<Order["entries"], Order["reads"]> : never
       : never
 
-type NestedOrders<Entry> = Entry extends AnySystem ? never : OrderOf<Entry>
+type NestedOrders<Entry> = Entry extends { readonly spec: unknown } ? never : OrderOf<Entry>
 
-type NestedEntries<Entry> =
-  Entry extends AnySystem ? never
-  : OrderOf<Entry> extends infer Order extends AnyScheduleOrder
-    ? [Order] extends [never] ? never : Order["entries"]
-    : never
+type DataReadTag<R> = R extends { readonly tag: string } ? R["tag"] : never
+type QueryReadNamed<R> = R extends { readonly named: string } ? R["named"] : never
+type WriterTouched<W> = W extends readonly [unknown, string, string, unknown] ? W[1] | W[2] : never
 
-type TupleOf<Length extends number, Out extends Array<unknown> = []> =
-  Out["length"] extends Length ? Out : TupleOf<Length, [...Out, unknown]>
+/** O(1) numeric index lookup table (0..511 -> 1..512) so walking tuples avoids slicing and string math. */
+type NextNum = readonly [
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+  33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64,
+  65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96,
+  97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128,
+  129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160,
+  161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192,
+  193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224,
+  225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256,
+  257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288,
+  289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320,
+  321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352,
+  353, 354, 355, 356, 357, 358, 359, 360, 361, 362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 382, 383, 384,
+  385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416,
+  417, 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431, 432, 433, 434, 435, 436, 437, 438, 439, 440, 441, 442, 443, 444, 445, 446, 447, 448,
+  449, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480,
+  481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512
+]
 
-/** Literal names of the systems an entry runs; erased (`string`) names identify no one. */
-type NamesIn<Entry> =
-  SystemsIn<Entry> extends infer Sys
-    ? Sys extends AnySystem ? (string extends Sys["name"] ? never : Sys["name"]) : never
-    : never
+type WalkFrame = readonly [ReadonlyArray<unknown>, number]
 
-/** Indices (as numbers) of the entries that run the reader. */
-type ReaderIndices<Entries extends ReadonlyArray<unknown>, Reader> = {
-  readonly [I in keyof Entries]: Reader extends NamesIn<Entries[I]> ? I : never
-}[number] extends infer Index
-  ? Index extends `${infer N extends number}` ? N : never
-  : never
+type PopWalk<
+  Stack extends ReadonlyArray<WalkFrame>,
+  PendingData,
+  PendingDataTags extends string,
+  PendingQueries,
+  PendingQueryNames extends string,
+  Unflushed,
+  UnflushedNames extends string,
+  Errors extends RawOrderError
+> = Stack extends readonly [readonly [infer Entries extends ReadonlyArray<unknown>, infer Idx extends number], ...infer Rest extends ReadonlyArray<WalkFrame>]
+  ? WalkAt<Entries, Idx, Rest, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
+  : [Errors] extends [never] ? never : FormatOrderErrors<Errors>
 
-type LateWriterError<R, Writer> =
-  Writer extends string
-    ? R extends QueryRead<infer Slot extends string, any, any, infer Reader extends string, any>
-      ? `${Writer} queues commands that ${Reader} needs this tick (queries.${Slot}), but it runs after ${Reader}: move ${Writer} before the applyDeferred() that precedes ${Reader}, or read queries.${Slot} without thisTick`
-      : R extends DataRead<any, infer Key extends string, infer Reader extends string, any>
-        ? `${Reader} needs ${Key} from this tick, but its writer ${Writer} runs after it: move ${Writer} before ${Reader}, or read ${Key} without thisTick`
-        : never
-    : never
-
-type UnflushedWriterError<R, Writer> =
-  Writer extends string
-    ? R extends QueryRead<infer Slot extends string, any, any, infer Reader extends string, any>
-      ? `${Reader} needs this tick's commands for queries.${Slot}, but ${Writer} queues them with no applyDeferred() in between: add Game.Schedule.applyDeferred() after ${Writer}`
-      : never
-    : never
-
-/** Writers of the read's data that run after its reader, at this level and inside the reader's own entry. */
-type LateWriters<Entries, R, Reader extends string> =
-  // Distributes over a union of schedules (a tick of one of several), then over each place the reader runs.
-  Entries extends ReadonlyArray<unknown> ? LateWritersAt<Entries, ReaderIndices<Entries, Reader>, R, Reader> : never
-
-type LateWritersAt<Entries extends ReadonlyArray<unknown>, Index, R, Reader extends string> =
-  Index extends number
-    ? Entries extends readonly [...TupleOf<Index>, infer At, ...infer Rest]
-      ? | LateWriterError<R, WritersFor<SystemsIn<Rest[number]>, R>>
-        | LateWriters<NestedEntries<At>, R, Reader>
-      : never
-    : never
-
-/**
- * The systems that run between the last marker and the reader (their commands
- * are still queued when it runs), and whether a marker was found:
- * `[Systems, Flushed]`, one per place the reader runs.
- */
-type Segment<Entries, Reader> =
-  Entries extends ReadonlyArray<unknown> ? SegmentAt<Entries, ReaderIndices<Entries, Reader>, Reader> : never
-
-type SegmentAt<Entries extends ReadonlyArray<unknown>, Index, Reader> =
-  Index extends number
-    ? InnerSegment<Entries[Index], Reader> extends readonly [infer Inner, infer Flushed]
-      ? Flushed extends true ? readonly [Inner, true]
-        : TailBefore<Entries, TupleOf<Index>> extends readonly [infer Outer, infer OuterFlushed]
-          ? readonly [Inner | Outer, OuterFlushed]
+type WalkAt<
+  Entries extends ReadonlyArray<unknown>,
+  Idx extends number,
+  Stack extends ReadonlyArray<WalkFrame>,
+  PendingData = never,
+  PendingDataTags extends string = never,
+  PendingQueries = never,
+  PendingQueryNames extends string = never,
+  Unflushed = never,
+  UnflushedNames extends string = never,
+  Errors extends RawOrderError = never
+> = Idx extends Entries["length"]
+  ? PopWalk<Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
+  : Entries[Idx] extends SystemShape
+    ? IsErased<Entries[Idx]["spec"]> extends true
+      ? WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
+      : SystemCommandWriter<Entries[Idx]> extends infer CmdWriter
+        ? SystemQueryReads<Entries[Idx]> extends infer QReads
+          ? SystemDataReads<Entries[Idx]> extends infer DReads
+            ? WalkAt<
+                Entries,
+                NextNum[Idx],
+                Stack,
+                [DReads] extends [never] ? PendingData : PendingData | DReads,
+                [DReads] extends [never] ? PendingDataTags : PendingDataTags | DataReadTag<DReads>,
+                [QReads] extends [never] ? PendingQueries : PendingQueries | QReads,
+                [QReads] extends [never] ? PendingQueryNames : PendingQueryNames | QueryReadNamed<QReads>,
+                [CmdWriter] extends [never] ? Unflushed : Unflushed | CmdWriter,
+                [CmdWriter] extends [never] ? UnflushedNames : UnflushedNames | WriterTouched<CmdWriter>,
+                | Errors
+                | ([PendingDataTags] extends [never] ? never : LateDataErrors<PendingData, PendingDataTags, SystemDataWrites<Entries[Idx]>, Entries[Idx]["name"], Entries[Idx]>)
+                | ([CmdWriter] extends [never] ? never : LateQueryErrors<PendingQueries, PendingQueryNames, CmdWriter>)
+                | ([QReads] extends [never] ? never : UnflushedQueryErrors<QReads, Unflushed, UnflushedNames>)
+              >
+            : never
           : never
-      : never
-    : never
-
-/**
- * `TailSegment` of the entries before a position, walking back by index
- * (`Count` holds one element per entry still to visit).
- */
-type TailBefore<Entries extends ReadonlyArray<unknown>, Count extends ReadonlyArray<unknown>, Acc = never> =
-  Count extends readonly [unknown, ...infer Rest]
-    ? Entries[Rest["length"]] extends infer Last
-      ? Last extends ApplyDeferredStep ? readonly [Acc, true]
-        : Last extends AnySystem ? TailBefore<Entries, Rest, Acc | Last>
-        : Last extends { readonly kind: "applyStateTransitions" }
-          ? TailSegment<NestedEntries<Last>> extends readonly [infer Inner, any] ? readonly [Acc | Inner, true] : readonly [Acc, true]
-          : TailSegment<NestedEntries<Last>> extends readonly [infer Inner, infer Flushed]
-            ? Flushed extends true ? readonly [Acc | Inner, true] : TailBefore<Entries, Rest, Acc | Inner>
-            : TailBefore<Entries, Rest, Acc>
-      : never
-    : readonly [Acc, false]
-
-/** The segment inside the entry that runs the reader: none for the reader itself; a transition step flushes first. */
-type InnerSegment<At, Reader> =
-  At extends AnySystem ? readonly [never, false]
-  : At extends { readonly kind: "applyStateTransitions" }
-    ? Segment<NestedEntries<At>, Reader> extends readonly [infer Inner, any] ? readonly [Inner, true] : readonly [never, true]
-    : Segment<NestedEntries<At>, Reader>
-
-/** The systems after the last marker of `Entries` (walking back from the end), and whether a marker was found. */
-type TailSegment<Entries, Acc = never> =
-  Entries extends readonly [...infer Init, infer Last]
-    ? Last extends ApplyDeferredStep ? readonly [Acc, true]
-      : Last extends AnySystem ? TailSegment<Init, Acc | Last>
-      : Last extends { readonly kind: "applyStateTransitions" }
-        // Its bundle runs after its own flush; markers inside the bundle count too.
-        ? TailSegment<NestedEntries<Last>> extends readonly [infer Inner, any] ? readonly [Acc | Inner, true] : readonly [Acc, true]
-        : TailSegment<NestedEntries<Last>> extends readonly [infer Inner, infer Flushed]
-          ? Flushed extends true ? readonly [Acc | Inner, true] : TailSegment<Init, Acc | Inner>
-          : TailSegment<Init, Acc>
-    : readonly [Acc, false]
-
-type UnflushedWriters<Entries, R, Reader extends string> =
-  R extends QueryRead<any, any, any, any, any>
-    ? Segment<Entries, Reader> extends infer Found
-      ? Found extends readonly [infer Systems, any] ? UnflushedWriterError<R, WritersFor<Systems, R>> : never
-      : never
-    : never
-
-type ReadErrors<Entries extends ReadonlyArray<unknown>, Reads> =
-  Reads extends { readonly reader: infer Reader extends string }
-    ? LateWriters<Entries, Reads, Reader> | UnflushedWriters<Entries, Reads, Reader>
-    : never
+        : never
+    : Entries[Idx] extends ApplyDeferredStep
+      ? WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, never, never, Errors>
+      : Entries[Idx] extends { readonly kind: "applyStateTransitions" }
+        ? OrderOf<Entries[Idx]> extends infer Order extends AnyScheduleOrder
+          ? [Order] extends [never]
+            ? WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, never, never, Errors>
+            : WalkAt<Order["entries"], 0, readonly [readonly [Entries, NextNum[Idx]], ...Stack], PendingData, PendingDataTags, PendingQueries, PendingQueryNames, never, never, Errors>
+          : WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, never, never, Errors>
+        : OrderOf<Entries[Idx]> extends infer Order extends AnyScheduleOrder
+          ? [Order] extends [never]
+            ? WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
+            : WalkAt<Order["entries"], 0, readonly [readonly [Entries, NextNum[Idx]], ...Stack], PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
+          : WalkAt<Entries, NextNum[Idx], Stack, PendingData, PendingDataTags, PendingQueries, PendingQueryNames, Unflushed, UnflushedNames, Errors>
 
 type CheckTick<Schedules extends ReadonlyArray<unknown>> =
   [UnknownIn<Schedules, HasReads<Schedules>>] extends [never]
-    ? ReadErrors<Schedules, SystemReads<SystemsIn<Schedules[number]>>>
+    ? Schedules extends ReadonlyArray<unknown> ? WalkAt<Schedules, 0, readonly []> : never
     : UnknownOrderError
 
 /**

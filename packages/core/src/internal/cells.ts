@@ -631,14 +631,20 @@ export const relationAccessor = <T>(stamp: Stamp, name: string, required: boolea
 
 /**
  * Indexed flat-array storage for runtime resources with integer-epoch
- * transaction journaling (eliminating `Map` lookups on hot resource reads and
- * writes while keeping stored references intact so reads never re-box numbers).
+ * transaction journaling and unboxed `Float64Array` storage for numbers
+ * (`present[slot] === 2`), eliminating `Map` lookups and HeapNumber boxes on
+ * hot resource reads and writes.
  */
 export interface SlotStore {
   readonly values: Array<unknown>
+  readonly numbers: Float64Array
+  /** `0` absent, `1` boxed value in `values`, `2` unboxed number in `numbers`. */
   readonly present: Uint8Array
   readonly savedIn: Int32Array
+  /** Transaction id for which `numbers[slot]` is both journaled and current; `0` otherwise. */
+  readonly numericTx: Int32Array
   readonly originals: Array<unknown>
+  readonly originalNumbers: Float64Array
   readonly originalPresent: Uint8Array
   readonly dirty: Int32Array
   dirtyCount: number
@@ -647,63 +653,89 @@ export interface SlotStore {
 
 export const makeSlotStore = (count: number): SlotStore => ({
   values: new Array<unknown>(count),
+  numbers: new Float64Array(count),
   present: new Uint8Array(count),
   savedIn: new Int32Array(count),
+  numericTx: new Int32Array(count),
   originals: new Array<unknown>(count),
+  originalNumbers: new Float64Array(count),
   originalPresent: new Uint8Array(count),
   dirty: new Int32Array(count),
   dirtyCount: 0,
   txId: 0
 })
 
-export const readSlotValue = (store: SlotStore, slot: number): unknown =>
-  store.present[slot] === 0 ? undefined : store.values[slot]
+export const readSlotValue = (store: SlotStore, slot: number): unknown => {
+  const kind = store.present[slot]
+  if (kind === 0) return undefined
+  return kind === 2 ? store.numbers[slot] : store.values[slot]
+}
 
 export const readOriginalSlotValue = (store: SlotStore, slot: number): unknown =>
-  store.originals[slot]
+  store.originalPresent[slot] === 2 ? store.originalNumbers[slot] : store.originals[slot]
 
 export const writeSlotDirect = (store: SlotStore, slot: number, value: unknown): void => {
   store.present[slot] = 1
+  store.numericTx[slot] = 0
   store.values[slot] = value
 }
 
 class SlotReadCell {
   readonly values: Array<unknown>
+  readonly numbers: Float64Array
+  readonly present: Uint8Array
   readonly slot: number
 
   constructor(store: SlotStore, slot: number) {
     this.values = store.values
+    this.numbers = store.numbers
+    this.present = store.present
     this.slot = slot
   }
 
   get(): unknown {
-    return this.values[this.slot]
+    const slot = this.slot
+    return this.present[slot] === 2 ? this.numbers[slot] : this.values[slot]
   }
 }
 
-const journalSlot = (store: SlotStore, slot: number, tx: number): void => {
+export const journalSlot = (store: SlotStore, slot: number, tx: number): void => {
   store.savedIn[slot] = tx
-  store.originalPresent[slot] = store.present[slot]!
-  store.originals[slot] = store.values[slot]
+  const kind = store.present[slot]!
+  store.originalPresent[slot] = kind
+  if (kind === 2) {
+    store.originalNumbers[slot] = store.numbers[slot]!
+  } else {
+    store.originals[slot] = store.values[slot]
+  }
   store.dirty[store.dirtyCount++] = slot
 }
 
 class SlotWriteCell extends WriteCellBase<unknown> {
   readonly store: SlotStore
   readonly values: Array<unknown>
+  readonly numbers: Float64Array
+  readonly present: Uint8Array
   readonly savedIn: Int32Array
+  readonly numericTx: Int32Array
   readonly slot: number
+  cachedRandom: unknown
 
   constructor(store: SlotStore, slot: number) {
     super()
     this.store = store
     this.values = store.values
+    this.numbers = store.numbers
+    this.present = store.present
     this.savedIn = store.savedIn
+    this.numericTx = store.numericTx
     this.slot = slot
+    this.cachedRandom = undefined
   }
 
   get(): unknown {
-    return this.values[this.slot]
+    const slot = this.slot
+    return this.present[slot] === 2 ? this.numbers[slot] : this.values[slot]
   }
 
   set(value: unknown): void {
@@ -711,10 +743,21 @@ class SlotWriteCell extends WriteCellBase<unknown> {
     const store = this.store
     const tx = store.txId
     if (this.savedIn[slot] !== tx) journalSlot(store, slot, tx)
-    store.present[slot] = 1
+    this.present[slot] = 1
+    this.numericTx[slot] = 0
     this.values[slot] = value
   }
 }
+
+export interface SlotBacking {
+  readonly store: SlotStore
+  readonly slot: number
+  cachedRandom: unknown
+}
+
+/** Exposes the backing slot of a runtime resource `WriteCell` for unboxed numeric writers such as `Random.draw`. */
+export const slotOf = (cell: unknown): SlotBacking | undefined =>
+  cell instanceof SlotWriteCell ? cell : undefined
 
 class ConstructedSlotWriteCell extends SlotWriteCell {
   readonly validateFn: Construction["codec"]["~standard"]["validate"]
