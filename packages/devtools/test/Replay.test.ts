@@ -218,4 +218,28 @@ describe("Replay", () => {
     const pkg: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
     expect(typeof pkg === "object" && pkg !== null && "version" in pkg ? pkg.version : undefined).toBe(Replay.version)
   })
+
+  it("records input when attached after the recorded schedule already ran", () => {
+    // Systems get their services on their first run: a recorder attached
+    // later must still see every snapshot() they take.
+    const runtime = live([1, 2, 3, 4])
+    runtime.tick(update)
+    const sink = Replay.memorySink()
+    const recorder = Replay.recorder(runtime, { schedule: update, name: "update", keep: 10, step: Clock.hz(1), every: 2, sink, hostClock })
+    for (let step = 0; step < 3; step++) runtime.tick(update)
+    const file = recorder.save("late")
+    expect(file.ticks.map((record) => record.services)).toEqual([
+      { "Replay/Input": [{ dx: 2 }] },
+      { "Replay/Input": [{ dx: 3 }] },
+      { "Replay/Input": [{ dx: 4 }] }
+    ])
+    const opened = Replay.session(make, file)
+    if (!opened.ok) throw new Error(JSON.stringify(opened.error))
+    expect(opened.value.play().data.checkpoints).toEqual({ _tag: "Compared", diverged: [] })
+    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(runtime.snapshot())))
+    recorder.stop()
+    // Stopping hands the systems their own source again.
+    runtime.tick(update)
+    expect(recorder.save("stopped").ticks).toHaveLength(3)
+  })
 })

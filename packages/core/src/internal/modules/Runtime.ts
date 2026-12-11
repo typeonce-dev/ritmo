@@ -614,7 +614,9 @@ export interface Runtime<
    */
   readonly schema: S
   /**
-   * The host-provided service environment.
+   * The host-provided service environment. Systems read it on every access,
+   * so a devtools tool that wraps a service here (`Replay.recorder`) reaches
+   * systems that already ran.
    */
   readonly services: Services
   /**
@@ -2208,6 +2210,22 @@ const makeValidatedRuntime = <
   }
 
   /**
+   * A system's services, read from the runtime's service map on every access
+   * rather than captured when the context is built (on the system's first
+   * run): a tool that swaps a service later, like the devtools replay
+   * recorder wrapping a `snapshot()` source, reaches systems that already ran.
+   */
+  const liveServices = (spec: Record<string, { readonly descriptor: Descriptor.Any }>): Record<string, unknown> => {
+    const result: Record<string, unknown> = {}
+    const map = providedServices as Record<string, unknown>
+    for (const key in spec) {
+      const name = spec[key]!.descriptor.name
+      Object.defineProperty(result, key, { get: () => map[name], enumerable: true })
+    }
+    return result
+  }
+
+  /**
    * Derives the runtime system context from the explicit system spec.
    *
    * The spec is the source of truth: the runtime materializes exactly the
@@ -2248,8 +2266,7 @@ const makeValidatedRuntime = <
       despawned: mapRecord(spec.despawned as Record<string, any>, () => watch(makeDespawnedReadView(reader), "despawned")),
       relationFailures: mapRecord(spec.relationFailures as Record<string, any>, (access) => watch(makeRelationFailureReadView(access.relation, reader), `relation failures ${access.relation.name}`)),
       droppedRelations: mapRecord(spec.droppedRelations as Record<string, any>, (access) => watch(makeDroppedRelationReadView(access.relation, reader), `dropped relations ${access.relation.name}`)),
-      services: mapRecord(spec.services as Record<string, any>, (access) =>
-        providedServices[access.descriptor.name as keyof Services]),
+      services: liveServices(spec.services as Record<string, { readonly descriptor: Descriptor.Any }>),
       // The queue serves every declared permission set; the spec's types narrow it.
       commands: queue as unknown
     } as SystemContext<any>
