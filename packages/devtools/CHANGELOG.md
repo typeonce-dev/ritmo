@@ -1,5 +1,13 @@
 # @typeonce/ritmo-devtools
 
+## 0.29.0
+
+### Patch Changes
+
+- Updated dependencies [191f14d]
+  - @typeonce/ritmo@0.29.0
+  - @typeonce/ritmo-netcode@0.29.0
+
 ## 0.28.0
 
 ### Minor Changes

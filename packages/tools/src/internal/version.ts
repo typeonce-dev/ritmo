@@ -3,4 +3,4 @@
  * `package.json` by `scripts/sync-version.ts` (run by `pnpm version-packages`)
  * and checked by a test.
  */
-export const toolsVersion = "0.28.0"
+export const toolsVersion = "0.29.0"

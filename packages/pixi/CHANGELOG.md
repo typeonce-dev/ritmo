@@ -1,5 +1,11 @@
 # @typeonce/ritmo-pixi
 
+## 0.29.0
+
+### Patch Changes
+
+- @typeonce/ritmo-render@0.29.0
+
 ## 0.28.0
 
 ### Minor Changes
