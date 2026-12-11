@@ -1127,10 +1127,14 @@ export namespace Schema {
         state: Machine.StateMachine.State<M>,
         plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => BoundTransitionScheduleResult<S, Root, M, Entries>
-      /** Systems run on one `[from, to]` transition, last in its exit phase (see `onExit`). */
-      onTransition: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
+      /** Systems run on one `[from, to]` transition, last in its exit phase (see `onExit`). When `machine` declares `transitions`, only edges in its graph compile. */
+      onTransition: <
+        M extends BoundStateMachine<Root>,
+        const From extends Machine.StateMachine.State<M> & keyof Machine.StateMachine.Transitions<M>,
+        const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>
+      >(
         machine: M,
-        transition: readonly [Machine.StateMachine.State<M>, Machine.StateMachine.State<M>],
+        transition: readonly [From, QueryModule.StateTargets<Machine.StateMachine.Transitions<M>, From> & Machine.StateMachine.State<M>],
         plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
       ) => BoundTransitionScheduleResult<S, Root, M, Entries>
       /**

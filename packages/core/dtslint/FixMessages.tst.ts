@@ -88,6 +88,9 @@ describe("inspectors", () => {
     Game.Inspector("Fix/Positions", { queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) } }, () => 1)
     // @ts-expect-error an inspector only reads: select with Game.Query.read (or optional) instead of Game.Query.write
     Game.Inspector("Fix/Writes", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, () => 1)
+    const systemSpec = { resources: { score: Game.System.readResource(Score) }, commands: Game.System.commands(Game.System.spawns(Position)) }
+    // @ts-expect-error commands is not an inspector spec key: an inspector only reads and accepts queries, resources, events, services, machines, transitionEvents, removed, despawned, relationFailures, or droppedRelations
+    Game.Inspector("Fix/SystemSpec", systemSpec, () => 1)
   })
 })
 

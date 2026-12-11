@@ -113,17 +113,21 @@ const rayCircle = (ox: number, oy: number, dx: number, dy: number, cx: number, c
   return t >= 0 && t <= 1 ? t : undefined
 }
 
-/**
- * First contact of a circle of `radius` at `origin` moving by `delta` with
- * `box`, or `undefined`. Contact is computed against the box expanded by the
- * radius with rounded corners (the exact Minkowski sum), so sliding around
- * corners is smooth. A circle that starts exactly touching a face and moves
- * into it hits at time 0. A circle that starts overlapping the box is not
- * reported; resolve it with `pushOut` first.
- *
- * @category Queries
- */
-export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: Box2): Hit | undefined => {
+// Scratch normal written by `sweepBoxScalar` and `sweepSegmentScalar` when they
+// return a contact time in [0, 1], so `sweepCircle` and `moveCircle` never
+// allocate intermediate `Hit` objects while scanning walls.
+const hitOut = { nx: 0, ny: 0 }
+
+/** Scalar core of {@link sweepCircleBox}: returns contact time in [0, 1] with normal in `hitOut`, or `-1`. */
+const sweepBoxScalar = (
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  radius: number,
+  box: Box2,
+  bestTime: number
+): number => {
   const minX = box.minX - radius
   const minY = box.minY - radius
   const maxX = box.maxX + radius
@@ -133,12 +137,12 @@ export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: B
   let exit = 1
   let nx = 0
   let ny = 0
-  if (Math.abs(delta.x) < 1e-12) {
-    if (origin.x <= minX || origin.x >= maxX) return undefined
+  if (Math.abs(dx) < 1e-12) {
+    if (ox <= minX || ox >= maxX) return -1
   } else {
-    const inv = 1 / delta.x
-    let t1 = (minX - origin.x) * inv
-    let t2 = (maxX - origin.x) * inv
+    const inv = 1 / dx
+    let t1 = (minX - ox) * inv
+    let t2 = (maxX - ox) * inv
     let normal = -1
     if (t1 > t2) {
       const swap = t1
@@ -153,15 +157,15 @@ export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: B
       nx = normal
       ny = 0
     }
-    exit = Math.min(exit, t2)
-    if (enter > exit) return undefined
+    if (t2 < exit) exit = t2
+    if (enter > exit || enter >= bestTime) return -1
   }
-  if (Math.abs(delta.y) < 1e-12) {
-    if (origin.y <= minY || origin.y >= maxY) return undefined
+  if (Math.abs(dy) < 1e-12) {
+    if (oy <= minY || oy >= maxY) return -1
   } else {
-    const inv = 1 / delta.y
-    let t1 = (minY - origin.y) * inv
-    let t2 = (maxY - origin.y) * inv
+    const inv = 1 / dy
+    let t1 = (minY - oy) * inv
+    let t2 = (maxY - oy) * inv
     let normal = -1
     if (t1 > t2) {
       const swap = t1
@@ -174,28 +178,117 @@ export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: B
       nx = 0
       ny = normal
     }
-    exit = Math.min(exit, t2)
-    if (enter > exit) return undefined
+    if (t2 < exit) exit = t2
+    if (enter > exit || enter >= bestTime) return -1
   }
   // Contact point on the expanded box (the start, when it begins inside the
   // square expansion). In a corner region the real surface is the rounded
   // corner, so test the corner circle instead: a circle starting in a corner
   // region is still outside the box, and can only reach it through that
   // corner.
-  const hx = origin.x + delta.x * enter
-  const hy = origin.y + delta.y * enter
+  const hx = ox + dx * enter
+  const hy = oy + dy * enter
   const cornerX = hx < box.minX ? box.minX : hx > box.maxX ? box.maxX : undefined
   const cornerY = hy < box.minY ? box.minY : hy > box.maxY ? box.maxY : undefined
   if (cornerX !== undefined && cornerY !== undefined) {
-    const t = rayCircle(origin.x, origin.y, delta.x, delta.y, cornerX, cornerY, radius)
-    if (t === undefined) return undefined
-    const cx = origin.x + delta.x * t - cornerX
-    const cy = origin.y + delta.y * t - cornerY
+    const t = rayCircle(ox, oy, dx, dy, cornerX, cornerY, radius)
+    if (t === undefined || t >= bestTime) return -1
+    const cx = ox + dx * t - cornerX
+    const cy = oy + dy * t - cornerY
     const len = Ops.hypot(cx, cy) || 1
-    return { time: t, nx: cx / len, ny: cy / len }
+    hitOut.nx = cx / len
+    hitOut.ny = cy / len
+    return t
   }
-  if (nx === 0 && ny === 0) return undefined // Started overlapping the box.
-  return { time: enter, nx, ny }
+  if (nx === 0 && ny === 0) return -1 // Started overlapping the box.
+  hitOut.nx = nx
+  hitOut.ny = ny
+  return enter
+}
+
+/**
+ * First contact of a circle of `radius` at `origin` moving by `delta` with
+ * `box`, or `undefined`. Contact is computed against the box expanded by the
+ * radius with rounded corners (the exact Minkowski sum), so sliding around
+ * corners is smooth. A circle that starts exactly touching a face and moves
+ * into it hits at time 0. A circle that starts overlapping the box is not
+ * reported; resolve it with `pushOut` first.
+ *
+ * @category Queries
+ */
+export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: Box2): Hit | undefined => {
+  const time = sweepBoxScalar(origin.x, origin.y, delta.x, delta.y, radius, box, Infinity)
+  return time < 0 ? undefined : { time, nx: hitOut.nx, ny: hitOut.ny }
+}
+
+/** Scalar core of {@link sweepCircleSegment}: returns contact time in [0, 1] with normal in `hitOut`, or `-1`. */
+const sweepSegmentScalar = (
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  radius: number,
+  segment: Segment2,
+  bestTime: number
+): number => {
+  const ax = segment.ax
+  const ay = segment.ay
+  const ex = segment.bx - ax
+  const ey = segment.by - ay
+  const lengthSquared = ex * ex + ey * ey
+  if (lengthSquared > 1e-12) {
+    // The flat side facing the circle, `radius` away from the segment's line.
+    const length = Math.sqrt(lengthSquared)
+    let nx = -ey / length
+    let ny = ex / length
+    let side = (ox - ax) * nx + (oy - ay) * ny
+    if (side < 0) {
+      nx = -nx
+      ny = -ny
+      side = -side
+    }
+    if (side < radius) {
+      // Beside the line: overlapping when level with the segment, otherwise
+      // only its ends are in the way.
+      const along = ((ox - ax) * ex + (oy - ay) * ey) / lengthSquared
+      if (along >= 0 && along <= 1) return -1
+    } else {
+      const into = dx * nx + dy * ny
+      if (into < 0) {
+        // `0 +` turns a -0 (touching at the start) into 0.
+        const time = 0 + (radius - side) / into
+        if (time <= 1 && time < bestTime) {
+          const along = ((ox + dx * time - ax) * ex + (oy + dy * time - ay) * ey) / lengthSquared
+          // The thickened segment is convex, so entering through its flat side is the first contact.
+          if (along >= 0 && along <= 1) {
+            hitOut.nx = nx
+            hitOut.ny = ny
+            return time
+          }
+        }
+      }
+    }
+  }
+  const atA = rayCircle(ox, oy, dx, dy, ax, ay, radius)
+  const atB = lengthSquared > 1e-12 ? rayCircle(ox, oy, dx, dy, segment.bx, segment.by, radius) : undefined
+  let fromA: boolean
+  let time: number
+  if (atA !== undefined && (atB === undefined || atA <= atB)) {
+    fromA = true
+    time = atA
+  } else if (atB !== undefined) {
+    fromA = false
+    time = atB
+  } else {
+    return -1
+  }
+  if (time >= bestTime) return -1
+  const cx = ox + dx * time - (fromA ? ax : segment.bx)
+  const cy = oy + dy * time - (fromA ? ay : segment.by)
+  const length = Ops.hypot(cx, cy) || 1
+  hitOut.nx = cx / length
+  hitOut.ny = cy / length
+  return time
 }
 
 /**
@@ -209,47 +302,8 @@ export const sweepCircleBox = (origin: Vec2, delta: Vec2, radius: number, box: B
  * @category Queries
  */
 export const sweepCircleSegment = (origin: Vec2, delta: Vec2, radius: number, segment: Segment2): Hit | undefined => {
-  const ex = segment.bx - segment.ax
-  const ey = segment.by - segment.ay
-  const lengthSquared = ex * ex + ey * ey
-  if (lengthSquared > 1e-12) {
-    // The flat side facing the circle, `radius` away from the segment's line.
-    const length = Math.sqrt(lengthSquared)
-    let nx = -ey / length
-    let ny = ex / length
-    let side = (origin.x - segment.ax) * nx + (origin.y - segment.ay) * ny
-    if (side < 0) {
-      nx = -nx
-      ny = -ny
-      side = -side
-    }
-    if (side < radius) {
-      // Beside the line: overlapping when level with the segment, otherwise
-      // only its ends are in the way.
-      const along = ((origin.x - segment.ax) * ex + (origin.y - segment.ay) * ey) / lengthSquared
-      if (along >= 0 && along <= 1) return undefined
-    } else {
-      const into = delta.x * nx + delta.y * ny
-      if (into < 0) {
-        // `0 +` turns a -0 (touching at the start) into 0.
-        const time = 0 + (radius - side) / into
-        if (time <= 1) {
-          const along = ((origin.x + delta.x * time - segment.ax) * ex + (origin.y + delta.y * time - segment.ay) * ey) / lengthSquared
-          // The thickened segment is convex, so entering through its flat side is the first contact.
-          if (along >= 0 && along <= 1) return { time, nx, ny }
-        }
-      }
-    }
-  }
-  const atA = rayCircle(origin.x, origin.y, delta.x, delta.y, segment.ax, segment.ay, radius)
-  const atB = lengthSquared > 1e-12 ? rayCircle(origin.x, origin.y, delta.x, delta.y, segment.bx, segment.by, radius) : undefined
-  if (atA === undefined && atB === undefined) return undefined
-  const fromA = atB === undefined || (atA !== undefined && atA <= atB)
-  const time = fromA ? atA! : atB
-  const cx = origin.x + delta.x * time - (fromA ? segment.ax : segment.bx)
-  const cy = origin.y + delta.y * time - (fromA ? segment.ay : segment.by)
-  const length = Ops.hypot(cx, cy) || 1
-  return { time, nx: cx / length, ny: cy / length }
+  const time = sweepSegmentScalar(origin.x, origin.y, delta.x, delta.y, radius, segment, Infinity)
+  return time < 0 ? undefined : { time, nx: hitOut.nx, ny: hitOut.ny }
 }
 
 /**
@@ -271,16 +325,47 @@ export const sweepCircleSegment = (origin: Vec2, delta: Vec2, radius: number, se
  * @category Queries
  */
 export const sweepCircle = (origin: Vec2, delta: Vec2, radius: number, walls: Walls): Hit | undefined => {
-  let first: Hit | undefined
-  for (const box of walls.boxes ?? noBoxes) {
-    const hit = sweepCircleBox(origin, delta, radius, box)
-    if (hit !== undefined && (first === undefined || hit.time < first.time)) first = hit
+  const ox = origin.x
+  const oy = origin.y
+  const dx = delta.x
+  const dy = delta.y
+  const ex = ox + dx
+  const ey = oy + dy
+  const minX = (ox < ex ? ox : ex) - radius
+  const maxX = (ox > ex ? ox : ex) + radius
+  const minY = (oy < ey ? oy : ey) - radius
+  const maxY = (oy > ey ? oy : ey) + radius
+  let bestTime = Infinity
+  let bestNx = 0
+  let bestNy = 0
+  const boxes = walls.boxes ?? noBoxes
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i]!
+    if (box.minX > maxX || box.maxX < minX || box.minY > maxY || box.maxY < minY) continue
+    const time = sweepBoxScalar(ox, oy, dx, dy, radius, box, bestTime)
+    if (time >= 0) {
+      bestTime = time
+      bestNx = hitOut.nx
+      bestNy = hitOut.ny
+    }
   }
-  for (const segment of walls.segments ?? noSegments) {
-    const hit = sweepCircleSegment(origin, delta, radius, segment)
-    if (hit !== undefined && (first === undefined || hit.time < first.time)) first = hit
+  const segments = walls.segments ?? noSegments
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!
+    const ax = segment.ax
+    const bx = segment.bx
+    if (ax <= bx ? (ax > maxX || bx < minX) : (bx > maxX || ax < minX)) continue
+    const ay = segment.ay
+    const by = segment.by
+    if (ay <= by ? (ay > maxY || by < minY) : (by > maxY || ay < minY)) continue
+    const time = sweepSegmentScalar(ox, oy, dx, dy, radius, segment, bestTime)
+    if (time >= 0) {
+      bestTime = time
+      bestNx = hitOut.nx
+      bestNy = hitOut.ny
+    }
   }
-  return first
+  return bestTime === Infinity ? undefined : { time: bestTime, nx: bestNx, ny: bestNy }
 }
 
 /**
@@ -334,8 +419,8 @@ const wayOut = { x: 0, y: 0 }
  * leaves through the nearest side.
  */
 const boxDepth = (x: number, y: number, radius: number, box: Box2): number => {
-  const closestX = Math.max(box.minX, Math.min(x, box.maxX))
-  const closestY = Math.max(box.minY, Math.min(y, box.maxY))
+  const closestX = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x
+  const closestY = y < box.minY ? box.minY : y > box.maxY ? box.maxY : y
   const dx = x - closestX
   const dy = y - closestY
   const distanceSquared = dx * dx + dy * dy
@@ -362,12 +447,18 @@ const boxDepth = (x: number, y: number, radius: number, box: Box2): number => {
  * segment leaves along its left normal, one on a round post along +x.
  */
 const segmentDepth = (x: number, y: number, radius: number, segment: Segment2): number => {
-  const ex = segment.bx - segment.ax
-  const ey = segment.by - segment.ay
+  const ax = segment.ax
+  const ay = segment.ay
+  const ex = segment.bx - ax
+  const ey = segment.by - ay
   const lengthSquared = ex * ex + ey * ey
-  const along = lengthSquared > 1e-12 ? Math.max(0, Math.min(1, ((x - segment.ax) * ex + (y - segment.ay) * ey) / lengthSquared)) : 0
-  const dx = x - (segment.ax + ex * along)
-  const dy = y - (segment.ay + ey * along)
+  let along = 0
+  if (lengthSquared > 1e-12) {
+    const raw = ((x - ax) * ex + (y - ay) * ey) / lengthSquared
+    along = raw < 0 ? 0 : raw > 1 ? 1 : raw
+  }
+  const dx = x - (ax + ex * along)
+  const dy = y - (ay + ey * along)
   const distanceSquared = dx * dx + dy * dy
   if (distanceSquared >= radius * radius) return 0
   if (distanceSquared > 1e-12) {
@@ -389,8 +480,25 @@ const segmentDepth = (x: number, y: number, radius: number, segment: Segment2): 
 
 /** Whether a circle of `radius` at (`x`, `y`) overlaps none of the walls (touching is clear). */
 const clear = (x: number, y: number, radius: number, boxes: ReadonlyArray<Box2>, segments: ReadonlyArray<Segment2>): boolean => {
-  for (const box of boxes) if (boxDepth(x, y, radius, box) > hair) return false
-  for (const segment of segments) if (segmentDepth(x, y, radius, segment) > hair) return false
+  const minX = x - radius
+  const maxX = x + radius
+  const minY = y - radius
+  const maxY = y + radius
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i]!
+    if (box.minX >= maxX || box.maxX <= minX || box.minY >= maxY || box.maxY <= minY) continue
+    if (boxDepth(x, y, radius, box) > hair) return false
+  }
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!
+    const ax = segment.ax
+    const bx = segment.bx
+    if (ax <= bx ? (ax >= maxX || bx <= minX) : (bx >= maxX || ax <= minX)) continue
+    const ay = segment.ay
+    const by = segment.by
+    if (ay <= by ? (ay >= maxY || by <= minY) : (by >= maxY || ay <= minY)) continue
+    if (segmentDepth(x, y, radius, segment) > hair) return false
+  }
   return true
 }
 
@@ -423,15 +531,25 @@ const exitBox = (x: number, y: number, radius: number, box: Box2, boxes: Readonl
 
 /** Pushes the circle at `at` out of the walls in place: {@link pushOut} without allocating. */
 const separate = (at: { x: number; y: number }, radius: number, boxes: ReadonlyArray<Box2>, segments: ReadonlyArray<Segment2>, skin: number): void => {
+  const boxCount = boxes.length
+  const segCount = segments.length
   for (let pass = 0; pass < 8; pass++) {
     // The deepest wall the circle is in: the one to leave first.
+    const x = at.x
+    const y = at.y
+    const minX = x - radius
+    const maxX = x + radius
+    const minY = y - radius
+    const maxY = y + radius
     let depth = hair
     let nx = 0
     let ny = 0
     let deepest: Box2 | Segment2 | undefined
     let inside: Box2 | undefined
-    for (const box of boxes) {
-      const found = boxDepth(at.x, at.y, radius, box)
+    for (let i = 0; i < boxCount; i++) {
+      const box = boxes[i]!
+      if (box.minX >= maxX || box.maxX <= minX || box.minY >= maxY || box.maxY <= minY) continue
+      const found = boxDepth(x, y, radius, box)
       if (found <= depth) continue
       depth = found
       nx = wayOut.x
@@ -440,8 +558,15 @@ const separate = (at: { x: number; y: number }, radius: number, boxes: ReadonlyA
       // Only a center inside the box is a radius or more deep.
       inside = found >= radius ? box : undefined
     }
-    for (const segment of segments) {
-      const found = segmentDepth(at.x, at.y, radius, segment)
+    for (let i = 0; i < segCount; i++) {
+      const segment = segments[i]!
+      const ax = segment.ax
+      const bx = segment.bx
+      if (ax <= bx ? (ax >= maxX || bx <= minX) : (bx >= maxX || ax <= minX)) continue
+      const ay = segment.ay
+      const by = segment.by
+      if (ay <= by ? (ay >= maxY || by <= minY) : (by >= maxY || ay <= minY)) continue
+      const found = segmentDepth(x, y, radius, segment)
       if (found <= depth) continue
       depth = found
       nx = wayOut.x
@@ -451,7 +576,7 @@ const separate = (at: { x: number; y: number }, radius: number, boxes: ReadonlyA
     }
     if (deepest === undefined) return
     if (inside !== undefined) {
-      depth = exitBox(at.x, at.y, radius, inside, boxes, segments, skin)
+      depth = exitBox(x, y, radius, inside, boxes, segments, skin)
       nx = wayOut.x
       ny = wayOut.y
     }
@@ -460,24 +585,41 @@ const separate = (at: { x: number; y: number }, radius: number, boxes: ReadonlyA
     // leave both at once. Each wall is measured from the start, so the side
     // the circle is on stays the side it leaves to.
     const out = depth + skin
+    const reach = radius + out
+    const rMinX = x - reach
+    const rMaxX = x + reach
+    const rMinY = y - reach
+    const rMaxY = y + reach
     let landing = hair
     let across = 0
     let fx = 0
     let fy = 0
-    for (const box of boxes) {
+    for (let i = 0; i < boxCount; i++) {
+      const box = boxes[i]!
+      if (box === deepest || box.minX >= rMaxX || box.maxX <= rMinX || box.minY >= rMaxY || box.maxY <= rMinY) continue
       // How deep it is now (below 0: that far clear), and once pushed.
-      const now = boxDepth(at.x, at.y, radius + out, box) - out
+      const now = boxDepth(x, y, reach, box) - out
+      if (now <= -out) continue
       const facing = wayOut.x * nx + wayOut.y * ny
-      if (box === deepest || now <= -out || facing >= 0 || now - out * facing <= landing) continue
+      if (facing >= 0 || now - out * facing <= landing) continue
       landing = now - out * facing
       across = now + skin
       fx = wayOut.x
       fy = wayOut.y
     }
-    for (const segment of segments) {
-      const now = segmentDepth(at.x, at.y, radius + out, segment) - out
+    for (let i = 0; i < segCount; i++) {
+      const segment = segments[i]!
+      if (segment === deepest) continue
+      const ax = segment.ax
+      const bx = segment.bx
+      if (ax <= bx ? (ax >= rMaxX || bx <= rMinX) : (bx >= rMaxX || ax <= rMinX)) continue
+      const ay = segment.ay
+      const by = segment.by
+      if (ay <= by ? (ay >= rMaxY || by <= rMinY) : (by >= rMaxY || ay <= rMinY)) continue
+      const now = segmentDepth(x, y, reach, segment) - out
+      if (now <= -out) continue
       const facing = wayOut.x * nx + wayOut.y * ny
-      if (segment === deepest || now <= -out || facing >= 0 || now - out * facing <= landing) continue
+      if (facing >= 0 || now - out * facing <= landing) continue
       landing = now - out * facing
       across = now + skin
       fx = wayOut.x
@@ -555,17 +697,22 @@ export const pushOut = (center: Vec2, radius: number, walls: Walls, skin: number
 export const moveCircle = (start: Vec2, delta: Vec2, radius: number, walls: Walls, skin: number = defaultSkin): MoveResult => {
   const boxes = walls.boxes ?? noBoxes
   const segments = walls.segments ?? noSegments
-  // The circle's place and the movement left, changed in place as it slides
-  // (the sweeps read them), so a move allocates only its result and hits.
+  const boxCount = boxes.length
+  const segCount = segments.length
+  // The circle's place is mutated in place by `separate` and updated as it
+  // slides, so a move allocates only its result.
   const position = { x: start.x, y: start.y }
   separate(position, radius, boxes, segments, skin)
-  const step = { x: delta.x, y: delta.y }
+  let px = position.x
+  let py = position.y
+  let dx = delta.x
+  let dy = delta.y
   // Within a hair of a wall counts as touching it, so a circle left
   // touching cannot slip in where the sweeps round the other way.
   const touching = radius + hair
   let blocked = false
   for (let iteration = 0; iteration < 4; iteration++) {
-    if (step.x * step.x + step.y * step.y < 1e-12) break
+    if (dx * dx + dy * dy < 1e-12) break
     // The first contact: when, its normal, and whether it is round (a box's
     // corner or a segment's end) rather than a flat side.
     let time = Infinity
@@ -573,71 +720,77 @@ export const moveCircle = (start: Vec2, delta: Vec2, radius: number, walls: Wall
     let ny = 0
     let round = false
     // The bounds of the swept circle: a wall outside them is not in the way.
-    const minX = Math.min(position.x, position.x + step.x) - touching
-    const minY = Math.min(position.y, position.y + step.y) - touching
-    const maxX = Math.max(position.x, position.x + step.x) + touching
-    const maxY = Math.max(position.y, position.y + step.y) + touching
+    const ex = px + dx
+    const ey = py + dy
+    const minX = (px < ex ? px : ex) - touching
+    const minY = (py < ey ? py : ey) - touching
+    const maxX = (px > ex ? px : ex) + touching
+    const maxY = (py > ey ? py : ey) + touching
     // A wall the circle touches or is already inside (by a rounding error,
     // or a push out with no room) may not be reported by the sweeps, so test
     // it first: moving into it is a contact now, moving out of it is free.
-    for (const box of boxes) {
+    for (let i = 0; i < boxCount; i++) {
+      const box = boxes[i]!
       if (box.minX > maxX || box.maxX < minX || box.minY > maxY || box.maxY < minY) continue
-      if (boxDepth(position.x, position.y, touching, box) > 0) {
-        if (time === 0 || step.x * wayOut.x + step.y * wayOut.y >= 0) continue
+      if (boxDepth(px, py, touching, box) > 0) {
+        if (time === 0 || dx * wayOut.x + dy * wayOut.y >= 0) continue
         time = 0
         nx = wayOut.x
         ny = wayOut.y
       } else {
-        const hit = sweepCircleBox(position, step, radius, box)
-        if (hit === undefined || hit.time >= time) continue
-        time = hit.time
-        nx = hit.nx
-        ny = hit.ny
+        const hitTime = sweepBoxScalar(px, py, dx, dy, radius, box, time)
+        if (hitTime < 0) continue
+        time = hitTime
+        nx = hitOut.nx
+        ny = hitOut.ny
       }
       round = nx !== 0 && ny !== 0
     }
-    for (const segment of segments) {
-      if (
-        Math.min(segment.ax, segment.bx) > maxX || Math.max(segment.ax, segment.bx) < minX ||
-        Math.min(segment.ay, segment.by) > maxY || Math.max(segment.ay, segment.by) < minY
-      ) continue
-      if (segmentDepth(position.x, position.y, touching, segment) > 0) {
-        if (time === 0 || step.x * wayOut.x + step.y * wayOut.y >= 0) continue
+    for (let i = 0; i < segCount; i++) {
+      const segment = segments[i]!
+      const ax = segment.ax
+      const bx = segment.bx
+      if (ax <= bx ? (ax > maxX || bx < minX) : (bx > maxX || ax < minX)) continue
+      const ay = segment.ay
+      const by = segment.by
+      if (ay <= by ? (ay > maxY || by < minY) : (by > maxY || ay < minY)) continue
+      if (segmentDepth(px, py, touching, segment) > 0) {
+        if (time === 0 || dx * wayOut.x + dy * wayOut.y >= 0) continue
         time = 0
         nx = wayOut.x
         ny = wayOut.y
       } else {
-        const hit = sweepCircleSegment(position, step, radius, segment)
-        if (hit === undefined || hit.time >= time) continue
-        time = hit.time
-        nx = hit.nx
-        ny = hit.ny
+        const hitTime = sweepSegmentScalar(px, py, dx, dy, radius, segment, time)
+        if (hitTime < 0) continue
+        time = hitTime
+        nx = hitOut.nx
+        ny = hitOut.ny
       }
-      const ex = segment.bx - segment.ax
-      const ey = segment.by - segment.ay
-      const lengthSquared = ex * ex + ey * ey
-      const along = nx * ex + ny * ey
+      const sex = bx - ax
+      const sey = by - ay
+      const lengthSquared = sex * sex + sey * sey
+      const along = nx * sex + ny * sey
       // A flat side's normal is perpendicular to the segment.
       round = lengthSquared < 1e-12 || along * along > 1e-18 * lengthSquared
     }
     if (time === Infinity) {
-      position.x += step.x
-      position.y += step.y
+      px += dx
+      py += dy
       break
     }
     blocked = true
-    position.x += step.x * time
-    position.y += step.y * time
+    px += dx * time
+    py += dy * time
     // Keep `skin` off the wall, unless that would put the circle inside
     // another one (in a corner or a gap narrower than it): then stay touching.
-    if (clear(position.x + nx * skin, position.y + ny * skin, radius, boxes, segments)) {
-      position.x += nx * skin
-      position.y += ny * skin
+    if (clear(px + nx * skin, py + ny * skin, radius, boxes, segments)) {
+      px += nx * skin
+      py += ny * skin
     }
     // Slide: keep the remaining movement tangent to the contact.
     const remaining = 1 - time
-    let rx = step.x * remaining
-    let ry = step.y * remaining
+    let rx = dx * remaining
+    let ry = dy * remaining
     const into = rx * nx + ry * ny
     if (into < 0) {
       rx -= into * nx
@@ -651,8 +804,10 @@ export const moveCircle = (start: Vec2, delta: Vec2, radius: number, walls: Wall
         ry = nx * -into * side
       }
     }
-    step.x = rx
-    step.y = ry
+    dx = rx
+    dy = ry
   }
+  position.x = px
+  position.y = py
   return { position, blocked }
 }

@@ -54,7 +54,7 @@
  */
 import * as Ops from "@typeonce/ritmo/Ops"
 import * as Result from "@typeonce/ritmo/Result"
-import { type Box2, overlapsCircle } from "./Box2.ts"
+import type { Box2 } from "./Box2.ts"
 import type { Vec2 } from "./Vec2.ts"
 
 /**
@@ -167,11 +167,15 @@ class Field implements FlowField {
     let maxY = -Infinity
     for (let index = 0; index < boxes.length; index++) {
       const box = boxes[index]!
-      walls.set([box.minX, box.minY, box.maxX, box.maxY], index * 4 + 1)
-      minX = Math.min(minX, box.minX)
-      minY = Math.min(minY, box.minY)
-      maxX = Math.max(maxX, box.maxX)
-      maxY = Math.max(maxY, box.maxY)
+      const at = index * 4 + 1
+      walls[at] = box.minX
+      walls[at + 1] = box.minY
+      walls[at + 2] = box.maxX
+      walls[at + 3] = box.maxY
+      if (box.minX < minX) minX = box.minX
+      if (box.minY < minY) minY = box.minY
+      if (box.maxX > maxX) maxX = box.maxX
+      if (box.maxY > maxY) maxY = box.maxY
     }
     this.walls = walls
     this.goal = -1
@@ -183,17 +187,36 @@ class Field implements FlowField {
     const size = this.cellSize
     this.originX = minX
     this.originY = minY
-    this.columns = Math.max(1, Math.ceil((maxX - minX) / size))
-    this.rows = Math.max(1, Math.ceil((maxY - minY) / size))
-    this.blocked = new Uint8Array(this.columns * this.rows)
-    this.heap = new Int32Array(this.columns * this.rows * 8 + 1)
-    this.keys = new Float64Array(this.columns * this.rows * 8 + 1)
+    const columns = Math.max(1, Math.ceil((maxX - minX) / size))
+    const rows = Math.max(1, Math.ceil((maxY - minY) / size))
+    this.columns = columns
+    this.rows = rows
+    const blocked = new Uint8Array(columns * rows)
+    this.blocked = blocked
+    this.heap = new Int32Array(columns * rows * 8 + 1)
+    this.keys = new Float64Array(columns * rows * 8 + 1)
     // No goal yet: every cell is unreachable until `setGoal`.
-    this.distances = new Float64Array(this.columns * this.rows).fill(Infinity)
-    for (let row = 0; row < this.rows; row++) {
-      for (let column = 0; column < this.columns; column++) {
-        const center = { x: minX + (column + 0.5) * size, y: minY + (row + 0.5) * size }
-        if (boxes.some((box) => overlapsCircle(box, center, clearance))) this.blocked[row * this.columns + column] = 1
+    this.distances = new Float64Array(columns * rows).fill(Infinity)
+    const clearanceSq = clearance * clearance
+    const invSize = 1 / size
+    for (let index = 0; index < boxes.length; index++) {
+      const box = boxes[index]!
+      const r0 = Math.max(0, Math.floor((box.minY - clearance - minY) * invSize - 1))
+      const r1 = Math.min(rows - 1, Math.ceil((box.maxY + clearance - minY) * invSize))
+      const c0 = Math.max(0, Math.floor((box.minX - clearance - minX) * invSize - 1))
+      const c1 = Math.min(columns - 1, Math.ceil((box.maxX + clearance - minX) * invSize))
+      for (let row = r0; row <= r1; row++) {
+        const cy = minY + (row + 0.5) * size
+        const dy = cy - Math.max(box.minY, Math.min(cy, box.maxY))
+        const dySq = dy * dy
+        if (dySq > clearanceSq) continue
+        const rowOffset = row * columns
+        for (let column = c0; column <= c1; column++) {
+          if (blocked[rowOffset + column] === 1) continue
+          const cx = minX + (column + 0.5) * size
+          const dx = cx - Math.max(box.minX, Math.min(cx, box.maxX))
+          if (dx * dx + dySq <= clearanceSq) blocked[rowOffset + column] = 1
+        }
       }
     }
   }

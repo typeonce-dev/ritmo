@@ -38,6 +38,7 @@
  */
 import type * as Brand from "./Brand.ts"
 import type { StandardSchema } from "./Descriptor.ts"
+import { journalSlot, slotOf, type SlotStore } from "./internal/cells.ts"
 import type { CompareNum, IsWhole } from "./internal/numbers.ts"
 import { standard } from "./internal/schema.ts"
 import type { WriteCell } from "./internal/modules/Query.ts"
@@ -108,20 +109,9 @@ const exact = 9007199254740992
 // A span `max - min` that overflows: halve both bounds, so neither the span nor the sum can.
 const wideRange = (min: number, max: number, unit: number): number => (min / 2 + (max / 2 - min / 2) * unit) * 2
 
-class Mulberry32 {
-  state: number
-
-  constructor(state: number) {
-    this.state = state >>> 0
-  }
-
-  next(): number {
-    this.state = (this.state + 0x6d2b79f5) >>> 0
-    let t = this.state
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+abstract class RandomBase {
+  abstract readonly state: number
+  abstract next(): number
 
   range(min: number, max: number): number {
     if (!(Number.isFinite(min) && Number.isFinite(max) && min <= max)) {
@@ -191,6 +181,28 @@ class Mulberry32 {
   }
 }
 
+class Mulberry32 extends RandomBase {
+  // Kept in a 1-slot Uint32Array so advancing past 2^30 never boxes a HeapNumber.
+  readonly #buf = new Uint32Array(1)
+
+  constructor(state: number) {
+    super()
+    this.#buf[0] = state >>> 0
+  }
+
+  get state(): number {
+    return this.#buf[0]!
+  }
+
+  next(): number {
+    let t = (this.#buf[0]! + 0x6d2b79f5) | 0
+    this.#buf[0] = t
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 // No usable weight, or usable weights whose sum overflows (which no draw could split fairly).
 const unusableTotal = (total: number): undefined => {
   if (total === Infinity) throw new Error("Random.weighted needs usable weights that add up to a finite total, got Infinity")
@@ -253,20 +265,62 @@ export const codec: StandardSchema<number, State> = standard<State>(
  */
 export const seed = (value: number): State => (value >>> 0) as State
 
-class CellRandom extends Mulberry32 {
+class CellRandom extends RandomBase {
   readonly #cell: WriteCell<State>
 
   constructor(cell: WriteCell<State>) {
-    super(cell.get())
+    super()
     this.#cell = cell
   }
 
-  override next(): number {
+  get state(): number {
+    return this.#cell.get()
+  }
+
+  next(): number {
     // Read the cell each time, so two generators over one cell share one sequence.
-    const nextState = (this.#cell.get() + 0x6d2b79f5) >>> 0
-    this.state = nextState
-    this.#cell.set(nextState as State)
-    let t = nextState
+    let t = (this.#cell.get() + 0x6d2b79f5) >>> 0
+    this.#cell.set(t as State)
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const prepareNumericSlot = (store: SlotStore, slot: number): void => {
+  const tx = store.txId
+  if (store.savedIn[slot] !== tx) journalSlot(store, slot, tx)
+  if (store.present[slot] !== 2) {
+    store.numbers[slot] = store.values[slot] as number
+    store.present[slot] = 2
+  }
+  store.numericTx[slot] = tx
+}
+
+class SlotCellRandom extends RandomBase {
+  readonly _store: SlotStore
+  readonly _numbers: Float64Array
+  readonly _numericTx: Int32Array
+  readonly _slot: number
+
+  constructor(store: SlotStore, slot: number) {
+    super()
+    this._store = store
+    this._numbers = store.numbers
+    this._numericTx = store.numericTx
+    this._slot = slot
+  }
+
+  get state(): number {
+    const slot = this._slot
+    return this._store.present[slot] === 2 ? this._numbers[slot]! : (this._store.values[slot] as number)
+  }
+
+  next(): number {
+    const slot = this._slot
+    if (this._numericTx[slot] !== this._store.txId) prepareNumericSlot(this._store, slot)
+    let t = (this._numbers[slot]! + 0x6d2b79f5) | 0
+    this._numbers[slot] = t >>> 0
     t = Math.imul(t ^ (t >>> 15), t | 1)
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
@@ -281,4 +335,15 @@ class CellRandom extends Mulberry32 {
  *
  * @category Resource
  */
-export const draw = (cell: WriteCell<State>): Random => new CellRandom(cell) as unknown as Random
+export const draw = (cell: WriteCell<State>): Random => {
+  const backing = slotOf(cell)
+  if (backing !== undefined) {
+    let cached = backing.cachedRandom as SlotCellRandom | undefined
+    if (cached === undefined) {
+      cached = new SlotCellRandom(backing.store, backing.slot)
+      backing.cachedRandom = cached
+    }
+    return cached as unknown as Random
+  }
+  return new CellRandom(cell) as unknown as Random
+}

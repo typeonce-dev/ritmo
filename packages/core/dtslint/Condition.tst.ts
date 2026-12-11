@@ -59,19 +59,22 @@ describe("Game.Condition.check", () => {
     Game.Condition.check("writes", { resources: { freeze: Game.System.writeResource(Freeze) } }, () => true)
     // @ts-expect-error Object literal may only specify known properties, and 'commands' does not exist in type
     Game.Condition.check("unknown", { commands: {} }, () => true)
+    const withEvents = { resources: { freeze: Game.System.readResource(Freeze) }, events: { ping: Game.System.readEvent(Ping) } }
+    // @ts-expect-error events is not a check spec key: a check reads committed values without a cursor and accepts only queries, resources, or machines
+    Game.Condition.check("spreadEvents", withEvents, () => true)
   })
 
   it("rejects queries that write or filter on changes", () => {
     Game.Condition.check("writeQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: WriteAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error a check only reads: select with Game.Query.read (or optional) instead of Game.Query.write
       queries: { enemies: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
     }, () => true)
     Game.Condition.check("changedQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error a check owns no cursor and cannot use added/changed query filters: use a stateless query here, and filter on changes in the gated system
       queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
     }, () => true)
     Game.Condition.check("addedQuery", {
-      // @ts-expect-error Type 'QuerySpec<{ readonly health: ReadAccess<TransientDescriptor<"component", "CheckTypes/Health", number>>; }, []
+      // @ts-expect-error a check owns no cursor and cannot use added/changed query filters: use a stateless query here, and filter on changes in the gated system
       queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)] }) }
     }, () => true)
   })

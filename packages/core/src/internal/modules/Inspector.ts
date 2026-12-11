@@ -42,9 +42,12 @@ type ReadonlyServices<Services extends Record<string, System.ServiceRead<Descrip
   readonly [K in keyof Services]: Services[K] extends System.ServiceRead<any, true> ? DrainsService : Services[K]
 }
 
-/** Rejects unknown categories, writable query selections, and drained (consumed) services. */
+/** Rejects unknown or system-only categories, writable query selections, and drained (consumed) services. */
 export type ExactInspectorAccess<Access extends InspectorAccessInput> =
   System.ExactAccess<Access> & {
+    readonly [Key in Exclude<keyof Access, keyof InspectorAccessInput>]:
+      `${Key & string} is not an inspector spec key: an inspector only reads and accepts queries, resources, events, services, machines, transitionEvents, removed, despawned, relationFailures, or droppedRelations`
+  } & {
     readonly queries?: Access["queries"] extends Record<string, AnyQuery>
       ? ReadonlyQueries<Access["queries"]>
       : never
