@@ -1530,18 +1530,10 @@ export interface EntityIdExhausted {
   readonly _tag: "EntityIdExhausted"
 }
 
-// An erased SystemDefinition carries only its explicit error parameter.
-// Derive capacity failure when the declaration supplies the permission.
-type ReservationFailure<Spec> =
-  0 extends 1 & Spec ? never :
-  Spec extends { readonly commands: CommandAccess<infer Spawns, any, any, any, any, any> }
-    ? [Spawns] extends [never] ? never : EntityIdExhausted
-    : never
-
 /** Extracts the normalized failure carried by one system definition. */
 export type FailureOf<Value> =
-  Value extends SystemDefinition<infer Spec, infer Error, any, infer Name, any>
-    ? [Error | ReservationFailure<Spec>] extends [never] ? never : SystemFailure<Name, Error | ReservationFailure<Spec>>
+  Value extends SystemDefinition<any, infer Error, any, infer Name, any>
+    ? [Error] extends [never] ? never : SystemFailure<Name, Error>
     : never
 
 /**
@@ -1626,6 +1618,13 @@ export type SystemReturnFix = "a system returns nothing or Result.failure(...), 
 /** The failure type of a system body that returns `R`: the union of the errors of every `Result.failure(...)` it returns. */
 export type BodyFailure<R> = R extends Result.Failure<infer E> ? E : never
 
+/** The failures carried by a declaration, including its command permissions. */
+export type DeclaredFailure<Access, R> = BodyFailure<R> | (
+  Access extends { readonly commands: CommandAccess<infer Spawns, any, any, any, any, any> }
+    ? [Spawns] extends [never] ? never : EntityIdExhausted
+    : never
+)
+
 /**
  * The body `Game.System(...)` takes: a {@link SystemRun} whose whole return
  * type `R` is inferred, so a body returning failures of different shapes
@@ -1707,7 +1706,7 @@ export function System<
     readonly [Key in Exclude<keyof Access, keyof SystemAccessInput | "schema">]: UnknownCategory<Key>
   },
   run: SystemBody<SystemSpec<Access["schema"], Access, Root>, R>
-): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, BodyFailure<R>, Root, Name, SystemAccessNeeds<Access>>
+): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, DeclaredFailure<Access, R>, Root, Name, SystemAccessNeeds<Access>>
 
 export function System(
   name: string,
