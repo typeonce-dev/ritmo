@@ -1,0 +1,30 @@
+against
+Performance regressions:
+  - allocations top-down/frame-x60: 562.8 KB per run exceeds base 304.0 KB by +85.1%
+  - allocations query/single-in-20k-x1000: 383.1 KB per run exceeds base 78.4 KB by +388.5%
+  - allocations netcode/rollback-frame-2-peers: 167.7 KB per run exceeds base 144.5 KB by +16.1%
+  - runtime top-down/frame-x60: 0.392 ms exceeds base 0.251 ms by +56.5%, median 0.396 ms against 0.303 ms
+  - runtime query/iterate-read-10k-of-20k: 0.094 ms exceeds base 0.066 ms by +42.9%, median 0.102 ms against 0.079 ms
+final-compare
+Performance regressions:
+  - runtime top-down/frame-x60: score 0.091 exceeds compare 0.065 by +39.9%
+  - allocations top-down/frame-x60: 562.8 KB per run exceeds compare 308.6 KB by +82.4%
+  - runtime query/iterate-read-10k-of-20k: score 0.024 exceeds compare 0.018 by +33.0%
+  - runtime query/rows-10k: score 0.049 exceeds compare 0.038 by +26.6%
+  - runtime query/single-in-20k-x1000: score 0.064 exceeds compare 0.032 by +99.3%
+  - allocations query/single-in-20k-x1000: 383.2 KB per run exceeds compare 99.9 KB by +283.7%
+  - runtime schedule/100-systems-x10: score 0.007 exceeds compare 0.005 by +35.5%
+  - allocations netcode/rollback-frame-2-peers: 167.7 KB per run exceeds compare 144.3 KB by +16.2%
+  - allocations netcode/lockstep-frame-2-peers: 24.3 KB per run exceeds compare 20.9 KB by +16.2%
+bench-check
+Performance regressions:
+  - runtime top-down/frame-x60: score 0.082 exceeds baseline 0.050 by +64.2%
+  - allocations top-down/frame-x60: 562.8 KB per run exceeds baseline 327.9 KB by +71.6%
+  - runtime query/optional-read-20k: score 0.057 exceeds baseline 0.043 by +32.2%
+  - runtime machine/update-10k: score 0.940 exceeds baseline 0.736 by +27.7%
+  - runtime query/single-in-20k-x1000: score 0.063 exceeds baseline 0.040 by +58.9%
+  - allocations query/single-in-20k-x1000: 383.2 KB per run exceeds baseline 99.8 KB by +283.8%
+  - runtime schedule/100-systems-x10: score 0.007 exceeds baseline 0.005 by +35.9%
+  - runtime netcode/rollback-frame-2-peers: score 0.026 exceeds baseline 0.019 by +35.6%
+  - allocations netcode/rollback-frame-2-peers: 167.7 KB per run exceeds baseline 142.9 KB by +17.4%
+  - allocations netcode/lockstep-frame-2-peers: 24.3 KB per run exceeds baseline 21.0 KB by +15.8%

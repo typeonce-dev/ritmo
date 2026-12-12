@@ -1,0 +1,410 @@
+{
+  "environment": "AMD EPYC 9V74 80-Core Processor / node v24.22.3 / linux",
+  "calibrationMs": 3.9689200000000255,
+  "runtime": {
+    "top-down/frame-x60": {
+      "name": "top-down/frame-x60",
+      "description": "One second of the top-down game: 60 fixed updates, walking right then left with live devices and no debug handle",
+      "medianMs": 0.5524046000000056,
+      "minMs": 0.3946367999999893,
+      "samples": 76,
+      "runsPerSample": 5,
+      "bytesPerRun": 576289,
+      "score": 0.09943178496920743
+    },
+    "random/next-100k": {
+      "name": "random/next-100k",
+      "description": "Draw 100,000 random numbers",
+      "medianMs": 0.16385335714285734,
+      "minMs": 0.1437487857142839,
+      "samples": 65,
+      "runsPerSample": 14,
+      "bytesPerRun": 327,
+      "score": 0.036218615067646356
+    },
+    "random/draw-resource-100k": {
+      "name": "random/draw-resource-100k",
+      "description": "Draw 100,000 random numbers from a resource in one system",
+      "medianMs": 0.8024094999999913,
+      "minMs": 0.6791436666666945,
+      "samples": 102,
+      "runsPerSample": 3,
+      "bytesPerRun": 399,
+      "score": 0.17111548397717516
+    },
+    "ops/steer-10k": {
+      "name": "ops/steer-10k",
+      "description": "Aim 10k bodies with Ops.atan2, step along the heading with Ops.cos/sin, and measure with Ops.hypot",
+      "medianMs": 1.6395613333333283,
+      "minMs": 0.697024000000018,
+      "samples": 52,
+      "runsPerSample": 3,
+      "bytesPerRun": 965919,
+      "score": 0.17562057184322524
+    },
+    "clock/advance-1000": {
+      "name": "clock/advance-1000",
+      "description": "Advance the validated simulation clock through 1000 fixed steps",
+      "medianMs": 0.08228437037036605,
+      "minMs": 0.0763691851851844,
+      "samples": 137,
+      "runsPerSample": 27,
+      "bytesPerRun": 64311,
+      "score": 0.019241805122094655
+    },
+    "spawn/10k-3c": {
+      "name": "spawn/10k-3c",
+      "description": "Spawn 10k entities with 3 components through commands + applyDeferred",
+      "medianMs": 5.794503500000076,
+      "minMs": 3.9587870000000294,
+      "samples": 30,
+      "runsPerSample": 1,
+      "bytesPerRun": 8104608,
+      "score": 0.9974469125102052
+    },
+    "despawn/10k": {
+      "name": "despawn/10k",
+      "description": "Despawn 10k entities through commands + applyDeferred",
+      "medianMs": 7.342681999999968,
+      "minMs": 3.4574420000001282,
+      "samples": 30,
+      "runsPerSample": 1,
+      "bytesPerRun": 4016429,
+      "score": 0.8711291736795164
+    },
+    "query/iterate-read-10k-of-20k": {
+      "name": "query/iterate-read-10k-of-20k",
+      "description": "Read 2 components on 10k matching entities in a 20k-entity world",
+      "medianMs": 0.0969914285714302,
+      "minMs": 0.09511100000000147,
+      "samples": 111,
+      "runsPerSample": 21,
+      "bytesPerRun": 1064,
+      "score": 0.02396394989065057
+    },
+    "query/optional-read-20k": {
+      "name": "query/optional-read-20k",
+      "description": "Read a required and an optional component on 20k entities, half of which hold the optional one",
+      "medianMs": 0.25491533333332783,
+      "minMs": 0.23335399999998824,
+      "samples": 93,
+      "runsPerSample": 9,
+      "bytesPerRun": 971,
+      "score": 0.058795339790166275
+    },
+    "query/rows-10k": {
+      "name": "query/rows-10k",
+      "description": "Read 10k entities into plain rows (a required and an optional slot each), as a view layer does once a frame",
+      "medianMs": 0.3708061363636313,
+      "minMs": 0.2877273636363601,
+      "samples": 56,
+      "runsPerSample": 11,
+      "bytesPerRun": 1041174,
+      "score": 0.07249512805406969
+    },
+    "query/iterate-write-10k": {
+      "name": "query/iterate-write-10k",
+      "description": "Integrate velocity into position on 10k entities",
+      "medianMs": 0.33564325000000395,
+      "minMs": 0.18092800000005127,
+      "samples": 154,
+      "runsPerSample": 2,
+      "bytesPerRun": 401284,
+      "score": 0.04558620481139708
+    },
+    "query/number-write-10k": {
+      "name": "query/number-write-10k",
+      "description": "Write a number component (Health) on 10k entities",
+      "medianMs": 0.09964185714285836,
+      "minMs": 0.09656509523809594,
+      "samples": 164,
+      "runsPerSample": 21,
+      "bytesPerRun": 951,
+      "score": 0.024330320399024247
+    },
+    "query/set-raw-10k": {
+      "name": "query/set-raw-10k",
+      "description": "Write position through its schema (setRaw) on 10k entities",
+      "medianMs": 0.7933323333333343,
+      "minMs": 0.7513389999999921,
+      "samples": 99,
+      "runsPerSample": 3,
+      "bytesPerRun": 1281318,
+      "score": 0.18930565493887186
+    },
+    "entity-state/update-transition-10k": {
+      "name": "entity-state/update-transition-10k",
+      "description": "On 10k entity states, update an airborne speed each tick and move between ground and air when it runs out",
+      "medianMs": 3.106211999999971,
+      "minMs": 2.458966000000032,
+      "samples": 42,
+      "runsPerSample": 1,
+      "bytesPerRun": 3583562,
+      "score": 0.6195554458139787
+    },
+    "machine/update-10k": {
+      "name": "machine/update-10k",
+      "description": "Update the current state's fields of a game-wide machine 10k times in one system run",
+      "medianMs": 3.720216999999934,
+      "minMs": 3.600486999999987,
+      "samples": 49,
+      "runsPerSample": 1,
+      "bytesPerRun": 5360830,
+      "score": 0.9071704645092277
+    },
+    "query/single-in-20k-x1000": {
+      "name": "query/single-in-20k-x1000",
+      "description": "Resolve a single player entity among 20k entities, 1000 schedule runs",
+      "medianMs": 0.2942384374999989,
+      "minMs": 0.2757518749999974,
+      "samples": 142,
+      "runsPerSample": 8,
+      "bytesPerRun": 392351,
+      "score": 0.06947781134414291
+    },
+    "query/changed-100-of-10k-x20": {
+      "name": "query/changed-100-of-10k-x20",
+      "description": "Write 100 of 10k positions and read the changed set from another system, 20 runs",
+      "medianMs": 0.1846353333333302,
+      "minMs": 0.1723864166666639,
+      "samples": 144,
+      "runsPerSample": 12,
+      "bytesPerRun": 269403,
+      "score": 0.043434087022833114
+    },
+    "structural/insert-remove-1k": {
+      "name": "structural/insert-remove-1k",
+      "description": "Toggle a marker component on 1k of 10k entities per run",
+      "medianMs": 0.4072850000000017,
+      "minMs": 0.23083900000000945,
+      "samples": 49,
+      "runsPerSample": 9,
+      "bytesPerRun": 405060,
+      "score": 0.05816166614595607
+    },
+    "schedule/100-systems-x10": {
+      "name": "schedule/100-systems-x10",
+      "description": "Run a schedule of 100 small systems (one resource read each) 10 times",
+      "medianMs": 0.030937077922078074,
+      "minMs": 0.030175220779220618,
+      "samples": 144,
+      "runsPerSample": 77,
+      "bytesPerRun": 871,
+      "score": 0.007602879569056677
+    },
+    "schedule/150-systems-thistick-x10": {
+      "name": "schedule/150-systems-thistick-x10",
+      "description": "tryTick a 150-system schedule (12 groups of 10 command writers, each followed by applyDeferred(), and 30 thisTick query and event readers) 10 times: the runtime order check plus the run",
+      "medianMs": 0.051763609756096965,
+      "minMs": 0.049922073170733244,
+      "samples": 163,
+      "runsPerSample": 41,
+      "bytesPerRun": 721,
+      "score": 0.01257825130532561
+    },
+    "lookup/get-10k": {
+      "name": "lookup/get-10k",
+      "description": "Resolve 10k stored entity ids through a declared 2-component query's get",
+      "medianMs": 0.2818323125000006,
+      "minMs": 0.27552287500000716,
+      "samples": 152,
+      "runsPerSample": 8,
+      "bytesPerRun": 852,
+      "score": 0.0694201130282307
+    },
+    "events/emit-read-10k": {
+      "name": "events/emit-read-10k",
+      "description": "Emit 10k events, advance the event buffer, read them back",
+      "medianMs": 0.05472340789473594,
+      "minMs": 0.052036605263155206,
+      "samples": 146,
+      "runsPerSample": 38,
+      "bytesPerRun": 246235,
+      "score": 0.013111023972051558
+    },
+    "events/host-reader-10k": {
+      "name": "events/host-reader-10k",
+      "description": "Emit 10k events, then take them from a host reader (runtime.events)",
+      "medianMs": 0.5517179999999992,
+      "minMs": 0.40821981818182124,
+      "samples": 23,
+      "runsPerSample": 11,
+      "bytesPerRun": 1028014,
+      "score": 0.10285413114444701
+    },
+    "relations/descendants-100x100": {
+      "name": "relations/descendants-100x100",
+      "description": "Traverse descendants of 100 roots with 100 children each",
+      "medianMs": 0.11616438636363569,
+      "minMs": 0.092203500000003,
+      "samples": 126,
+      "runsPerSample": 22,
+      "bytesPerRun": 329006,
+      "score": 0.023231382844703954
+    },
+    "snapshot/json-roundtrip-10k": {
+      "name": "snapshot/json-roundtrip-10k",
+      "description": "Snapshot 10k entities, JSON stringify/parse, and restore",
+      "medianMs": 24.43622849999997,
+      "minMs": 16.992175999999972,
+      "samples": 30,
+      "runsPerSample": 1,
+      "bytesPerRun": 15910401,
+      "score": 4.281309776966999
+    },
+    "frame/50-systems-5k": {
+      "name": "frame/50-systems-5k",
+      "description": "A game-like frame: 50 systems, 5k entities, 100 spawns and despawns per frame",
+      "medianMs": 0.5846561249999951,
+      "minMs": 0.5677632500000129,
+      "samples": 146,
+      "runsPerSample": 4,
+      "bytesPerRun": 438480,
+      "score": 0.14305232909708668
+    },
+    "checkpoint/take-tick-10k": {
+      "name": "checkpoint/take-tick-10k",
+      "description": "Take a checkpoint, then integrate velocity into position on 10k entities (compare query/iterate-write-10k)",
+      "medianMs": 0.40096749999999776,
+      "minMs": 0.32633999999999713,
+      "samples": 77,
+      "runsPerSample": 6,
+      "bytesPerRun": 502962,
+      "score": 0.08222387954405608
+    },
+    "checkpoint/rollback-8-of-5k": {
+      "name": "checkpoint/rollback-8-of-5k",
+      "description": "Tick 8 times with a checkpoint each, rewind to the first, and tick the 8 again: 5k movers among 5k statics",
+      "medianMs": 3.087754000000018,
+      "minMs": 2.7203700000000026,
+      "samples": 41,
+      "runsPerSample": 1,
+      "bytesPerRun": 4204248,
+      "score": 0.6854181994094074
+    },
+    "math/vec2-steer-10k": {
+      "name": "math/vec2-steer-10k",
+      "description": "Steer 10k positions toward their targets: aim, turn the heading at a capped rate, and step along it, as in a movement system",
+      "medianMs": 1.3951829999999745,
+      "minMs": 1.2867894999999976,
+      "samples": 125,
+      "runsPerSample": 2,
+      "bytesPerRun": 3561210,
+      "score": 0.32421653749634394
+    },
+    "math/scalar-spring-10k": {
+      "name": "math/scalar-spring-10k",
+      "description": "Spring 10k values toward moving targets, one underdamped, one critical, and one overdamped spec in turn, as a squash or wobble in a render step",
+      "medianMs": 0.6416695000000345,
+      "minMs": 0.6164415000000076,
+      "samples": 123,
+      "runsPerSample": 4,
+      "bytesPerRun": 1655472,
+      "score": 0.1553171895629047
+    },
+    "math/flow-field-search": {
+      "name": "math/flow-field-search",
+      "description": "Search a 2,800-cell flow field around 40 walls after the goal moves",
+      "medianMs": 0.2256099000000006,
+      "minMs": 0.21032599999999774,
+      "samples": 149,
+      "runsPerSample": 10,
+      "bytesPerRun": 382,
+      "score": 0.05299325761164155
+    },
+    "math/flow-field-way-1k": {
+      "name": "math/flow-field-way-1k",
+      "description": "Read the flow field direction for 1,000 bodies",
+      "medianMs": 0.21234853571428605,
+      "minMs": 0.12501871428571576,
+      "samples": 35,
+      "runsPerSample": 28,
+      "bytesPerRun": 70007,
+      "score": 0.031499429135814015
+    },
+    "math/collide-move-circle-1k": {
+      "name": "math/collide-move-circle-1k",
+      "description": "Move 1,000 circles through 40 walls, sliding along them",
+      "medianMs": 0.3512986428571432,
+      "minMs": 0.32039699999998966,
+      "samples": 138,
+      "runsPerSample": 7,
+      "bytesPerRun": 240391,
+      "score": 0.08072649486509871
+    },
+    "math/collide-move-circle-segments-1k": {
+      "name": "math/collide-move-circle-segments-1k",
+      "description": "Move 1,000 circles through 160 segment walls (the edges of 40 boxes), sliding along them",
+      "medianMs": 1.3003017499999885,
+      "minMs": 1.2487315000000194,
+      "samples": 124,
+      "runsPerSample": 2,
+      "bytesPerRun": 228119,
+      "score": 0.31462753091521406
+    },
+    "netcode/rollback-frame-2-peers": {
+      "name": "netcode/rollback-frame-2-peers",
+      "description": "One frame of two rollback peers over a 50 ms link: read, roll back, tick, send",
+      "medianMs": 0.2153183076923142,
+      "minMs": 0.12704453846153613,
+      "samples": 82,
+      "runsPerSample": 13,
+      "bytesPerRun": 171731,
+      "score": 0.03200985115888839
+    },
+    "netcode/lockstep-frame-2-peers": {
+      "name": "netcode/lockstep-frame-2-peers",
+      "description": "One frame of two lockstep peers over a 50 ms link: read, tick when ready, send",
+      "medianMs": 0.01866520754717003,
+      "minMs": 0.015325830188679524,
+      "samples": 161,
+      "runsPerSample": 106,
+      "bytesPerRun": 24882,
+      "score": 0.003861461099916205
+    },
+    "render/sync-1k-changed-of-10k": {
+      "name": "render/sync-1k-changed-of-10k",
+      "description": "Sync 10k rendered entities after 1k of them moved",
+      "medianMs": 0.34180110000000924,
+      "minMs": 0.23368020000000342,
+      "samples": 136,
+      "runsPerSample": 5,
+      "bytesPerRun": 240802,
+      "score": 0.05887752839563456
+    },
+    "render/sync-hierarchy-1k-changed-of-10k": {
+      "name": "render/sync-hierarchy-1k-changed-of-10k",
+      "description": "Sync 10k rendered entities, 5k of them children attached under their parents' nodes, after 1k of them moved",
+      "medianMs": 0.49171100000000934,
+      "minMs": 0.44277519999998277,
+      "samples": 141,
+      "runsPerSample": 5,
+      "bytesPerRun": 244233,
+      "score": 0.11156062606451628
+    },
+    "render/sync-spawn-despawn-500": {
+      "name": "render/sync-spawn-despawn-500",
+      "description": "Sync nodes for 500 spawns and 500 despawns in a world of 5k rendered entities",
+      "medianMs": 0.9618578333333403,
+      "minMs": 0.7922606666666828,
+      "samples": 96,
+      "runsPerSample": 3,
+      "bytesPerRun": 1104478,
+      "score": 0.1996161844196098
+    },
+    "render/interpolate-10k": {
+      "name": "render/interpolate-10k",
+      "description": "Place 10k nodes between their previous and current positions",
+      "medianMs": 0.2836875714285725,
+      "minMs": 0.26007914285714506,
+      "samples": 175,
+      "runsPerSample": 7,
+      "bytesPerRun": 1353,
+      "score": 0.06552894562176698
+    }
+  },
+  "types": {
+    "types": 119056,
+    "instantiations": 1077165
+  }
+}

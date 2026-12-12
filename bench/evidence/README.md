@@ -32,3 +32,149 @@ stable tails and allocation checks. Community results use the original harness.
 The initial type test metadata fetch failed without NODE_USE_ENV_PROXY.
 The frozen install, proxy-enabled type suite, baseline runtime benchmark, community
 comparison and ordered churn oracle completed. Browser downloads returned HTTP 403.
+
+## Candidate and rollback
+
+The measured core is fbbb6c29. The last code changes after it are experiments
+and reports outside the published packages. The public schema, commands, schedule
+and service lookup APIs are unchanged. No baseline or tolerance was refreshed.
+
+* The restore directory ranks saved logical IDs once in ascending order and
+  assigns later reservations a consecutive range. A record carries its physical
+  address. Rewind within this timeline can restore the allocator without a
+  directory copy. A restore starts a new directory. Logs, journal visits,
+  rewind differences, exports and handles use logical IDs. Space for the
+  directory scales with the restored population. Later allocation still
+  advances with reservations, even after despawn. Physical recycling and
+  a tenfold churn plateau remain open. Exhaustion throws RangeError.
+* Each invocation that requests data or commands has its own token. Closing
+  an invocation invalidates the token even when another invocation later uses
+  the same query. The world-specific descriptor lookup distinguishes records
+  of different runtimes. A dead record cannot address the next occupant.
+  A restored ID can resolve again via a fresh fallible lookup. A retained
+  reference cannot follow that replacement. Use a new slot in each invocation.
+  There is no guarantee against deliberately forged internal JS objects.
+* Structural refresh sorts the edits, considers the current occupant once per
+  logical ID and writes one new ordered array. One edit uses a copied array.
+  When a dependency log is incomplete, relation membership changes or edits
+  exceed a quarter of the cached population, use the existing rebuild.
+  Per-component tracking remains bounded at 8192 entries. This moves the
+  overflow threshold. Churn above that threshold still needs a study.
+  Dense anyOf filters decide to scan before copying the candidate IDs.
+* Revert the PR as one unit to roll back. No storage migration or protocol
+  change is needed. Before reverting, check saves for IDs above 2147483647.
+  Older runtimes can lose changes above this boundary and alias IDs differing
+  by 4294967296. Keep the original saves for recovery.
+
+The new Runtime.sparse-ids tests exercise two high-ID cases, both debug modes,
+stale command access and atomic restore at 100k, 125k and 150k. Runtime.data
+and Runtime.storage-model now require expired slots to throw even on query
+reacquisition. Runtime.checkpoint covers divergent history. The existing
+suite supplies the rest of the compatibility checks. Exhaustive generated
+differential traces and new compiler diagnostic generators are outstanding.
+
+## Reproduce from the candidate root
+
+Use a fresh temporary directory for the immutable upstream reference. Each
+tree resolves its own workspace packages. The main benchmark uses the same
+harness in both trees.
+
+```sh
+base=$(mktemp -d)
+git archive 6b11bbd84b11c93845ae78525b15281db0378808 | tar -x -C "$base"
+cp bench/churn.ts "$base/bench/"
+cp bench/compare/src/movers.ts "$base/bench/compare/src/"
+(cd "$base" && pnpm install --frozen-lockfile)
+pnpm bench --against "$base" --warn-types
+pnpm bench --compare .bench/before.json --json .bench/final.json
+pnpm bench:check
+pnpm bench:compare --json .bench/peers-after.json
+python3 bench/paired.py "$base" 100000 > .bench/paired.jsonl
+python3 bench/paired-report.py < .bench/paired.jsonl
+node --import tsx bench/churn.ts 125000 60 > .bench/holdout.json
+node --expose-gc --import tsx bench/persistence.ts 10000 300 > .bench/history.json
+```
+
+Run gate commands independently to retain failures. The earlier baseline file
+comes from running the baseline commands in the base directory. For the
+checked-in sample use bench/evidence/before.json instead. The paired runner
+uses seed 6703 and six fresh-process trials with balanced order, 60 measured
+churn frames and 180 measured mover steps after 60 mover warmups. Position
+and velocity are exactly representable binary fractions. Check both coordinates
+of every actor initially, after warmup and at completion. Compare object
+replacement with object replacement and four scalar descriptors with bitECS
+Float64 stores. The direct control is four arrays without ECS services.
+The report prints per-process median, p95 and p99 summarized by median and the
+worst maximum in ms. Ratios are candidate divided by comparator. The range of
+six paired ratios is a distribution-free interval for the median under
+independent continuous sampling. This shared VM cannot guarantee independence.
+Use these short trials to diagnose losses. They cannot establish tail safety.
+
+### Independent builds
+
+[The brief](../games/BRIEF.md) went to ten fresh agents with no parent
+history, inherited model/settings, one stack per agent, three games per
+agent, assigned directories, six minutes, two typecheck and two smoke attempts.
+The runtime group could read shipped package docs, skills and public
+declarations. The direct group got only the brief and its own work.
+These are separate prompts in a shared filesystem, with no technical
+isolation. Pairs use their assigned number. The same agent contributes to
+all three games on one side. Do not pool the games as independent samples.
+
+The original outputs are frozen at 7a9a09e7. Direct 1 and 3 failed the
+repository's unchecked-index checks. Ritmo 3 and 5 failed the dropped-result
+lint. All ten reached the functional oracle. Commit 9dec7231 added index
+assertions and explicit tick failure handling to the runnable copies.
+The primary sample games.jsonl.gz uses the original outputs on fbbb6c29.
+games-early.jsonl.gz records the adjusted copies on 815c45d0. The two runs
+also differed in machine load. They cannot isolate any one change.
+
+```sh
+mkdir -p .bench/frozen
+git archive 7a9a09e7 bench/games | tar -x -C .bench/frozen
+cp bench/games/run.ts .bench/frozen/bench/games/
+node --import tsx .bench/frozen/bench/games/run.ts > .bench/frozen.jsonl
+python3 bench/games/report.py < .bench/frozen.jsonl
+for t in 0 1 2 3 4 5; do node --import tsx bench/games/run.ts tuned "$t"; done > .bench/tuned.jsonl
+gzip -dc bench/evidence/games.jsonl.gz | python3 bench/games/report.py
+```
+
+Six seeds (3571, 59009, 23743, 40577, 9199, 49999), alternating stack
+order, 120 warmups and 1200 timed steps per game per process. The three
+games share one process per implementation and seed. Simulated steps include
+the digest every 30 ticks. Rewind, state checks and reference stepping are
+outside step timing. Every initial row and score, detached row behavior, the
+first 60 steps, every 60th step, rollback and final states are checked.
+Memory samples include the oracle. The tuned control uses integer columns
+within the brief's exact ranges and two buffers for arena. It ran separately.
+Rows were verified headlessly. Browser presentation was tested separately
+on the repository demos.
+
+### Browser and production checks
+
+```sh
+pnpm pack:check
+ASTRO_TELEMETRY_DISABLED=1 pnpm --dir website build
+pnpm --dir packages/devtools exec playwright install --with-deps chromium webkit firefox
+pnpm --dir integration/netcode exec ritmo-devtools verify replay/target.ts replay/match.json --engines node,chromium,webkit,firefox
+pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts
+```
+
+The local fallback uses Debian Chromium 156.0.8078.79. It explicitly redirects
+Playwright launch and executable discovery to /usr/bin/chromium for that
+process. Remove NODE_OPTIONS when running the pinned suite. Run the static
+server in another terminal during the demo smoke check.
+
+```sh
+NODE_OPTIONS="--import=$PWD/bench/system-chromium.mjs" pnpm --dir integration/netcode exec ritmo-devtools verify replay/target.ts replay/match.json --engines node,chromium
+NODE_OPTIONS="--import=$PWD/bench/system-chromium.mjs" pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts
+python3 -m http.server 4319 --bind 127.0.0.1 --directory website/dist
+node bench/demo.mjs
+```
+
+For a physical phone on a trusted development network, serve that production
+directory on the development machine's LAN address, open /play/top-down/,
+ /play/netcode/ and /play/rollback/ on the device, start each game and record
+input, presented frames and long tasks using the device's remote profiler.
+Record device, OS, browser, refresh rate, thermal and power state. Repeat
+cold and warm sessions. No physical phone or hardware GPU was verified here.
