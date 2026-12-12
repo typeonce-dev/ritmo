@@ -143,6 +143,11 @@ export const holdsNumber = (page: Page, slot: number): boolean => {
 export const beforeNumbersOf = (page: Page): Float64Array =>
   page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
 
+interface RecordBlock {
+  readonly nameAt: (ordinal: number) => string
+  readonly live: boolean
+}
+
 export interface EntityRecord {
   /** What an entity from a query is typed as for `commands`. */
   readonly kind: "EntityRef"
@@ -160,10 +165,8 @@ export interface EntityRecord {
    * `undefined` whenever the entity holds no ordinal >= 32.
    */
   heldExtra: Array<number> | undefined
-  /** The name of the component at an ordinal, for error messages (shared by the world's records). */
-  readonly nameAt: (ordinal: number) => string
-  /** Unique within and across worlds. Cleared before a physical slot can be reused. */
-  block: object | null
+  /** Each live page gets a distinct key. Dead records retain the world's diagnostic names. */
+  block: RecordBlock
 }
 
 export const hasOrdinal = (record: EntityRecord, ordinal: number): boolean =>
@@ -606,7 +609,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     id >= firstFresh ? (id - firstFresh) + restoredIds.length : restoredAddresses.get(id) ?? -1
   const blocks = new Map<number, number>()
   const blockAt: number[] = []
-  const identities: object[] = []
+  const identities: RecordBlock[] = []
   const vacant: number[] = []
   const retired = new Map<number, number>()
   const ordered: number[] = []
@@ -629,7 +632,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (page === undefined) {
       page = vacant.pop() ?? blockAt.length
       blockAt[page] = block
-      identities[page] = {}
+      identities[page] = { nameAt, live: true }
       blocks.set(block, page)
       if (!orderDirty) {
         if (ordered.length === 0 || blockAt[ordered[ordered.length - 1]!]! < block) ordered.push(page)
@@ -795,7 +798,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let savedCount = 0
   // Nested inspectors have separate lifetimes. Only allocate a token if
   // this invocation actually hands out slots.
-  type Run = { owner: EntityRecord["nameAt"] | undefined; slots: Array<{ reset(): void }> }
+  type Run = { owner: EntityRecord["block"]["nameAt"] | undefined; slots: Array<{ reset(): void }> }
   const runs: Array<Run | undefined> = []
   let depth = 0
   const invocation = { serial: 0, depth: 0 }
@@ -813,6 +816,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let hookDepth = 0
 
   const nameAt = (ordinal: number): string => descriptors[ordinal]?.name ?? `component #${ordinal}`
+
+  const dead = { nameAt, live: false }
 
   const ordinalOf = (descriptor: ComponentDescriptor): number => {
     const known = ordinals.get(descriptor.key)
@@ -1060,10 +1065,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         kind: "EntityRef",
         id: entityId,
         address: allocateAddress(entityId),
-        block: null,
+        block: dead,
         heldMask: 0,
-        heldExtra: undefined,
-        nameAt
+        heldExtra: undefined
       }
       setRecord(record)
       entitiesVersion += 1
@@ -1661,7 +1665,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             memberCounts[ordinal] = memberCounts[ordinal]! - 1
             bumpMembership(current, ordinal)
           })
-          current.block = null
+          current.block = dead
           deleteRecord(current)
           entitiesVersion += 1
           if (despawned !== undefined) despawned.add(id)
@@ -2059,7 +2063,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
     if (scopeByEntity.size > 0) clearEntityScope(id)
     if (recording) appendLog(despawnedLog, id, tick)
-    record.block = null
+    record.block = dead
     deleteRecord(record)
     entitiesVersion += 1
     if (hooks !== undefined) hookDepth -= 1
@@ -2215,7 +2219,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (page === undefined) continue
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
         const record = page[slot]
-        if (record !== undefined) record.block = null
+        if (record !== undefined) record.block = dead
       }
       recordPages[p] = undefined
       recordPageCounts[p] = 0

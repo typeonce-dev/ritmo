@@ -639,7 +639,7 @@ export const makeQueryEngine = (world: World) => {
       const record = affected[0]!
       const index = indexOf(old, record.id)
       const present = old[index] === record
-      const belongs = record.block !== null && matchesStructure(cache, record)
+      const belongs = record.block.live && matchesStructure(cache, record)
       if (present === belongs) return
       const next = old.slice()
       if (belongs) next.splice(index, 0, record)
@@ -1124,8 +1124,8 @@ export const makeQueryEngine = (world: World) => {
       const holds = plan.mode === "read" || plan.mode === "write"
       // Off the hot path: the entity left the slot's own query, or is not one of this runtime's.
       const recheck = (record: EntityRecord): void => {
-        const used = "relation" in plan ? plan.relation.name : record.nameAt(plan.ordinal)
-        if (record.block === null) Cells.staleEntity(used, record)
+        const used = "relation" in plan ? plan.relation.name : record.block.nameAt(plan.ordinal)
+        if (!record.block.live) Cells.staleEntity(used, record)
         if (holds && !world.has(record, plan.ordinal)) return
         for (const other of others) {
           if (other(record)) return
@@ -1181,7 +1181,7 @@ class GuardedSlot {
   }
 
   check(entity: unknown): void {
-    if (typeof entity === "object" && entity !== null && ((entity as EntityRecord).block === null || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
+    if (typeof entity === "object" && entity !== null && (!(entity as EntityRecord).block.live || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
   }
 
   get(entity: unknown): unknown {
