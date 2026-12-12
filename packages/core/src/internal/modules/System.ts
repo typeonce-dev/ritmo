@@ -1525,10 +1525,23 @@ export interface SystemFailure<
   readonly error: Error
 }
 
+/** A system with spawn permission ran out of exact entity identifiers. */
+export interface EntityIdExhausted {
+  readonly _tag: "EntityIdExhausted"
+}
+
+// An erased SystemDefinition carries only its explicit error parameter.
+// Derive capacity failure when the declaration supplies the permission.
+type ReservationFailure<Spec> =
+  0 extends 1 & Spec ? never :
+  Spec extends { readonly commands: CommandAccess<infer Spawns, any, any, any, any, any> }
+    ? [Spawns] extends [never] ? never : EntityIdExhausted
+    : never
+
 /** Extracts the normalized failure carried by one system definition. */
 export type FailureOf<Value> =
-  Value extends SystemDefinition<any, infer Error, any, infer Name, any>
-    ? [Error] extends [never] ? never : SystemFailure<Name, Error>
+  Value extends SystemDefinition<infer Spec, infer Error, any, infer Name, any>
+    ? [Error | ReservationFailure<Spec>] extends [never] ? never : SystemFailure<Name, Error | ReservationFailure<Spec>>
     : never
 
 /**

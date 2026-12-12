@@ -157,7 +157,9 @@ it("does not wrap the allocator at the safe integer limit", () => {
   const Spawn = Game.System("Sparse/Exhaust", {
     commands: Game.System.commands(Game.System.spawns(Value))
   }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, 1])) })
-  expect(() => runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))).toThrow(/exhausted/)
+  expect(runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))).toEqual({
+    ok: false, error: { kind: "SystemFailure", system: "Sparse/Exhaust", error: { _tag: "EntityIdExhausted" } }
+  })
   expect(worldOf(runtime.snapshot())).toEqual(before)
 })
 
@@ -202,4 +204,26 @@ it("recycles whole blocks without losing order, stale references or rewind histo
     expect(value.get(first)).toBe(1)
     expect(() => value.get(expired)).toThrow(/despawned/)
   }))
+})
+
+it.each([true, false])("rolls back a partly reserved batch when capacity runs out (debug=%s)", (debug) => {
+  const runtime = make(debug)
+  const last = Number.MAX_SAFE_INTEGER - 2
+  expect(runtime.restore(save([last])).ok).toBe(true)
+  const before = worldOf(runtime.snapshot())
+  const Spawn = Game.System("Sparse/LastBatch", {
+    queries: { all: Game.Query({ selection: { x: Game.Query.write(Value) } }) },
+    commands: Game.System.commands(Game.System.spawns(Value))
+  }, ({ queries, commands }) => {
+    queries.all.data.x.set(queries.all.each()[0]!, 7)
+    commands.spawn(Game.Command.spawn([Value, 1]))
+    commands.spawn(Game.Command.spawn([Value, 2]))
+  })
+  const schedule = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
+  for (const run of [() => runtime.tick(schedule), () => runtime.tryTick(schedule)]) {
+    expect(run()).toEqual({
+      ok: false, error: { kind: "SystemFailure", system: "Sparse/LastBatch", error: { _tag: "EntityIdExhausted" } }
+    })
+    expect(worldOf(runtime.snapshot())).toEqual(before)
+  }
 })

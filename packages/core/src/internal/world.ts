@@ -1036,9 +1036,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const entityIdOf = (id: number): Entity.EntityId<any, any> => makeEntityId(id)
 
+  // Private to this world. Only this exact signal is caught by the scheduler.
+  const exhausted = Object.freeze({ _tag: "EntityIdExhausted" } as const)
+  let reservationStart = nextEntity
   const allocateEntity = (): Entity.EntityId<any, any> => {
     if (nextEntity >= Number.MAX_SAFE_INTEGER || rankOf(nextEntity) >= 0x1_0000_0000) {
-      throw new RangeError("Entity id space exhausted")
+      throw exhausted
     }
     const id = makeEntityId(nextEntity)
     nextEntity += 1
@@ -1139,6 +1142,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const beginTransaction = (): void => {
     transaction += 1
+    reservationStart = nextEntity
     inTransaction = true
     transactionState.id = transaction
     transactionState.active = true
@@ -2286,6 +2290,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     valueAt,
     pagesOf: (ordinal: number): Array<Page | undefined> => stores[ordinal]!.pages,
     entityIdOf,
+    cancelExhausted: (defect: unknown): boolean => {
+      if (defect !== exhausted) return false
+      nextEntity = reservationStart
+      return true
+    },
     allocateEntity,
     spawnEntity,
     transactionState: transactionState as Readonly<TransactionState>,

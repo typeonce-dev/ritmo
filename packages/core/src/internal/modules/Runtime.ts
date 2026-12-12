@@ -2551,11 +2551,14 @@ const makeValidatedRuntime = <
       // A system that returns nothing cannot fail; otherwise it returned a `Result`.
       outcome = system.run(context) ?? succeeded
     } catch (defect) {
-      world.endRun()
-      if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
-      rollbackSystemTransaction()
-      commands.discard()
-      throw defect
+      if (!world.cancelExhausted(defect)) {
+        world.endRun()
+        if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
+        rollbackSystemTransaction()
+        commands.discard()
+        throw defect
+      }
+      outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
     world.endRun()
     if (!outcome.ok) {
@@ -3067,10 +3070,13 @@ const makeValidatedRuntime = <
     try {
       outcome = step.system.run(slot.context) ?? succeeded
     } catch (defect) {
-      world.endRun()
-      rollbackSystemTransaction()
-      if (step.hasCommands) slot.commands.discard()
-      throw defect
+      if (!world.cancelExhausted(defect)) {
+        world.endRun()
+        rollbackSystemTransaction()
+        if (step.hasCommands) slot.commands.discard()
+        throw defect
+      }
+      outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
     world.endRun()
     if (!outcome.ok) {

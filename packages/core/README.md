@@ -82,7 +82,12 @@ Source: https://github.com/typeonce-dev/ritmo
 A saved ID is a positive safe integer below `Number.MAX_SAFE_INTEGER`.
 The next-ID counter may reach that value to denote exhaustion. A runtime
 can address up to 2³² records including reservations since its last load,
-subject to memory. Spawning past either limit throws before reserving an ID.
+subject to memory. A system with spawn permission can fail with
+`System.EntityIdExhausted`. When a reservation would exceed either limit,
+`runtime.tick` returns a `SystemFailure` whose `error._tag` is
+`"EntityIdExhausted"`. That system's writes, reservations and queued commands
+roll back. Earlier successful systems stay committed. Let the compiler infer
+the tick result and check `result.ok` before continuing.
 
 A query entity belongs to one runtime. Restore replaces all live entities.
 Rewind restores the entities of the checkpoint and invalidates entities
