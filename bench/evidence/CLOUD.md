@@ -170,6 +170,17 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   .755–1.020). Next repeat all pairs using the rebuilt tarball under
   .bench/cutover with `python3 bench/blind/run.py "$TARBALL" 1 2 3 4 5`.
 
+* +122 min. All five GitHub jobs and Node 22 local check, package and
+  CI main comparison passed on 06e65af5. 2,029 tests passed, 23 skipped.
+  Extended scores and ordered rows matched in the isolated CPU profiles.
+  Rejected a shorter query.data path (Crowd median −9.6%, p99 +18.7%).
+  A V8 census found exactly 1M reachable entity records and 15,628
+  pages. Heap 180.15 → 156.39 MiB, RSS nearly flat. Rejected a fixed-size
+  template saving another 12 MiB due to Arena +17.4% and numeric each
+  p95 +25.5%. See experiments/template* and cutover/census*. Next
+  `python3 bench/present-report.py .bench/delivery/present-[0-5].out`
+  after six Chromium trials. Historical gate and broad peer wins unresolved.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
