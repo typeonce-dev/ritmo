@@ -2255,9 +2255,7 @@ const makeValidatedRuntime = <
       debugEnabled ? watchStreamLoss(view, system.name, stream, paused) : view
     const queryValues = Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)
     for (let i = 0; i < queryValues.length; i++) queries.trackFilters(queryValues[i]!)
-    let commandRun: ReturnType<typeof world.currentRun> | undefined
-    let commands: ReturnType<typeof commandView<S, Root>>
-    return {
+    const context = {
       local: (spec.local as (() => unknown) | undefined)?.(),
       // A filtered query hands out the same object; its type hides the lookups.
       queries: mapRecord(spec.queries as Record<string, Query.Query.Any<Root>>, (query) =>
@@ -2283,16 +2281,26 @@ const makeValidatedRuntime = <
       relationFailures: mapRecord(spec.relationFailures as Record<string, any>, (access) => watch(makeRelationFailureReadView(access.relation, reader), `relation failures ${access.relation.name}`)),
       droppedRelations: mapRecord(spec.droppedRelations as Record<string, any>, (access) => watch(makeDroppedRelationReadView(access.relation, reader), `dropped relations ${access.relation.name}`)),
       services: liveServices(spec.services as Record<string, { readonly descriptor: Descriptor.Any }>),
-      // The queue serves every declared permission set; the spec's types narrow it.
-      get commands() {
-        const run = world.currentRun()
-        if (commandRun !== run) {
-          commandRun = run
-          commands = commandView(queue, run)
+      commands: undefined as unknown
+    }
+    // An own getter changes the shape of every context that has it. Only
+    // command producers need a new queue view for each invocation.
+    if (spec.commands !== undefined) {
+      let commandRun: ReturnType<typeof world.currentRun> | undefined
+      let commands: ReturnType<typeof commandView<S, Root>>
+      Object.defineProperty(context, "commands", {
+        enumerable: true,
+        get() {
+          const run = world.currentRun()
+          if (commandRun !== run) {
+            commandRun = run
+            commands = commandView(queue, run)
+          }
+          return commands
         }
-        return commands as unknown
-      }
-    } as SystemContext<any>
+      })
+    }
+    return context as SystemContext<any>
   }
 
   interface SystemSlot {
