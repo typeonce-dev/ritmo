@@ -166,12 +166,13 @@ const accumulate = (out: Page, input: Page, scale: number, borrowed: boolean): v
 const transformNumbers = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
   const lane = out.ordinal & 3
   const x = out.numbers
-  const y = input.numbers
   out.beforeNumbers!.set(x)
   out.saved.fill(0xffffffff)
   for (let i = 0; i < PAGE_SIZE; i++) {
     const a = x[i]
-    const b = y[i]
+    // The target is already journaled. A nested scaled transform can
+    // swap the input's storage, though, so resolve it on every row.
+    const b = input.numbers[i]
     let next: unknown
     switch (lane) {
       case 0: next = change(a, b); break

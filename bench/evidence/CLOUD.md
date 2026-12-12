@@ -39,3 +39,7 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   on 925/1080 steps. Next measure grouped numeric allocation, then
   `pnpm bench --against /workspace/base --warn-types`. Artifacts under
   .bench/final. Browser CDN additions saved in environment draft only.
+* +22 min. Adversarial review found stale reads after a nested scaled
+  transform swapped the input page. New test failed on row 128 (257 vs
+  385), passed after resolving input.numbers per iteration. Recheck
+  callback performance on this fix. The earlier data remains separate.

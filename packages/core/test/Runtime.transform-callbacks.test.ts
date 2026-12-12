@@ -73,6 +73,28 @@ describe("transform callback dispatch", () => {
     })))
   })
 
+  it("sees a nested scaled transform that swaps the input buffer midway through a page", () => {
+    const runtime = make()
+    let calls = 0
+    const Update = Game.System("Callbacks/Scaled", { queries: { both: Both } }, ({ queries: { both } }) => {
+      both.transform("x", "y", (x, y) => {
+        if (calls++ === 127) both.transform("y", "x", { addScaledBy: 1 })
+        return x + y
+      })
+    })
+    const schedule = Game.Schedule(Update)
+    const mark = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    expect(calls).toBe(initial.length)
+    const rows = runtime.inspect(Read)
+    for (const [i, { x, y }] of rows.entries()) {
+      expect(y).toBe(i < 127 ? 3 * i + 2 : 2 * i + 1)
+      expect(x).toBe(i <= 127 ? 2 * i + 1 : 3 * i + 1)
+    }
+    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(runtime.inspect(Read)).toEqual(initial)
+  })
+
   it("hands off exactly once when a callback changes the representation of its own output", () => {
     const runtime = make()
     const shared = { n: -1 }
