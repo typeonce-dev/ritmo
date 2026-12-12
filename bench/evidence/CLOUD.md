@@ -160,6 +160,16 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   4.02 vs .61 ms median. Kept the original gate. Next run
   `pnpm bench:check` twice more after capacity, retaining all results.
 
+* +108 min. Two regression cases failed on 771341fe. During inspection a
+  nested tick removed X and recycled the page into Y while the record
+  survived. Reading X should reject the missing component. It returned
+  a value. 06e65af58d9d5c5faa64361f07e13938ef79ce17 now invalidates
+  borrowed page references on release. Both tests, 21 related checks,
+  lint and types passed. Node 22 runs under .bench/machines from this
+  point. Earlier fresh Arena 3 was inconclusive (.807 median ratio,
+  .755–1.020). Next repeat all pairs using the rebuilt tarball under
+  .bench/cutover with `python3 bench/blind/run.py "$TARBALL" 1 2 3 4 5`.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
