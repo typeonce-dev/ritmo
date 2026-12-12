@@ -122,6 +122,18 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   bytes to the initial level (284,067). Next `pnpm run check`, logs in
   .bench/release, followed by the game and comparison suites.
 
+* +78 min. Runtime 2b656d6590b20db86ab4221758b9b8fa77d70fb1 passed all
+  five GitHub checks, 2,025 tests on both Node lines, 1,276 type tests
+  and a repeat 48 differential traces. README and playbook 999c88df
+  compile with 201 examples checked. Fresh Node 24 paired samples show
+  2.577 ms numeric each and 8.217 object replacement, p95 3.230 and
+  14.920 ms. Object median ratio 1.112 [0.957, 1.608] vs starting PR.
+  GC traces include setup and validation, about 2.75 GB allocated on
+  both sides. Slowest object step 205.29 ms. No object win. TS 6
+  language service smoke passed with incremental one-character edits.
+  Next `node bench/editor.mjs ../base`. Results pending in .bench/release.
+  Browser and game comparisons are serialized with the CPU measurements.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
@@ -179,6 +191,11 @@ pnpm build
 pnpm --dir packages/core pack --pack-destination "$PWD/.bench"
 python3 bench/blind/run.py .bench/typeonce-ritmo-0.29.0.tgz > .bench/blind.jsonl
 python3 bench/trial-report.py ritmo direct < .bench/blind.jsonl
+node --expose-gc --import tsx bench/retained.ts 50000 1280
+node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull
+node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind
+python3 bench/race.py "$BASE" > .bench/race.jsonl
+node bench/editor.mjs "$BASE" > .bench/editor.jsonl
 ```
 
 The Chromium preload uses Debian's installed browser. Omit it for a
