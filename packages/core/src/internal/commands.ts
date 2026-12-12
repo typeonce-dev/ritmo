@@ -249,7 +249,8 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
   batchOps: BatchWorldOps,
   batch: CommandBuffer<S>,
   count: number,
-  hasRequirements: boolean
+  hasRequirements: boolean,
+  checkSpawn?: (components: ReadonlyArray<Entity.StagedComponent>) => boolean
 ): void => {
   const kinds = batch.kinds
   const ids = batch.ids
@@ -261,32 +262,40 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
     if (kind === CmdKind.Despawn) {
       let end = i + 1
       while (end < count && kinds[end] === CmdKind.Despawn) end++
-      if (end - i >= 2) {
-        batchOps.destroyBatch(ids, i, end)
-      } else {
-        commandWorld.destroyEntity(ids[i]! as Entity.EntityId<S, any>)
-      }
-      i = end
-      continue
-    }
-    if (!hasRequirements && kind === CmdKind.Spawn) {
-      let end = i
-      while (end < count && kinds[end] === CmdKind.Spawn && (argA[end] as Entity.EntityDraft<S, any, any, any>).relations.length === 0) {
-        end++
-      }
-      // If a contiguous Spawn run is NOT followed by a Despawn (or has >= 2 spawns before any Despawn),
-      // dispatch directly with zero scratch-array copying!
-      if (end > i && (end === count || kinds[end] !== CmdKind.Despawn)) {
+      // Pure contiguous Despawn run (not immediately interleaved with Spawn after a single Despawn):
+      if (end === count || kinds[end] !== CmdKind.Spawn || end - i >= 2) {
         if (end - i >= 2) {
-          batchOps.spawnBatch(ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any, any>>, i, end)
+          batchOps.destroyBatch(ids, i, end)
         } else {
-          const draft = argA[i] as Entity.EntityDraft<S, any, any, any>
-          commandWorld.spawnEntity(ids[i]! as Entity.EntityId<S, any>, draft.components)
+          commandWorld.destroyEntity(ids[i]! as Entity.EntityId<S, any>)
         }
         i = end
         continue
       }
-      // Interleaved Spawn + Despawn run (e.g. entity_cycle): partition into batch despawns & spawns!
+      // Fall through to interleaved Despawn + Spawn coalescer below!
+    }
+    if (kind === CmdKind.Spawn || kind === CmdKind.Despawn) {
+      // Check pure contiguous Spawn run first (zero scratch-array copy).
+      if (kind === CmdKind.Spawn) {
+        let end = i
+        while (end < count && kinds[end] === CmdKind.Spawn) {
+          const draft = argA[end] as Entity.EntityDraft<S, any, any, any>
+          if (draft.relations.length > 0 || (checkSpawn !== undefined && !checkSpawn(draft.components))) break
+          end++
+        }
+        if (end > i && (end === count || kinds[end] !== CmdKind.Despawn)) {
+          if (end - i >= 2) {
+            batchOps.spawnBatch(ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any, any>>, i, end)
+          } else {
+            const draft = argA[i] as Entity.EntityDraft<S, any, any, any>
+            commandWorld.spawnEntity(ids[i]! as Entity.EntityId<S, any>, draft.components)
+          }
+          i = end
+          continue
+        }
+      }
+      // Interleaved Despawn + Spawn run (e.g. entity_cycle or per-entity despawn+respawn):
+      // Partition into one `destroyBatch` (for pre-existing ids < minSpawnId) + one `spawnBatch`!
       let cur = i
       let minSpawnId = Infinity
       let despawnCount = 0
@@ -300,7 +309,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
           cur++
         } else if (k === CmdKind.Spawn) {
           const draft = argA[cur] as Entity.EntityDraft<S, any, any, any>
-          if (draft.relations.length > 0) break
+          if (draft.relations.length > 0 || (checkSpawn !== undefined && !checkSpawn(draft.components))) break
           const id = ids[cur]!
           if (id < minSpawnId) minSpawnId = id
           batchSpawnIds[spawnCount] = id
@@ -312,9 +321,14 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
         }
       }
       if (cur > i) {
-        if (despawnCount > 0) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
-        if (spawnCount > 0) {
+        if (despawnCount >= 2) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
+        else if (despawnCount === 1) commandWorld.destroyEntity(batchDespawnIds[0]! as Entity.EntityId<S, any>)
+        if (spawnCount >= 2) {
           batchOps.spawnBatch(batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
+        } else if (spawnCount === 1) {
+          commandWorld.spawnEntity(batchSpawnIds[0]! as Entity.EntityId<S, any>, batchSpawnDrafts[0]!.components)
+        }
+        if (spawnCount > 0) {
           for (let k = 0; k < spawnCount; k++) batchSpawnDrafts[k] = undefined as never
           if (spawnCount > 4096) {
             batchSpawnIds.length = 0

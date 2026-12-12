@@ -110,6 +110,46 @@ const resolveMatchChunk = (world: World, id: number, ordinal: number, serial: nu
   return chunk
 }
 
+const readMatchDirect = (world: World, id: number, ordinal: number, serial: number): unknown => {
+  const chunk = resolveMatchChunk(world, id, ordinal, serial)
+  return world.readChunkValue(chunk, world.rowOf(id), ordinal)
+}
+
+const writeMatchDirect = (world: World, id: number, ordinal: number, serial: number, value: unknown): void => {
+  const chunk = resolveMatchChunk(world, id, ordinal, serial)
+  world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, value)
+}
+
+/** Fast inlineable single-entity read cell for scalar components on `QueryMatch.data`. */
+export class MatchScalarReadCell {
+  readonly world: World
+  readonly id: number
+  readonly chunk: Chunk
+  readonly colIdx: number
+  readonly ordinal: number
+  readonly serial: number
+
+  constructor(world: World, id: number, chunk: Chunk, colIdx: number, ordinal: number, serial: number) {
+    this.world = world
+    this.id = id
+    this.chunk = chunk
+    this.colIdx = colIdx
+    this.ordinal = ordinal
+    this.serial = serial
+  }
+
+  get(): unknown {
+    const w = this.world
+    const ch = this.chunk
+    if (w.invocation.serial !== this.serial || !ch.live || w.hasDirtyStaging()) {
+      return readMatchDirect(w, this.id, this.ordinal, this.serial)
+    }
+    const r = w.rowOf(this.id)
+    if (ch.ids[r] !== this.id) return readMatchDirect(w, this.id, this.ordinal, this.serial)
+    return ch.cols[this.colIdx]![r]
+  }
+}
+
 /** Single-entity read cell for `QueryMatch.data`. */
 class MatchReadCell {
   readonly world: World
@@ -125,13 +165,12 @@ class MatchReadCell {
   }
 
   get(): unknown {
-    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    return this.world.readChunkValue(chunk, this.world.rowOf(this.id), this.ordinal)
+    return readMatchDirect(this.world, this.id, this.ordinal, this.serial)
   }
 }
 
 /** Single-entity write cell for `QueryMatch.data` (uses sparse single-row undo). */
-class MatchWriteCell extends WriteCellBase<unknown> {
+export class MatchWriteCell extends WriteCellBase<unknown> {
   readonly world: World
   readonly id: number
   readonly ordinal: number
@@ -146,17 +185,19 @@ class MatchWriteCell extends WriteCellBase<unknown> {
   }
 
   get(): unknown {
-    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    return this.world.readChunkValue(chunk, this.world.rowOf(this.id), this.ordinal)
+    return readMatchDirect(this.world, this.id, this.ordinal, this.serial)
   }
 
   set(value: unknown): void {
-    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    this.world.writeChunkValueInTx(chunk, this.world.rowOf(this.id), this.ordinal, value)
+    writeMatchDirect(this.world, this.id, this.ordinal, this.serial, value)
+  }
+
+  override update(f: (current: unknown) => unknown): void {
+    writeMatchDirect(this.world, this.id, this.ordinal, this.serial, f(readMatchDirect(this.world, this.id, this.ordinal, this.serial)))
   }
 }
 
-class MatchConstructedWriteCell extends MatchWriteCell {
+export class MatchConstructedWriteCell extends MatchWriteCell {
   readonly validateFn: Construction["codec"]["~standard"]["validate"]
 
   constructor(world: World, id: number, ordinal: number, serial: number, constructor: Construction) {
@@ -181,7 +222,7 @@ class MatchConstructedWriteCell extends MatchWriteCell {
   }
 }
 
-class MatchEntityStateCell extends MatchConstructedWriteCell {
+export class MatchEntityStateCell extends MatchConstructedWriteCell {
   readonly plan: EntityStatePlan
 
   constructor(world: World, id: number, ordinal: number, serial: number, constructor: Construction, plan: EntityStatePlan) {

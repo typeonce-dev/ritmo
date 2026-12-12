@@ -2602,7 +2602,14 @@ const makeValidatedRuntime = <
     if (!tracing) {
       if (!debugEnabled) {
         try {
-          applyCommandBatchFast(commandWorld, world, batch, count, !requirements.empty)
+          applyCommandBatchFast(
+            commandWorld,
+            world,
+            batch,
+            count,
+            !requirements.empty,
+            requirements.empty ? undefined : (components) => missingIn(components, () => false) === undefined
+          )
         } finally {
           batch.clear()
         }
@@ -3512,6 +3519,7 @@ const makeValidatedRuntime = <
 
   interface ComponentRestoreInfo {
     readonly descriptor: Descriptor<"component", string, any>
+    readonly ordinal: number
     /** The schema's validate; `undefined` for a transient component, which no save holds. */
     readonly validateFn: Construction["codec"]["~standard"]["validate"] | undefined
     readonly encode: Construction["encode"]
@@ -3523,6 +3531,7 @@ const makeValidatedRuntime = <
     if (ctor?.encode !== undefined) anyComponentEncoder = true
     componentsByName.set(descriptor.name, {
       descriptor,
+      ordinal: world.ordinalOf(descriptor),
       validateFn: ctor?.codec["~standard"].validate,
       encode: ctor?.encode
     })
@@ -3692,20 +3701,46 @@ const makeValidatedRuntime = <
     const saved = migrated.value
 
     // Validate everything before touching the world.
-    const ids = new Set<number>()
     const savedEntities = saved.entities
-    const entities = new Array<{ readonly id: number; readonly components: Array<Entity.StagedComponent> }>(savedEntities.length)
+    const entityCount = savedEntities.length
+    const entityIds = new Float64Array(entityCount)
+    const entityEnds = new Int32Array(entityCount)
+    const flatOrds: Array<number> = []
+    const flatVals: Array<unknown> = []
+    let ids: Set<number> | undefined
+    const ensureIds = (): Set<number> => {
+      if (ids === undefined) {
+        ids = new Set<number>()
+        for (let j = 0; j < entityCount; j++) ids.add(entityIds[j]!)
+      }
+      return ids
+    }
+    let prevId = -Infinity
     // Exactly the save's: ids allocated after a restore do not depend on the world it replaced.
     // A loop, not a spread: a spread of every id overflows the stack on a large world.
     let nextEntity = saved.nextEntity
     const hasRequirements = !requirements.empty
-    for (let i = 0; i < savedEntities.length; i++) {
+    const reqCheckEntries: Array<Entity.StagedComponent> | undefined = hasRequirements ? [] : undefined
+    for (let i = 0; i < entityCount; i++) {
       const entity = savedEntities[i]!
       const id = entity.id
-      if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
-      ids.add(id)
+      if (id > prevId) {
+        prevId = id
+        if (ids !== undefined) {
+          if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
+          ids.add(id)
+        }
+      } else {
+        if (ids === undefined) {
+          ids = new Set<number>()
+          for (let j = 0; j < i; j++) ids.add(entityIds[j]!)
+        }
+        if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
+        ids.add(id)
+      }
+      entityIds[i] = id
       if (id >= nextEntity) nextEntity = id + 1
-      const components: Array<Entity.StagedComponent> = []
+      if (reqCheckEntries !== undefined) reqCheckEntries.length = 0
       const rawComps = entity.components
       for (const name in rawComps) {
         if (!Object.prototype.hasOwnProperty.call(rawComps, name)) continue
@@ -3720,16 +3755,18 @@ const makeValidatedRuntime = <
         if (outcome.issues !== undefined) {
           return Result.failure({ _tag: "InvalidComponent", entityId: id, name, error: { _tag: "SchemaIssues", issues: outcome.issues } })
         }
-        components.push([info.descriptor, outcome.value])
+        flatOrds.push(info.ordinal)
+        flatVals.push(outcome.value)
+        if (reqCheckEntries !== undefined) reqCheckEntries.push([info.descriptor, outcome.value])
       }
       // Transient components are never saved, so a requirement on one is not checked here.
-      if (hasRequirements) {
-        const missing = missingIn(components, DescriptorModule.isTransient)
+      if (reqCheckEntries !== undefined) {
+        const missing = missingIn(reqCheckEntries, DescriptorModule.isTransient)
         if (missing !== undefined) {
           return Result.failure({ _tag: "MissingRequiredComponent", entityId: id, name: missing[1], requiredBy: missing[0] })
         }
       }
-      entities[i] = { id, components }
+      entityEnds[i] = flatOrds.length
     }
     const validatedResources: Array<readonly [number, unknown]> = []
     for (const [name, raw] of Object.entries(saved.resources)) {
@@ -3743,10 +3780,12 @@ const makeValidatedRuntime = <
     for (const [name, groups] of Object.entries(saved.relations)) {
       const relation = relationsByName.get(name)
       if (!relation) return Result.failure({ _tag: "UnknownRelation", name })
+      if (groups.length === 0) continue
+      const idSet = ensureIds()
       const parents = new Map<number, number>()
       for (const [target, sources] of groups) {
         for (const source of sources) {
-          const valid = ids.has(source) && ids.has(target) && (relation.allowSelf || source !== target) && !parents.has(source)
+          const valid = idSet.has(source) && idSet.has(target) && (relation.allowSelf || source !== target) && !parents.has(source)
           if (!valid) return Result.failure({ _tag: "InvalidRelation", name, sourceId: source, targetId: target })
           parents.set(source, target)
           edges.push([relation, source, target])
@@ -3803,8 +3842,10 @@ const makeValidatedRuntime = <
     const memberships: Array<readonly [number, symbol]> = []
     for (const [name, members] of Object.entries(saved.scopes)) {
       if (!options.scopeDefinitions.some((scope) => scope.name === name)) return Result.failure({ _tag: "UnknownScope", name })
+      if (members.length === 0) continue
+      const idSet = ensureIds()
       for (const id of members) {
-        if (!ids.has(id) || scoped.has(id)) return Result.failure({ _tag: "InvalidScope", name, entityId: id })
+        if (!idSet.has(id) || scoped.has(id)) return Result.failure({ _tag: "InvalidScope", name, entityId: id })
         scoped.add(id)
         memberships.push([id, EntityScopeModule.keyOf(name)])
       }
@@ -3830,10 +3871,12 @@ const makeValidatedRuntime = <
     droppedRelations.clear(loadedAt)
     for (const reader of allReaders) reader.reverts = undefined
     world.replaceAll()
-    world.setNextEntity(nextEntity, ids)
-    for (let i = 0; i < entities.length; i++) {
-      const entity = entities[i]!
-      world.spawnEntity(world.entityIdOf(entity.id), entity.components)
+    world.setNextEntity(nextEntity)
+    let start = 0
+    for (let i = 0; i < entityCount; i++) {
+      const end = entityEnds[i]!
+      world.spawnEntityFlat(entityIds[i]!, flatOrds, flatVals, start, end)
+      start = end
     }
     for (let i = 0; i < edges.length; i++) {
       const edge = edges[i]!

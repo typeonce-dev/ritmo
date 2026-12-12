@@ -9,7 +9,8 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
-Queries yield contiguous columnar batches (`for (const { count, ... } of queries.movers.each())`).
+Queries yield contiguous columnar batches (`for (const { count, entities, ... } of queries.movers.each())`),
+ordered by ascending entity ID within each matching archetype.
 Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })` or
 `Descriptor.TransientComponent({ x: 0, y: 0 })`) store each field in its own packed column (SoA)
 with `Float64Array` backing for numeric fields, and scalar numeric transient components pass `0`
@@ -22,11 +23,13 @@ const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Motion/Velocity"
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity } }), Schema.defineRoot("Motion"))
 -->
 ```ts
+const Movers = Game.Query({ selection: {
+  pos: Game.Query.write(Position),
+  vel: Game.Query.read(Velocity)
+} })
+
 const Move = Game.System("Motion/Move", {
-  queries: { movers: Game.Query({ selection: {
-    pos: Game.Query.write(Position),
-    vel: Game.Query.read(Velocity)
-  } }) }
+  queries: { movers: Movers }
 }, ({ queries: { movers } }) => {
   for (const { count, pos, vel } of movers.each()) {
     const px = pos.x, py = pos.y, vx = vel.x, vy = vel.y
@@ -36,6 +39,23 @@ const Move = Game.System("Motion/Move", {
     }
   }
 })
+
+const ReadTotalX = Game.Inspector("Motion/ReadTotalX", {
+  queries: { positions: Game.Query({ selection: { pos: Game.Query.read(Position) } }) }
+}, ({ queries }) => {
+  let sum = 0
+  for (const { count, pos } of queries.positions.each()) {
+    for (let i = 0; i < count; i++) sum += pos.x[i]!
+  }
+  return sum
+})
+
+const step = Game.Schedule(Move, Game.Schedule.applyDeferred())
+const created = Game.Runtime.make({ services: Game.Runtime.services() })
+if (created.ok) {
+  created.value.tick(step)
+  const totalX = created.value.inspect(ReadTotalX)
+}
 ```
 
 Every component and resource is either saved or transient. A saved one is

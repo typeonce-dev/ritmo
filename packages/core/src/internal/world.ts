@@ -739,7 +739,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return binarySearchRow(ch.ids, 0, ch.len, id)
   }
 
-  const getRow = (id: number): number => {
+  const getRowSlow = (id: number): number => {
     if (id < DENSE_ID_LIMIT) {
       if (id < 0) return -1
       const pIdx = id >>> LOC_PAGE_BITS
@@ -748,7 +748,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       const slot = id & LOC_PAGE_MASK
       const cid = page[slot]!
       if (cid < 0) return -1
-      if (dirtyRowChunkCount === 0) return locRowPages[pIdx]![slot]!
       const ch = chunksById[cid]!
       return ch.rowDirDirty ? resolveDirtyRow(ch, id) : locRowPages[pIdx]![slot]!
     }
@@ -759,9 +758,30 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return ch.rowDirDirty ? resolveDirtyRow(ch, id) : entry.row
   }
 
-  const chunkOf = (id: number): Chunk | undefined => {
+  const getRow = (id: number): number => {
+    if (dirtyRowChunkCount === 0 && id >= 0 && id < DENSE_ID_LIMIT) {
+      const pIdx = id >>> LOC_PAGE_BITS
+      const page = locChunkPages[pIdx]
+      if (page === undefined) return -1
+      const slot = id & LOC_PAGE_MASK
+      return page[slot]! < 0 ? -1 : locRowPages[pIdx]![slot]!
+    }
+    return getRowSlow(id)
+  }
+
+  const chunkOfSlow = (id: number): Chunk | undefined => {
     const cid = getChunkId(id)
     return cid < 0 ? undefined : chunksById[cid]
+  }
+
+  const chunkOf = (id: number): Chunk | undefined => {
+    if (id >= 0 && id < DENSE_ID_LIMIT) {
+      const page = locChunkPages[id >>> LOC_PAGE_BITS]
+      if (page === undefined) return undefined
+      const cid = page[id & LOC_PAGE_MASK]!
+      return cid < 0 ? undefined : chunksById[cid]
+    }
+    return chunkOfSlow(id)
   }
 
   const isLive = (id: number): boolean => getChunkId(id) >= 0
@@ -2504,25 +2524,47 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       scratchOrds.push(ord)
       scratchVals.push(entry[1])
     }
-    // Deduplicate (last write wins) and sort by ordinal.
-    let finalOrds: Array<number>
-    let finalVals: Array<unknown>
-    if (sorted) {
-      finalOrds = scratchOrds
-      finalVals = scratchVals
-    } else {
-      const byOrd = new Map<number, unknown>()
-      for (let i = 0; i < count; i++) byOrd.set(scratchOrds[i]!, scratchVals[i])
-      finalOrds = [...byOrd.keys()].sort((a, b) => a - b)
-      finalVals = new Array<unknown>(finalOrds.length)
-      for (let i = 0; i < finalOrds.length; i++) finalVals[i] = byOrd.get(finalOrds[i]!)
+    // In-place insertion sort + deduplicate (last write wins) with zero allocations.
+    if (!sorted) {
+      let len = count
+      if (hasDup) {
+        // Stable last-write-wins dedup before sorting.
+        let write = 0
+        for (let i = 0; i < len; i++) {
+          const ord = scratchOrds[i]!
+          let dupLater = false
+          for (let j = i + 1; j < len; j++) {
+            if (scratchOrds[j] === ord) { dupLater = true; break }
+          }
+          if (!dupLater) {
+            scratchOrds[write] = ord
+            scratchVals[write] = scratchVals[i]
+            write += 1
+          }
+        }
+        len = write
+        scratchOrds.length = len
+        scratchVals.length = len
+      }
+      for (let i = 1; i < len; i++) {
+        const ord = scratchOrds[i]!
+        const val = scratchVals[i]
+        let j = i - 1
+        while (j >= 0 && scratchOrds[j]! > ord) {
+          scratchOrds[j + 1] = scratchOrds[j]!
+          scratchVals[j + 1] = scratchVals[j]
+          j -= 1
+        }
+        scratchOrds[j + 1] = ord
+        scratchVals[j + 1] = val
+      }
     }
 
-    const arch = getOrCreateArchetype(finalOrds)
+    const arch = getOrCreateArchetype(scratchOrds)
     const { chunk, row } = insertRowSlot(arch, id)
-    for (let i = 0; i < finalOrds.length; i++) {
-      const ord = finalOrds[i]!
-      const val = finalVals[i]
+    for (let i = 0; i < scratchOrds.length; i++) {
+      const ord = scratchOrds[i]!
+      const val = scratchVals[i]
       writeInitComponent(chunk, row, ord, val)
       setAddedTick(chunk, i, row, tick)
       if (changedLogFrom[ord] !== undefined) {
@@ -2535,12 +2577,65 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
     if (hooks !== undefined) {
       const written: Record<string, unknown> = {}
-      for (let i = 0; i < finalOrds.length; i++) {
-        written[descriptors[finalOrds[i]!]!.name] = finalVals[i]
+      for (let i = 0; i < scratchOrds.length; i++) {
+        written[descriptors[scratchOrds[i]!]!.name] = scratchVals[i]
       }
       hooks.spawned(id, written)
     }
-    void hasDup
+  }
+
+  /** Zero-allocation entity spawn from flat `(ords, vals)` slices (used by `restore`). */
+  const spawnEntityFlat = (
+    id: number,
+    flatOrds: ReadonlyArray<number>,
+    flatVals: ReadonlyArray<unknown>,
+    start: number,
+    end: number
+  ): void => {
+    const count = end - start
+    scratchOrds.length = count
+    scratchVals.length = count
+    let sorted = true
+    for (let i = 0; i < count; i++) {
+      const ord = flatOrds[start + i]!
+      if (i > 0 && ord <= scratchOrds[i - 1]!) sorted = false
+      scratchOrds[i] = ord
+      scratchVals[i] = flatVals[start + i]
+    }
+    if (!sorted) {
+      for (let i = 1; i < count; i++) {
+        const ord = scratchOrds[i]!
+        const val = scratchVals[i]
+        let j = i - 1
+        while (j >= 0 && scratchOrds[j]! > ord) {
+          scratchOrds[j + 1] = scratchOrds[j]!
+          scratchVals[j + 1] = scratchVals[j]
+          j -= 1
+        }
+        scratchOrds[j + 1] = ord
+        scratchVals[j + 1] = val
+      }
+    }
+    const arch = getOrCreateArchetype(scratchOrds)
+    const { chunk, row } = insertRowSlot(arch, id)
+    for (let i = 0; i < count; i++) {
+      const ord = scratchOrds[i]!
+      writeInitComponent(chunk, row, ord, scratchVals[i])
+      setAddedTick(chunk, i, row, tick)
+      if (changedLogFrom[ord] !== undefined) {
+        appendLog(logFor(changedLogs, ord, false), id, tick)
+      }
+      memberCounts[ord] = memberCounts[ord]! + 1
+      componentVersions[ord] = componentVersions[ord]! + 1
+    }
+    entitiesVersion += 1
+    if (hooks !== undefined) {
+      const written: Record<string, unknown> = {}
+      for (let i = 0; i < count; i++) {
+        written[descriptors[scratchOrds[i]!]!.name] = scratchVals[i]
+      }
+      hooks.spawned(id, written)
+    }
   }
 
   /**
@@ -4236,8 +4331,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
     for (let i = 0; i < removedLogs.length; i++) if (removedLogs[i] !== undefined) forgetLog(removedLogs[i]!)
     forgetLog(despawnedLog)
-    // Clear directory pages.
+    // Recycle directory pages into pools instead of discarding them.
     for (let p = 0; p < locChunkPages.length; p++) {
+      const cPage = locChunkPages[p]
+      const rPage = locRowPages[p]
+      if (cPage !== undefined && freeLocChunkPages.length < 64) {
+        cPage.fill(-1)
+        freeLocChunkPages.push(cPage)
+      }
+      if (rPage !== undefined && freeLocRowPages.length < 64) {
+        freeLocRowPages.push(rPage)
+      }
       locChunkPages[p] = undefined
       locRowPages[p] = undefined
       locPageCounts[p] = 0
@@ -4247,7 +4351,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     locPageCounts.length = 0
     sparseLoc.clear()
     liveEntityCount = 0
-    // Clear all archetype chunks.
+    // Clear all archetype chunks and recycle full Float64Array buffers.
     for (let a = 0; a < archetypes.length; a++) {
       const arch = archetypes[a]!
       for (let c = 0; c < arch.chunks.length; c++) {
@@ -4256,6 +4360,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         ch.rowDirDirty = false
         ch.rowDirLookups = 0
         chunksById[ch.id] = undefined
+        if (ch.ids instanceof Float64Array && ch.ids.length === CHUNK_CAP) pushF64(ch.ids)
+        for (let k = 0; k < ch.cols.length; k++) {
+          if (arch.colRepr[k] === REPR_F64) {
+            const col = ch.cols[k] as Float64Array
+            if (col.length === CHUNK_CAP) pushF64(col)
+          }
+        }
       }
       arch.chunks.length = 0
       arch.entityCount = 0
@@ -4451,6 +4562,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     reservationFailed: (): boolean => exhausted !== undefined,
     allocateEntity,
     spawnEntity,
+    spawnEntityFlat,
     spawnBatch,
     writeComponent,
     insertComponents,

@@ -153,4 +153,48 @@ describe("Schema.requires at runtime", () => {
       "Requires/Saved requires Requires/Trail, which is transient and not saved: make Requires/Saved transient too, or declare Requires/Trail with ConstructedComponent(schema)"
     )
   })
+
+  it("applies despawn-first interleaved spawn batches under Schema.requires and skips invalid spawns", () => {
+    const runtime = makeRuntime()
+    const Seed = Game.System("Requires/SeedBatch", {
+      commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+    }, ({ commands }) => {
+      for (let i = 0; i < 6; i++) {
+        commands.spawn(Game.Command.spawn([Position, { x: i }], [Velocity, { x: 1 }]))
+      }
+    })
+    const Churn = Game.System("Requires/ChurnBatch", {
+      queries: { movers: Movers },
+      commands: Game.System.commands(Game.System.despawns(Position), Game.System.spawns(Position, Velocity, Player))
+    }, ({ queries, commands }) => {
+      const erased = commands as unknown as { spawn: (draft: unknown) => unknown }
+      for (const { count, entities, position } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const x = position[i]!.x
+          commands.despawn(entities[i]!)
+          if (x === 2) {
+            // Missing required Velocity: must be skipped even inside a batched despawn-first run.
+            erased.spawn(Game.Command.spawn([Player, {}], [Position, { x: 99 }]))
+          } else {
+            commands.spawn(Game.Command.spawn([Position, { x: x + 10 }], [Velocity, { x: 2 }]))
+          }
+        }
+      }
+    })
+
+    runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred()))
+    runtime.tick(Game.Schedule(Churn, Game.Schedule.applyDeferred()))
+
+    const ReadMovers = Game.Inspector("Requires/ReadMovers", {
+      queries: { movers: Movers }
+    }, ({ queries }) => {
+      const out: Array<number> = []
+      for (const { count, position } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) out.push(position[i]!.x)
+      }
+      return out
+    })
+    expect(runtime.inspect(ReadMovers)).toEqual([10, 11, 13, 14, 15])
+  })
 })
+
