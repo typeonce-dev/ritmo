@@ -14,7 +14,7 @@ import type { Descriptor } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import type * as Inspector from "./Inspector.ts"
 import * as Cells from "../cells.ts"
-import { applyCommand, CommandBuffer, commandTag, makeFastCommands } from "../commands.ts"
+import { applyCommand, CommandBuffer, commandTag, commandView, makeFastCommands } from "../commands.ts"
 import type { CommandSnapshot, FastCommandQueue } from "../commands.ts"
 import { sameValue } from "../equal.ts"
 import { construction, constructionOf } from "../schema.ts"
@@ -1556,6 +1556,7 @@ const makeValidatedRuntime = <
     readonly lookup: LookupApi<S, Root>
     readonly system: string
     readonly systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+    readonly readData: () => Record<string, unknown>
     guardedFor: Record<string, unknown> | undefined = undefined
     guarded: Record<string, unknown> | undefined = undefined
 
@@ -1567,6 +1568,7 @@ const makeValidatedRuntime = <
       systemQueries: ReadonlyArray<Query.Query.Any<Root>>
     ) {
       this.query = query
+      this.readData = queries.bindData(query)
       this.reader = reader
       this.lookup = lookup
       this.system = system
@@ -1578,7 +1580,7 @@ const makeValidatedRuntime = <
     }
 
     get data(): QueryData<Q> {
-      const made = queries.data(this.query)
+      const made = this.readData()
       if (!debugEnabled) return made as QueryData<Q>
       // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
       if (made !== this.guardedFor) {
@@ -2241,6 +2243,8 @@ const makeValidatedRuntime = <
       debugEnabled ? watchStreamLoss(view, system.name, stream, paused) : view
     const queryValues = Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)
     for (let i = 0; i < queryValues.length; i++) queries.trackFilters(queryValues[i]!)
+    let commandRun: ReturnType<typeof world.currentRun> | undefined
+    let commands: ReturnType<typeof commandView<S, Root>>
     return {
       local: (spec.local as (() => unknown) | undefined)?.(),
       // A filtered query hands out the same object; its type hides the lookups.
@@ -2268,7 +2272,14 @@ const makeValidatedRuntime = <
       droppedRelations: mapRecord(spec.droppedRelations as Record<string, any>, (access) => watch(makeDroppedRelationReadView(access.relation, reader), `dropped relations ${access.relation.name}`)),
       services: liveServices(spec.services as Record<string, { readonly descriptor: Descriptor.Any }>),
       // The queue serves every declared permission set; the spec's types narrow it.
-      commands: queue as unknown
+      get commands() {
+        const run = world.currentRun()
+        if (commandRun !== run) {
+          commandRun = run
+          commands = commandView(queue, run)
+        }
+        return commands as unknown
+      }
     } as SystemContext<any>
   }
 
@@ -2456,7 +2467,7 @@ const makeValidatedRuntime = <
     let slot = slots.get(key)
     if (!slot) {
       const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined, rewindMark: 0 }
-      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), debugEnabled ? deepFreeze : undefined)
+      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), world.recordAt, debugEnabled ? deepFreeze : undefined)
       slot = { context: makeContext(system, reader, commands), commands, reader }
       slots.set(key, slot)
       allReaders.add(reader)

@@ -828,23 +828,28 @@ export const makeQueryEngine = (world: World) => {
           bestLen = len
         }
       } else {
-        let union: Array<number> | undefined = []
-        for (let m = 0; m < filter.length; m++) {
-          const view = world.changedCandidatesView(filter[m]!.ordinal, since)
-          if (view === undefined) {
-            union = undefined
-            break
-          }
-          for (let i = view.start; i < view.end; i++) union.push(view.ids[i]!)
+        // Inspect ranges before copying ids. A dense union would be
+        // discarded immediately in favour of a scan or a narrower filter.
+        const ranges = []
+        let count = 0
+        for (const member of filter) {
+          const view = world.changedCandidatesView(member.ordinal, since)
+          if (view === undefined) break
+          count += view.end - view.start
+          if (count >= bestLen || count * 4 >= cache.records.length) break
+          ranges.push(view)
         }
-        if (union === undefined) continue
-        if (union.length === 0) return emptyRecords
-        if (union.length < bestLen) {
-          bestIds = union
-          bestStart = 0
-          bestEnd = union.length
-          bestLen = union.length
+        if (ranges.length !== filter.length) continue
+        if (count === 0) return emptyRecords
+        const union = new Array<number>(count)
+        let at = 0
+        for (const view of ranges) {
+          for (let i = view.start; i < view.end; i++) union[at++] = view.ids[i]!
         }
+        bestIds = union
+        bestStart = 0
+        bestEnd = count
+        bestLen = count
       }
     }
 
@@ -946,8 +951,7 @@ export const makeQueryEngine = (world: World) => {
     entityOf(id, stateOf(query), since, reverts)
 
   // Slot objects can escape through closures. Only share them within a run.
-  const data = (query: AnyQuery): Record<string, unknown> => {
-    const state = stateOf(query)
+  const data = (state: QueryState): Record<string, unknown> => {
     const stamp = world.currentRun()
     if (state.handout === stamp) return state.data!
     state.handout = stamp
@@ -970,7 +974,7 @@ export const makeQueryEngine = (world: World) => {
     refresh(state.cache)
     const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
     if (entities.length === 0) return []
-    const made = data(query)
+    const made = data(state)
     state.rowBuilder ??= makeRowBuilder(state.slots, made)
     return state.rowBuilder(entities)
   }
@@ -1024,7 +1028,12 @@ export const makeQueryEngine = (world: World) => {
     return guarded
   }
 
-  return { each, get, data, rows, guardedData, trackFilters }
+  const bindData = (query: AnyQuery) => {
+    const state = stateOf(query)
+    return () => data(state)
+  }
+
+  return { each, get, bindData, rows, guardedData, trackFilters }
 }
 
 /** The slot methods that take an entity first: what a debug runtime's `data` checks. */

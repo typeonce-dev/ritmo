@@ -82,3 +82,40 @@ for (const debug of [false, true]) {
     expect(() => first.inspect(Probe)).toThrow(/despawned/)
   })
 }
+
+it("rejects commands saved across runs and a target from the replaced world", () => {
+  const runtime = make()
+  expect(runtime.restore(save([1])).ok).toBe(true)
+  let previous: (() => void) | undefined
+  let old: QueryEntity<typeof Game.schema, typeof All> | undefined
+  const Remove = Game.System("Sparse/Remove", {
+    queries: { all: All },
+    commands: Game.System.commands(Game.System.despawns(Value))
+  }, ({ queries, commands }) => {
+    const current = queries.all.each()[0]!
+    if (old !== undefined) {
+      const replaced = old
+      expect(previous).toThrow(/invocation/)
+      expect(() => commands.despawn(replaced)).toThrow(/this runtime/)
+    }
+    old = current
+    previous = () => commands.despawn(current)
+  })
+  const schedule = Game.Schedule(Remove, Game.Schedule.applyDeferred())
+  expect(runtime.tick(schedule).ok).toBe(true)
+  expect(runtime.restore(save([1])).ok).toBe(true)
+  expect(runtime.tick(schedule).ok).toBe(true)
+  expect(runtime.inspect(Read)).toEqual([[1, 1]])
+})
+
+it.each([100000, 125000, 150000])("restores %i records and rejects a late invalid value atomically", (count) => {
+  const runtime = make()
+  const data = save(Array.from({ length: count }, (_, i) => i + 1))
+  expect(runtime.restore(data).ok).toBe(true)
+  const before = runtime.checksum()
+  expect(before.ok).toBe(true)
+  data.entities[0]!.components[Value.name] = -1
+  data.entities[count - 1]!.components[Value.name] = NaN
+  expect(runtime.restore(data).ok).toBe(false)
+  expect(runtime.checksum()).toEqual(before)
+}, 30000)

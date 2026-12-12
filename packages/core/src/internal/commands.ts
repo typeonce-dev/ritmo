@@ -225,11 +225,19 @@ export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
  */
 export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
   allocateId: () => Entity.EntityId<S, Root>,
+  recordAt: (id: number) => unknown,
   freeze?: (value: unknown) => void
 ): FastCommandQueue<S, Root> => {
   const buffer = new CommandBuffer<S>()
   let firstSpawnId = -1
   let lastSpawnId = -1
+
+  const targetId = (target: { readonly id: Entity.EntityId<S, Root> }): Entity.EntityId<S, Root> => {
+    const current = recordAt(target.id)
+    // Missing targets retain the established deferred stale-target semantics.
+    if (current !== undefined && current !== target) throw new Error("Resolve the entity in this runtime before queuing a command")
+    return target.id
+  }
 
   const recordSpawn = (id: number): void => {
     if (firstSpawnId === -1) firstSpawnId = id
@@ -262,7 +270,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
       return id
     },
     insert(target, ...entries) {
-      const entity = typeof target === "object" ? target.id : target
+      const entity = typeof target === "object" ? targetId(target) : target
       if (freeze !== undefined) {
         for (let i = 0; i < entries.length; i++) freeze(entries[i]![1])
       }
@@ -271,7 +279,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     },
     despawn(entity) {
       if (typeof entity === "object") {
-        buffer.push(CmdKind.Despawn, entity.id, undefined, undefined)
+        buffer.push(CmdKind.Despawn, targetId(entity), undefined, undefined)
       } else {
         buffer.push(wasSpawnedThisRun(entity) ? CmdKind.Despawn : CmdKind.DespawnStale, entity, undefined, undefined)
       }
@@ -281,7 +289,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     },
     remove(target, ...descriptors) {
       if (typeof target === "object") {
-        buffer.push(CmdKind.Remove, target.id, descriptors, undefined)
+        buffer.push(CmdKind.Remove, targetId(target), descriptors, undefined)
         return target.id
       }
       buffer.push(wasSpawnedThisRun(target) ? CmdKind.Remove : CmdKind.RemoveStale, target, descriptors, undefined)
@@ -306,4 +314,24 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
       buffer.clear()
     }
   }
+}
+
+
+/** A retained command method must never enqueue work in a later invocation. */
+export const commandView = <S extends Schema.Any, Root>(queue: FastCommandQueue<S, Root>, run: { readonly live: boolean }) => {
+  const check = () => {
+    if (!run.live) throw new Error("Use commands only in the system invocation that supplied them")
+  }
+  const view: Omit<FastCommandQueue<S, Root>, "buffer" | "resetSpawns" | "discard"> = {
+    spawn(draft) { check(); return queue.spawn(draft) },
+    spawnIn(scope, draft) { check(); return queue.spawnIn(scope, draft) },
+    despawn(entity) { check(); queue.despawn(entity) },
+    despawnScope(scope) { check(); queue.despawnScope(scope) },
+    insert(entity, ...entries) { check(); return queue.insert(entity, ...entries) },
+    remove(entity, ...descriptors) { check(); return queue.remove(entity, ...descriptors) },
+    relate(entity, relation, target) { check(); queue.relate(entity, relation, target) },
+    unrelate(entity, relation) { check(); queue.unrelate(entity, relation) },
+    reorderChildren(entity, relation, children) { check(); queue.reorderChildren(entity, relation, children) }
+  }
+  return view
 }
