@@ -1713,15 +1713,17 @@ const makeValidatedRuntime = <
     }
   }
 
-  const beginSystemTransaction = (): void => {
-    world.beginTransaction()
+  // A compiled system without queries or commands cannot access component
+  // pages. Resource, stream and machine journals are still independent.
+  const beginSystemTransaction = (components = true): void => {
+    if (components) world.beginTransaction()
     resourceStore.txId += 1
     resourceStore.dirtyCount = 0
     machineDirtyCount = 0
   }
 
-  const commitSystemTransaction = (): void => {
-    world.commitTransaction()
+  const commitSystemTransaction = (components = true): void => {
+    if (components) world.commitTransaction()
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -1778,8 +1780,8 @@ const makeValidatedRuntime = <
     }
   }
 
-  const rollbackSystemTransaction = (): void => {
-    world.rollbackTransaction()
+  const rollbackSystemTransaction = (components = true): void => {
+    if (components) world.rollbackTransaction()
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -2034,7 +2036,7 @@ const makeValidatedRuntime = <
         if (current._tag !== change.state) {
           return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: change.state, actual: current._tag })
         }
-        const next = Object.assign({ _tag: current._tag }, change.data(current as never))
+        const next = { _tag: current._tag, ...change.data(current as never) }
         if (debugEnabled) deepFreeze(next)
         const tx = resourceStore.txId
         if (machineSavedIn[slot] !== tx) {
@@ -2942,6 +2944,7 @@ const makeValidatedRuntime = <
     readonly hasPauseWhile: boolean
     readonly whenAlwaysFalse: boolean
     readonly hasCommands: boolean
+    readonly needsInvocation: boolean
     readonly hasStreams: boolean
     slot: SystemSlot | undefined
     slotEpoch: number
@@ -3000,6 +3003,7 @@ const makeValidatedRuntime = <
           hasPauseWhile: compiledPause.length > 0,
           whenAlwaysFalse,
           hasCommands: system.spec.commands !== undefined,
+          needsInvocation: system.spec.commands !== undefined || Object.keys(system.spec.queries).length > 0,
           hasStreams: systemHasStreams(system),
           slot: undefined,
           slotEpoch: -1
@@ -3064,27 +3068,27 @@ const makeValidatedRuntime = <
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
     const thisRun = world.advanceTick()
-    beginSystemTransaction()
+    beginSystemTransaction(step.needsInvocation)
     let outcome: Result.Result<unknown, unknown>
-    world.beginRun()
+    if (step.needsInvocation) world.beginRun()
     try {
       outcome = step.system.run(slot.context) ?? succeeded
     } catch (defect) {
       if (!world.cancelExhausted(defect)) {
-        world.endRun()
-        rollbackSystemTransaction()
+        if (step.needsInvocation) world.endRun()
+        rollbackSystemTransaction(step.needsInvocation)
         if (step.hasCommands) slot.commands.discard()
         throw defect
       }
       outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
-    world.endRun()
+    if (step.needsInvocation) world.endRun()
     if (!outcome.ok) {
-      rollbackSystemTransaction()
+      rollbackSystemTransaction(step.needsInvocation)
       if (step.hasCommands) slot.commands.discard()
       return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
     }
-    commitSystemTransaction()
+    commitSystemTransaction(step.needsInvocation)
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
     reader.reverts = undefined
