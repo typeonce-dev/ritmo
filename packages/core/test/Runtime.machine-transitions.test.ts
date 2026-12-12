@@ -276,7 +276,7 @@ describe("unchanged transition batches", () => {
     const runtime = makeRuntime({ _tag: "Lobby" }, { debug: true })
     expect(runtime.tick(Game.Schedule(Queue)).ok).toBe(true)
     const observed: string[] = []
-    const stop = runtime.debug!.observe((event) => {
+    const stop = runtime.debug.observe((event) => {
       if (event.type === "transition") observed.push(event.machine + "/" + event.outcome)
     })
     expect(runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions())).ok).toBe(true)
