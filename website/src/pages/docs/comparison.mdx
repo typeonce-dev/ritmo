@@ -138,8 +138,12 @@ Koota's old handle reports `isAlive() === false`, yet `get` still returns
 the new entity's data. A removed Miniplex entity is an object that keeps
 taking writes, outside the world.
 
-Ritmo never reuses an id. Following one is a lookup, and its type says it
-can fail:
+In Ritmo, despawning the guard leaves its committed id unused for the
+rest of that timeline. A failed system or exit phase releases its spawn
+reservations, so a retry can receive the same numbers. Discard ids from
+failed work and from branches abandoned by rewind or restore.
+
+Looking up the guard by id can fail. The return type makes that explicit.
 
 ```ts twoslash title="follow.ts"
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
