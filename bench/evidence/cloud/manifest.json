@@ -1,0 +1,2568 @@
+{
+  "archiveSHA256": "57b2c683f0f906431bc6d9ddb857fe21cbc0b03e6c9d9e2a1b0e3bcbf0fe94c8",
+  "base": "1423fcf6b6208733ae3154762ac05fa1baff9554",
+  "extraPeers": {
+    "@lastolivegames/becsy": "0.16.1",
+    "piecs": "0.4.0",
+    "wolf-ecs": "2.1.3"
+  },
+  "inputs": {
+    "bench/blind/2/direct.ts.txt": "85f7ca17af6449f2db5cef67460a9dca534f004ba944af8a1d9be0e627fc12fd",
+    "bench/blind/2/ritmo.ts.txt": "cb092affd0c0fdc157554c6ada6e976db77fc8cd2fe99c8f487b5336095ba9bf",
+    "bench/blind/3/direct.ts.txt": "38f4bea443d6f5e9607b578582b031b5b82ee662df413e3198ef5124f3ba5119",
+    "bench/blind/3/ritmo.ts.txt": "23e4db9ae976fe201e1071fc663c1d06c5c33a6668b65b5b17474e1ecff889e1",
+    "bench/blind/4/direct.ts.txt": "1107ae294dbbdc8f5c4ae4e4f09347e309f26a88e5970864d2bc6f606e56d789",
+    "bench/blind/4/ritmo.ts.txt": "99273a1890103a41fca7a511a2453a3f5496fbf080f08dac4e275ff71252f868",
+    "bench/blind/5/direct.ts.txt": "7577dd3d3b7d41770c5146c8ed7bd46b885030dd3a4cd16ce2d575e831bdfe89",
+    "bench/blind/5/ritmo.ts.txt": "1183504ec1606e0affe73872be731dc3270dacf0dd1583cf8fa6e1b1739009ea",
+    "bench/blind/direct.ts.txt": "27ba1fd18156147338048ffb4ba933ebc70e4749fcfc1b9ba91e40dd28a51992",
+    "bench/blind/ritmo.ts.txt": "e8674e2417232cf697a407b0648bd9887a0b419856f7d03b220fd908898c2fd3",
+    "bench/blind/run.py": "8d2780739fb983874d23e0de5a1304f619357e5b11d110df4f68ae19708b913e",
+    "bench/column-proof.mjs": "6a20d6095fccbd4dbdb56b6781b7e06c0255f72965a2c6049c08185b8a20fa17",
+    "bench/column-trials.mjs": "8faeca53a82408d73dd8cb7f28c58d31f30b893074a652dc53e94d08e49fab02",
+    "bench/columns.mjs": "af5f04ac0f79c0995dc728e18b861bde13cc632103b56ccc91334ecb388f5a21",
+    "bench/compare/exchange.py": "d154c055b91852bdc67c054bdb234c8cebc3b1348d035062a66549963b9e0961",
+    "bench/compare/src/bitecs.ts": "10e76581ee27ab9531fddc63678db8e5cf24980e9deb54844fb0bf41e75d67d2",
+    "bench/compare/src/cases.ts": "6ee4682ea6de5878f6952d49e8df9c0a832ba2d90b8f15d5906309caaebec065",
+    "bench/compare/src/exchange.ts": "34b00cb72734c0b652118a806048708726aba705b984fb13d879c9f9b1cad4c4",
+    "bench/compare/src/koota.ts": "fb8890ea7c07b3510f8cc177806f53075b6209dc90d4957e2eb514f80259cbbe",
+    "bench/compare/src/miniplex.ts": "4d2764d33718cddb35a8d523f3fdfcf04a09c66b5a6bb1f19cc153f208e2d52c",
+    "bench/compare/src/movers.ts": "f4bcb326818b152b8bc1ff015de63ac305d5c85dc8c0cc77336ea74d83d54c41",
+    "bench/compare/src/ritmo.ts": "fa1f88201971f1413f7af4076bf984d8130f26e3152e9879d2cc1e633b5bc9d1",
+    "bench/compare/src/run.ts": "8d52188cb123bcf169a207771ac3b70350fbb0407820798b79eeb495d1987921",
+    "bench/demo.mjs": "81fef4ed560fbea3ed6bc48d0cbc2fcc73d7caf5bab5f6525a2e31b58a374780",
+    "bench/diagnostic-report.py": "f2495b049928d702791340aaaeffd56203b54721cb0fd782e07940668ae8f7cf",
+    "bench/diagnostics.py": "1d13c5a986be5e8f929c3c4b42b23a766af63258c12a3e49f1fcd002cfb1342b",
+    "bench/editor.mjs": "22e366cde2cc60002c31e9ddb60712342cbfcd9833544cb2051386c498fa0df7",
+    "bench/evidence/verify-cloud.py": "10683132640361e6759296b8bb04b1ef58cd5bf71660348fcd9ec005cf779a6f",
+    "bench/fragmentation.ts": "9f65c059777b5a3d0436c9f7845fae6adddc5fb3fb6729100d3ea5a9efaca12d",
+    "bench/game-profile.mjs": "456b8a6a021a0942de5ffbc9836f4294e5d2fe1331fc79c1b4c36704d05ee22d",
+    "bench/games/BRIEF.md": "bda49e1b561e4fac02d4df46b57e2610046ac1308989e49cacb366f32f21040d",
+    "bench/games/direct1/game.ts": "48aa5fcdfbd8c0bf6c1676993a5848f0c9da82dc77f5d84b4aada2a618cbe07a",
+    "bench/games/direct2/game.ts": "c9a4d39e5c4566553fd490d40601ab50db15fc51d94d5c984b6365a2730d66bc",
+    "bench/games/direct3/game.ts": "0f49b6fb3f78629ed811fc5a486146d17bd916697afbaf048f484c05385a25f7",
+    "bench/games/direct4/game.ts": "d46ce438aaa361a7bceb3265bca12b876f1460e430900743173e9f38629aa39a",
+    "bench/games/direct5/game.ts": "89252b18e089c37ba7f2333e1c43a3fedfdae440932dbfbc7afaf642b8eeb582",
+    "bench/games/oracle.ts": "4b7e13a85946a853b3c6bfa0cca67581e452eb2100b2105a500f36521849fde8",
+    "bench/games/paired.py": "0fd864cdfd77b24e8e402066b18bb7ee278092c7aa575c7dc78d7856ab5e0309",
+    "bench/games/present.js": "415dd12ae5101dc2780e1c71efe1b30953999d54b057540a6d862402b75f875a",
+    "bench/games/ritmo1/game.ts": "e556f33e933ff02539eed41585b7850437b2f469cb06ca31d5a42870758903d3",
+    "bench/games/ritmo2/game.ts": "093516cfc4346fcfaabf5a8ac0cee2076d66056ac9a65e6684f3ece5e529e54e",
+    "bench/games/ritmo3/game.ts": "4918ad31faa24b5441acaf91c0eaa9bf8e82c31aceb62977048b85a5b914ef01",
+    "bench/games/ritmo4/game.ts": "c669034e50a4eaf89e3dcc45edfe82fad358c2c0d2e898897307c17eb85d1ddd",
+    "bench/games/ritmo5/game.ts": "baeb05d52b27e8227a9cd3167a2607e851863499e8d33145b500994809818db1",
+    "bench/games/run.ts": "33e4fee0c919232c521b9e6370e0b5e05270b72f0ec8e9eef096589efb7d6f92",
+    "bench/games/summary.py": "e13c1a589c7bb994ae2645b003c073c7053e6cbb06d900219f325fe6fd1d696d",
+    "bench/games/tuned/game.ts": "2519988ac6c9d502ebdcf15ad3baa33c8bdb6266059d72c7c9a10feb22a8a148",
+    "bench/heap-census.mjs": "7b3de43e04505bbc8bf5136f35436ca3372d46054ac86a047c9ded4cf04899a5",
+    "bench/inline.mjs": "e22024097e55eb550ba023d82c22ccc0384f0e27addd3566c7fffd32e02bc517",
+    "bench/inline.ts": "74e09ce02fad216e22af5c213d32d2c830ce0a1bf3848a6de807b4b3f4d34d04",
+    "bench/isolated-cases.py": "8f3f4b7f4292577319bb62685da9ceba6ca0d8e4613890e71cf3c1a9985b6308",
+    "bench/machine-caller.mjs": "629a5f3b28c7cd32531ad7cb1376776a219a349ebcac63387473a17e382ad5ee",
+    "bench/memory.ts": "1a784322698c2e24cb9db58bff03735aeb33fef861b5518eb4ab09da57977d35",
+    "bench/paired-report.py": "03c198dcf5109daf193589efad0754fd9df91adcc23fbcec96a3a72665bc5d15",
+    "bench/paired.py": "b900892be5742e035ba09bf3ff9745a8ba20414190f450a56a57f6cf238b1fbc",
+    "bench/peers.mjs": "bfca6d81919809c840ec201ffdc0fb13ca4beec5b3250fc97fc554104e69083d",
+    "bench/present-report.py": "5e1e1ca84114066aee9ac98b3b620951719c29a089caef0159a15382442f2d3e",
+    "bench/present.mjs": "fe566a35b04a1d46ecdaaea3316519bc0e9fb33ebf888034e0e3d7381050e2e9",
+    "bench/race.py": "7172437b7a5f0a990bd546415f283de63a400305c35caf09b422b044d97cf407",
+    "bench/race.ts": "eb1b67972eaec46e965d8e933c43ee82e0d4ca365c8718d59ca6d84ce282221b",
+    "bench/retained.ts": "2d7b77b1bb218cb81337ddf71f41de390bce2605d8aea43c8023ea05a0f54bb8",
+    "bench/scale.py": "e469e5ffaf9ef274848c7eed5345e742a743b9178d53485358a71af911ca2774",
+    "bench/system-chromium.mjs": "153d2c45c058955551eb76970f5a4f98fa6ab55fb2bbac08dc7e5f68fcee8889",
+    "bench/top-down.py": "2fd7c3f9b4b0fe5a44ad9c6aff83acc4b122c2b3ff8095916402fcabc07c3128",
+    "bench/trace.py": "57d7b9df1be94ffd2ad25813f1db2388f78030ef2b411840bb4ee792c02966bf",
+    "bench/trial-report.py": "bbb2246966478cbe70f9290350fc1cd19c163bafb8c63bb8c6af4cf787a1bb46",
+    "bench/type-proof.py": "aa5766ac7772c6c346c59247c842d3d2b10a62dff9de3a5762980b28a48fdae5",
+    "pnpm-lock.yaml": "f41733a833aca82c13e1704aafe0674de5054d37e8bc42188bf76a9b77d43e62"
+  },
+  "main": "6b11bbd84b11c93845ae78525b15281db0378808",
+  "peers": {
+    "bitecs": "0.4.0",
+    "koota": "0.6.6",
+    "miniplex": "2.0.0"
+  },
+  "results": {
+    "compiler/legend.json": {
+      "cmd": "",
+      "sha256": "71da376e2666d3ec90d0f2e4718ff273f626121e6302abf3a5b3f4998c3d56e2"
+    },
+    "compiler/trace.json": {
+      "cmd": "",
+      "sha256": "58b5e66e318d475ba10c35c53de66ce33dd4d9aaf4644d5e7b553808daccb9ad"
+    },
+    "cutover/against.cmd": {
+      "cmd": "10:46:46 pnpm bench --against /workspace/base --warn-types\n0 10:48:17\n",
+      "sha256": "2e6da7c9ca5cf787984a2ccdd1d71f6ca3dfa1885814b3debbac47c2237e4454"
+    },
+    "cutover/against.err": {
+      "cmd": "10:46:46 pnpm bench --against /workspace/base --warn-types\n0 10:48:17\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/against.out": {
+      "cmd": "10:46:46 pnpm bench --against /workspace/base --warn-types\n0 10:48:17\n",
+      "sha256": "98183e600f21f31c1f617dcbe9bc0626dc714bdc59499582cc62114411061898"
+    },
+    "cutover/all-blind.cmd": {
+      "cmd": "10:49:34 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 10:50:08\n",
+      "sha256": "4521b5c28c764e955ec13027f4bafdce3b9df98f2cf5e81ff577dd210548800a"
+    },
+    "cutover/all-blind.err": {
+      "cmd": "10:49:34 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 10:50:08\n",
+      "sha256": "9bbf3cf23327f215168a5815e1b125504c0283e91d2281926a708a943e077a40"
+    },
+    "cutover/all-blind.out": {
+      "cmd": "10:49:34 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 10:50:08\n",
+      "sha256": "8d2f11effd6706ce7fb1ae758aecaaa3e64581c2b284cb99959e6cb12af0acb3"
+    },
+    "cutover/bench.cmd": {
+      "cmd": "10:45:29 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/cutover/bench.json\n0 10:46:46\n",
+      "sha256": "feef9ac678dd90df26650bd689f3a2c57e497690524604ab29bd0e47f2024945"
+    },
+    "cutover/bench.err": {
+      "cmd": "10:45:29 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/cutover/bench.json\n0 10:46:46\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/bench.json": {
+      "cmd": "10:45:29 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/cutover/bench.json\n0 10:46:46\n",
+      "sha256": "ff19dac9ad70d9efbaf2536b0ad9e80bd21a87ccff5d4b84dea151eeda7db1d4"
+    },
+    "cutover/bench.out": {
+      "cmd": "10:45:29 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/cutover/bench.json\n0 10:46:46\n",
+      "sha256": "a775db1d42c62209bcb229078f852293cf20c6a1301ec361b0e58fcb061c37ca"
+    },
+    "cutover/blind-summary.cmd": {
+      "cmd": "10:50:08 python3 bench/trial-report.py ritmo direct\n0 10:50:08\n",
+      "sha256": "0c3bb6f4bc877cc0892ee94eab290c380e5edf608535db0b38afe61018a0104c"
+    },
+    "cutover/blind-summary.err": {
+      "cmd": "10:50:08 python3 bench/trial-report.py ritmo direct\n0 10:50:08\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/blind-summary.out": {
+      "cmd": "10:50:08 python3 bench/trial-report.py ritmo direct\n0 10:50:08\n",
+      "sha256": "4377b166af3b3ac241e8eda682e4f58716912f3f51a33a253a1b7f32299160be"
+    },
+    "cutover/blind3-summary.cmd": {
+      "cmd": "10:50:16 python3 bench/trial-report.py ritmo direct\n0 10:50:16\n",
+      "sha256": "34b11778f9efa6d6e709aeaa654102f12575267dd2c73c7af0a52e6b806f4a2b"
+    },
+    "cutover/blind3-summary.err": {
+      "cmd": "10:50:16 python3 bench/trial-report.py ritmo direct\n0 10:50:16\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/blind3-summary.out": {
+      "cmd": "10:50:16 python3 bench/trial-report.py ritmo direct\n0 10:50:16\n",
+      "sha256": "15a1edaf66d6cbf2eab7533a5e6fa8ab88369c2acc83338d158409fbe16aec02"
+    },
+    "cutover/blind3.cmd": {
+      "cmd": "10:50:08 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 3\n0 10:50:16\n",
+      "sha256": "e5cbe9a27bd24f584deeeefcb90155c14c0fbd2a0041f34044d778704555d9ff"
+    },
+    "cutover/blind3.err": {
+      "cmd": "10:50:08 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 3\n0 10:50:16\n",
+      "sha256": "ad32b77cfabd0a26498c92f47c28041a9f26ef3de06b49cd965ba11e1cedc150"
+    },
+    "cutover/blind3.out": {
+      "cmd": "10:50:08 python3 bench/blind/run.py /workspace/ritmo/.bench/cutover/typeonce-ritmo-0.29.0.tgz 3\n0 10:50:16\n",
+      "sha256": "0766ad78eac2b0a18127d44ba0036649bc3c3b50533ee4775be6c247843ba90d"
+    },
+    "cutover/browser-repeat.cmd": {
+      "cmd": "10:53:21 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 10:53:50\n",
+      "sha256": "3bdb129fa58bd6dfe2517f591cfcdaef2593e4c6da271e394ab2a24ba5e6bef6"
+    },
+    "cutover/browser-repeat.err": {
+      "cmd": "10:53:21 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 10:53:50\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/browser-repeat.out": {
+      "cmd": "10:53:21 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 10:53:50\n",
+      "sha256": "9a4f75e0745f228d63aa06336d2080fc16f0665aaea7e14580503151e9b97ec1"
+    },
+    "cutover/browser-report.cmd": {
+      "cmd": "10:53:50 python3 bench/trial-report.py\n0 10:53:50\n",
+      "sha256": "f2475e257a9c4a3f0fccfb2e16b965e1c5d37be787b1c66e094bbe91d5ec8f56"
+    },
+    "cutover/browser-report.err": {
+      "cmd": "10:53:50 python3 bench/trial-report.py\n0 10:53:50\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/browser-report.out": {
+      "cmd": "10:53:50 python3 bench/trial-report.py\n0 10:53:50\n",
+      "sha256": "1c1b702df147ac00bc5c5020b280fd195b8e0d4a7eec805919dca1521947e6cc"
+    },
+    "cutover/build.cmd": {
+      "cmd": "10:44:18 pnpm build\n0 10:44:21\n",
+      "sha256": "d77de1edcf34e513c39149045ce84e1a2daad4a0d2f02aae9088f00b076fb8da"
+    },
+    "cutover/build.err": {
+      "cmd": "10:44:18 pnpm build\n0 10:44:21\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/build.out": {
+      "cmd": "10:44:18 pnpm build\n0 10:44:21\n",
+      "sha256": "6cfbb2b8411528bba914bb227199f514b11870c1134b59f0661a964b08eedb27"
+    },
+    "cutover/census-base.cmd": {
+      "cmd": "10:07:37 node bench/heap-census.mjs ../base 1000000\n0 10:07:51\n",
+      "sha256": "0f5bf5e3a73782ba43bb13d67cdf8c1daf2594b16962ba77c09eeefa88876a9b"
+    },
+    "cutover/census-base.err": {
+      "cmd": "10:07:37 node bench/heap-census.mjs ../base 1000000\n0 10:07:51\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/census-base.out": {
+      "cmd": "10:07:37 node bench/heap-census.mjs ../base 1000000\n0 10:07:51\n",
+      "sha256": "c5e58a657cf01319af4ce26e2231938f47dae7e84354873d02d0e9ae076e79ff"
+    },
+    "cutover/census-candidate.cmd": {
+      "cmd": "10:07:22 node bench/heap-census.mjs . 1000000\n0 10:07:37\n",
+      "sha256": "cec0b8dc0ffe3bd8269fabcc33fe610027034a2a89de996703aba86f94ab87fe"
+    },
+    "cutover/census-candidate.err": {
+      "cmd": "10:07:22 node bench/heap-census.mjs . 1000000\n0 10:07:37\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/census-candidate.out": {
+      "cmd": "10:07:22 node bench/heap-census.mjs . 1000000\n0 10:07:37\n",
+      "sha256": "9e4df24b2c28fbe710d77d06d17a1ab5d27bc100857d702215002e064c2ac8f6"
+    },
+    "cutover/census-lint.cmd": {
+      "cmd": "10:05:09 pnpm exec oxlint --disable-nested-config bench/heap-census.mjs\n0 10:05:09\n",
+      "sha256": "d2bd173c1b1f5444b9d41a1de858fb58f87a3c9279f5c80b4d4b4f074500a120"
+    },
+    "cutover/census-lint.err": {
+      "cmd": "10:05:09 pnpm exec oxlint --disable-nested-config bench/heap-census.mjs\n0 10:05:09\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/census-lint2.cmd": {
+      "cmd": "10:07:20 pnpm exec oxlint --disable-nested-config bench/heap-census.mjs\n0 10:07:21\n",
+      "sha256": "0657a2b1d9163b8d27029cb62f9e0d1df6a3cd8a7016bc424e284e0fe16fbd0d"
+    },
+    "cutover/census-lint2.err": {
+      "cmd": "10:07:20 pnpm exec oxlint --disable-nested-config bench/heap-census.mjs\n0 10:07:21\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/census-proof.cmd": {
+      "cmd": "10:07:21 node bench/heap-census.mjs . 10000\n0 10:07:22\n",
+      "sha256": "07bd59b80b8e9777a6b21f804ebb51f8523da2548767d75316c45b7f3a7c9202"
+    },
+    "cutover/census-proof.err": {
+      "cmd": "10:07:21 node bench/heap-census.mjs . 10000\n0 10:07:22\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/census-proof.out": {
+      "cmd": "10:07:21 node bench/heap-census.mjs . 10000\n0 10:07:22\n",
+      "sha256": "6f2e7f91f8e25f5878a63d0017212a942b1094c0926afc3ede902e4d7cb719a7"
+    },
+    "cutover/census-smoke.cmd": {
+      "cmd": "10:05:09 node bench/heap-census.mjs . 10000\n1 10:05:10\n",
+      "sha256": "38036d2bf6d23b65b00198cbcfceb2873726f9f5ad6eb0357d9be5a21975979f"
+    },
+    "cutover/census-smoke.err": {
+      "cmd": "10:05:09 node bench/heap-census.mjs . 10000\n1 10:05:10\n",
+      "sha256": "26888ee12f2d09281b73b491de998938ac68181f27061983be7734fa9ca6e785"
+    },
+    "cutover/check.cmd": {
+      "cmd": "10:41:56 pnpm run check\n0 10:44:18\n",
+      "sha256": "8fd8cea6d628adc04207f1ec0fcfbaeeeab475d41e4d1f34e530f82405abcd28"
+    },
+    "cutover/check.err": {
+      "cmd": "10:41:56 pnpm run check\n0 10:44:18\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "cutover/check.out": {
+      "cmd": "10:41:56 pnpm run check\n0 10:44:18\n",
+      "sha256": "b30fc983bb595dc302decca57d2ca3c5229fdcbdcdd31eea85171ef94a75ab17"
+    },
+    "cutover/column-proof.cmd": {
+      "cmd": "10:41:54 node --import ./bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:41:56\n",
+      "sha256": "b1c7470b54da45121f25e187ca1b35fa49ce7676ae86f47a7c8c3ba59a1bca42"
+    },
+    "cutover/column-proof.err": {
+      "cmd": "10:41:54 node --import ./bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:41:56\n",
+      "sha256": "535de0037725e10ca1e44ed3851483904304b8cf16e0c081b01ac6f80ede3ed7"
+    },
+    "cutover/column-proof.out": {
+      "cmd": "10:41:54 node --import ./bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:41:56\n",
+      "sha256": "2921a60f4a02e6d8a8c388542077328eb775daa6d33d8d5d4e04b84175bf2629"
+    },
+    "cutover/columns.cmd": {
+      "cmd": "10:50:32 node bench/column-trials.mjs 100000 6 180\n0 10:51:26\n",
+      "sha256": "885cacf113da996ae80d65ae664b1c1a0d1e09636b2315980f58cf2c5ae9ff9e"
+    },
+    "cutover/columns.err": {
+      "cmd": "10:50:32 node bench/column-trials.mjs 100000 6 180\n0 10:51:26\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/columns.out": {
+      "cmd": "10:50:32 node bench/column-trials.mjs 100000 6 180\n0 10:51:26\n",
+      "sha256": "192f36804ac82a7914354f7219a1b6ee7d82403f08e57a89f85edefb73bef530"
+    },
+    "cutover/demos.cmd": {
+      "cmd": "10:50:22 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:50:32\n",
+      "sha256": "76cdf7eedb5cf244e3770e4d5d246befbb6fe1c81b54226e5670f956a484af8c"
+    },
+    "cutover/demos.err": {
+      "cmd": "10:50:22 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:50:32\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/demos.out": {
+      "cmd": "10:50:22 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:50:32\n",
+      "sha256": "511201a9c163f06edfba4a6bb774d9c38bf39f74f456105849d4ec3e9bd146d0"
+    },
+    "cutover/field-1.cmd": {
+      "cmd": "10:53:51 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:55\n",
+      "sha256": "2ea30f38a284b65f148c47283c24c5a5848604f4899e6222b3d9603155fdc522"
+    },
+    "cutover/field-1.err": {
+      "cmd": "10:53:51 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:55\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-1.out": {
+      "cmd": "10:53:51 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:55\n",
+      "sha256": "6c8c8ba5e8248ed9e76be31fb443d1d0396e03db28d0f4c4c1f384414d1c4d85"
+    },
+    "cutover/field-2.cmd": {
+      "cmd": "10:53:55 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:59\n",
+      "sha256": "b93e11dc2e6092917748d41fe9edb43a554b1fb375981bda314c96228b39f128"
+    },
+    "cutover/field-2.err": {
+      "cmd": "10:53:55 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-2.out": {
+      "cmd": "10:53:55 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:53:59\n",
+      "sha256": "7e8d57fa366da6390ac9013bd6d1d63e890768c1bac651e8b1e1d9e163df4f30"
+    },
+    "cutover/field-3.cmd": {
+      "cmd": "10:53:59 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:03\n",
+      "sha256": "20bd7cc4004e82052f4972b132f992d831da818e6aff720d788a930826c81646"
+    },
+    "cutover/field-3.err": {
+      "cmd": "10:53:59 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:03\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-3.out": {
+      "cmd": "10:53:59 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:03\n",
+      "sha256": "269e25fbaaab59b92c6fd2678eed8c02655ac0288e7cd6d8c7364f044d7ca23a"
+    },
+    "cutover/field-4.cmd": {
+      "cmd": "10:54:03 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:07\n",
+      "sha256": "7dc62b71f643b39668290f8eeaa62e8b3ab650af9151790a6edbca66dca9767f"
+    },
+    "cutover/field-4.err": {
+      "cmd": "10:54:03 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:07\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-4.out": {
+      "cmd": "10:54:03 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:07\n",
+      "sha256": "550cc6ffb978d56d51a5e4aa41cf297a12466b02e75000249d597d2bc345525c"
+    },
+    "cutover/field-5.cmd": {
+      "cmd": "10:54:07 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:11\n",
+      "sha256": "0b15315262b0d7595b0c67e2ce0587fd9d86638c38b4431d3b66a4252d9b229b"
+    },
+    "cutover/field-5.err": {
+      "cmd": "10:54:07 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:11\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-5.out": {
+      "cmd": "10:54:07 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:11\n",
+      "sha256": "7fea273dca321819fb46e604e3358c8e0773a74586152b8d6d3fb122597906dc"
+    },
+    "cutover/field-6.cmd": {
+      "cmd": "10:54:11 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:15\n",
+      "sha256": "fc5f2faf4b6de65b20153e330bd8a51912d42f063f760ca15b463549dced7097"
+    },
+    "cutover/field-6.err": {
+      "cmd": "10:54:11 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:15\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/field-6.out": {
+      "cmd": "10:54:11 node --expose-gc --import tsx bench/collective.ts 100000 1200\n0 10:54:15\n",
+      "sha256": "d05564e4b10b067698c4e39f372a4b4433f2cadafc6440e71c536abe40f475ac"
+    },
+    "cutover/games.cmd": {
+      "cmd": "10:48:43 python3 bench/games/paired.py ../base\n0 10:49:33\n",
+      "sha256": "60fa3a0e153dc9635051dc128824e45340cb99e01b5289a1df33a119c06102f5"
+    },
+    "cutover/games.err": {
+      "cmd": "10:48:43 python3 bench/games/paired.py ../base\n0 10:49:33\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/games.out": {
+      "cmd": "10:48:43 python3 bench/games/paired.py ../base\n0 10:49:33\n",
+      "sha256": "3c41a6ce7d37130a3477ff49b76450ed2108d6f52f3611e27bec8492eb12dde9"
+    },
+    "cutover/github-runtime.json": {
+      "cmd": "",
+      "sha256": "51ce04016ec60aa81de095bdc3b94fed5ae563163f25356107b9b2da46a3f9dc"
+    },
+    "cutover/isolated-fixed-summary.cmd": {
+      "cmd": "10:57:29 python3 bench/trial-report.py\n0 10:57:30\n",
+      "sha256": "e9617b9dab370629c8ba242a52cdc220167c3081d2ab3e4807edde379f386137"
+    },
+    "cutover/isolated-fixed-summary.err": {
+      "cmd": "10:57:29 python3 bench/trial-report.py\n0 10:57:30\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/isolated-fixed-summary.out": {
+      "cmd": "10:57:29 python3 bench/trial-report.py\n0 10:57:30\n",
+      "sha256": "055a3067b5bc506583ba57a16c791642b60d0b71b2a08dc9305a4dd32a4d0f1e"
+    },
+    "cutover/isolated-fixed.cmd": {
+      "cmd": "10:56:05 python3 bench/isolated-cases.py ../base\n0 10:57:29\n",
+      "sha256": "232f41eb29f85728795d70361eb0145b7efdeb0a082ada1aeeeb76093fac50b2"
+    },
+    "cutover/isolated-fixed.err": {
+      "cmd": "10:56:05 python3 bench/isolated-cases.py ../base\n0 10:57:29\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/isolated-fixed.out": {
+      "cmd": "10:56:05 python3 bench/isolated-cases.py ../base\n0 10:57:29\n",
+      "sha256": "bcf635313b823cf10e88eec4b9da22816912434d701f35a52cacce67a807e1a9"
+    },
+    "cutover/isolated-summary.cmd": {
+      "cmd": "10:55:43 python3 bench/trial-report.py\n1 10:55:43\n",
+      "sha256": "7beeb5c4abe5ab32f9116ca454d41108e98612b41ff6fd3f2faf57b9dc5b7e67"
+    },
+    "cutover/isolated-summary.err": {
+      "cmd": "10:55:43 python3 bench/trial-report.py\n1 10:55:43\n",
+      "sha256": "8526c232825a22793462b8794e1b7eccfe97da3b43c16d3e64182d3e3312018d"
+    },
+    "cutover/isolated.cmd": {
+      "cmd": "10:54:18 python3 bench/isolated-cases.py ../base\n0 10:55:43\n",
+      "sha256": "49d48b852b015a20f58bd071387d9d3055b6735da3dd202e2ba9528b8e41434d"
+    },
+    "cutover/isolated.err": {
+      "cmd": "10:54:18 python3 bench/isolated-cases.py ../base\n0 10:55:43\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/isolated.out": {
+      "cmd": "10:54:18 python3 bench/isolated-cases.py ../base\n0 10:55:43\n",
+      "sha256": "f73e3ca1033cec60209451b1e1c9415b7af90925a781e04b4ab69d96d16f8858"
+    },
+    "cutover/keyboard.cmd": {
+      "cmd": "10:52:06 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 10:53:16\n",
+      "sha256": "aefa320d38bedca490ddc1e318ff773a1c6f2b14d4d53fea6c1a0ce0e6a51047"
+    },
+    "cutover/keyboard.err": {
+      "cmd": "10:52:06 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 10:53:16\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "cutover/keyboard.out": {
+      "cmd": "10:52:06 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 10:53:16\n",
+      "sha256": "760ef722b23bef7fe08c270f85d74be74cc353c210a82a11a381c81cf8531ccb"
+    },
+    "cutover/movers.json": {
+      "cmd": "",
+      "sha256": "fd5951aadf147e550ecf67c448174300c33565363941acc302dac8b75dbb1f66"
+    },
+    "cutover/pack-core.cmd": {
+      "cmd": "10:49:33 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/cutover\n0 10:49:34\n",
+      "sha256": "b88f239165088b3b4a2e16c5353c063511e65e915dee36e9f7ae78d2e3edc103"
+    },
+    "cutover/pack-core.err": {
+      "cmd": "10:49:33 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/cutover\n0 10:49:34\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/pack-core.out": {
+      "cmd": "10:49:33 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/cutover\n0 10:49:34\n",
+      "sha256": "6962de3931a10405592c984238d10a4442f0a2f3a12191c9f89c6a0e76354feb"
+    },
+    "cutover/pack.cmd": {
+      "cmd": "10:44:21 pnpm pack:check\n0 10:44:47\n",
+      "sha256": "b2a4a1ceff3f19a545784f03f03ff5071973f403a8c02ee98f7ce03304a0120a"
+    },
+    "cutover/pack.err": {
+      "cmd": "10:44:21 pnpm pack:check\n0 10:44:47\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/pack.out": {
+      "cmd": "10:44:21 pnpm pack:check\n0 10:44:47\n",
+      "sha256": "58fde786bce71f7b99fd7af011e7bbe47749e01923a4dfeda4d990d6ab9b2664"
+    },
+    "cutover/peers.cmd": {
+      "cmd": "10:51:26 pnpm bench:compare --json /workspace/ritmo/.bench/cutover/peers.json\n0 10:52:06\n",
+      "sha256": "335b9d263a9bb49f51e4a6526a1070101390d017537c361bb3fc54813b2ab15a"
+    },
+    "cutover/peers.err": {
+      "cmd": "10:51:26 pnpm bench:compare --json /workspace/ritmo/.bench/cutover/peers.json\n0 10:52:06\n",
+      "sha256": "a8998711fa7a9c2b11444e2a6ec5a0367e87c1cd88400d7752fdef5784acc1fa"
+    },
+    "cutover/peers.json": {
+      "cmd": "10:51:26 pnpm bench:compare --json /workspace/ritmo/.bench/cutover/peers.json\n0 10:52:06\n",
+      "sha256": "ae35e1d4d61f703e18e3afff78c1fb8d3c840ef9e3bcde0267b3f9fbd375979a"
+    },
+    "cutover/peers.out": {
+      "cmd": "10:51:26 pnpm bench:compare --json /workspace/ritmo/.bench/cutover/peers.json\n0 10:52:06\n",
+      "sha256": "cfd6861da8288ca21f4dd572e0b1d571555543758e685c72e6da7efe94f25556"
+    },
+    "cutover/proof.cmd": {
+      "cmd": "10:50:16 python3 bench/type-proof.py\n0 10:50:20\n",
+      "sha256": "fdaed5e688d37df3bbc074f5c1057822b092970b5a0ac1d9492066f04ef8a6ad"
+    },
+    "cutover/proof.err": {
+      "cmd": "10:50:16 python3 bench/type-proof.py\n0 10:50:20\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/proof.out": {
+      "cmd": "10:50:16 python3 bench/type-proof.py\n0 10:50:20\n",
+      "sha256": "9ea3f680f6ed7e012f36cae77483b4ecf6cf218e0dbab7fd4285c62497a58a6d"
+    },
+    "cutover/replay.cmd": {
+      "cmd": "10:50:20 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:50:22\n",
+      "sha256": "a0d47eadaf808627b5ee2319e9ef411e5fc9094270df9686f8f72342aecf05ec"
+    },
+    "cutover/replay.err": {
+      "cmd": "10:50:20 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:50:22\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/replay.out": {
+      "cmd": "10:50:20 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:50:22\n",
+      "sha256": "2a0b0aef96a18ba161ecc31098c578ae8becde2a51806eb67e99b34b4ab382a6"
+    },
+    "cutover/site.cmd": {
+      "cmd": "10:44:47 pnpm --dir website build\n0 10:45:29\n",
+      "sha256": "c6dc087b6aedb5ba9b3fb5507ede35540e01312a8c2182dcd84051a83a6729fb"
+    },
+    "cutover/site.err": {
+      "cmd": "10:44:47 pnpm --dir website build\n0 10:45:29\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/summary.cmd": {
+      "cmd": "10:49:33 python3 bench/games/summary.py\n0 10:49:33\n",
+      "sha256": "e6ea80d5637c6a46e9e8f6aac2c0f7e1e90c6553e3d70ac8018ac023ba63d10d"
+    },
+    "cutover/summary.err": {
+      "cmd": "10:49:33 python3 bench/games/summary.py\n0 10:49:33\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/summary.out": {
+      "cmd": "10:49:33 python3 bench/games/summary.py\n0 10:49:33\n",
+      "sha256": "a5eac1a1538567fae8bfe6b4cedc48b5820941bf6e93a96e857112e8b5e1bd9c"
+    },
+    "cutover/trace.cmd": {
+      "cmd": "10:48:17 python3 bench/trace.py ../base 24\n0 10:48:43\n",
+      "sha256": "97e0ac2a2184f8ad25f815afa8efae2cb7672d1d6053ade92ae7ead5bbc65bc0"
+    },
+    "cutover/trace.err": {
+      "cmd": "10:48:17 python3 bench/trace.py ../base 24\n0 10:48:43\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cutover/trace.out": {
+      "cmd": "10:48:17 python3 bench/trace.py ../base 24\n0 10:48:43\n",
+      "sha256": "15e741e997472ccc23509ef4e6a8ccc86f0628d2a0e977614d1274da4d68c52f"
+    },
+    "delivery/22-check.cmd": {
+      "cmd": "09:11:28 pnpm run check\n0 09:14:10\n",
+      "sha256": "a365b680ff179ce5f5439d9319b80e535ace3e035905042c54f4f4defa953f80"
+    },
+    "delivery/22-check.out": {
+      "cmd": "09:11:28 pnpm run check\n0 09:14:10\n",
+      "sha256": "cd5bb38f61401920c02765a1c121d6893ddb96c4b370c85a599f7222cdc32019"
+    },
+    "delivery/22-main.err": {
+      "cmd": "09:14:36 pnpm bench --against /workspace/ci-main --warn-types\n0 09:16:19\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "delivery/22-main.out": {
+      "cmd": "09:14:36 pnpm bench --against /workspace/ci-main --warn-types\n0 09:16:19\n",
+      "sha256": "0ef7daeac1af4d294776bb7bbbfaa22e8cef135f98c44d4356fd050d846215ee"
+    },
+    "delivery/22-pack.out": {
+      "cmd": "09:14:10 pnpm pack:check\n0 09:14:36\n",
+      "sha256": "4a6ed214ca567aede85725f8c353e241588a047819dbfae7bb012ca8fff87f38"
+    },
+    "delivery/against.err": {
+      "cmd": "09:33:07 pnpm bench --against /workspace/base --warn-types\n0 09:34:40\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "delivery/against.out": {
+      "cmd": "09:33:07 pnpm bench --against /workspace/base --warn-types\n0 09:34:40\n",
+      "sha256": "db3605a206fe8cc63b65046591646dae677272b427fe33f70f62d50354acf462"
+    },
+    "delivery/all-blind.out": {
+      "cmd": "",
+      "sha256": "217c6ec53586f2fb7ff37bb69a3420cae795f04cbde955b5d124ca892753aba7"
+    },
+    "delivery/bench.json": {
+      "cmd": "09:30:10 pnpm bench --compare .bench/start/before.json --json .bench/delivery/bench.json\n0 09:31:30\n",
+      "sha256": "08c0a4e70aa154ba6ca0f7f75dc71b8719ed3311294725a3714a452f56fa7b9e"
+    },
+    "delivery/blind-summary.out": {
+      "cmd": "09:39:45 python3 bench/trial-report.py ritmo direct\n0 09:39:45\n",
+      "sha256": "cd7544738b6de3a91834386be741aeef7ed311fa87316d0576c44e95f2638d3c"
+    },
+    "delivery/blind.out": {
+      "cmd": "09:37:13 python3 bench/blind/run.py .bench/delivery/typeonce-ritmo-0.29.0.tgz\n0 09:37:20\n",
+      "sha256": "3e4cebd4ef364ebeafb0242827fc5e788e3063e0d33b65550dac0ab479a360c5"
+    },
+    "delivery/checkpoint.out": {
+      "cmd": "09:02:47 pnpm bench --filter checkpoint/numeric\n0 09:02:52\n",
+      "sha256": "fa22e6baff200ed1f0cb0bd546c399df7c9b29fff2e2a1700bfa450b39c14ab5"
+    },
+    "delivery/checksum-1.out": {
+      "cmd": "09:37:04 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:06\n",
+      "sha256": "527138d680ed1a0c3c536a3d40cf8de5b93c6926896437e0018973a88b6e879b"
+    },
+    "delivery/checksum-2.out": {
+      "cmd": "09:37:06 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:07\n",
+      "sha256": "51521c355c50671d0d7a784312b0af6c0005d3f30c57c60445978287f2e6d8ce"
+    },
+    "delivery/checksum-3.out": {
+      "cmd": "09:37:07 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:08\n",
+      "sha256": "e6524e055354d83186b76b668e40ec0c8b4b358e3d3564ec1da8ef5470942e65"
+    },
+    "delivery/checksum-4.out": {
+      "cmd": "09:37:08 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:10\n",
+      "sha256": "7d5b98fb778b67a69ea8813862a2446fe146fef72e609fbcdf98d223c6e137a2"
+    },
+    "delivery/checksum-5.out": {
+      "cmd": "09:37:10 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:11\n",
+      "sha256": "6ed30bc01b961197ab93bb3c0fec2873cc3002ef01cef23fd7fe756b156b2408"
+    },
+    "delivery/checksum-6.out": {
+      "cmd": "09:37:11 node --import tsx bench/checksum-differential.ts /workspace/base\n0 09:37:12\n",
+      "sha256": "4c537b7eaca2b3d634554278adb3014975c99ade11110605518bad3478866a1e"
+    },
+    "delivery/churn.out": {
+      "cmd": "09:37:26 node --import tsx bench/churn.ts 125000 60\n0 09:37:31\n",
+      "sha256": "c66cce411d30e6708b6d6751c613042c18a9bb29a7f7299eba104be8fb20e41c"
+    },
+    "delivery/collective.out": {
+      "cmd": "09:37:24 node --expose-gc --import tsx bench/collective.ts 100000 300\n0 09:37:25\n",
+      "sha256": "a0d98ad7f48283abdf58236fb54fc543ab534f45699594344e5bb38a2c0f9ae0"
+    },
+    "delivery/column-proof.err": {
+      "cmd": "09:37:20 node --import ./bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 09:37:22\n",
+      "sha256": "535de0037725e10ca1e44ed3851483904304b8cf16e0c081b01ac6f80ede3ed7"
+    },
+    "delivery/column-proof.out": {
+      "cmd": "09:37:20 node --import ./bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 09:37:22\n",
+      "sha256": "2921a60f4a02e6d8a8c388542077328eb775daa6d33d8d5d4e04b84175bf2629"
+    },
+    "delivery/complete-build.cmd": {
+      "cmd": "09:01:36 pnpm build\n0 09:01:39\n",
+      "sha256": "97bb7feab08c8cfce239c294b8239660811ceaec7d2bd7f09e7e574361818413"
+    },
+    "delivery/complete-pack.out": {
+      "cmd": "09:01:39 pnpm pack:check\n0 09:02:05\n",
+      "sha256": "58fde786bce71f7b99fd7af011e7bbe47749e01923a4dfeda4d990d6ab9b2664"
+    },
+    "delivery/complete-site.cmd": {
+      "cmd": "09:02:05 pnpm --dir website build\n0 09:02:47\n",
+      "sha256": "1e04dbe4bde3d1e7c0c74427fa4bff4cc0432a8f430d9115e228504f74c79c91"
+    },
+    "delivery/complete.cmd": {
+      "cmd": "08:59:17 pnpm run check\n0 09:01:36\n",
+      "sha256": "84cbb4d3f5fad72ba4249708aaabd1c9dac48f8e46a9cbc9f6648b6058febe2e"
+    },
+    "delivery/complete.out": {
+      "cmd": "08:59:17 pnpm run check\n0 09:01:36\n",
+      "sha256": "47dbe6d0ca367a5d6d316372517f57235e7c89c44f384f09a9f8757627cd10d0"
+    },
+    "delivery/diagnostics-summary.out": {
+      "cmd": "10:20:59 python3 bench/diagnostic-report.py\n0 10:20:59\n",
+      "sha256": "9cce6e7aea5ffd88c92f31c9e84eff69997d3e011e5f714f27162370b70d3fe2"
+    },
+    "delivery/diagnostics.out": {
+      "cmd": "10:19:40 python3 bench/diagnostics.py\n0 10:20:59\n",
+      "sha256": "aa022f3579e2230a76251e8d801dba1e2f9bb772b8b380075a3f048fa36e6529"
+    },
+    "delivery/expired-after.out": {
+      "cmd": "08:57:48 pnpm vitest run packages/core/test/Runtime.checkpoint.test.ts packages/core/test/Runtime.transform-callbacks.test.ts packages/core/test/World.pages.test.ts\n0 08:57:49\n",
+      "sha256": "b24fe65277020de56443ad2f60ff75c9229a4d902b9d6ce9f0b8bec27f07da83"
+    },
+    "delivery/expired-before.err": {
+      "cmd": "08:57:19 pnpm vitest run packages/core/test/Runtime.checkpoint.test.ts\n1 08:57:21\n",
+      "sha256": "b038ab2e905640e9df5518d089a38e676dac75afe18266baa697eb48acd5894a"
+    },
+    "delivery/extra.out": {
+      "cmd": "09:10:56 python3 bench/compare/exchange.py\n0 09:11:13\n",
+      "sha256": "ea13a25f6646cf9766e0e0b16602babb89049c74fa3aa0d89705bd8d1d4beadc"
+    },
+    "delivery/fragment-ritmo-cull.out": {
+      "cmd": "09:07:55 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull\n0 09:07:55\n",
+      "sha256": "ee2e08380399d59c3235e735a639431bd11395e4bd8cb2590c7ce1a9ac6c4037"
+    },
+    "delivery/fragment-ritmo-rewind.out": {
+      "cmd": "09:07:54 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind\n0 09:07:55\n",
+      "sha256": "a8b6bffe44b86a4d81ba97ffcf170132fad81919c74c03b808a261f03146892c"
+    },
+    "delivery/fragment-slab-cull.out": {
+      "cmd": "09:07:57 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull\n0 09:07:58\n",
+      "sha256": "9c81d8558bc4d8a27ce21d66a41611636e9df86e445846c146941113a2f7fa85"
+    },
+    "delivery/fragment-slab-rewind.out": {
+      "cmd": "09:07:55 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind\n0 09:07:57\n",
+      "sha256": "78d474c2fbb45a51b31f468cb5b0c0166993a2bc20761c9a6ceae57b8c907bcd"
+    },
+    "delivery/fragment-ungrouped-cull.out": {
+      "cmd": "09:10:18 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull\n0 09:10:19\n",
+      "sha256": "68960e35234863b3c9acfd5b2a3a2cf5b1cbea2761bdc2c7f40122bbfac30a3d"
+    },
+    "delivery/fragment-ungrouped-rewind.out": {
+      "cmd": "09:10:19 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind\n0 09:10:21\n",
+      "sha256": "4bc702190d14a8fa83db380d88e56a6cd3c6693ec1f0f9b1113d83cf86a5008b"
+    },
+    "delivery/games.out": {
+      "cmd": "09:34:40 python3 bench/games/paired.py ../base\n0 09:35:32\n",
+      "sha256": "eaa42fd11b153f6e068d9bafa4555a25c5b9056c52722f757d6a0fddbe09f873"
+    },
+    "delivery/gate.err": {
+      "cmd": "09:31:30 pnpm bench:check\n1 09:33:07\n",
+      "sha256": "3911ecb87536ecc017d47fa150b9d1ca12c5ea00cfd08f8ec94724c006e232b1"
+    },
+    "delivery/gate.out": {
+      "cmd": "09:31:30 pnpm bench:check\n1 09:33:07\n",
+      "sha256": "02874e1e511995cf15a4ecefb58279de7eaab3cfea45654b391cddc262d1c0e4"
+    },
+    "delivery/github-runtime.json": {
+      "cmd": "",
+      "sha256": "06f287ed5f5517e1b8b36786f9c88ac0131bc859545ebe9b0553668a7563d384"
+    },
+    "delivery/held.out": {
+      "cmd": "09:37:31 python3 bench/scale.py --sizes 125003 750000 --trials 2 --frames 180 --modes ritmo-inline-number ritmo-scaled-number bitecs-number direct\n0 09:37:52\n",
+      "sha256": "3d1a02a5e556d60151e2374800b577c8adee8c0e576d9e578bf07d700a244d68"
+    },
+    "delivery/history-0.out": {
+      "cmd": "10:23:44 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 0\n0 10:23:45\n",
+      "sha256": "5553fe830a1045027724bb63b75a4921a2f4cec225352e87e376c0b0aef4127f"
+    },
+    "delivery/history-1.out": {
+      "cmd": "10:23:45 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 1\n0 10:23:48\n",
+      "sha256": "e7acaa2db25334c643b140ad45b7f390c07d67a1b676b63e1b0c253cd5c93fb1"
+    },
+    "delivery/history-16.out": {
+      "cmd": "10:23:50 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 10:23:52\n",
+      "sha256": "145faffc13cbb94c48f1f8e5f010a975dce04aa8bbdedc05ba8f75399eac8eb3"
+    },
+    "delivery/history-4.out": {
+      "cmd": "10:23:48 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 4\n0 10:23:50\n",
+      "sha256": "2eaed5f70144d2c3d5fd8a0e8d76f6c6365dbdb9a14203d9819efbc81c6656d3"
+    },
+    "delivery/indexed.out": {
+      "cmd": "09:38:23 python3 bench/scale.py --base ../experiment --sizes 100000 --trials 6 --frames 180 --modes ritmo-number ritmo-object\n0 09:39:12\n",
+      "sha256": "ae0ef60821b60eb61278c729b226b5441c37034170278a6153e95ebab229a4e8"
+    },
+    "delivery/inline-fixed.cmd": {
+      "cmd": "09:04:30 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 09:05:01\n",
+      "sha256": "431db086b3267c8c4064e29a6930346497d84c3b93b7e132fc804f9054360b1f"
+    },
+    "delivery/inline-fixed.out": {
+      "cmd": "09:04:30 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 09:05:01\n",
+      "sha256": "90279fd4fea27909486abaacb23d4ca0e32593367bdc9b11d173d4cbd2bc27d4"
+    },
+    "delivery/long.out": {
+      "cmd": "10:23:52 python3 bench/scale.py --sizes 100000 --trials 6 --frames 1200 --modes ritmo-scaled-number ritmo-inline-number bitecs-number direct\n0 10:24:12\n",
+      "sha256": "2ec182d708b997a13b3b58d0bb4c6cf6b540e51489036d10e09a66438dc8a637"
+    },
+    "delivery/memory.out": {
+      "cmd": "09:03:54 node --expose-gc --import tsx bench/memory.ts 1000000 180 ritmo-scaled-number 0\n0 09:03:58\n",
+      "sha256": "704db7c554bf24d1d1a0806dd6762fb206caf99cf79791d3b7c004348d5d13d7"
+    },
+    "delivery/million-controls.out": {
+      "cmd": "10:24:12 python3 bench/scale.py --sizes 1000000 --trials 6 --frames 360 --modes ritmo-scaled-number bitecs-number direct\n0 10:25:03\n",
+      "sha256": "926570b244b2af61390e5dfad7a002ca92cb4e77d061b450fe5eb3a8e7114e19"
+    },
+    "delivery/million.cmd": {
+      "cmd": "09:02:52 python3 bench/scale.py --base ../base --sizes 1000000 --trials 6 --frames 360 --modes ritmo-scaled-number\n0 09:03:54\n",
+      "sha256": "fd2817e17ff5cc8e263ec9a3805f8adfe33e07e989eff1f6c59793978608ce9c"
+    },
+    "delivery/million.out": {
+      "cmd": "09:02:52 python3 bench/scale.py --base ../base --sizes 1000000 --trials 6 --frames 360 --modes ritmo-scaled-number\n0 09:03:54\n",
+      "sha256": "738795502097b997a933f9d3adeb0cf6ef39edb29faa0d93e73cb7f394e18548"
+    },
+    "delivery/movers.json": {
+      "cmd": "",
+      "sha256": "e563a4d6dde5d0e6f300767eebf4b2d9803ea49c1c5dba4ec531b7e895b64346"
+    },
+    "delivery/nested-observer-after.out": {
+      "cmd": "09:16:23 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts packages/core/test/Runtime.checkpoint.test.ts packages/core/test/World.pages.test.ts\n0 09:16:24\n",
+      "sha256": "79f89324bffa0bb2c7697c804c75e779df933d38071fd3337f7d33def84cd2e0"
+    },
+    "delivery/nested-observer-before.err": {
+      "cmd": "09:16:21 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts\n1 09:16:23\n",
+      "sha256": "c64cc94e048393a9704b860b71bb55d1b0b021c7e331d8b7b397e55d1c67b163"
+    },
+    "delivery/observer-before.err": {
+      "cmd": "09:14:30 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts\n1 09:14:32\n",
+      "sha256": "11e8a5d9f94b923c08a65f7d3f41f7c7c07c826371ba6dde59839e264159404c"
+    },
+    "delivery/paired-report.out": {
+      "cmd": "09:07:43 python3 bench/paired-report.py\n0 09:07:43\n",
+      "sha256": "c06cf9bc311a5cd5ae602fb653fb956833b64ff1720f1b91a702b067c5b03aea"
+    },
+    "delivery/paired.out": {
+      "cmd": "09:05:32 python3 bench/paired.py ../base\n0 09:07:43\n",
+      "sha256": "8ea808e739264eedefc8691f193334cab3a0cc79f8d32576844a2c8644d5030d"
+    },
+    "delivery/peers.json": {
+      "cmd": "09:36:25 pnpm bench:compare --json .bench/delivery/peers.json\n0 09:37:04\n",
+      "sha256": "3f2e89fbbb80905425d66fe79be9bd3d6e113e1d5c58bc0a5fd85eae56a57a90"
+    },
+    "delivery/persistence.out": {
+      "cmd": "09:37:25 node --expose-gc --import tsx bench/persistence.ts 10000 300\n0 09:37:26\n",
+      "sha256": "45d586cbd2652609a28e0f013b49da8cd0e17d0be1ccb14c656fb09cb9ab1a32"
+    },
+    "delivery/present-0.out": {
+      "cmd": "10:02:59 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 direct1,ritmo1 26911\n0 10:05:10\n",
+      "sha256": "4e4aafcac9f97e26394a2c82d67f6915b334ce6c0b4d19dd21c69aa75ae82e12"
+    },
+    "delivery/present-1.out": {
+      "cmd": "10:05:10 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 ritmo1,direct1 18713\n0 10:07:51\n",
+      "sha256": "663b929ed87172ae5d917d2e32e7afb72cf6c4a3345e04957097cd8df1dcab60"
+    },
+    "delivery/present-2.out": {
+      "cmd": "10:07:51 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 ritmo1,direct1 53117\n0 10:11:14\n",
+      "sha256": "5c7e13f3f4799090bc186ca85e9192e9d12b9f1a8661a018713dd25c1b84e3b4"
+    },
+    "delivery/present-3.out": {
+      "cmd": "10:11:14 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 direct1,ritmo1 37243\n0 10:13:23\n",
+      "sha256": "32f173e86eca590aea6ba85bdd09eee2563193e4a7c054bb2d51eb6d021d6c4f"
+    },
+    "delivery/present-4.out": {
+      "cmd": "10:13:23 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 ritmo1,direct1 5431\n0 10:15:33\n",
+      "sha256": "a1c04ec34632ee3abd59082d3cb94b6692e5315abd3028ee1a6145d922f74232"
+    },
+    "delivery/present-5.out": {
+      "cmd": "10:15:33 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 1200 direct1,ritmo1 61879\n0 10:17:42\n",
+      "sha256": "ff4143008b42ec6ae16559f990c87de3ae5ed2cb0390101e91bf27fb21639b27"
+    },
+    "delivery/present-report.out": {
+      "cmd": "10:17:52 python3 bench/present-report.py .bench/delivery/present-0.out .bench/delivery/present-1.out .bench/delivery/present-2.out .bench/delivery/present-3.out .bench/delivery/present-4.out .bench/delivery/present-5.out\n0 10:17:52\n",
+      "sha256": "d34712c820ec4bcbf5323b4800d3233d9b392914cb9e8f72186358cb0b0b9c3c"
+    },
+    "delivery/proof.out": {
+      "cmd": "09:05:29 python3 bench/type-proof.py\n0 09:05:32\n",
+      "sha256": "9ea3f680f6ed7e012f36cae77483b4ecf6cf218e0dbab7fd4285c62497a58a6d"
+    },
+    "delivery/race.out": {
+      "cmd": "09:38:14 python3 bench/race.py ../base\n0 09:38:23\n",
+      "sha256": "f5f0265e81f5926246103238bdb06c2f0260be0fa5c04da7e9fcd57612d43a04"
+    },
+    "delivery/recycle-long.cmd": {
+      "cmd": "09:11:13 node --expose-gc --import tsx bench/recycle.ts 100000\n0 09:11:28\n",
+      "sha256": "325d8bdccb1a727f7fa1bf364e2519fda1273097d8f517446cb8ad1edd0618f1"
+    },
+    "delivery/recycle-long.out": {
+      "cmd": "09:11:13 node --expose-gc --import tsx bench/recycle.ts 100000\n0 09:11:28\n",
+      "sha256": "a1bc97e91adf2390da864240bd61d6590a11b2c3d28f11d5b092075ee334b345"
+    },
+    "delivery/recycle.out": {
+      "cmd": "09:37:22 node --expose-gc --import tsx bench/recycle.ts 10000\n0 09:37:24\n",
+      "sha256": "8c93647810a08da6fb50e0290a30c38fa0698107e93e777d00e0095a48e4c0de"
+    },
+    "delivery/replay.out": {
+      "cmd": "09:07:43 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 09:07:45\n",
+      "sha256": "2a0b0aef96a18ba161ecc31098c578ae8becde2a51806eb67e99b34b4ab382a6"
+    },
+    "delivery/retained-after.out": {
+      "cmd": "08:57:49 node --expose-gc --import tsx bench/retained.ts 50000 128\n0 08:57:50\n",
+      "sha256": "1b978a865d92b2106e94e2698987fee42da4bfa9f534db188c5c111fe833084a"
+    },
+    "delivery/retained-before.out": {
+      "cmd": "08:57:21 node --expose-gc --import tsx bench/retained.ts 50000 128\n0 08:57:22\n",
+      "sha256": "fde81038f47bd5a89df0ddf55b30886d73f064cdfe6590d7f191cb912347ae5a"
+    },
+    "delivery/retained-long.out": {
+      "cmd": "08:57:50 node --expose-gc --import tsx bench/retained.ts 50000 1280\n0 08:57:51\n",
+      "sha256": "aac91e5f3577199ddaa27f2e01acb5466ca7b7ba11bb16fe086a1b9900e02380"
+    },
+    "delivery/scale-fixed.out": {
+      "cmd": "09:03:58 python3 bench/scale.py --base ../base --sizes 100000 --trials 6 --frames 360 --modes ritmo-inline-number ritmo-scaled-number ritmo-transform-number\n0 09:04:30\n",
+      "sha256": "2ef45e0b56183cbf92e64438cdff6db5c99f9840803b1ae661798f901374b6e0"
+    },
+    "delivery/smoke.out": {
+      "cmd": "10:17:52 node --import ./bench/system-chromium.mjs bench/present.mjs chromium 120 ritmo1,direct1,direct2,ritmo2,ritmo3,direct3,direct4,ritmo4,ritmo5,direct5,tuned 41717\n0 10:19:40\n",
+      "sha256": "0ced0a8e7c0440adf82d2df1cb85e20b4516993dbff503873ed4fe2f3b531205"
+    },
+    "delivery/submissions.sha256": {
+      "cmd": "",
+      "sha256": "a661095e67f7ab900bf7874faaaedadb27f4915bf37d86a1460b7a5d43a2b5cf"
+    },
+    "delivery/summary.out": {
+      "cmd": "09:35:32 python3 bench/games/summary.py\n0 09:35:32\n",
+      "sha256": "a6849dbafc43837cb3f74358fd91c4bbbb89a9cdd629c54f9812a20fb720740c"
+    },
+    "delivery/sweep.out": {
+      "cmd": "10:20:59 python3 bench/scale.py\n0 10:23:44\n",
+      "sha256": "eaa92add3d46622121fd1772239eea40038096b5cfdd6f0fdfcb60249b4ef8b6"
+    },
+    "delivery/trace.out": {
+      "cmd": "09:05:01 python3 bench/trace.py ../base 24\n0 09:05:29\n",
+      "sha256": "15e741e997472ccc23509ef4e6a8ccc86f0628d2a0e977614d1274da4d68c52f"
+    },
+    "experiments/Runtime.ts.patch": {
+      "cmd": "",
+      "sha256": "cd7334633413bfc472252a206c6fb771b919bbedc0720259aae98e1119b193b4"
+    },
+    "experiments/bind-report.out": {
+      "cmd": "10:02:59 python3 bench/trial-report.py\n0 10:02:59\n",
+      "sha256": "8844f83c34729d96d4bea5b40e468e18227f279b4e4b0a12f5fd969f6e43c1b1"
+    },
+    "experiments/bind.mjs": {
+      "cmd": "10:02:50 node .bench/experiments/bind.mjs\n0 10:02:59\n",
+      "sha256": "b4140c51262d137d495118ad8e8c10805484f8e0d8bf6a02916b2cf959bcd3bf"
+    },
+    "experiments/bind.out": {
+      "cmd": "10:02:50 node .bench/experiments/bind.mjs\n0 10:02:59\n",
+      "sha256": "93578ccd0fe4aaf02d4603df5324bf4b2257a557a2563146eae1b2fb766d81d3"
+    },
+    "experiments/bind.patch": {
+      "cmd": "10:02:50 node .bench/experiments/bind.mjs\n0 10:02:59\n",
+      "sha256": "df70879e8d32e9be0cc6b1edca0ed80f61088d5a25b8bec4fd02b3c92f169a7f"
+    },
+    "experiments/commit-general-games-report.out": {
+      "cmd": "10:41:54 python3 bench/trial-report.py\n0 10:41:54\n",
+      "sha256": "ed21e0ee9594dc30b6e0affdf5705028151d68ecadbaaa2716fafb637b536c61"
+    },
+    "experiments/commit-general-games.out": {
+      "cmd": "10:41:46 node .bench/experiments/bind.mjs\n0 10:41:54\n",
+      "sha256": "77d4e09c2f40e01b3d1bd7f9ab3d1c0b9e05ca9f29d6ef4d5aeede216af44814"
+    },
+    "experiments/commit-general-report.out": {
+      "cmd": "10:41:46 python3 bench/trial-report.py base candidate\n0 10:41:46\n",
+      "sha256": "9d7f18df7b201d10262b8645010c21e55c47109af9abf09f3717fb634968672c"
+    },
+    "experiments/commit-general.out": {
+      "cmd": "10:40:57 python3 bench/scale.py --base ../experiment --sizes 100000 --trials 6 --frames 360 --modes ritmo-object\n0 10:41:46\n",
+      "sha256": "12fb8762ed0e010e0e9c41075dd36e886fd2f716c802adc92894de6af2a7ffe5"
+    },
+    "experiments/commit-general.patch": {
+      "cmd": "10:40:57 python3 bench/scale.py --base ../experiment --sizes 100000 --trials 6 --frames 360 --modes ritmo-object\n0 10:41:46\n",
+      "sha256": "94aa065a5a92eba9f2ce1859edf55da1aecd54197ed52d1505bba11c97b34c09"
+    },
+    "experiments/crowd-0-ritmo.out": {
+      "cmd": "08:58:24 node --import tsx bench/games/run.ts ritmo1 0\n0 08:58:25\n",
+      "sha256": "6578afea8d2cccb17e7e58d2ba720950c02c8ac9e0a62988776aeaecf5b24047"
+    },
+    "experiments/crowd-0-slab.out": {
+      "cmd": "08:58:25 node --import tsx bench/games/run.ts ritmo1 0\n0 08:58:26\n",
+      "sha256": "cf81bb7e1feb004a915b11046acac0946c7f460f998582dce4a1fb7fc9ed6c28"
+    },
+    "experiments/crowd-1-ritmo.out": {
+      "cmd": "08:58:27 node --import tsx bench/games/run.ts ritmo1 1\n0 08:58:28\n",
+      "sha256": "07609ac3b8016e78c4a8efeab7958b14e7af66ead3bd4bcac00cc94a3f755894"
+    },
+    "experiments/crowd-1-slab.out": {
+      "cmd": "08:58:27 node --import tsx bench/games/run.ts ritmo1 1\n0 08:58:27\n",
+      "sha256": "b22af90716e26e6e802c041283b5d4ed34ccd5fad98a21968bc2debd3a123e3c"
+    },
+    "experiments/crowd-2-ritmo.out": {
+      "cmd": "08:58:23 node --import tsx bench/games/run.ts ritmo1 2\n0 08:58:24\n",
+      "sha256": "4eac9721ac03a2a87482357ff587be7b2f1156a434f45845001394907ad3c4f1"
+    },
+    "experiments/crowd-2-slab.out": {
+      "cmd": "08:58:23 node --import tsx bench/games/run.ts ritmo1 2\n0 08:58:23\n",
+      "sha256": "7fdaecfdfb5577095273273c8d3cf680bd9c8f1b7a345253e11a6bf7ab23ebe5"
+    },
+    "experiments/crowd-3-ritmo.out": {
+      "cmd": "08:58:26 node --import tsx bench/games/run.ts ritmo1 3\n0 08:58:26\n",
+      "sha256": "eb78a268abe6f3588fb35ab0a85587ef03e2ae2728d64993e489cd8ace9df0d5"
+    },
+    "experiments/crowd-3-slab.out": {
+      "cmd": "08:58:26 node --import tsx bench/games/run.ts ritmo1 3\n0 08:58:27\n",
+      "sha256": "0c5e100d05a92fbc2b9f6f2ebc0970f87753e12a29f3fc2b020cc23ac51dd8c5"
+    },
+    "experiments/crowd-4-ritmo.out": {
+      "cmd": "08:58:29 node --import tsx bench/games/run.ts ritmo1 4\n0 08:58:29\n",
+      "sha256": "5bb2b1aff181e54b196329da97a1b559a3f5c1f4878718f38c4951b076a3db19"
+    },
+    "experiments/crowd-4-slab.out": {
+      "cmd": "08:58:28 node --import tsx bench/games/run.ts ritmo1 4\n0 08:58:29\n",
+      "sha256": "504aade76b8e3d61e97506f426073828d9b4861f226440b52640280e8083e48c"
+    },
+    "experiments/crowd-5-ritmo.out": {
+      "cmd": "08:58:29 node --import tsx bench/games/run.ts ritmo1 5\n0 08:58:30\n",
+      "sha256": "cbc7eb7e8625358708b8e37d9564ed8d5d827e4dd38523b7eba478fa809255d2"
+    },
+    "experiments/crowd-5-slab.out": {
+      "cmd": "08:58:30 node --import tsx bench/games/run.ts ritmo1 5\n0 08:58:31\n",
+      "sha256": "1eb3923a7e3fbd412b485e939af6d157cdee27f7f09de1f4edfff6fdbcf6ecda"
+    },
+    "experiments/crowd.patch": {
+      "cmd": "",
+      "sha256": "e7fd57e3a2f06b7e1da2d79ee10b4deded5a04c73149cfbcd0555a4ff552e22e"
+    },
+    "experiments/crowd2-0-ritmo.out": {
+      "cmd": "08:58:57 node --import tsx bench/games/run.ts ritmo1 0\n0 08:58:58\n",
+      "sha256": "627ed582fcc14002880804adc5721c27adf9f84323a2a73bdb75f929da1a644e"
+    },
+    "experiments/crowd2-0-slab.out": {
+      "cmd": "08:58:58 node --import tsx bench/games/run.ts ritmo1 0\n0 08:58:58\n",
+      "sha256": "85ac2e6d5f5d36fe1f7a070b51c81f5155c7a0d5dd40faf34b237b3d1eb5a8db"
+    },
+    "experiments/crowd2-1-ritmo.out": {
+      "cmd": "08:59:00 node --import tsx bench/games/run.ts ritmo1 1\n0 08:59:01\n",
+      "sha256": "5881deb2635c1e5e12e91a4273fed9e339c7cbffb274e480579f5bb75948b3f3"
+    },
+    "experiments/crowd2-1-slab.out": {
+      "cmd": "08:58:59 node --import tsx bench/games/run.ts ritmo1 1\n0 08:59:00\n",
+      "sha256": "ff0fd8b2e0468813cb9e48a2624c05e9c642fd3dc51c4064175d7d0c3ea5fae0"
+    },
+    "experiments/crowd2-2-ritmo.out": {
+      "cmd": "08:58:56 node --import tsx bench/games/run.ts ritmo1 2\n0 08:58:57\n",
+      "sha256": "685b327bb89f19f1f45eb6faa0ba664bf9b342c27ca8fb8250252a89947aaff6"
+    },
+    "experiments/crowd2-2-slab.out": {
+      "cmd": "08:58:55 node --import tsx bench/games/run.ts ritmo1 2\n0 08:58:56\n",
+      "sha256": "5af3700647a9cfc136b4a732f8985411a53a1e46909255faff631ac02e058c41"
+    },
+    "experiments/crowd2-3-ritmo.out": {
+      "cmd": "08:58:58 node --import tsx bench/games/run.ts ritmo1 3\n0 08:58:59\n",
+      "sha256": "963af2a51a528aa6d68758df01811504d1d4b200377ae6426486d0c4e074f87b"
+    },
+    "experiments/crowd2-3-slab.out": {
+      "cmd": "08:58:59 node --import tsx bench/games/run.ts ritmo1 3\n0 08:58:59\n",
+      "sha256": "54d693cea5047cd5712aff490aa5a75686261d0b030b5ec36755ebe2219ff007"
+    },
+    "experiments/crowd2-4-ritmo.out": {
+      "cmd": "08:59:01 node --import tsx bench/games/run.ts ritmo1 4\n0 08:59:02\n",
+      "sha256": "4bdbd9623a328a7e56792eb0186f5ae0aba0b644d7e3d9a962b6ae29465a506e"
+    },
+    "experiments/crowd2-4-slab.out": {
+      "cmd": "08:59:01 node --import tsx bench/games/run.ts ritmo1 4\n0 08:59:01\n",
+      "sha256": "55a1c6e571b3b33603ceacfaf65ccea1bac05933a550b1523e7252552e647e71"
+    },
+    "experiments/crowd2-5-ritmo.out": {
+      "cmd": "08:59:02 node --import tsx bench/games/run.ts ritmo1 5\n0 08:59:03\n",
+      "sha256": "8749a626c3344bae4f8790ef1f553d0acc30e688a5ab358ca474cd224dc15706"
+    },
+    "experiments/crowd2-5-slab.out": {
+      "cmd": "08:59:03 node --import tsx bench/games/run.ts ritmo1 5\n0 08:59:03\n",
+      "sha256": "06d1e97b460a269bdaafa0df90aa7f946c0855f2c0c652bf31e8e00f57f6eb97"
+    },
+    "experiments/crowd2.patch": {
+      "cmd": "",
+      "sha256": "2eb650976b4924759ab8f612b104cf858f3ef099fa4b68691c84971a76c49c58"
+    },
+    "experiments/dense.patch": {
+      "cmd": "",
+      "sha256": "aa60e23e379415c346d2618dfa49f30584d0215f4b00399a2609f82b97a2d809"
+    },
+    "experiments/history-0-ritmo.out": {
+      "cmd": "08:52:32 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:52:35\n",
+      "sha256": "434dadb57ce66c013a67e3725075ee71dcc30177e32f4cbdecdbd562a50be8db"
+    },
+    "experiments/history-0-slab.out": {
+      "cmd": "08:52:38 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:52:40\n",
+      "sha256": "ec3152425ddbc594ed0906f7c70d037153a75c013c3dd53811cba6a166d0f63c"
+    },
+    "experiments/history-1-ritmo.out": {
+      "cmd": "08:52:48 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:52:51\n",
+      "sha256": "9c4363cf8345d540b43d79d16107d502c09c91f5ce9d4043202c845af72f2716"
+    },
+    "experiments/history-1-slab.out": {
+      "cmd": "08:52:43 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:52:45\n",
+      "sha256": "41e6df603f8ea340fb30f825b4e896db265214cb786b7b071475d8a7bb3e479a"
+    },
+    "experiments/history-2-ritmo.out": {
+      "cmd": "08:52:58 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:00\n",
+      "sha256": "2af22380de53a9c362adb3a0f7ee766a0839a2662be323c4bec9999550af982d"
+    },
+    "experiments/history-2-slab.out": {
+      "cmd": "08:52:53 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:52:55\n",
+      "sha256": "646994308c37e313c37926e81ec0ac1818728d7ef6a42f570ee02ca3d9a67008"
+    },
+    "experiments/history-3-ritmo.out": {
+      "cmd": "08:53:03 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:06\n",
+      "sha256": "b2db3baff92b83a7734dccfc5ba605392c3daf8f7040bc6d3ab3641d0307bb10"
+    },
+    "experiments/history-3-slab.out": {
+      "cmd": "08:53:09 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:11\n",
+      "sha256": "1a74e6ae7a568156dac3f669ddc6ccea0b4535b2951f066c8f8832d36f0f1f16"
+    },
+    "experiments/history-4-ritmo.out": {
+      "cmd": "08:53:19 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:22\n",
+      "sha256": "b00fb478a4691171b7a4aba6b2476259c66ab7979b96c4191177e40918d533c4"
+    },
+    "experiments/history-4-slab.out": {
+      "cmd": "08:53:14 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:16\n",
+      "sha256": "7287cd8eaefc870edb8412807a9986ea298f825396edf0e71eeaa55d926838c8"
+    },
+    "experiments/history-5-ritmo.out": {
+      "cmd": "08:53:25 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:27\n",
+      "sha256": "c06959dbdcccbc2b1df1355ba6b41e8d37a063cc0349a66b086f3c644c646377"
+    },
+    "experiments/history-5-slab.out": {
+      "cmd": "08:53:30 node --expose-gc --import tsx bench/memory.ts 100000 180 ritmo-inline-number 16\n0 08:53:32\n",
+      "sha256": "3587f6edb7c78e74048fac73e6ce56dff5c0c019b368339c1d02a5b3bd3ea433"
+    },
+    "experiments/indexed.patch": {
+      "cmd": "",
+      "sha256": "7c9751d81f10d7ed5b0ba7d8edb9e7e21e0823914d7a001d70f1fd870a6b1317"
+    },
+    "experiments/machine-0-ritmo.out": {
+      "cmd": "08:52:29 node --import tsx --input-type=module -\n0 08:52:32\n",
+      "sha256": "0f76a9d12379c6faccf82f3f60666486967ad58aaabb7cfd7ac04a5c45511d0a"
+    },
+    "experiments/machine-0-slab.out": {
+      "cmd": "08:52:35 node --import tsx --input-type=module -\n0 08:52:38\n",
+      "sha256": "04a710f574c246c39eae87de1e01f4aa2b3e1a380f84fa1c729a2f9d1ab858e9"
+    },
+    "experiments/machine-1-ritmo.out": {
+      "cmd": "08:52:45 node --import tsx --input-type=module -\n0 08:52:48\n",
+      "sha256": "e646b70182ed852573648ac9195209d8ca6f85f4e1c1120ba090f45d06b76161"
+    },
+    "experiments/machine-1-slab.out": {
+      "cmd": "08:52:40 node --import tsx --input-type=module -\n0 08:52:43\n",
+      "sha256": "c09e3c41ed912722c6c3b60c2aa79bb8c55a2e18bdda19fad24b4f628bb3c968"
+    },
+    "experiments/machine-2-ritmo.out": {
+      "cmd": "08:52:55 node --import tsx --input-type=module -\n0 08:52:58\n",
+      "sha256": "dbeaa8b00f9273b96a902c5b49e251b0dd980f81da975f004668bfca8a6b9ee6"
+    },
+    "experiments/machine-2-slab.out": {
+      "cmd": "08:52:51 node --import tsx --input-type=module -\n0 08:52:53\n",
+      "sha256": "05180806fb1bf24188e7ff7424262ded8c3b3598e8ccf857f0f735f8bf3bb228"
+    },
+    "experiments/machine-3-ritmo.out": {
+      "cmd": "08:53:00 node --import tsx --input-type=module -\n0 08:53:03\n",
+      "sha256": "b97bf033f7a2a45ddcb538c6560209b7e3cbbf38c8f3cb3fd4dfd693cb70553e"
+    },
+    "experiments/machine-3-slab.out": {
+      "cmd": "08:53:06 node --import tsx --input-type=module -\n0 08:53:09\n",
+      "sha256": "7ddee22cc9b0718ac81c6d4b54a9a88202e253928fe328a1f9ccad2a44457bc3"
+    },
+    "experiments/machine-4-ritmo.out": {
+      "cmd": "08:53:16 node --import tsx --input-type=module -\n0 08:53:19\n",
+      "sha256": "78ca5ae688820265689f818444536294b8e85e70a3e3f7b0451b9ecd8b1f9f0b"
+    },
+    "experiments/machine-4-slab.out": {
+      "cmd": "08:53:11 node --import tsx --input-type=module -\n0 08:53:14\n",
+      "sha256": "67fc582dd532b8ae50ad08f15a4cc0ce0ab8a890aa3065618fe341457607b439"
+    },
+    "experiments/machine-5-ritmo.out": {
+      "cmd": "08:53:22 node --import tsx --input-type=module -\n0 08:53:25\n",
+      "sha256": "6e9fa43940bcea5bd47f660444a24ef92339573080dde47ba01fac6247eb1943"
+    },
+    "experiments/machine-5-slab.out": {
+      "cmd": "08:53:27 node --import tsx --input-type=module -\n0 08:53:30\n",
+      "sha256": "387816333d6060ae74e659ec1ef4315051025380439f4b5aa2f45ca9ba7777c8"
+    },
+    "experiments/machine.mjs": {
+      "cmd": "",
+      "sha256": "1e0b9a693e01ad20bd498856800b9356c1012f42f53325e0990faa3fc7498450"
+    },
+    "experiments/observer.patch": {
+      "cmd": "",
+      "sha256": "4db989cfa46ed60ccc7059df27323949246a6482a93b84f5a81f85a6a1533802"
+    },
+    "experiments/requests-gate.err": {
+      "cmd": "09:41:08 pnpm bench --check --filter top-down\n0 09:41:14\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "experiments/requests-gate.out": {
+      "cmd": "09:41:08 pnpm bench --check --filter top-down\n0 09:41:14\n",
+      "sha256": "0f551a84400b364908c1f2d763700b5953350cd73e7aa59704527a29a7d721f6"
+    },
+    "experiments/requests-report.out": {
+      "cmd": "09:41:07 python3 ../ritmo/bench/trial-report.py\n0 09:41:08\n",
+      "sha256": "78c8652b1a25f7ec181c3a3c198532282315e8e56d2da986b1f25525645fc8bf"
+    },
+    "experiments/requests.out": {
+      "cmd": "09:40:57 python3 ../ritmo/bench/top-down.py ../ritmo\n0 09:41:07\n",
+      "sha256": "636f58513be58697be670c0da3e0d69f961f4f9363b63d7dcfe6dcc4a3851534"
+    },
+    "experiments/requests.patch": {
+      "cmd": "09:40:57 python3 ../ritmo/bench/top-down.py ../ritmo\n0 09:41:07\n",
+      "sha256": "2912578913baa2887eba4fbf5ba06385c9000a87071c0696ef6fb6d73a1fe93b"
+    },
+    "experiments/slab.patch": {
+      "cmd": "",
+      "sha256": "89a97bb23a69b10cc71a21d6869fb52c15993dcc128ac250c21da4235c10719f"
+    },
+    "experiments/template-census.out": {
+      "cmd": "10:10:01 node bench/heap-census.mjs ../experiment 1000000\n0 10:10:15\n",
+      "sha256": "5d5171df4a1044e405cbf513ecef5fe962f0c2f59b5a59dd82572dc628b95598"
+    },
+    "experiments/template-games-report.out": {
+      "cmd": "10:11:14 python3 bench/trial-report.py\n0 10:11:14\n",
+      "sha256": "6d59b10a901c2287be46b6e4471c8645a5cace5f28c1f28031b5312ab6e6bfdf"
+    },
+    "experiments/template-games.mjs": {
+      "cmd": "10:11:05 node .bench/experiments/bind.mjs\n0 10:11:14\n",
+      "sha256": "b4140c51262d137d495118ad8e8c10805484f8e0d8bf6a02916b2cf959bcd3bf"
+    },
+    "experiments/template-games.out": {
+      "cmd": "10:11:05 node .bench/experiments/bind.mjs\n0 10:11:14\n",
+      "sha256": "fcec2c955bd2fa29897e2309784f517b9a4f675d513e5dac535c99f7cc9670c0"
+    },
+    "experiments/template-report.out": {
+      "cmd": "10:11:05 python3 bench/trial-report.py base candidate\n0 10:11:05\n",
+      "sha256": "678343a73cee45317261d71152345281f01946a0f9cacc2e2e029e2e8e176e1b"
+    },
+    "experiments/template.out": {
+      "cmd": "10:10:15 python3 bench/scale.py --base ../experiment --sizes 100000 --trials 6 --frames 180 --modes ritmo-number ritmo-scaled-number ritmo-object\n0 10:11:05\n",
+      "sha256": "bf5e11db8d75075ac2556e671076db646d29273f35bbbb2210d3c0d9f2a9c86f"
+    },
+    "experiments/template.patch": {
+      "cmd": "10:10:15 python3 bench/scale.py --base ../experiment --sizes 100000 --trials 6 --frames 180 --modes ritmo-number ritmo-scaled-number ritmo-object\n0 10:11:05\n",
+      "sha256": "09ad5e1a04755ce28bd46eab080e1866705b88b91f62e22a768f843f0a1052be"
+    },
+    "experiments/trim-32.out": {
+      "cmd": "09:12:10 node --expose-gc --import tsx bench/fragmentation.ts 262144 32 cull\n0 09:12:11\n",
+      "sha256": "9b34e7db6725200d2d02056495189a26b63fe56b04cbfc666cb305f1d5b1b573"
+    },
+    "experiments/trim-512.out": {
+      "cmd": "09:12:09 node --expose-gc --import tsx bench/fragmentation.ts 262144 512 cull\n0 09:12:10\n",
+      "sha256": "4b107a23782da24c15d16cd93bb598b190548672aec5e136f6e9197e2f6d9377"
+    },
+    "experiments/trim-8192.out": {
+      "cmd": "09:12:08 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull\n0 09:12:09\n",
+      "sha256": "fb58469f50ffd33709b36ccbb22d5ee9ca7bd1d83d72a036e3be66b2eb6212fd"
+    },
+    "experiments/trim.patch": {
+      "cmd": "",
+      "sha256": "d28337aa859855fc49b1b91a558e9932edef6e47c27f13ed22f9cbe64f35a384"
+    },
+    "experiments/unroll.out": {
+      "cmd": "09:40:08 python3 bench/scale.py --base ../slab --sizes 100000 1000000 --trials 6 --frames 180 --modes ritmo-scaled-number\n0 10:02:59\n",
+      "sha256": "9e28c4c031b61e7fabc1f1dcf7c035eb892276b3a45f5845ca9d2968a1f8697f"
+    },
+    "experiments/unroll.patch": {
+      "cmd": "09:40:08 python3 bench/scale.py --base ../slab --sizes 100000 1000000 --trials 6 --frames 180 --modes ritmo-scaled-number\n0 10:02:59\n",
+      "sha256": "ad04ab33f9b70dec06ad51f9bb3c8e8220896bcff7cff9a50a36d3b314197ff7"
+    },
+    "experiments/world.ts.patch": {
+      "cmd": "",
+      "sha256": "6ee8f26e5a1e49818a8f8d410c290be3c7709a3d4c7b14ebb3a9cb62e199092b"
+    },
+    "final/22-main.err": {
+      "cmd": "08:50:29 pnpm bench --against /workspace/ci-main --warn-types\n0 08:52:28\n",
+      "sha256": "383e50b845c04a6d7ecf5265996162d875171a4d4fe55c19975c54b07feb0c0b"
+    },
+    "final/22-main.out": {
+      "cmd": "08:50:29 pnpm bench --against /workspace/ci-main --warn-types\n0 08:52:28\n",
+      "sha256": "2d0a144964bde46e32646ee91b2acd135be4f9e548d68886540efdc9cd044157"
+    },
+    "final/dense.out": {
+      "cmd": "08:28:23 python3 bench/scale.py --base ../experiment --sizes 100000 --frames 180 --trials 6 --modes ritmo-number\n0 08:28:37\n",
+      "sha256": "321791acb392c3df9134d5ff7f6ba2c9a4e37ebd501f5ab8d9c5229ffa26245e"
+    },
+    "final/diagnostics-summary.out": {
+      "cmd": "",
+      "sha256": "c58eb1e43b990a4545f8775ab735e204f11c1dc7cc4aa6b8a6b9c87cc64b0feb"
+    },
+    "final/diagnostics.out": {
+      "cmd": "08:32:52 python3 bench/diagnostics.py\n0 08:34:11\n",
+      "sha256": "16219579f8dd9c49ac745d3afe7d2159b50be44f9e45646d0bf1f67e80617088"
+    },
+    "final/extra.out": {
+      "cmd": "08:39:29 python3 bench/compare/exchange.py\n0 08:39:47\n",
+      "sha256": "123b073d20ad4d083bfa75f4f6d61864a27f74dca4a538b440d2ade608b506af"
+    },
+    "final/gate.err": {
+      "cmd": "08:23:48 pnpm bench:check\n1 08:25:13\n",
+      "sha256": "0a383ec0ecfbc5de1316458a5189e150657da3ec8e7d87ac146d3eff2eef9d55"
+    },
+    "final/inline-fixed.out": {
+      "cmd": "08:44:07 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 08:44:36\n",
+      "sha256": "72a7c85ee7efa368bf2011ae2ebb53a7a61b0ddc7d101d5913c19d266914f496"
+    },
+    "final/mem-direct.out": {
+      "cmd": "08:46:13 node --expose-gc --import tsx bench/memory.ts 1000000 180 direct 0\n0 08:46:14\n",
+      "sha256": "10e22b86f30e4a1ac9cfc7e51fd6a63d7c62baaaa6f6c08a922e3484e0c8c738"
+    },
+    "final/mem-ritmo-scaled-number.out": {
+      "cmd": "08:46:09 node --expose-gc --import tsx bench/memory.ts 1000000 180 ritmo-scaled-number 0\n0 08:46:13\n",
+      "sha256": "a4144a711fd2681b0c7fe54e4a41b4940af8de8fea430541a9ce25df74cf9051"
+    },
+    "final/million.out": {
+      "cmd": "08:26:58 python3 bench/scale.py --sizes 1000000 --trials 6 --frames 180 --modes ritmo-scaled-number bitecs-number direct\n0 08:27:42\n",
+      "sha256": "2836fb3ce9e85518354c31f37537d80e65b937db4a807ce829c296844528ab4e"
+    },
+    "final/paired-report.out": {
+      "cmd": "08:36:17 python3 bench/paired-report.py\n0 08:36:17\n",
+      "sha256": "0e45872a343550b8ebc8dbe44e4ecbc1809385d8708832e9339405838ffcfcf8"
+    },
+    "final/paired.out": {
+      "cmd": "08:34:11 python3 bench/paired.py ../base\n0 08:36:17\n",
+      "sha256": "010190c6dc53f647240fe91ef1adbf4ac9190ca71516ae4e034745df58022e1b"
+    },
+    "final/scale-fixed.out": {
+      "cmd": "08:44:36 python3 bench/scale.py --base ../base --sizes 100000 --trials 6 --frames 180 --modes ritmo-inline-number ritmo-scaled-number ritmo-transform-number\n0 08:44:59\n",
+      "sha256": "00956cfd54cc26417e177179d2b4e7f3c1ddf044fb7d7fad4b7dbd3092720591"
+    },
+    "final/slab.out": {
+      "cmd": "08:46:23 python3 bench/scale.py --base ../slab --sizes 100000 1000000 --frames 180 --trials 6 --modes ritmo-scaled-number\n0 08:47:11\n",
+      "sha256": "50a19fc1c7ca40436f0d1611b4fb5b5b62e109595b7e9fb5d9fdea882a73375a"
+    },
+    "final/sweep.out": {
+      "cmd": "08:36:17 python3 bench/scale.py\n0 08:39:24\n",
+      "sha256": "9ff3f0fed1e5538887682948393e704e30001df03050f62aa8b13a762d00324b"
+    },
+    "final/trace2.out": {
+      "cmd": "08:39:47 python3 bench/trace.py ../base 24\n0 08:40:14\n",
+      "sha256": "15e741e997472ccc23509ef4e6a8ccc86f0628d2a0e977614d1274da4d68c52f"
+    },
+    "machines/22-check.cmd": {
+      "cmd": "09:57:51 pnpm run check\n0 10:00:31\n",
+      "sha256": "fe05e8ec3b71561651e02906105c305a1a0739db2fd9528c20521330d16822a5"
+    },
+    "machines/22-check.err": {
+      "cmd": "09:57:51 pnpm run check\n0 10:00:31\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "machines/22-check.out": {
+      "cmd": "09:57:51 pnpm run check\n0 10:00:31\n",
+      "sha256": "a55a5a5d869e5c330c96643d33044eb290328512c67c0756d15c750e0091b8c1"
+    },
+    "machines/22-main.cmd": {
+      "cmd": "10:01:05 pnpm bench --against /workspace/ci-main --warn-types\n0 10:02:59\n",
+      "sha256": "37f504ea0c7a5ea1448bb1f069738359dfd1ad0460af834a3d1394640b8835e5"
+    },
+    "machines/22-main.err": {
+      "cmd": "10:01:05 pnpm bench --against /workspace/ci-main --warn-types\n0 10:02:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/22-main.out": {
+      "cmd": "10:01:05 pnpm bench --against /workspace/ci-main --warn-types\n0 10:02:59\n",
+      "sha256": "0a8cade2b554d62e02fe68dacced5039899da4229aca9b01287cd1d4f53f2591"
+    },
+    "machines/22-pack.cmd": {
+      "cmd": "10:00:31 pnpm pack:check\n0 10:01:05\n",
+      "sha256": "055f55a0649f0fcd173d0d0eadd4e05348dd2e54ee9433cddb5466f0d4553454"
+    },
+    "machines/22-pack.err": {
+      "cmd": "10:00:31 pnpm pack:check\n0 10:01:05\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/22-pack.out": {
+      "cmd": "10:00:31 pnpm pack:check\n0 10:01:05\n",
+      "sha256": "4a6ed214ca567aede85725f8c353e241588a047819dbfae7bb012ca8fff87f38"
+    },
+    "machines/against.cmd": {
+      "cmd": "09:50:57 pnpm bench --against /workspace/base --warn-types\n0 09:52:28\n",
+      "sha256": "ce76d795d0d4f37387c4ca780763793778ad69aa68697b6bf0ea70bcb7e398cf"
+    },
+    "machines/against.err": {
+      "cmd": "09:50:57 pnpm bench --against /workspace/base --warn-types\n0 09:52:28\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/against.out": {
+      "cmd": "09:50:57 pnpm bench --against /workspace/base --warn-types\n0 09:52:28\n",
+      "sha256": "a24f03814c9493942f34a7238b356d7d75edbeaffa9efd7769fbaeeef9ba9e68"
+    },
+    "machines/all-blind.cmd": {
+      "cmd": "09:54:11 python3 bench/blind/run.py /workspace/ritmo/.bench/machines/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 09:54:48\n",
+      "sha256": "51defce5cf166dcf94ec47ecafa67bf12ce84ae010a18e4e55a9449bcc3c3598"
+    },
+    "machines/all-blind.err": {
+      "cmd": "09:54:11 python3 bench/blind/run.py /workspace/ritmo/.bench/machines/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 09:54:48\n",
+      "sha256": "cb9a2dfff343c62297f062db9d6244b0013093b50d8b5396806cc6f75184e3b8"
+    },
+    "machines/all-blind.out": {
+      "cmd": "09:54:11 python3 bench/blind/run.py /workspace/ritmo/.bench/machines/typeonce-ritmo-0.29.0.tgz 1 2 3 4 5\n0 09:54:48\n",
+      "sha256": "4cafbfdbd259c68851b2d52cdc1ae5031622a8abf8844da0df515334bcba0be1"
+    },
+    "machines/bench.cmd": {
+      "cmd": "09:48:15 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/machines/bench.json\n0 09:50:57\n",
+      "sha256": "f1d51544d23cfa6ce0eda8d382ccbd630565e71a8c7f757720fc72663e808772"
+    },
+    "machines/bench.err": {
+      "cmd": "09:48:15 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/machines/bench.json\n0 09:50:57\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/bench.json": {
+      "cmd": "09:48:15 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/machines/bench.json\n0 09:50:57\n",
+      "sha256": "7779ef98c3d00566417ec09cea301aab806ad78815f76c9adca6bae4ea9977b9"
+    },
+    "machines/bench.out": {
+      "cmd": "09:48:15 pnpm bench --compare .bench/start/before.json --json /workspace/ritmo/.bench/machines/bench.json\n0 09:50:57\n",
+      "sha256": "f5bb58f0a9c3650b28edaf5d987647343cb8da9c6a99927fce4fd11db67bb640"
+    },
+    "machines/blind-summary.cmd": {
+      "cmd": "09:54:48 python3 bench/trial-report.py ritmo direct\n0 09:54:49\n",
+      "sha256": "7e0bd026b3d3657190683384530cc4033687ea8bac842cc7fd428c7459f726c1"
+    },
+    "machines/blind-summary.err": {
+      "cmd": "09:54:48 python3 bench/trial-report.py ritmo direct\n0 09:54:49\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/blind-summary.out": {
+      "cmd": "09:54:48 python3 bench/trial-report.py ritmo direct\n0 09:54:49\n",
+      "sha256": "10735d8d3a7cc16c07912c0bd32ac5328df4747f3d68f99e244c47ad519df840"
+    },
+    "machines/build.cmd": {
+      "cmd": "09:43:09 pnpm build\n0 09:43:11\n",
+      "sha256": "eb6529081968927ecbb78d4544a54cfdc5a1e21c49063473074d91e798477b66"
+    },
+    "machines/build.err": {
+      "cmd": "09:43:09 pnpm build\n0 09:43:11\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/build.out": {
+      "cmd": "09:43:09 pnpm build\n0 09:43:11\n",
+      "sha256": "6cfbb2b8411528bba914bb227199f514b11870c1134b59f0661a964b08eedb27"
+    },
+    "machines/caller-summary.cmd": {
+      "cmd": "09:50:50 python3 bench/trial-report.py\n0 09:50:50\n",
+      "sha256": "dc65747cc067f2c4ba8fb498d2a2e3d7836add853808966321020e87e1e430d9"
+    },
+    "machines/caller-summary.err": {
+      "cmd": "09:50:50 python3 bench/trial-report.py\n0 09:50:50\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/caller-summary.out": {
+      "cmd": "09:50:50 python3 bench/trial-report.py\n0 09:50:50\n",
+      "sha256": "3ce652756dd98230cf6154b20fab2d9918a373ab146e8455fcf29f7d109ae1c9"
+    },
+    "machines/caller.cmd": {
+      "cmd": "09:50:27 node bench/machine-caller.mjs\n0 09:50:50\n",
+      "sha256": "01607eb534ae82ef81690fe731a7c3d7f672a1238709548dbb7223d3578d8118"
+    },
+    "machines/caller.err": {
+      "cmd": "09:50:27 node bench/machine-caller.mjs\n0 09:50:50\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/caller.out": {
+      "cmd": "09:50:27 node bench/machine-caller.mjs\n0 09:50:50\n",
+      "sha256": "5052bae083b2398a4e756a677cfe6ab4f3eebf69e3780814602121f50501f80e"
+    },
+    "machines/check.cmd": {
+      "cmd": "09:42:57 pnpm run check\n1 09:43:09\n",
+      "sha256": "091e1565e4c16d3953071a7b919ee88a81d31ad79208d400c4b7a28b75e38eb2"
+    },
+    "machines/check.err": {
+      "cmd": "09:42:57 pnpm run check\n1 09:43:09\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/check.out": {
+      "cmd": "09:42:57 pnpm run check\n1 09:43:09\n",
+      "sha256": "9ef2fbe4f9652d2c7d460002414bd3589575bfdbe453b8b3c2fb9b47189f81fb"
+    },
+    "machines/check2.cmd": {
+      "cmd": "09:43:39 pnpm run check\n0 09:46:09\n",
+      "sha256": "44506dc08c73c6153bf5dd56b97ef616a16b0eeee608cba21d93462c7a55856d"
+    },
+    "machines/check2.err": {
+      "cmd": "09:43:39 pnpm run check\n0 09:46:09\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "machines/check2.out": {
+      "cmd": "09:43:39 pnpm run check\n0 09:46:09\n",
+      "sha256": "e1f0b6be4fe1d3dbab699a2abdaacaf56460628b5b8eca482b957e989ff7ffe3"
+    },
+    "machines/checksum.cmd": {
+      "cmd": "10:38:41 node --import tsx bench/checksum-differential.ts /workspace/base\n0 10:38:42\n",
+      "sha256": "b1caf1299cdf3a8edd783198aa907c02ac4a707acc551a41900052bf358fe878"
+    },
+    "machines/checksum.err": {
+      "cmd": "10:38:41 node --import tsx bench/checksum-differential.ts /workspace/base\n0 10:38:42\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/checksum.out": {
+      "cmd": "10:38:41 node --import tsx bench/checksum-differential.ts /workspace/base\n0 10:38:42\n",
+      "sha256": "bb8bf70de3b759c42a89eac93cefb9f3191242149c6c64881616941d4b0b5a7e"
+    },
+    "machines/collective.cmd": {
+      "cmd": "10:38:44 node --expose-gc --import tsx bench/collective.ts 100000 300\n0 10:38:46\n",
+      "sha256": "a8fa0d8a4c40ac503139ca5cebf30f9317d1d023cd6fcff9cd4a3f456b7617c1"
+    },
+    "machines/collective.err": {
+      "cmd": "10:38:44 node --expose-gc --import tsx bench/collective.ts 100000 300\n0 10:38:46\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/collective.out": {
+      "cmd": "10:38:44 node --expose-gc --import tsx bench/collective.ts 100000 300\n0 10:38:46\n",
+      "sha256": "eb7663057d428f8e8aab4f28dca44a44d3ed21d54fa916266f2733eebb6da65b"
+    },
+    "machines/columns.cmd": {
+      "cmd": "09:56:03 node bench/column-trials.mjs 100000 6 180\n0 09:56:59\n",
+      "sha256": "0f567e472d626a1d633034759c5947dec109ea096ffb912bbd591cd11c2ce677"
+    },
+    "machines/columns.err": {
+      "cmd": "09:56:03 node bench/column-trials.mjs 100000 6 180\n0 09:56:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/columns.out": {
+      "cmd": "09:56:03 node bench/column-trials.mjs 100000 6 180\n0 09:56:59\n",
+      "sha256": "39f1806402767951c3b39750d9e261057872ccfcae5811edd488c1f03d44a98a"
+    },
+    "machines/demos.cmd": {
+      "cmd": "09:52:40 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 09:52:51\n",
+      "sha256": "a15c34f1fe052c2a81cdde43a7cd5dcf9b93879d6af5dddadffd61ee42504889"
+    },
+    "machines/demos.err": {
+      "cmd": "09:52:40 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 09:52:51\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/demos.out": {
+      "cmd": "09:52:40 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 09:52:51\n",
+      "sha256": "edd385b1917496c407ad765bc2f46460420ba7c7dce1524ad24e763344ce9b2e"
+    },
+    "machines/game-profile-arena-direct2.cmd": {
+      "cmd": "10:01:04 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 arena\n0 10:01:05\n",
+      "sha256": "412dc09863a4cdb637f854f63b22d08ebffe1b9e214e8eb4875b3496330942e9"
+    },
+    "machines/game-profile-arena-direct2.err": {
+      "cmd": "10:01:04 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 arena\n0 10:01:05\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-arena-direct2.out": {
+      "cmd": "10:01:04 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 arena\n0 10:01:05\n",
+      "sha256": "763def019d6061864efc80e5f22444db60e34af06df000d3f8babf857ced71e9"
+    },
+    "machines/game-profile-arena-ritmo2.cmd": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 arena\n0 10:01:04\n",
+      "sha256": "7ec14fd42740b7bd7e4f20c79953030997da031f327c20e067812d89b654b333"
+    },
+    "machines/game-profile-arena-ritmo2.err": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 arena\n0 10:01:04\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-arena-ritmo2.out": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 arena\n0 10:01:04\n",
+      "sha256": "8be002c68d82b4ed2c62fccddae648e5f13c79e18e07711918f116114f26bf96"
+    },
+    "machines/game-profile-catch-direct2.cmd": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 catch\n0 10:01:02\n",
+      "sha256": "981666aaa45bf4570854b835e1fd7a5e5d9dd5d07173070aa074de514aefae85"
+    },
+    "machines/game-profile-catch-direct2.err": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 catch\n0 10:01:02\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-catch-direct2.out": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 catch\n0 10:01:02\n",
+      "sha256": "636cdcb71737c65e87793e1ae0b3ba22240fa656763d9e5f0b365dfe061e0e26"
+    },
+    "machines/game-profile-catch-ritmo2.cmd": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 catch\n0 10:01:02\n",
+      "sha256": "8754f71b2d7c610d52d7e8a6a5134cae3b63a001c1137439084fa4daca29c766"
+    },
+    "machines/game-profile-catch-ritmo2.err": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 catch\n0 10:01:02\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-catch-ritmo2.out": {
+      "cmd": "10:01:02 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 catch\n0 10:01:02\n",
+      "sha256": "cffb857e5705be158f78d8ed420fd63c9c2d23c961e2bf3d69afb5ee43d7bade"
+    },
+    "machines/game-profile-crowd-direct2.cmd": {
+      "cmd": "10:01:01 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 crowd\n0 10:01:02\n",
+      "sha256": "cec01067b9ad34e84b33071849bb9f6dc815b02b5152402a80d220ef93bf757b"
+    },
+    "machines/game-profile-crowd-direct2.err": {
+      "cmd": "10:01:01 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 crowd\n0 10:01:02\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-crowd-direct2.out": {
+      "cmd": "10:01:01 node --enable-source-maps --import tsx bench/game-profile.mjs direct2 crowd\n0 10:01:02\n",
+      "sha256": "0ad1b83afa58117c223086cedef0afc0342ecd47740a1ca9df52319762e0b148"
+    },
+    "machines/game-profile-crowd-ritmo2.cmd": {
+      "cmd": "10:00:59 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 crowd\n0 10:01:01\n",
+      "sha256": "2fa64e7b2b022b8e73a416f314aa12bc1171d279b715f44e085ac5217dd0db3a"
+    },
+    "machines/game-profile-crowd-ritmo2.err": {
+      "cmd": "10:00:59 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 crowd\n0 10:01:01\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/game-profile-crowd-ritmo2.out": {
+      "cmd": "10:00:59 node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 crowd\n0 10:01:01\n",
+      "sha256": "86de2b94cfdee5722ab1b5feaa7d88d69681288df2c3e1ab36b43d88c5167ba3"
+    },
+    "machines/game-profile-lint.cmd": {
+      "cmd": "10:00:58 pnpm exec oxlint --disable-nested-config bench/game-profile.mjs\n0 10:00:59\n",
+      "sha256": "88ad04582792e0d46f04c21c1abc6a3841714b27a2c5dbc35e1ac78e122fb86d"
+    },
+    "machines/game-profile-lint.err": {
+      "cmd": "10:00:58 pnpm exec oxlint --disable-nested-config bench/game-profile.mjs\n0 10:00:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/games.cmd": {
+      "cmd": "09:53:19 python3 bench/games/paired.py ../base\n0 09:54:10\n",
+      "sha256": "f328f93aac5ca71200173275d74d8706209394f5978aeeadf1a5793dffee62cd"
+    },
+    "machines/games.err": {
+      "cmd": "09:53:19 python3 bench/games/paired.py ../base\n0 09:54:10\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/games.out": {
+      "cmd": "09:53:19 python3 bench/games/paired.py ../base\n0 09:54:10\n",
+      "sha256": "af16e273edeb7b9c9b5763665af0c50dc3a50fdca16b0b91fcb1497c90bc9207"
+    },
+    "machines/gate-machine.cmd": {
+      "cmd": "09:50:50 pnpm bench --check --filter machine/update\n0 09:50:56\n",
+      "sha256": "748a6702251894e1d5850730148c73e90b91aeacfac5cfbf2bbb272d5bd2572b"
+    },
+    "machines/gate-machine.err": {
+      "cmd": "09:50:50 pnpm bench --check --filter machine/update\n0 09:50:56\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/gate-machine.out": {
+      "cmd": "09:50:50 pnpm bench --check --filter machine/update\n0 09:50:56\n",
+      "sha256": "22c1537e254cc6627bb184a431843c40ab1a7944f2199b955494af88f865cfd2"
+    },
+    "machines/gate-repeat-1.cmd": {
+      "cmd": "10:35:47 pnpm bench:check\n1 10:37:11\n",
+      "sha256": "47d8c8f80a2c11dd11db2f0de278c39053bf33210889f58be2a01ccae9160315"
+    },
+    "machines/gate-repeat-1.err": {
+      "cmd": "10:35:47 pnpm bench:check\n1 10:37:11\n",
+      "sha256": "d55d97487e72c929450d80f5fa99173c45d804a32bf63758e867f6318a141534"
+    },
+    "machines/gate-repeat-1.out": {
+      "cmd": "10:35:47 pnpm bench:check\n1 10:37:11\n",
+      "sha256": "dfddf291c294870c61428f9d85d9a97f04bb37a62a208e66f3a989de42bb53fc"
+    },
+    "machines/gate-repeat-2.cmd": {
+      "cmd": "10:37:11 pnpm bench:check\n0 10:38:41\n",
+      "sha256": "ed837aee78c885134c04dbfb15b7f01120549b4b518d06e85fdd9db3ec5a8fc2"
+    },
+    "machines/gate-repeat-2.err": {
+      "cmd": "10:37:11 pnpm bench:check\n0 10:38:41\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/gate-repeat-2.out": {
+      "cmd": "10:37:11 pnpm bench:check\n0 10:38:41\n",
+      "sha256": "b5440f53a749fcca547bb262facf44486875e502b2c8b44cb756c5f846d22251"
+    },
+    "machines/gate.cmd": {
+      "cmd": "09:46:52 pnpm bench:check\n1 09:48:15\n",
+      "sha256": "b9234a4004489bfe69daa744b3d48e51d2b14399a7ba7e0f5123d5a051cb4ab0"
+    },
+    "machines/gate.err": {
+      "cmd": "09:46:52 pnpm bench:check\n1 09:48:15\n",
+      "sha256": "10d3f5791d16c95c33f815fc5d862d12743b57c12278fbe4f990b0fcf5d57cf2"
+    },
+    "machines/gate.out": {
+      "cmd": "09:46:52 pnpm bench:check\n1 09:48:15\n",
+      "sha256": "d3253989d000de26a82fc28eb4c64726c167238201984176254ecbf65b87b97d"
+    },
+    "machines/github-runtime.json": {
+      "cmd": "",
+      "sha256": "7178811e18937eb96a562d4d4c857edb9da6cc5390437e830e506da26fc4ee43"
+    },
+    "machines/inspector-after.cmd": {
+      "cmd": "09:57:40 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts packages/core/test/Runtime.pages.test.ts packages/core/test/Runtime.stale-entity.test.ts\n0 09:57:41\n",
+      "sha256": "d8369896cf30b2afe38e41f7f046d64b33a8a6abc70e113d9398222eb99a3971"
+    },
+    "machines/inspector-after.err": {
+      "cmd": "09:57:40 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts packages/core/test/Runtime.pages.test.ts packages/core/test/Runtime.stale-entity.test.ts\n0 09:57:41\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "machines/inspector-after.out": {
+      "cmd": "09:57:40 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts packages/core/test/Runtime.pages.test.ts packages/core/test/Runtime.stale-entity.test.ts\n0 09:57:41\n",
+      "sha256": "140d517a47aa86e9ff81cd2232cc4fc6facf68d9465373732490073e37d86357"
+    },
+    "machines/inspector-before.cmd": {
+      "cmd": "09:55:56 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts -t another column\n1 09:55:59\n",
+      "sha256": "075420062e5f7e81fec7b9d0c6540c6e3ff9770ec646a391d67b26b49157fa4c"
+    },
+    "machines/inspector-before.err": {
+      "cmd": "09:55:56 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts -t another column\n1 09:55:59\n",
+      "sha256": "b3a3e1d4842044d6997839ec7a20d21c33dd8b5807605fdce20273315e339b90"
+    },
+    "machines/inspector-before.out": {
+      "cmd": "09:55:56 pnpm vitest run packages/core/test/Runtime.transform-callbacks.test.ts -t another column\n1 09:55:59\n",
+      "sha256": "934e0b62b7937bc97648a2f8ce93fff5e001909246c77fe1059c280d9d944b64"
+    },
+    "machines/inspector-lint.cmd": {
+      "cmd": "09:57:43 pnpm exec oxlint --disable-nested-config packages/core/test/Runtime.transform-callbacks.test.ts packages/core/src/internal/world.ts\n0 09:57:45\n",
+      "sha256": "2c1893bea2d778007fd69f258d4bd8d17a707d0800afd93a5b554f7adb8e602f"
+    },
+    "machines/inspector-lint.err": {
+      "cmd": "09:57:43 pnpm exec oxlint --disable-nested-config packages/core/test/Runtime.transform-callbacks.test.ts packages/core/src/internal/world.ts\n0 09:57:45\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/inspector-types.cmd": {
+      "cmd": "09:57:41 pnpm typecheck\n0 09:57:43\n",
+      "sha256": "164bd9cd2f3c0ab0a9b3fc1c9e1cb23433ada25bc6273050db098a9256ae2348"
+    },
+    "machines/inspector-types.err": {
+      "cmd": "09:57:41 pnpm typecheck\n0 09:57:43\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/inspector-types.out": {
+      "cmd": "09:57:41 pnpm typecheck\n0 09:57:43\n",
+      "sha256": "1a4a96d6b0a5aff5bb0253a0de6cf4172eb273657c1683e92feb1a36a6364c6b"
+    },
+    "machines/keyboard.cmd": {
+      "cmd": "09:54:52 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 09:56:03\n",
+      "sha256": "149adcefa6c1c2478e1a6a94426cb1caa8f590fd305e97ba287080bed805c369"
+    },
+    "machines/keyboard.err": {
+      "cmd": "09:54:52 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 09:56:03\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "machines/keyboard.out": {
+      "cmd": "09:54:52 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 09:56:03\n",
+      "sha256": "ea835734377ec99c71d8edbfb8ae642ac58b8196443d296df80bd87f990ce758"
+    },
+    "machines/machine-prof.cmd": {
+      "cmd": "09:49:36 node --cpu-prof --cpu-prof-interval=200 --cpu-prof-dir=/workspace/ritmo/.bench/machines --import tsx --input-type=module -\n0 09:49:39\n",
+      "sha256": "960b96591baafb3f280811a9cb9ad0cfd433dfcd1285bb0c6c18625e04463f24"
+    },
+    "machines/machine-prof.err": {
+      "cmd": "09:49:36 node --cpu-prof --cpu-prof-interval=200 --cpu-prof-dir=/workspace/ritmo/.bench/machines --import tsx --input-type=module -\n0 09:49:39\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/machine-prof.out": {
+      "cmd": "09:49:36 node --cpu-prof --cpu-prof-interval=200 --cpu-prof-dir=/workspace/ritmo/.bench/machines --import tsx --input-type=module -\n0 09:49:39\n",
+      "sha256": "cbe009d1a7dfa910255ec31d243d8958ebff251cba5a05e9ec34d1dfdaa2dce2"
+    },
+    "machines/movers.json": {
+      "cmd": "",
+      "sha256": "251be28daaabd41dabb63e839c558e85f80d71135c9406b83b53452c6cbd8311"
+    },
+    "machines/pack-core.cmd": {
+      "cmd": "09:54:11 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/machines\n0 09:54:11\n",
+      "sha256": "47e7f03d8731295e927ba213ae06da49dc8cbc88d78f9a6564f5e7106b50f761"
+    },
+    "machines/pack-core.err": {
+      "cmd": "09:54:11 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/machines\n0 09:54:11\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/pack-core.out": {
+      "cmd": "09:54:11 pnpm --dir packages/core pack --pack-destination /workspace/ritmo/.bench/machines\n0 09:54:11\n",
+      "sha256": "346f6833af3dee1341a4bd3963571b180fad2eeee495d8dd2802955cad82ea8e"
+    },
+    "machines/pack.cmd": {
+      "cmd": "09:43:11 pnpm pack:check\n0 09:46:09\n",
+      "sha256": "25e34f25ad04170b7ebee9713cc8828e2a773e09d2c8f8bec1cf82d2bb65ef64"
+    },
+    "machines/pack.err": {
+      "cmd": "09:43:11 pnpm pack:check\n0 09:46:09\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/pack.out": {
+      "cmd": "09:43:11 pnpm pack:check\n0 09:46:09\n",
+      "sha256": "58fde786bce71f7b99fd7af011e7bbe47749e01923a4dfeda4d990d6ab9b2664"
+    },
+    "machines/paired-report.cmd": {
+      "cmd": "10:40:56 python3 bench/paired-report.py\n0 10:40:56\n",
+      "sha256": "12a40bb30cc980d4c8a5f8d6f7fea85265a7a2f280647451436089a23e820708"
+    },
+    "machines/paired-report.err": {
+      "cmd": "10:40:56 python3 bench/paired-report.py\n0 10:40:56\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/paired-report.out": {
+      "cmd": "10:40:56 python3 bench/paired-report.py\n0 10:40:56\n",
+      "sha256": "3029fae9414a49ea532afe85c48f2459373e2d4404fb940ac9ce13f5439bd557"
+    },
+    "machines/paired.cmd": {
+      "cmd": "10:38:46 python3 bench/paired.py ../base\n0 10:40:56\n",
+      "sha256": "71bb049ae96f052814ce965ff585a1ed0b95856b5272537e9fc4888aecbcca69"
+    },
+    "machines/paired.err": {
+      "cmd": "10:38:46 python3 bench/paired.py ../base\n0 10:40:56\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/paired.out": {
+      "cmd": "10:38:46 python3 bench/paired.py ../base\n0 10:40:56\n",
+      "sha256": "379d88e481610e1cf575e18246aa7b264483a4ae98a6fd8b5c9f96041f8ec3d4"
+    },
+    "machines/peers.cmd": {
+      "cmd": "09:56:59 pnpm bench:compare --json /workspace/ritmo/.bench/machines/peers.json\n0 09:57:51\n",
+      "sha256": "aeb69c63f3af6d71934e14a0631adb65d7d0e5829b8f5034ea1fd25b5047f493"
+    },
+    "machines/peers.err": {
+      "cmd": "09:56:59 pnpm bench:compare --json /workspace/ritmo/.bench/machines/peers.json\n0 09:57:51\n",
+      "sha256": "a8998711fa7a9c2b11444e2a6ec5a0367e87c1cd88400d7752fdef5784acc1fa"
+    },
+    "machines/peers.json": {
+      "cmd": "09:56:59 pnpm bench:compare --json /workspace/ritmo/.bench/machines/peers.json\n0 09:57:51\n",
+      "sha256": "05a943fb113fff02ab7959dc2be699751ecc8f659de89002115b445f42245acf"
+    },
+    "machines/peers.out": {
+      "cmd": "09:56:59 pnpm bench:compare --json /workspace/ritmo/.bench/machines/peers.json\n0 09:57:51\n",
+      "sha256": "995df44bff2e53707f1ddb0ccb93e7af7c92c7054daf632d151165987e6fe880"
+    },
+    "machines/persistence.cmd": {
+      "cmd": "10:38:46 node --expose-gc --import tsx bench/persistence.ts 10000 300\n0 10:38:46\n",
+      "sha256": "6a0cb8e8dc4dfd2e05f9a91224f5006e5e7ee61a323bd318df2ca0cde0d3c862"
+    },
+    "machines/persistence.err": {
+      "cmd": "10:38:46 node --expose-gc --import tsx bench/persistence.ts 10000 300\n0 10:38:46\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/persistence.out": {
+      "cmd": "10:38:46 node --expose-gc --import tsx bench/persistence.ts 10000 300\n0 10:38:46\n",
+      "sha256": "acef96ba47a7765dd48f1c6feee12d762cc949e8aaa9fbf448819139cc360133"
+    },
+    "machines/probe-assign.cmd": {
+      "cmd": "09:49:43 node --import tsx --input-type=module -\n0 09:49:45\n",
+      "sha256": "22bf596cdcb752f6ead2a263d5bd2a8f1cb93d1a1810920b9f0ecaac45041736"
+    },
+    "machines/probe-assign.err": {
+      "cmd": "09:49:43 node --import tsx --input-type=module -\n0 09:49:45\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/probe-assign.out": {
+      "cmd": "09:49:43 node --import tsx --input-type=module -\n0 09:49:45\n",
+      "sha256": "1a91e0619137e0db8eff3cfbf9246e0400bdd38694c3933bbfd3eaa9893ec3d8"
+    },
+    "machines/probe-assign.patch": {
+      "cmd": "09:49:43 node --import tsx --input-type=module -\n0 09:49:45\n",
+      "sha256": "09227636c4f7f40bd87eda801c66ad5880b24cd2dfe77bc884ea1907a3298f54"
+    },
+    "machines/probe-computed.cmd": {
+      "cmd": "09:49:45 node --import tsx --input-type=module -\n0 09:49:48\n",
+      "sha256": "24e4fe5e381e875aa0cd8bbcf2ceca7b764a0660ccb4a704986bc3a7bc3e71c4"
+    },
+    "machines/probe-computed.err": {
+      "cmd": "09:49:45 node --import tsx --input-type=module -\n0 09:49:48\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/probe-computed.out": {
+      "cmd": "09:49:45 node --import tsx --input-type=module -\n0 09:49:48\n",
+      "sha256": "7b101e8c77c995724b9fe49f2b986202072e049383208bec13b7133b6d1ace11"
+    },
+    "machines/probe-computed.patch": {
+      "cmd": "09:49:45 node --import tsx --input-type=module -\n0 09:49:48\n",
+      "sha256": "ead93ae5215e78e2377e82bf9c0d46d0b7f28c6b3c780ff2ff8bf5fb59acb016"
+    },
+    "machines/probe-reference.cmd": {
+      "cmd": "09:49:39 node --import tsx --input-type=module -\n0 09:49:42\n",
+      "sha256": "079c31dfeddf93c1c7c291322e22613d2f69cf6dd695c6b0057c6f10880ce2c1"
+    },
+    "machines/probe-reference.err": {
+      "cmd": "09:49:39 node --import tsx --input-type=module -\n0 09:49:42\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/probe-reference.out": {
+      "cmd": "09:49:39 node --import tsx --input-type=module -\n0 09:49:42\n",
+      "sha256": "32fe26457ab2df6dadf8f66505349655415c42674e495cefcf1aae90a6ce8bce"
+    },
+    "machines/probe-spread.cmd": {
+      "cmd": "09:49:48 node --import tsx --input-type=module -\n0 09:49:51\n",
+      "sha256": "5ce6fd7a27aef76511dc464429d9106736610b729264cc31f60fc209e06cc885"
+    },
+    "machines/probe-spread.err": {
+      "cmd": "09:49:48 node --import tsx --input-type=module -\n0 09:49:51\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/probe-spread.out": {
+      "cmd": "09:49:48 node --import tsx --input-type=module -\n0 09:49:51\n",
+      "sha256": "836895952735e61b00fef96e86aae6e73bd75595f0d0d98d42b6649f552b33b6"
+    },
+    "machines/probe-spread.patch": {
+      "cmd": "09:49:48 node --import tsx --input-type=module -\n0 09:49:51\n",
+      "sha256": "2a6b2105c53ef960cf60b481d397f3e00b77e967ba7f3201784097ad73696818"
+    },
+    "machines/proof.cmd": {
+      "cmd": "09:54:49 python3 bench/type-proof.py\n0 09:54:52\n",
+      "sha256": "8f4018490042a6c7337741e73a326b5ac4f315a1c9daf181fc39ace319850624"
+    },
+    "machines/proof.err": {
+      "cmd": "09:54:49 python3 bench/type-proof.py\n0 09:54:52\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/proof.out": {
+      "cmd": "09:54:49 python3 bench/type-proof.py\n0 09:54:52\n",
+      "sha256": "9ea3f680f6ed7e012f36cae77483b4ecf6cf218e0dbab7fd4285c62497a58a6d"
+    },
+    "machines/recycle.cmd": {
+      "cmd": "10:38:42 node --expose-gc --import tsx bench/recycle.ts 10000\n0 10:38:44\n",
+      "sha256": "2ba1156262cf6efb62bc13d76382209b9e6a2aca43ea067d61b7b07378630935"
+    },
+    "machines/recycle.err": {
+      "cmd": "10:38:42 node --expose-gc --import tsx bench/recycle.ts 10000\n0 10:38:44\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/recycle.out": {
+      "cmd": "10:38:42 node --expose-gc --import tsx bench/recycle.ts 10000\n0 10:38:44\n",
+      "sha256": "e6cc4a5a367a051d1e344ea9f80759f4bcab345331de9ac7ae883135691f0a5d"
+    },
+    "machines/replay.cmd": {
+      "cmd": "09:52:37 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 09:52:40\n",
+      "sha256": "91287bdef78e23e2c10c8d4bbd5f09f63a57bd63a3890a5685f8d90333c98c3e"
+    },
+    "machines/replay.err": {
+      "cmd": "09:52:37 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 09:52:40\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/replay.out": {
+      "cmd": "09:52:37 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 09:52:40\n",
+      "sha256": "2a0b0aef96a18ba161ecc31098c578ae8becde2a51806eb67e99b34b4ab382a6"
+    },
+    "machines/site.cmd": {
+      "cmd": "09:46:09 pnpm --dir website build\n0 09:46:52\n",
+      "sha256": "2883230fff6fb6f3e7a397a347a87a98b164af0d10c1042595388e838ad194f5"
+    },
+    "machines/summary.cmd": {
+      "cmd": "09:54:10 python3 bench/games/summary.py\n0 09:54:11\n",
+      "sha256": "86485e5d5d858b17e9c898c7be1c0222dff062de15b802d3603094cd6b675f73"
+    },
+    "machines/summary.err": {
+      "cmd": "09:54:10 python3 bench/games/summary.py\n0 09:54:11\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/summary.out": {
+      "cmd": "09:54:10 python3 bench/games/summary.py\n0 09:54:11\n",
+      "sha256": "56d52b5cea77e4607d7748810a4fe70245391c78d0b1e1162a46451ecf5cc7d6"
+    },
+    "machines/target.cmd": {
+      "cmd": "09:42:05 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n1 09:42:07\n",
+      "sha256": "935aa0f05e69949f33111280ae82f7302869b72d9837ac972498bed25869563e"
+    },
+    "machines/target.err": {
+      "cmd": "09:42:05 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n1 09:42:07\n",
+      "sha256": "3f7adf44c29aec1c91f05af9fad55cb49e60c583b6c5e9098d9a7e54e0395c29"
+    },
+    "machines/target.out": {
+      "cmd": "09:42:05 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n1 09:42:07\n",
+      "sha256": "24896a9c790ee308752d093d76261ac7d4bd8279f8f56eb0fd44acae4efa1acb"
+    },
+    "machines/target2.cmd": {
+      "cmd": "09:42:20 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n0 09:42:22\n",
+      "sha256": "27330369f2ee86c7ae4aa4808e50bb52a1d6a4d4986a5db03dda653afed46925"
+    },
+    "machines/target2.err": {
+      "cmd": "09:42:20 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n0 09:42:22\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "machines/target2.out": {
+      "cmd": "09:42:20 pnpm vitest run packages/core/test/Runtime.machine-transitions.test.ts packages/core/test/Runtime.state-machine.test.ts packages/core/test/Runtime.state-machine-data.test.ts packages/core/test/Runtime.sub-states.test.ts packages/core/test/Runtime.snapshot-queued.test.ts\n0 09:42:22\n",
+      "sha256": "877722732ca9fab31829f9dff1e41c44327ce4cee1206d87651078cac582f391"
+    },
+    "machines/top-cpu.cmd": {
+      "cmd": "09:52:36 python3 bench/top-down.py --profile\n0 09:52:37\n",
+      "sha256": "bde9ba03a2c75a59664f2f7201d2f7aad0c934bc13ba63ae2e173896ab67bb45"
+    },
+    "machines/top-cpu.err": {
+      "cmd": "09:52:36 python3 bench/top-down.py --profile\n0 09:52:37\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/top-cpu.out": {
+      "cmd": "09:52:36 python3 bench/top-down.py --profile\n0 09:52:37\n",
+      "sha256": "f412486a64a5a6ffdf16007eede93d79d7fd8b5b343d12dd3bd2bcfb8b2cf038"
+    },
+    "machines/top-locations.cmd": {
+      "cmd": "09:52:38 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.095236.127838.0.001.cpuprofile\n0 09:52:38\n",
+      "sha256": "8c457808d24d19d2860e840160ac25004bfea110d1a776847c0173037d8f283c"
+    },
+    "machines/top-locations.err": {
+      "cmd": "09:52:38 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.095236.127838.0.001.cpuprofile\n0 09:52:38\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/top-locations.out": {
+      "cmd": "09:52:38 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.095236.127838.0.001.cpuprofile\n0 09:52:38\n",
+      "sha256": "47d61b0fc7ea3561302372ed444d14248c1a5c00a1fd788420663c77262d1afb"
+    },
+    "machines/top-report.cmd": {
+      "cmd": "09:52:36 python3 bench/trial-report.py\n0 09:52:36\n",
+      "sha256": "ae3dd9ba1a005276bc8a97b9b016ea51f3aeba62f2f4ebd149ff7635793ff763"
+    },
+    "machines/top-report.err": {
+      "cmd": "09:52:36 python3 bench/trial-report.py\n0 09:52:36\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/top-report.out": {
+      "cmd": "09:52:36 python3 bench/trial-report.py\n0 09:52:36\n",
+      "sha256": "56311dc6681a2b7f5805aab8a1d9714aa46b55bd2aa9c214d3f1e05c87a76381"
+    },
+    "machines/top.cmd": {
+      "cmd": "09:52:28 python3 bench/top-down.py ../base\n0 09:52:36\n",
+      "sha256": "ed3eaff405cd036eec64a0e1012cfb515e7bd33131b742d6d5df1047d358768e"
+    },
+    "machines/top.err": {
+      "cmd": "09:52:28 python3 bench/top-down.py ../base\n0 09:52:36\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/top.out": {
+      "cmd": "09:52:28 python3 bench/top-down.py ../base\n0 09:52:36\n",
+      "sha256": "401c3b8c703984b25e2a986b49dccae106a1798d514aedc442217622a96ba8a5"
+    },
+    "machines/trace.cmd": {
+      "cmd": "09:52:51 python3 bench/trace.py ../base 24\n0 09:53:19\n",
+      "sha256": "e0e5970beaf348a9437db638bd718732141bbf86ae9f12ea693803dd273b2c64"
+    },
+    "machines/trace.err": {
+      "cmd": "09:52:51 python3 bench/trace.py ../base 24\n0 09:53:19\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/trace.out": {
+      "cmd": "09:52:51 python3 bench/trace.py ../base 24\n0 09:53:19\n",
+      "sha256": "15e741e997472ccc23509ef4e6a8ccc86f0628d2a0e977614d1274da4d68c52f"
+    },
+    "machines/type.cmd": {
+      "cmd": "09:42:07 pnpm typecheck\n1 09:42:09\n",
+      "sha256": "0e08a2a8ff4e6f5b5e8c5e74e44c91a8b38e7dff3f9b6013d8ddf80744e33f42"
+    },
+    "machines/type.err": {
+      "cmd": "09:42:07 pnpm typecheck\n1 09:42:09\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/type.out": {
+      "cmd": "09:42:07 pnpm typecheck\n1 09:42:09\n",
+      "sha256": "a0ad4ed2387966dc70b17d0ab532174fe43010aed8cb95db4ee4ffceb34893f4"
+    },
+    "machines/type2.cmd": {
+      "cmd": "09:42:22 pnpm typecheck\n0 09:42:23\n",
+      "sha256": "d7d54d33623951c97c5a79130d1168e413935547d7a7949c68739e569290190b"
+    },
+    "machines/type2.err": {
+      "cmd": "09:42:22 pnpm typecheck\n0 09:42:23\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "machines/type2.out": {
+      "cmd": "09:42:22 pnpm typecheck\n0 09:42:23\n",
+      "sha256": "1a4a96d6b0a5aff5bb0253a0de6cf4172eb273657c1683e92feb1a36a6364c6b"
+    },
+    "profiles/alloc-base.cmd": {
+      "cmd": "09:24:12 node --heap-prof --heap-prof-interval=32768 --heap-prof-dir=/workspace/ritmo/.bench/profiles/objects-base --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:15\n",
+      "sha256": "c85c3a5f56491466539d4857c410a5921b4cf1ac6ad3c0e7888665dcc54ff6df"
+    },
+    "profiles/alloc-base.err": {
+      "cmd": "09:24:12 node --heap-prof --heap-prof-interval=32768 --heap-prof-dir=/workspace/ritmo/.bench/profiles/objects-base --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:15\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/alloc-ritmo.cmd": {
+      "cmd": "09:24:18 node --heap-prof --heap-prof-interval=32768 --heap-prof-dir=/workspace/ritmo/.bench/profiles/objects-ritmo --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:22\n",
+      "sha256": "9f9fbe1099f77646e11f4b8e2f0a7460d2da84dc33d5550dd9bc6ff67382ff74"
+    },
+    "profiles/alloc-ritmo.err": {
+      "cmd": "09:24:18 node --heap-prof --heap-prof-interval=32768 --heap-prof-dir=/workspace/ritmo/.bench/profiles/objects-ritmo --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:22\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/analysis.json": {
+      "cmd": "",
+      "sha256": "996af71c1e56c3e4c59a9ccb63f4f46afdc8f0a21404148f4bd086e84d7d2bda"
+    },
+    "profiles/arena-cpu.cmd": {
+      "cmd": "09:39:57 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/games/run.ts ritmo1 4\n0 09:39:58\n",
+      "sha256": "9e92f16004fd2a9b4f27ef9b108fbf4df7bfa4c2b1f660d2ff83f45265536f5a"
+    },
+    "profiles/arena-cpu.err": {
+      "cmd": "09:39:57 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/games/run.ts ritmo1 4\n0 09:39:58\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/arena-heap.cmd": {
+      "cmd": "09:39:58 node --heap-prof --heap-prof-interval=65536 --heap-prof-dir=.bench/profiles --import tsx bench/games/run.ts ritmo1 4\n0 09:39:59\n",
+      "sha256": "8d5e93c76d21f5fe4983b7629e6c98378b6264513ca13b8e2b6addfcf1a6317f"
+    },
+    "profiles/arena-heap.err": {
+      "cmd": "09:39:58 node --heap-prof --heap-prof-interval=65536 --heap-prof-dir=.bench/profiles --import tsx bench/games/run.ts ritmo1 4\n0 09:39:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/basic.cmd": {
+      "cmd": "09:39:59 node --trace-turbo-inlining --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-number 100000 180\n0 09:40:00\n",
+      "sha256": "b3211145e6e9cec00a131795eb3d8ab24b2b8919687c391938e21ad1d22b27a4"
+    },
+    "profiles/basic.err": {
+      "cmd": "09:39:59 node --trace-turbo-inlining --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-number 100000 180\n0 09:40:00\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/basic.out": {
+      "cmd": "09:39:59 node --trace-turbo-inlining --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-number 100000 180\n0 09:40:00\n",
+      "sha256": "e569ac244ddd35947433fd795144af5af37034d822d490bbd5d8e868d08d2b30"
+    },
+    "profiles/chromium.cmd": {
+      "cmd": "09:39:53 env DEBUG=pw:browser node --import ./.bench/profiles/trace.mjs bench/inline.mjs ../base chromium 2 120\n0 09:39:57\n",
+      "sha256": "559024bb7334a5c207f6ded7283ef2cf77dde716751cfcd9b8f8fc6a7de386a9"
+    },
+    "profiles/compiler.cmd": {
+      "cmd": "09:40:04 node_modules/.bin/tsc -p packages/core/bench/types/tsconfig.json --extendedDiagnostics --generateTrace /workspace/ritmo/.bench/compiler\n0 09:40:07\n",
+      "sha256": "75b4e6f78d47c356c0ee274bafe914636e3ba35aaca4e8b2b7fda16f61166d44"
+    },
+    "profiles/compiler.err": {
+      "cmd": "09:40:04 node_modules/.bin/tsc -p packages/core/bench/types/tsconfig.json --extendedDiagnostics --generateTrace /workspace/ritmo/.bench/compiler\n0 09:40:07\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/compiler.out": {
+      "cmd": "09:40:04 node_modules/.bin/tsc -p packages/core/bench/types/tsconfig.json --extendedDiagnostics --generateTrace /workspace/ritmo/.bench/compiler\n0 09:40:07\n",
+      "sha256": "97865dde3530b35dccacf6c8463fd505811ce8474943f26c9ba6d0a09f2a39c7"
+    },
+    "profiles/editor-incremental.cmd": {
+      "cmd": "09:27:15 node bench/editor.mjs\n0 09:27:36\n",
+      "sha256": "c4cfc22a99296f06a7add46bb760fa59411408c5de223b2054e03e29245fbd00"
+    },
+    "profiles/editor-incremental.err": {
+      "cmd": "09:27:15 node bench/editor.mjs\n0 09:27:36\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/editor-smoke.cmd": {
+      "cmd": "09:18:37 node bench/editor.mjs\n0 09:19:26\n",
+      "sha256": "4a6172fdb014b3f3ebd06c87424d94996ba4764fe559c99e264b949c4b35b642"
+    },
+    "profiles/editor-smoke.err": {
+      "cmd": "09:18:37 node bench/editor.mjs\n0 09:19:26\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/gc-base.cmd": {
+      "cmd": "09:24:15 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:18\n",
+      "sha256": "4473737547b6b5867ee66c864e48215839a10db7beceb21a5f477d27fd02de8a"
+    },
+    "profiles/gc-base.err": {
+      "cmd": "09:24:15 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:18\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/gc-base.out": {
+      "cmd": "09:24:15 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:18\n",
+      "sha256": "58dfcc77b710861a3bfaf743effa6591f994a4602d759cde95b7545d91d24bfd"
+    },
+    "profiles/gc-ritmo.cmd": {
+      "cmd": "09:24:22 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:24\n",
+      "sha256": "3ded6cd9774c13af0d1813194ec28f7cab84431106a1d3211306a72b71649a6e"
+    },
+    "profiles/gc-ritmo.err": {
+      "cmd": "09:24:22 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:24\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/gc-ritmo.out": {
+      "cmd": "09:24:22 node --trace-gc-nvp --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:24:24\n",
+      "sha256": "5fcfb74461319c4af17f506e7509d16339b34a9dfd446f40a4c22040bf0bcc51"
+    },
+    "profiles/hash.cmd": {
+      "cmd": "09:40:03 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/persistence.ts 10000 300\n0 09:40:04\n",
+      "sha256": "ef346584c040606e9829e115d63b6802bd27760de5419f20a69d85999d808c7d"
+    },
+    "profiles/hash.err": {
+      "cmd": "09:40:03 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/persistence.ts 10000 300\n0 09:40:04\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/inline.cmd": {
+      "cmd": "09:39:59 node --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-inline-number 100000 180\n0 09:39:59\n",
+      "sha256": "845696e62e2bb11b243757f907ccbb20e00333d9fab5edf02a577e56c0551801"
+    },
+    "profiles/inline.err": {
+      "cmd": "09:39:59 node --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-inline-number 100000 180\n0 09:39:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/inline.out": {
+      "cmd": "09:39:59 node --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-inline-number 100000 180\n0 09:39:59\n",
+      "sha256": "92964c1ed9f9a686f60ad71a9f5995d36f2d44ea0d25028ecee336df99e57d29"
+    },
+    "profiles/object-comparison.json": {
+      "cmd": "",
+      "sha256": "d877f1d00414d8df31e34989d5366af3b601b998d2b80a524524a529a0876a69"
+    },
+    "profiles/objects.cmd": {
+      "cmd": "09:40:00 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:40:03\n",
+      "sha256": "cd41a1e83231439bf84b6d526cc8675e4a789227756187fef46dd0c3dbb52f60"
+    },
+    "profiles/objects.err": {
+      "cmd": "09:40:00 node --cpu-prof --cpu-prof-dir=.bench/profiles --import tsx bench/compare/src/movers.ts ritmo-object 100000 180\n0 09:40:03\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/source.mjs": {
+      "cmd": "",
+      "sha256": "7becea094fadcf2fec074948d65d47e120bafc08b13f84ec2aae176023e51345"
+    },
+    "profiles/top-locations.cmd": {
+      "cmd": "09:39:46 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.093754.113680.0.001.cpuprofile\n0 09:39:46\n",
+      "sha256": "fc778d8d326b30e23e349c9116ea5b9eb6e1a263fa38726f2cae8be5c7388162"
+    },
+    "profiles/top-locations.err": {
+      "cmd": "09:39:46 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.093754.113680.0.001.cpuprofile\n0 09:39:46\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "profiles/top-locations.out": {
+      "cmd": "09:39:46 node --enable-source-maps --import tsx .bench/profiles/source.mjs .bench/profiles/CPU.20261212.093754.113680.0.001.cpuprofile\n0 09:39:46\n",
+      "sha256": "43d628210a8844970b996bf12ada1a69b7f4445028a3d6a6b4353d8d2ca1137e"
+    },
+    "profiles/trace.mjs": {
+      "cmd": "",
+      "sha256": "e607c2dc80b7e5ffa33f9fa15bab21e4967bafeaf6fe473f4e9297a301bcdc8d"
+    },
+    "profiles/type-site.cmd": {
+      "cmd": "09:39:45 pnpm --dir website typecheck\n0 09:39:53\n",
+      "sha256": "42db2a77f2a99c61a8b091bbb2826623efe872e3a358db8c6c2355f0dcce18e1"
+    },
+    "profiles/type-site.err": {
+      "cmd": "09:39:45 pnpm --dir website typecheck\n0 09:39:53\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/build.cmd": {
+      "cmd": "10:29:47 pnpm build\n0 10:29:49\n",
+      "sha256": "239bf63bc3bb72ba05379efc9a632268a13cb3c134e4cb8548e9c7c48369cb33"
+    },
+    "reference/build.err": {
+      "cmd": "10:29:47 pnpm build\n0 10:29:49\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/build.out": {
+      "cmd": "10:29:47 pnpm build\n0 10:29:49\n",
+      "sha256": "c5141b7dc49479393313b20b1056976e6fce420d18715eaaea91ba54b8736b9e"
+    },
+    "reference/chromium.cmd": {
+      "cmd": "10:32:27 node --import ./.bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:32:29\n",
+      "sha256": "b5bc2db29d8668eeb5f7dee58427009c50b0f67b2d031d539cc76ce6118eaf6a"
+    },
+    "reference/chromium.err": {
+      "cmd": "10:32:27 node --import ./.bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:32:29\n",
+      "sha256": "08c534c532730f0d268a285ca609cd82798d0f26ac9995e87630399518a83a0e"
+    },
+    "reference/chromium.out": {
+      "cmd": "10:32:27 node --import ./.bench/system-chromium.mjs --import tsx bench/column-proof.mjs\n1 10:32:29\n",
+      "sha256": "2921a60f4a02e6d8a8c388542077328eb775daa6d33d8d5d4e04b84175bf2629"
+    },
+    "reference/demo.cmd": {
+      "cmd": "10:32:59 node --import ./.bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:33:10\n",
+      "sha256": "d8460c3438e95fe328cb7c489ac17ea6805441eab18244c66442b7f9a52f732c"
+    },
+    "reference/demo.err": {
+      "cmd": "10:32:59 node --import ./.bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:33:10\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/demo.out": {
+      "cmd": "10:32:59 node --import ./.bench/system-chromium.mjs bench/demo.mjs chromium\n0 10:33:10\n",
+      "sha256": "31a8147b8bd7fe2fa7b2e0d4fb783c4604a35c44e0c6273cd7930a145593a9da"
+    },
+    "reference/gate.cmd": {
+      "cmd": "10:30:57 pnpm bench:check\n1 10:32:21\n",
+      "sha256": "e87cc98e8e29ebd1f1c49be2c1d440164db5d9fa5efd8d10763c02b8048da85f"
+    },
+    "reference/gate.err": {
+      "cmd": "10:30:57 pnpm bench:check\n1 10:32:21\n",
+      "sha256": "e6bcee527ee13795e3d578ce796731b402b3c205eef219b01536b5179fbc799c"
+    },
+    "reference/gate.out": {
+      "cmd": "10:30:57 pnpm bench:check\n1 10:32:21\n",
+      "sha256": "7407033c4661e30ff81d7ee0960d237831478b83e5db3ead89b98ce37bc1d6cd"
+    },
+    "reference/install.cmd": {
+      "cmd": "10:29:46 pnpm install --frozen-lockfile\n0 10:29:47\n",
+      "sha256": "100305217951cf999bb320c1901e44ec67ab8dac9f6a8e3b3b39849f1f723cb8"
+    },
+    "reference/install.err": {
+      "cmd": "10:29:46 pnpm install --frozen-lockfile\n0 10:29:47\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/install.out": {
+      "cmd": "10:29:46 pnpm install --frozen-lockfile\n0 10:29:47\n",
+      "sha256": "f42275fc5ac4a83b8fea941d34f79d145f1f917f66c746eda924cbc028971d02"
+    },
+    "reference/memory.cmd": {
+      "cmd": "10:32:21 node --expose-gc --import tsx --input-type=module-typescript - 1000000 180 ritmo-scaled-number 0\n0 10:32:27\n",
+      "sha256": "f1c6564ef1204501699741aa2c7fdcc7c893a89127d8cda48e3b9ff2196dbc9e"
+    },
+    "reference/memory.err": {
+      "cmd": "10:32:21 node --expose-gc --import tsx --input-type=module-typescript - 1000000 180 ritmo-scaled-number 0\n0 10:32:27\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/memory.out": {
+      "cmd": "10:32:21 node --expose-gc --import tsx --input-type=module-typescript - 1000000 180 ritmo-scaled-number 0\n0 10:32:27\n",
+      "sha256": "6887e12b824fe9f413ca402a583153007c461ee252dacee7a57f51d7cc613469"
+    },
+    "reference/pack.cmd": {
+      "cmd": "10:29:49 pnpm pack:check\n0 10:30:16\n",
+      "sha256": "2b5c92d99f287206ba5669baf08c87a62cf9516112276840d42f9423468eb7a1"
+    },
+    "reference/pack.err": {
+      "cmd": "10:29:49 pnpm pack:check\n0 10:30:16\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/pack.out": {
+      "cmd": "10:29:49 pnpm pack:check\n0 10:30:16\n",
+      "sha256": "e8faaa788a3a08a3946860f4a0f458da626ef3144e2d785c77458f1e311debf7"
+    },
+    "reference/port.cmd": {
+      "cmd": "10:32:29 node --import ./.bench/system-chromium.mjs bench/present.mjs chromium 120 ritmo1,direct1,tuned 41717\n0 10:32:59\n",
+      "sha256": "bd20c7908e12361826abcddcf7861ed35fea2b1edc548c90218ba416f51cdf90"
+    },
+    "reference/port.err": {
+      "cmd": "10:32:29 node --import ./.bench/system-chromium.mjs bench/present.mjs chromium 120 ritmo1,direct1,tuned 41717\n0 10:32:59\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/port.out": {
+      "cmd": "10:32:29 node --import ./.bench/system-chromium.mjs bench/present.mjs chromium 120 ritmo1,direct1,tuned 41717\n0 10:32:59\n",
+      "sha256": "80ac77624c8368d854026be38dcb9f45965fb6f26c1c1ac6acd3607a87d2ff07"
+    },
+    "reference/replay.cmd": {
+      "cmd": "10:33:10 node --import ./.bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:33:12\n",
+      "sha256": "770154b834d3210772abf969ad33c76396bb0c1365f2582491c8687ef96f9de3"
+    },
+    "reference/replay.err": {
+      "cmd": "10:33:10 node --import ./.bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:33:12\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "reference/replay.out": {
+      "cmd": "10:33:10 node --import ./.bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 10:33:12\n",
+      "sha256": "2a0b0aef96a18ba161ecc31098c578ae8becde2a51806eb67e99b34b4ab382a6"
+    },
+    "reference/site.cmd": {
+      "cmd": "10:30:16 pnpm --dir website build\n0 10:30:57\n",
+      "sha256": "5596fd416453e1118dde2bbd617f429ae99314ce920a9225129234000cb0b79e"
+    },
+    "reference/site.err": {
+      "cmd": "10:30:16 pnpm --dir website build\n0 10:30:57\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "release/22-check.out": {
+      "cmd": "09:24:54 pnpm run check\n0 09:27:59\n",
+      "sha256": "1b84c074ff7cff1d0da809b2b59570475210561bbb92aaf11916a424b253ce7c"
+    },
+    "release/22-main.err": {
+      "cmd": "09:28:25 pnpm bench --against /workspace/ci-main --warn-types\n0 09:30:10\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "release/22-main.out": {
+      "cmd": "09:28:25 pnpm bench --against /workspace/ci-main --warn-types\n0 09:30:10\n",
+      "sha256": "2781aba24146fa3ee24277f1c71ae787b1845a111ef6fd05275c7b5d327916b1"
+    },
+    "release/22-pack.out": {
+      "cmd": "09:27:59 pnpm pack:check\n0 09:28:25\n",
+      "sha256": "4a6ed214ca567aede85725f8c353e241588a047819dbfae7bb012ca8fff87f38"
+    },
+    "release/build.out": {
+      "cmd": "09:19:27 pnpm build\n0 09:19:30\n",
+      "sha256": "6cfbb2b8411528bba914bb227199f514b11870c1134b59f0661a964b08eedb27"
+    },
+    "release/capacity-1125000.out": {
+      "cmd": "10:33:13 python3 bench/scale.py --sizes 1125000 --frames 120 --modes ritmo-scaled-number\n0 10:33:18\n",
+      "sha256": "93fe3655478116dbc1ae93e66d5fd654c91b6a423d3a35f224b2f6fd202621eb"
+    },
+    "release/capacity-1250000.out": {
+      "cmd": "10:33:18 python3 bench/scale.py --sizes 1250000 --frames 120 --modes ritmo-scaled-number\n0 10:33:22\n",
+      "sha256": "3966fdb961ca69953611b74e8cd4b0f087b963be00414567993b562dd7a57028"
+    },
+    "release/capacity-1500000.out": {
+      "cmd": "10:33:22 python3 bench/scale.py --sizes 1500000 --frames 120 --modes ritmo-scaled-number\n0 10:33:26\n",
+      "sha256": "748466ea6cd322b72c8cca79ea053b4d0cd146a805e5b013cb25097290c56269"
+    },
+    "release/capacity-1750000.out": {
+      "cmd": "10:33:26 python3 bench/scale.py --sizes 1750000 --frames 120 --modes ritmo-scaled-number\n0 10:33:33\n",
+      "sha256": "1d47ebbac8a72c387f45b0273b99e008b8d12cbdd80ac1c586ecc9f06c540767"
+    },
+    "release/capacity-2000000.out": {
+      "cmd": "10:33:33 python3 bench/scale.py --sizes 2000000 --frames 120 --modes ritmo-scaled-number\n0 10:33:41\n",
+      "sha256": "f1c7102c96f4acbe874c68885fb170a61c41d9ddf5fe935196ea5ae0dac4f500"
+    },
+    "release/capacity-2250000.out": {
+      "cmd": "10:33:41 python3 bench/scale.py --sizes 2250000 --frames 120 --modes ritmo-scaled-number\n0 10:33:51\n",
+      "sha256": "383301367e9be5719436dc0ca061e279b6718df04f991886a8151a0428eb7f8e"
+    },
+    "release/check.out": {
+      "cmd": "09:16:56 pnpm run check\n0 09:19:27\n",
+      "sha256": "a3f488e93de6ea96debfa5dcf551ed9d399b7a1b3f198cd98c059fb0b72af0ae"
+    },
+    "release/demos.out": {
+      "cmd": "09:20:47 node --import ./bench/system-chromium.mjs bench/demo.mjs chromium\n0 09:20:58\n",
+      "sha256": "b19d80adc989dcbd26b9ac022a4550f038b8449ccce9112987109f1fbf0ecaf0"
+    },
+    "release/editor.out": {
+      "cmd": "10:27:30 node bench/editor.mjs ../base\n0 10:29:39\n",
+      "sha256": "7b2cbe5b50b29229f0c9dd51396292abfbc7a668158f2c1f299fcca3015b5310"
+    },
+    "release/examples.out": {
+      "cmd": "09:23:48 pnpm check-examples\n0 09:23:52\n",
+      "sha256": "331f6b671532fbe0a02f53183c5bdcc8864ff7df960625dfc0b1744fc3ac5d54"
+    },
+    "release/fragment-cull.out": {
+      "cmd": "10:27:28 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull\n0 10:27:29\n",
+      "sha256": "0a4bb67f42b628110906743fc70443473c83919db358b5abbe2b7ea8383eee5d"
+    },
+    "release/fragment-rewind.out": {
+      "cmd": "10:27:29 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind\n0 10:27:30\n",
+      "sha256": "067e6fa4f34bcf05f2ce28dbdb6021f07dc8257c9f018a93bd376216dc803894"
+    },
+    "release/gate-retry.err": {
+      "cmd": "09:38:05 pnpm bench --check --filter top-down\n1 09:38:14\n",
+      "sha256": "9a5778ecef316d4400542cc9ad26abaa1b0b9b5f94f46d5b8cb304c07147cd53"
+    },
+    "release/gate-retry.out": {
+      "cmd": "09:38:05 pnpm bench --check --filter top-down\n1 09:38:14\n",
+      "sha256": "367f17799451910130b76c0a1bc3acfa8f67a597e1e1cd2db75c7e546b2576e6"
+    },
+    "release/github-runtime.json": {
+      "cmd": "",
+      "sha256": "e44ba85c080fde4a1671a9a5493571e1d2f78d6eb929971e6b30bd34e0d4c4d2"
+    },
+    "release/inline-fixed.out": {
+      "cmd": "10:25:04 node --import ./bench/system-chromium.mjs bench/inline.mjs ../base chromium 6 1200\n0 10:25:34\n",
+      "sha256": "c82438ed4c82f4c5a9cedfc779d11c1fd1b502dd700a258e484bee080d1d39f9"
+    },
+    "release/keyboard.out": {
+      "cmd": "09:23:43 env NODE_OPTIONS=--import=/workspace/ritmo/bench/system-chromium.mjs pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts\n0 09:24:54\n",
+      "sha256": "bea21643edb043a813bcab52125169d45e21a17545625576d1b2431fbe2c11f9"
+    },
+    "release/memory.out": {
+      "cmd": "10:27:06 node --expose-gc --import tsx bench/memory.ts 1000000 180 ritmo-scaled-number 0\n0 10:27:10\n",
+      "sha256": "e91e7b65c721bedfbe44087aee99d3c6d8a5bb70180e54eba9a4b4741cf55338"
+    },
+    "release/million.out": {
+      "cmd": "10:26:04 python3 bench/scale.py --base ../base --sizes 1000000 --trials 6 --frames 360 --modes ritmo-scaled-number\n0 10:27:06\n",
+      "sha256": "2e00eb601f5487c4860e3dabc00a5174a8d04d6069f3c9b9ec2d9ebefdfc1c14"
+    },
+    "release/ordinary.out": {
+      "cmd": "10:33:51 python3 bench/scale.py --base ../base --sizes 100000 --frames 360 --trials 6 --modes ritmo-number ritmo-object ritmo-transform-object\n0 10:35:47\n",
+      "sha256": "2480f1ed19575d21e7c90969bbde39cf2a4884a67ab6c3f53e14599d9dcc287f"
+    },
+    "release/pack.out": {
+      "cmd": "09:19:30 pnpm pack:check\n0 09:19:58\n",
+      "sha256": "58fde786bce71f7b99fd7af011e7bbe47749e01923a4dfeda4d990d6ab9b2664"
+    },
+    "release/paired-report.out": {
+      "cmd": "09:23:43 python3 bench/paired-report.py\n0 09:23:43\n",
+      "sha256": "abfb96bb39b97a14b460112101f91446731e3a1eb9e7c862dc44f97db7d8383e"
+    },
+    "release/paired.out": {
+      "cmd": "09:21:27 python3 bench/paired.py ../base\n0 09:23:43\n",
+      "sha256": "d821192c7dfa75e6437394a0fee396986f09383530c8112e920d68fd593ff02d"
+    },
+    "release/proof.out": {
+      "cmd": "09:20:41 python3 bench/type-proof.py\n0 09:20:44\n",
+      "sha256": "9ea3f680f6ed7e012f36cae77483b4ecf6cf218e0dbab7fd4285c62497a58a6d"
+    },
+    "release/recycle-long.out": {
+      "cmd": "10:27:12 node --expose-gc --import tsx bench/recycle.ts 100000\n0 10:27:28\n",
+      "sha256": "be1f4bb806e66733843a51364f03414931439e6de3248bc27e873f7e91419660"
+    },
+    "release/replay.out": {
+      "cmd": "09:20:44 node --import ./bench/system-chromium.mjs --import tsx packages/devtools/src/cli.ts verify integration/netcode/replay/target.ts integration/netcode/replay/match.json --engines node,chromium\n0 09:20:47\n",
+      "sha256": "2a0b0aef96a18ba161ecc31098c578ae8becde2a51806eb67e99b34b4ab382a6"
+    },
+    "release/retained.out": {
+      "cmd": "10:27:10 node --expose-gc --import tsx bench/retained.ts 50000 1280\n0 10:27:12\n",
+      "sha256": "5c636bf1ae1372d070488920ddd641864897ae6fcaa98b218ee8b0f664ba567d"
+    },
+    "release/scale-fixed.out": {
+      "cmd": "10:25:34 python3 bench/scale.py --base ../base --sizes 100000 --trials 6 --frames 360 --modes ritmo-inline-number ritmo-scaled-number ritmo-transform-number\n0 10:26:04\n",
+      "sha256": "3216c9221e5c7ce1f62aa5a7f4dcdcf31e32107348e27909e8d09f85717e8f19"
+    },
+    "release/top-cpu.out": {
+      "cmd": "09:37:54 python3 bench/top-down.py --profile\n0 09:37:55\n",
+      "sha256": "f69f8851cfd6dc5eac29d4ff7f6de3a9e241a8b4224bf026133f8e2e77ef6621"
+    },
+    "release/top-report.out": {
+      "cmd": "09:38:05 python3 bench/trial-report.py\n0 09:38:05\n",
+      "sha256": "6eac651ce40060916882d0979527a82068a9602bb36a0552cc31470554d3cbd8"
+    },
+    "release/top.out": {
+      "cmd": "09:37:55 python3 bench/top-down.py ../base\n0 09:38:05\n",
+      "sha256": "2efdfb1b7081b37d054a2dae78855366168d7c15c54730aa3fd370319f9b9056"
+    },
+    "release/trace.out": {
+      "cmd": "09:20:58 python3 bench/trace.py ../base 24\n0 09:21:27\n",
+      "sha256": "15e741e997472ccc23509ef4e6a8ccc86f0628d2a0e977614d1274da4d68c52f"
+    },
+    "start/before.json": {
+      "cmd": "",
+      "sha256": "fcbad7fed4d115a0f0b4de42569d592cd09c07063780aede88d72c876056639c"
+    },
+    "start/bench.cmd": {
+      "cmd": "08:12:57 pnpm bench --json .bench/start/before.json\n0 08:14:10\n",
+      "sha256": "88597afb191e47b360fd696777850721bc6f6c5018320334aab125140900d778"
+    },
+    "start/bench.err": {
+      "cmd": "08:12:57 pnpm bench --json .bench/start/before.json\n0 08:14:10\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "start/browser-install.cmd": {
+      "cmd": "08:11:26 pnpm --dir packages/devtools exec playwright install chromium firefox webkit\n1 08:11:29\n",
+      "sha256": "f6c7626da02310d154b14d94d74c6b4bbbb7b97950692c5dfc64fa33fd07efea"
+    },
+    "start/browser-install.err": {
+      "cmd": "08:11:26 pnpm --dir packages/devtools exec playwright install chromium firefox webkit\n1 08:11:29\n",
+      "sha256": "4f3ae0c41f58a234f3134d2d94af19af26e536aab5246a84b5b8242c36e69665"
+    },
+    "start/browser-retry.cmd": {
+      "cmd": "08:11:46 pnpm --dir packages/devtools exec playwright install chromium firefox webkit\n1 08:11:50\n",
+      "sha256": "ed6eada10e39165438b50890f7da8428884db2d67a9ef8e7da24fa0c4edfc314"
+    },
+    "start/browser-retry.err": {
+      "cmd": "08:11:46 pnpm --dir packages/devtools exec playwright install chromium firefox webkit\n1 08:11:50\n",
+      "sha256": "4f3ae0c41f58a234f3134d2d94af19af26e536aab5246a84b5b8242c36e69665"
+    },
+    "start/check.cmd": {
+      "cmd": "08:10:28 pnpm run check\n0 08:12:57\n",
+      "sha256": "8b8d83a0301d95d89d39e02c5c17a0e861c7cc3599fe917925c293cfc723bbbc"
+    },
+    "start/check.err": {
+      "cmd": "08:10:28 pnpm run check\n0 08:12:57\n",
+      "sha256": "62627d3b226bca4b83c25d26f3f0788f89702dd29f12c824cf075f48cee57732"
+    },
+    "start/inline-profile.cmd": {
+      "cmd": "08:12:33 node --cpu-prof --cpu-prof-dir=.bench/start --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-inline-number 100000 180\n0 08:12:36\n",
+      "sha256": "fbc76bbe05e4b869320ac50f94484a321ecf208e12bc2208c62282dec99555e8"
+    },
+    "start/inline-profile.err": {
+      "cmd": "08:12:33 node --cpu-prof --cpu-prof-dir=.bench/start --trace-opt --trace-deopt --trace-gc --import tsx bench/compare/src/movers.ts ritmo-inline-number 100000 180\n0 08:12:36\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "start/movers.cmd": {
+      "cmd": "08:14:49 node bench/column-trials.mjs 100000 6 180\n0 08:15:45\n",
+      "sha256": "35de1521d747ec8b499858fa39458fd97a8b007ee4919e993d79852bd4393641"
+    },
+    "start/movers.err": {
+      "cmd": "08:14:49 node bench/column-trials.mjs 100000 6 180\n0 08:15:45\n",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "start/movers.json": {
+      "cmd": "08:14:49 node bench/column-trials.mjs 100000 6 180\n0 08:15:45\n",
+      "sha256": "c2dafeb2f565e0dce497c4518c2e6b666e852eb1ed90ab57659c7c787e89742f"
+    },
+    "start/peers.cmd": {
+      "cmd": "08:14:10 pnpm bench:compare --json .bench/start/peers.json\n0 08:14:49\n",
+      "sha256": "8f75ef33dd867397ad1eb3b1d524189daa0131f88f50c72f04158b80640dcfc8"
+    },
+    "start/peers.err": {
+      "cmd": "08:14:10 pnpm bench:compare --json .bench/start/peers.json\n0 08:14:49\n",
+      "sha256": "a8998711fa7a9c2b11444e2a6ec5a0367e87c1cd88400d7752fdef5784acc1fa"
+    },
+    "start/peers.json": {
+      "cmd": "08:14:10 pnpm bench:compare --json .bench/start/peers.json\n0 08:14:49\n",
+      "sha256": "5a43cef3dcf496023cb30b4d9c9bf505b8c9506e90c3860ddef814db6203a027"
+    }
+  },
+  "runtime": "06e65af58d9d5c5faa64361f07e13938ef79ce17",
+  "seeds": {
+    "blindOrder": [
+      90719,
+      90720,
+      90721,
+      90722,
+      90723
+    ],
+    "chrome": 41717,
+    "churn": 1729,
+    "diagnostics": 99203,
+    "exchange": 73219,
+    "gameProfile": 81769,
+    "games": [
+      3571,
+      59009,
+      23743,
+      40577,
+      9199,
+      49999
+    ],
+    "isolated": 33739,
+    "paired": 6703,
+    "presentation": [
+      26911,
+      18713,
+      53117,
+      37243,
+      5431,
+      61879
+    ],
+    "race": 37891,
+    "scale": 37081,
+    "trace": [
+      1729,
+      1752
+    ]
+  },
+  "stages": {
+    "commands": "Run from repository root except the indicated separate node22, reference or experimental trees. .cmd holds argv, UTC start, exit code and finish. Summary scripts read corresponding raw output from stdin. See CLOUD.md and linked runners for stdin, archive setup and browser preload.",
+    "cutover": "06e65af58d9d5c5faa64361f07e13938ef79ce17",
+    "delivery": "Tests before the nested inspector fix through 6ebbbeb4. Bench, gate, games, blind, race and PR comparison at 2b656d65. Presented runs, diagnostics repeat, long runs and exploratory sweep at the final runtime.",
+    "early": "See CLOUD.md for experiments and intermediate versions. Retained-before and fragment-slab precede the expiry fix. Fragment-ungrouped precedes grouping. In experiments, slab is the experimental side. In indexed, base is experimental.",
+    "experiments": "bind, commit-general-games and template-games use candidate for experimental. template.out, commit-general.out and slab.out use base for experimental. Game profiles and heap census compare against 06e65af5.",
+    "machines": "771341fea663cd75de7af8c24f3f39f2d8233355 except inspector-after, Node 22, gate-repeat, checksum, paired, recycle, collective, persistence and later repeats at final runtime. Probe patches are experimental controls. game-profile and inspector regression retries at final runtime.",
+    "notes": "Paused wrappers can delay log finish times for peers, Node 22 pack and main, and the first three presentations. Use recorded frame samples. TS loader proxy enabled for installs, unset for Node 22 checks.",
+    "profiles": "Compiler and general profiles at 2b656d65. Last top-down profile at 771341fe. See UTC in file names and ledger.",
+    "reference": "1423fcf6b6208733ae3154762ac05fa1baff9554",
+    "release": "2b656d65 through paired, Node 22, initial top and gate retry. Later inline-fixed, scale-fixed, million, retained, recycle-long, memory, fragmentation, editor, capacity and ordinary at final runtime.",
+    "start": "1423fcf6b6208733ae3154762ac05fa1baff9554"
+  },
+  "toolchain": [
+    "Node 24.22.3",
+    "pnpm 10.17.1",
+    "Debian 13 AMD EPYC 9V74 (4 CPU, 32GiB)",
+    "system Chromium 156.0.8078.79",
+    "Node 22.24.0"
+  ],
+  "units": "Milliseconds unless named seconds. Memory bytes. .cmd files give UTC start + argv, then exit status + UTC finish. .out and .err are stdout and stderr.",
+  "utc": "2026-12-12T10:57:37.321240+00:00"
+}

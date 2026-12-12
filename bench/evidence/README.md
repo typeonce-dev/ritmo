@@ -1,5 +1,8 @@
 # Ordered world experiments
 
+See the [Cloud continuation](CLOUD-RESULTS.md) for results after 1423fcf6,
+including the [measurement notes](CLOUD-MEASUREMENTS.md) and [raw archive](cloud/measurements.tar.gz).
+
 Start with the [scorecard](SCORECARD.md), [implementation ledger](CONTINUATION.md)
 and [verification map](PROOFS.md). The [column follow-up](COLUMNS.md)
 and `columns/` contain the newer Apple M1 runs. The original VM data,

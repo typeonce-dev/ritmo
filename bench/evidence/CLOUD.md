@@ -1,5 +1,7 @@
 # Cloud continuation
 
+[Decision and examples](CLOUD-RESULTS.md) · [Measurement notes](CLOUD-MEASUREMENTS.md)
+
 Started 2026-12-12 08:09:38 UTC, deadline 17:09:38 UTC. Debian x64, four CPUs
 by quota, 32 GiB RAM. Node 24.22.3, pnpm 10.17.1. PR #258 open in draft.
 Frozen archives with independent installs and checked local package links:
@@ -181,6 +183,28 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   `python3 bench/present-report.py .bench/delivery/present-[0-5].out`
   after six Chromium trials. Historical gate and broad peer wins unresolved.
 
+* +150 min. On 06e65af5 the historical gate failed machine/update by
+  +25.1% then passed at +24.4%. Earlier 771341fe failed at +31.1%.
+  All 43,200 presented frames and 33 smoke combinations completed. One
+  million scaled median 8.63 → 5.58 ms, p95 11.58 → 6.83. First sustained
+  60 Hz failure 2.25M, exploratory. Ordinary objects missed 120 Hz on
+  885 vs 624 of 2,160 steps. Isolate the reference-only commit loop.
+  Next run `python3 bench/paired.py ../base` and repeat the owned field
+  check for 1,200 frames. See .bench/release, .bench/machines and
+  .bench/cutover. Last remote green 06e65af5.
+
+* +168 min. Final runtime 06e65af58d9d5c5faa64361f07e13938ef79ce17
+  passed all five remote jobs. Local d75620c9 passed check on Node 24,
+  build, pack, website, PR-start comparisons, 48 traces, replay, 13 local
+  browser tests, type diagnostics and all game oracles. The local full
+  column proof stops after Chromium because Firefox is unavailable.
+  0/5 original and 0/5 fresh wins per game. Six extended owned-field runs
+  met the budget. The object commit ablation did not reproduce a reliable
+  difference. Historical gate still marginal. Evidence sealed under
+  bench/evidence/cloud, full logs and profiles in .bench/cloud-evidence.tar.gz.
+  Next verify with `python3 bench/evidence/verify-cloud.py` and check the
+  pushed documentation revision in draft PR #258.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
@@ -242,6 +266,11 @@ node --expose-gc --import tsx bench/retained.ts 50000 1280
 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 cull
 node --expose-gc --import tsx bench/fragmentation.ts 262144 8192 rewind
 python3 bench/race.py "$BASE" > .bench/race.jsonl
+node bench/heap-census.mjs . 1000000
+node bench/heap-census.mjs "$BASE" 1000000
+node --enable-source-maps --import tsx bench/game-profile.mjs ritmo2 crowd
+node bench/machine-caller.mjs > .bench/caller.jsonl
+python3 bench/isolated-cases.py "$BASE" > .bench/isolated.jsonl
 node bench/editor.mjs "$BASE" > .bench/editor.jsonl
 ```
 
