@@ -19,3 +19,11 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   CPU sampling put the numeric loop first. Candidate typecheck, lint and
   63 focused tests passed. Paired scaling and game runs started under
   .bench/final. Next run `pnpm run check`. Last full green remains the PR base.
+* +14 min. 41a40a85 paired 100k inline median 2.959 → 0.845 ms,
+  shared 0.753 → 0.832, scaled 0.307 → 0.291. Rejected the ternary
+  dispatch after inspecting the website bundle. Vite folded all four calls
+  into one. The switch kept four sites. 288 game results passed, zero of
+  five direct wins per genre. Numeric and object checkpoint images now use
+  fully saved columns directly. Node 24 check passed 2017 tests, 23 skipped.
+  Two blind builds frozen under bench/blind, separate from the original five.
+  Next run `node --import ./bench/system-chromium.mjs bench/inline.mjs ../base`.

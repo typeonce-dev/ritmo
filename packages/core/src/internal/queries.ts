@@ -157,10 +157,12 @@ const accumulate = (out: Page, input: Page, scale: number, borrowed: boolean): v
 // already saved. A callback changing the representation resumes via normal
 // accessors at the first unfinished slot. A complemented index means the
 // callback already ran there, so write its pending result exactly once.
+//
 // A single call site sees unrelated closures even for two axes of one
 // system. Partition feedback by destination ordinal so engines can inline
 // common callbacks. Collisions only affect speed. Always call the supplied
 // closure, including when it captures a different value on every tick.
+// Keep the switch: Vite folds a chain of identical ternaries to one call.
 const transformNumbers = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
   const lane = out.ordinal & 3
   const x = out.numbers
@@ -170,8 +172,13 @@ const transformNumbers = (out: Page, input: Page, change: Transform, pending: { 
   for (let i = 0; i < PAGE_SIZE; i++) {
     const a = x[i]
     const b = y[i]
-    const next = lane === 0 ? change(a, b) : lane === 1 ? change(a, b)
-      : lane === 2 ? change(a, b) : change(a, b)
+    let next: unknown
+    switch (lane) {
+      case 0: next = change(a, b); break
+      case 1: next = change(a, b); break
+      case 2: next = change(a, b); break
+      default: next = change(a, b)
+    }
     if (typeof next !== "number" || !out.numericOnly) {
       pending.value = next
       return ~i

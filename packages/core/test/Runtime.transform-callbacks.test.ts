@@ -106,6 +106,34 @@ describe("transform callback dispatch", () => {
     for (const [i, { mixed }] of initial.entries()) expect(restored[i]!.mixed).toBe(mixed)
   })
 
+  it("keeps dense object and numeric originals separate across rolling checkpoints", () => {
+    const runtime = make()
+    const Advance = Game.System("Callbacks/Advance", {
+      queries: { all: Game.Query({ selection: { x: Game.Query.write(X), m: Game.Query.write(Mixed) } }) }
+    }, ({ queries: { all } }) => {
+      all.transform("x", "x", (x) => x + 1)
+      all.transform("m", "m", (m) => typeof m === "number" ? m + 1 : { n: m.n + 1 })
+    })
+    const schedule = Game.Schedule(Advance)
+    const marks = []
+    const snapshots = []
+    for (let i = 0; i < 6; i++) {
+      snapshots.push(runtime.inspect(Read))
+      marks.push(runtime.checkpoint(schedule))
+      expect(runtime.tick(schedule).ok).toBe(true)
+    }
+    expect(runtime.rewind(marks[3]!).ok).toBe(false)
+    for (const i of [5, 4, 4]) {
+      expect(runtime.rewind(marks[i]!).ok).toBe(true)
+      const rows = runtime.inspect(Read)
+      for (const [id, row] of rows.entries()) {
+        expect(row.x).toBe(id + i)
+        expect(row.mixed).toBe(snapshots[i]![id]!.mixed)
+      }
+      expect(runtime.tick(schedule).ok).toBe(true)
+    }
+  })
+
   it.each([0, 256, 512])("unwinds writes through aliases at row %i and preserves the preceding system", (stop) => {
     const runtime = make()
     const Commit = Game.System("Callbacks/Commit", { queries: { h: Horizontal } }, ({ queries }) => {

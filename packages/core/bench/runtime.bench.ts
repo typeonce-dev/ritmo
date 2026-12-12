@@ -253,6 +253,35 @@ const transform: BenchCase = {
   }
 }
 
+// Separate closures in the same tick exercise polymorphism hidden by
+// repeatedly measuring a single transform in a fresh process.
+const inlineTransforms: BenchCase = {
+  name: "query/inline-transforms-100k",
+  description: "Two independent numeric callbacks with a shared input",
+  setup: () => {
+    const X = Descriptor.TransientComponent<number>()("Inline/X")
+    const Y = Descriptor.TransientComponent<number>()("Inline/Y")
+    const Rate = Descriptor.TransientComponent<number>()("Inline/Rate")
+    const G = Schema.bind(Schema.fragment({ components: { X, Y, Rate } }), Schema.defineRoot("Inline"))
+    const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
+    const Seed = G.System("Inline/Seed", {
+      commands: G.System.commands(G.System.spawns(X, Y, Rate))
+    }, ({ commands }) => {
+      for (let i = 0; i < 100_000; i++) commands.spawn(G.Command.spawn([X, i], [Y, -i], [Rate, 1 + i % 7]))
+    })
+    const seed = runtime.tick(G.Schedule(Seed, G.Schedule.applyDeferred()))
+    if (!seed.ok) throw new Error("Failed to seed inline benchmark")
+    const Move = G.System("Inline/Move", {
+      queries: { movers: G.Query({ selection: { x: G.Query.write(X), y: G.Query.write(Y), rate: G.Query.read(Rate) } }) }
+    }, ({ queries: { movers } }) => {
+      movers.transform("x", "rate", (x, rate) => x + rate)
+      movers.transform("y", "rate", (y, rate) => y - rate)
+    })
+    const schedule = G.Schedule(Move)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 const integrate: BenchCase = {
   name: "query/scaled-add-100k",
   description: "Apply a scaled numeric input to 100k independent entities",
@@ -857,6 +886,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   iterateWrite,
   numberWrite,
   transform,
+  inlineTransforms,
   integrate,
   setRaw,
   entityStates,

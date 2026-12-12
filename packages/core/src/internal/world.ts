@@ -1261,6 +1261,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (bits === 0) continue
       saved[word] = 0
       const base = word << 5
+      // No number has occupied any slot, so plain identity is exact.
+      if (bits === -1 && !logged && page.numbers === emptyNumbers) {
+        for (let slot = base, end = base + 32; slot < end; slot++) {
+          if (before[slot] !== values[slot]) changed[slot] = now
+          before[slot] = PRESENT
+        }
+        continue
+      }
       while (bits !== 0) {
         const lowest = bits & -bits
         const slot = base + 31 - Math.clz32(lowest)
@@ -1370,11 +1378,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let newestMark: WorldMark | undefined
   let markCount = 0
 
-  const keptPage = (page: Page, shareAdded: boolean): KeptPage => {
+  const keptPage = (page: Page, shareAdded: boolean, values = page.values, numbers = page.numbers): KeptPage => {
     if (shareAdded && page.added !== emptyTicks) page.addedShared = true
     return {
-      values: page.values === emptyValues ? emptyValues : page.values.slice(),
-      numbers: page.numbers === emptyNumbers ? emptyNumbers : page.numbers.slice(),
+      values: values === emptyValues ? emptyValues : values.slice(),
+      numbers: numbers === emptyNumbers ? emptyNumbers : numbers.slice(),
       added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
       changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
       count: page.count
@@ -1393,9 +1401,25 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     pagesMap.set(page, keptPage(page, false))
   }
 
+  const fullySaved = (saved: Uint32Array): boolean => {
+    for (let i = 0; i < saved.length; i++) if (saved[i] !== 0xffffffff) return false
+    return true
+  }
+
   const keepCommittedPage = (page: Page): void => {
     const mark = newestMark!
     page.keptIn = mark.id
+    // A full homogeneous journal already is the checkpoint image. Copy
+    // straight from it instead of cloning the new page and undoing every
+    // slot. Numeric markers stay PRESENT. Mixed pages need conversion.
+    if (page.count === PAGE_SIZE && (page.numericOnly || page.numbers === emptyNumbers) && fullySaved(page.saved)) {
+      const snapshot = page.numericOnly
+        ? keptPage(page, true, page.values, page.beforeNumbers)
+        : keptPage(page, true, page.before)
+      const pages = mark.pages ??= new Map()
+      pages.set(page, snapshot)
+      return
+    }
     const kept = keptPage(page, true)
     const values = kept.values
     let numbers = kept.numbers
