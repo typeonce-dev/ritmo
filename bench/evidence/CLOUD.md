@@ -134,6 +134,21 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   Next `node bench/editor.mjs ../base`. Results pending in .bench/release.
   Browser and game comparisons are serialized with the CPU measurements.
 
+* +93 min. The PR-start alternating comparison passed, but the historical
+  gate missed top-down by 30.7% (retry 26%). Profiling identified the
+  transition marker. Reference-equal setIfChanged batches now finish at
+  the marker without sorting when no trace is active. Earlier marker,
+  pending reads, mixed batch and trace semantics stay intact. Six pairs
+  of 1,200 windows on the original 60-update fixture yielded .258 → .182
+  ms median, paired ratio .703 [.554, .747]. P95 .488 → .342 with a
+  wide interval across parity. Focused gate passed at .043 vs .050 with
+  156.6 KiB allocated. 56 targeted tests passed. All 288 original and
+  180 independent fresh Node rows passed their oracles on the preceding
+  build. Zero qualifying wins. Direct indexed reads slowed numeric each
+  2.651 → 3.604 ms. Four-way loop unrolling improved 100k inside noise
+  but worsened 1M p99 8.73 → 18.94 ms. Rejected both. Next
+  `pnpm bench:check` on integrated code. Logs under .bench/machines.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They

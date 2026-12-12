@@ -2733,6 +2733,15 @@ const makeValidatedRuntime = <
     }
   }
 
+  // A whole batch of identical setIfChanged requests has no observable
+  // transitions. Only reference equality is safe to test ahead of order:
+  // structural comparison could call user-defined property getters.
+  let unchangedRequests = true
+  const checkRequest = (request: PendingMachine, key: symbol): void => {
+    if (!request.skipIfSame || request.from !== undefined || discardedPending.has(request)
+      || !Object.is(getMachine(key), request.value)) unchangedRequests = false
+  }
+
   /**
    * Applies queued commands, then queued machine transitions, running the
    * matching exit, transition, and enter schedules from the bundle.
@@ -2744,6 +2753,14 @@ const makeValidatedRuntime = <
     if (changedMachines.size > 0) changedMachines.clear()
     // Most frames request no transition: skip building and sorting the queue.
     if (pendingMachines.size === 0) return succeeded
+    if (!tracing) {
+      unchangedRequests = true
+      pendingMachines.forEach(checkRequest)
+      if (unchangedRequests) {
+        pendingMachines.clear()
+        return succeeded
+      }
+    }
     const scheduledTransitions = Array.from(pendingMachines.entries())
       .sort(([leftKey], [rightKey]) =>
         (machineDefinitionOrder.get(leftKey) ?? Number.MAX_SAFE_INTEGER)
