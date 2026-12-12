@@ -92,6 +92,23 @@ individual spikes to GC, the library or the host from wall time alone.
 The representative game checkpoints of 4 ms p95 and 8 ms p99 pass for
 these headless samples. A passing percentile can conceal a missed frame.
 
+### Repeat on the same machine
+
+Running the identical commands with less host contention gave [288 more
+correct runs](columns/game-pairs-repeat.jsonl.gz). These are the same
+ports and tapes. The denominator stays five per game. The [repeat
+summary](columns/games-summary-repeat.jsonl) still shows zero speed wins.
+The largest paired median ratio to direct was 12.02×. Crowd peaked at
+1.310 ms. Arena had one 19.442 ms step, the only candidate miss at either
+budget. This variation is why the first run's misses remain in the report.
+
+Arena port 3 showed a possible regression against the received branch
+(1.24× median, 2.01× p95 in the repeat). [Twelve extra alternating pairs](columns/arena3-repeat.json.gz)
+gave 0.99× median and 0.93× p95, with ranges of 0.65–1.25× and 0.52–2.31×.
+Treat that difference as unresolved. For each trial 0–11, run
+`node --import tsx bench/games/run.ts ritmo3 <trial modulo 6>` in both
+trees, reference first on even trials, and compare the Arena rows.
+
 ## Local gates
 
 * [Before](columns/before.json) and [after](columns/after.json) are
@@ -124,7 +141,9 @@ these headless samples. A passing percentile can conceal a missed frame.
   within 1.5 / 2.5 / 0.6. Random edits took 2.466 ms with a 30.679 ms p95.
   The [collective wind and sparks](columns/collective.json) case took
   0.518 ms median and 1.475 ms p95, missing the 0.5 / 1.0 budget in that
-  run. These are single-process checks on a busy host.
+  run. The [repeat](columns/collective-repeat.json) took 0.250 / 0.483 ms
+  and [repeat edit medians](columns/churn-repeat.json) were 0.431 / 0.742 /
+  0.390 ms. These single-process checks do not establish a stable limit.
 * An exploratory run with one million entities (three processes per
   adapter, 60 warmup steps and 180 timed steps each) exposed a limit.
   Scaled add process medians were about 14–16 ms and p95s 22–30 ms.
