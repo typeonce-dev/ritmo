@@ -1550,13 +1550,15 @@ const makeValidatedRuntime = <
     return lookup
   }
 
+  const nobody = Object.freeze(Result.success(undefined))
+
   class QueryHandle<Q extends Query.Query.Any<Root>> {
     readonly query: Q
     readonly reader: ReaderState
     readonly lookup: LookupApi<S, Root>
     readonly system: string
     readonly systemQueries: ReadonlyArray<Query.Query.Any<Root>>
-    readonly readData: () => Record<string, unknown>
+    readonly bound: ReturnType<typeof queries.bindData>
     guardedFor: Record<string, unknown> | undefined = undefined
     guarded: Record<string, unknown> | undefined = undefined
 
@@ -1568,7 +1570,7 @@ const makeValidatedRuntime = <
       systemQueries: ReadonlyArray<Query.Query.Any<Root>>
     ) {
       this.query = query
-      this.readData = queries.bindData(query)
+      this.bound = queries.bindData(query)
       this.reader = reader
       this.lookup = lookup
       this.system = system
@@ -1576,11 +1578,11 @@ const makeValidatedRuntime = <
     }
 
     each(): ReadonlyArray<QueryEntity<S, Q>> {
-      return queries.each(this.query, this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
+      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
     }
 
     get data(): QueryData<Q> {
-      const made = this.readData()
+      const made = this.bound.data()
       if (!debugEnabled) return made as QueryData<Q>
       // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
       if (made !== this.guardedFor) {
@@ -1613,6 +1615,14 @@ const makeValidatedRuntime = <
       return ids.ok ? Result.success(this.matching(ids.value)) : ids
     }
 
+    // Results are immutable. A membership edit or rewind may replace the
+    // record even when the serialized ID stays the same.
+    private one: Result.Success<QueryEntity<S, Q>> | undefined
+    private found(entity: QueryEntity<S, Q>) {
+      if (this.one?.value === entity) return this.one
+      return this.one = Object.freeze(Result.success(entity))
+    }
+
     single() {
       const entities = this.each()
       if (entities.length === 0) {
@@ -1621,7 +1631,7 @@ const makeValidatedRuntime = <
       if (entities.length > 1) {
         return Result.failure(Query.multipleEntitiesError(entities.length))
       }
-      return Result.success(entities[0]!)
+      return this.found(entities[0]!)
     }
 
     singleOptional() {
@@ -1629,7 +1639,7 @@ const makeValidatedRuntime = <
       if (entities.length > 1) {
         return Result.failure(Query.multipleEntitiesError(entities.length))
       }
-      return Result.success(entities[0])
+      return entities.length === 0 ? nobody : this.found(entities[0]!)
     }
 
     rows(): Array<QueryRow<S, Q>> {

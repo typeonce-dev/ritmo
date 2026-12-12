@@ -162,7 +162,8 @@ export interface EntityRecord {
   heldExtra: Array<number> | undefined
   /** The name of the component at an ordinal, for error messages (shared by the world's records). */
   readonly nameAt: (ordinal: number) => string
-  alive: boolean
+  /** Unique within and across worlds. Cleared before a physical slot can be reused. */
+  block: object | null
 }
 
 export const hasOrdinal = (record: EntityRecord, ordinal: number): boolean =>
@@ -603,22 +604,78 @@ export interface WorldHooks {
  */
 export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: number, freezesValues = false) => {
   let nextEntity = 1
-  // Restored ids can have arbitrary gaps. Rank them once in logical order.
-  // Later reservations are consecutive, including after a rewind, so the
-  // directory is immutable between restores and never grows on spawn.
+  // Rank arbitrary saved ids once. Fresh reservations extend that ordering.
+  // Only populated blocks of ranks need physical addresses. A record keeps
+  // its address until it dies, including across every retained rewind.
   let restoredIds: number[] = []
   let restoredAddresses = new Map<number, number>()
   let firstFresh = 1
-  const addressOf = (id: number): number =>
+  const rankOf = (id: number): number =>
     id >= firstFresh ? (id - firstFresh) + restoredIds.length : restoredAddresses.get(id) ?? -1
-  const logicalId = (address: number): number =>
-    address < restoredIds.length ? restoredIds[address]! : firstFresh + (address - restoredIds.length)
+  const blocks = new Map<number, number>()
+  const blockAt: number[] = []
+  const identities: object[] = []
+  const vacant: number[] = []
+  const retired = new Map<number, number>()
+  const ordered: number[] = []
+  let orderDirty = false
+
+  const orderedPages = (): readonly number[] => {
+    if (orderDirty) {
+      ordered.length = 0
+      for (const page of blocks.values()) ordered.push(page)
+      ordered.sort((a, b) => blockAt[a]! - blockAt[b]!)
+      orderDirty = false
+    }
+    return ordered
+  }
+
+  const addressOf = (id: number, create = false): number => {
+    const rank = rankOf(id)
+    if (rank < 0) return -1
+    const block = Math.floor(rank / PAGE_SIZE)
+    let page = blockAt[block] === block ? block : blocks.get(block)
+    if (page === undefined) {
+      if (!create) return -1
+      page = vacant.pop() ?? blockAt.length
+      blockAt[page] = block
+      identities[page] = {}
+      blocks.set(block, page)
+      if (!orderDirty) {
+        if (ordered.length === 0 || blockAt[ordered[ordered.length - 1]!]! < block) ordered.push(page)
+        else orderDirty = true
+      }
+    }
+    return page * PAGE_SIZE + (rank & PAGE_MASK)
+  }
+
+  const logicalId = (address: number): number => {
+    const rank = blockAt[address >>> PAGE_BITS]! * PAGE_SIZE + (address & PAGE_MASK)
+    return rank < restoredIds.length ? restoredIds[rank]! : firstFresh + (rank - restoredIds.length)
+  }
+
+  const vacate = (page: number): void => {
+    blocks.delete(blockAt[page]!)
+    blockAt[page] = -1
+    vacant.push(page)
+    orderDirty = true
+  }
+
+  // A mark that remembers an occupant can still restore its page. After
+  // the last such mark expires, no observer can revive that mapping.
+  const reclaim = (): void => {
+    if (retired.size === 0) return
+    const oldest = marks[0]?.id ?? Infinity
+    for (const [page, last] of retired) {
+      if (last >= oldest) continue
+      retired.delete(page)
+      vacate(page)
+    }
+  }
 
   const recordPages: Array<Array<EntityRecord | undefined> | undefined> = []
   const recordPageCounts: Array<number> = []
   const freeRecordPages: Array<Array<EntityRecord | undefined>> = []
-  let firstRecordPage = Infinity
-  let lastRecordPage = -1
   let liveEntityCount = 0
 
   const recordAt = (id: number): EntityRecord | undefined => {
@@ -632,11 +689,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const hasRecord = (id: number): boolean => recordAt(id) !== undefined
 
-  const setRecord = (id: number, record: EntityRecord): void => {
-    const address = addressOf(id)
+  const setRecord = (record: EntityRecord): void => {
+    const address = record.address
     const pIdx = address >>> PAGE_BITS
+    record.block = identities[pIdx]!
     let page = recordPages[pIdx]
     if (page === undefined) {
+      retired.delete(pIdx)
       page = freeRecordPages.length > 0 ? freeRecordPages.pop()! : new Array<EntityRecord | undefined>(PAGE_SIZE)
       while (recordPages.length < pIdx) {
         recordPages.push(undefined)
@@ -644,8 +703,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       recordPages[pIdx] = page
       recordPageCounts[pIdx] = 0
-      if (pIdx < firstRecordPage) firstRecordPage = pIdx
-      if (pIdx > lastRecordPage) lastRecordPage = pIdx
     }
     const slot = address & PAGE_MASK
     if (page[slot] === undefined) {
@@ -668,29 +725,16 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       recordPageCounts[pIdx] = nextCount
       if (nextCount === 0) {
         recordPages[pIdx] = undefined
+        if (newestMark === undefined) vacate(pIdx)
+        else retired.set(pIdx, newestMark.id)
         if (freeRecordPages.length < 64) freeRecordPages.push(page)
-        if (liveEntityCount === 0) {
-          firstRecordPage = Infinity
-          lastRecordPage = -1
-        } else {
-          if (pIdx === firstRecordPage) {
-            let p = pIdx + 1
-            while (p <= lastRecordPage && recordPages[p] === undefined) p += 1
-            firstRecordPage = p <= lastRecordPage ? p : Infinity
-          }
-          if (pIdx === lastRecordPage) {
-            let p = pIdx - 1
-            while (p >= firstRecordPage && recordPages[p] === undefined) p -= 1
-            lastRecordPage = p >= firstRecordPage ? p : -1
-          }
-        }
       }
     }
   }
 
   const forEachRecord = (visit: (record: EntityRecord) => void): void => {
     if (liveEntityCount === 0) return
-    for (let p = firstRecordPage; p <= lastRecordPage; p++) {
+    for (const p of orderedPages()) {
       const page = recordPages[p]
       if (page === undefined) continue
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
@@ -760,9 +804,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let savedCount = 0
   // Nested inspectors have separate lifetimes. Only allocate a token if
   // this invocation actually hands out slots.
-  type Run = { live: boolean; owner: EntityRecord["nameAt"] }
+  type Run = { owner: EntityRecord["nameAt"] | undefined; slots: Array<{ reset(): void }> }
   const runs: Array<Run | undefined> = []
   let depth = 0
+  const invocation = { serial: 0, depth: 0 }
   const transactionState: TransactionState = { id: 0, active: false }
 
   let phase = 0
@@ -1002,7 +1047,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const entityIdOf = (id: number): Entity.EntityId<any, any> => makeEntityId(id)
 
   const allocateEntity = (): Entity.EntityId<any, any> => {
-    if (nextEntity >= Number.MAX_SAFE_INTEGER || addressOf(nextEntity) >= 0x1_0000_0000) {
+    if (nextEntity >= Number.MAX_SAFE_INTEGER || rankOf(nextEntity) >= 0x1_0000_0000) {
       throw new RangeError("Entity id space exhausted")
     }
     const id = makeEntityId(nextEntity)
@@ -1020,13 +1065,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       record = {
         kind: "EntityRef",
         id: entityId,
-        address: addressOf(entityId),
+        address: addressOf(entityId, true),
+        block: null,
         heldMask: 0,
         heldExtra: undefined,
-        nameAt,
-        alive: true
+        nameAt
       }
-      setRecord(record.id, record)
+      setRecord(record)
       entitiesVersion += 1
     }
     if (hooks !== undefined) {
@@ -1489,12 +1534,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     marks.shift()
     if (marks.length === 0) newestMark = undefined
     releaseLogs()
+    reclaim()
   }
 
   const dropMarks = (): void => {
     marks.length = 0
     newestMark = undefined
     releaseLogs()
+    reclaim()
   }
 
   const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
@@ -1615,7 +1662,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             memberCounts[ordinal] = memberCounts[ordinal]! - 1
             bumpMembership(current, ordinal)
           })
-          current.alive = false
+          current.block = null
           deleteRecord(id)
           entitiesVersion += 1
           if (despawned !== undefined) despawned.add(id)
@@ -1624,8 +1671,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const beforeMask = current === undefined ? 0 : record.heldMask
         const beforeExtra = current === undefined ? undefined : record.heldExtra
         if (current === undefined) {
-          record.alive = true
-          setRecord(id, record)
+          setRecord(record)
           entitiesVersion += 1
         }
         // Diff ordinals 0..31 via bitwise XOR.
@@ -2014,7 +2060,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
     if (scopeByEntity.size > 0) clearEntityScope(id)
     if (recording) appendLog(despawnedLog, id, tick)
-    record.alive = false
+    record.block = null
     deleteRecord(id)
     entitiesVersion += 1
     if (hooks !== undefined) hookDepth -= 1
@@ -2085,7 +2131,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const last = lastLivePage[ordinal]!
     if (first > last) return
     const pages = stores[ordinal]!.pages
-    for (let p = first; p <= last; p++) {
+    for (const p of orderedPages()) {
+      if (p < first || p > last) continue
       const page = pages[p]
       if (page === undefined || page.count === 0) continue
       const values = page.values
@@ -2102,7 +2149,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   /**
    * Plain export of every live entity: id and component values by
-   * descriptor name, in spawn order (already ascending across `recordPages`),
+   * descriptor name, in ascending logical id order,
    * leaving out `skip`ped descriptors.
    */
   const exportEntities = (
@@ -2168,15 +2215,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (page === undefined) continue
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
         const record = page[slot]
-        if (record !== undefined) record.alive = false
+        if (record !== undefined) record.block = null
       }
       recordPages[p] = undefined
       recordPageCounts[p] = 0
     }
     recordPages.length = 0
     recordPageCounts.length = 0
-    firstRecordPage = Infinity
-    lastRecordPage = -1
     liveEntityCount = 0
     entitiesVersion += 1
     // Clear every component store and bump versions so queries rebuild.
@@ -2224,6 +2269,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const setNextEntity = (value: number, ids: ReadonlySet<number>): void => {
+    blocks.clear()
+    retired.clear()
+    blockAt.length = 0
+    identities.length = 0
+    vacant.length = 0
+    ordered.length = 0
+    orderDirty = false
     restoredIds = [...ids].sort((a, b) => a - b)
     restoredAddresses = new Map()
     for (let i = 0; i < restoredIds.length; i++) restoredAddresses.set(restoredIds[i]!, i)
@@ -2248,19 +2300,24 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     spawnEntity,
     transactionState: transactionState as Readonly<TransactionState>,
     freezesValues,
+    invocation,
     beginRun: (): void => {
-      depth++
+      if (depth === 0) invocation.serial++
+      invocation.depth = ++depth
     },
     endRun: (): void => {
       const run = runs[--depth]
+      invocation.depth = depth
       if (run !== undefined) {
-        run.live = false
+        run.owner = undefined
+        for (let i = 0; i < run.slots.length; i++) run.slots[i]!.reset()
+        run.slots.length = 0
         runs[depth] = undefined
       }
     },
     currentRun: (): Run => {
       if (depth === 0) throw new Error("Query data requires a running system or inspector")
-      return runs[depth - 1] ??= { live: true, owner: nameAt }
+      return runs[depth - 1] ??= { owner: nameAt, slots: [] }
     },
     touchPage,
     writeOutsideTransaction,

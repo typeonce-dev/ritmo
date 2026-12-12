@@ -3,8 +3,8 @@
  *
  * Each query spec gets one compiled state per world. The state caches the
  * ordered list of its entities' records and is recomputed only when a component
- * or relation it depends on changed membership. A query keeps one accessor per
- * slot and no object per entity, so iteration allocates nothing.
+ * or relation it depends on changed membership. A query hands out one accessor
+ * per slot per invocation. Iteration allocates no objects per entity.
  *
  * Lifecycle filters (`added`, `changed`) are evaluated per call against the
  * reading system's previous-run tick (`since`), starting from the smaller of
@@ -102,9 +102,12 @@ interface QueryState {
   readonly singleFilter: LifecycleFilterPlan | undefined
   readonly singleFilterRequired: boolean
   readonly slots: ReadonlyArray<SlotPlan>
-  /** The run the query last handed its `data` out in, shared by every accessor it made. */
+  /** Nested inspections have independent leases. */
   handout: Cells.Stamp | undefined
+  serial: number
+  makeData: (() => Record<string, unknown>) | undefined
   data: Record<string, unknown> | undefined
+  nested: Record<string, unknown> | undefined
   rowBuilder: RowBuilder | undefined
 }
 
@@ -430,7 +433,10 @@ export const makeQueryEngine = (world: World) => {
       singleFilterRequired,
       slots,
       handout: undefined,
+      serial: 0,
+      makeData: undefined,
       data: undefined,
+      nested: undefined,
       rowBuilder: undefined
     }
   }
@@ -621,7 +627,7 @@ export const makeQueryEngine = (world: World) => {
       const record = affected[0]!
       const index = indexOf(old, record.id)
       const present = old[index] === record
-      const belongs = record.alive && matchesStructure(cache, record)
+      const belongs = record.block !== null && matchesStructure(cache, record)
       if (present === belongs) return
       const next = old.slice()
       if (belongs) next.splice(index, 0, record)
@@ -941,8 +947,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   /** The entities of a query: their records, in id order. */
-  const each = (query: AnyQuery, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
-    const state = stateOf(query)
+  const each = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
     refresh(state.cache)
     return state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
   }
@@ -950,21 +955,98 @@ export const makeQueryEngine = (world: World) => {
   const get = (id: number, query: AnyQuery, since: number, reverts: Reverts | undefined): Result.Result<EntityRecord, Query.Query.LookupError> =>
     entityOf(id, stateOf(query), since, reverts)
 
-  // Slot objects can escape through closures. Only share them within a run.
+  // Bind the page caches once. Only the identity handed to the caller
+  // changes on each invocation. A nested inspection uses separate caches
+  // and a stamp of its own, leaving the outer invocation live.
+  const invocation = world.invocation
+  const bindSlot = (plan: SlotPlan, first: EntityRecord | undefined, single: boolean) => {
+    const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
+    const cell = makeAccessor(plan, { owner: world.nameAt }, numeric) as SlotAccessor & { reset?: () => void }
+    const name = "relation" in plan ? plan.relation.name : world.nameAt(plan.ordinal)
+    let current: object
+    let serial = 0
+    class Slot {
+      [key: string]: unknown
+      constructor() {
+        if (single) this[plan.slot] = this
+      }
+      update(record: unknown, f: (value: unknown) => unknown) {
+        this.set(record, f(this.get(record)))
+      }
+      get(record: unknown) {
+        if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+        return cell.get(record)
+      }
+      set(record: unknown, value: unknown) {
+        if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+        return cell.set(record, value)
+      }
+    }
+    for (const method of entityMethods) {
+      if (typeof cell[method] !== "function") {
+        Reflect.deleteProperty(Slot.prototype, method)
+      } else if (method !== "get" && method !== "set" && (method !== "update" || (plan.mode === "write" && plan.entityState !== undefined))) {
+        Object.defineProperty(Slot.prototype, method, {
+          value(this: object, record: unknown, value: unknown) {
+            if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+            return cell[method](record, value)
+          }
+        })
+      }
+    }
+    return () => {
+      cell.reset?.()
+      serial = invocation.serial
+      return current = new Slot()
+    }
+  }
+
+  const bindSlots = (state: QueryState) => {
+    const first = state.cache.records[0]
+    const slots = state.slots
+    // For one key, the invocation object can serve both as selection and
+    // slot. Its sole enumerable property is the declared selection key.
+    // Method names and inherited keys always get a separate container.
+    const single = slots.length === 1 && !(slots[0]!.slot in Object.prototype) && !entityMethods.some((method) => method === slots[0]!.slot)
+    if (single) return bindSlot(slots[0]!, first, true)
+    const create = slots.map((plan) => bindSlot(plan, first, false))
+    class Selection {
+      [key: string]: unknown
+      constructor() {
+        for (let i = 0; i < slots.length; i++) this[slots[i]!.slot] = create[i]!()
+      }
+    }
+    return () => new Selection()
+  }
+
   const data = (state: QueryState): Record<string, unknown> => {
-    const stamp = world.currentRun()
-    if (state.handout === stamp) return state.data!
-    state.handout = stamp
+    if (invocation.depth === 1 && state.serial === invocation.serial) return state.data!
     refresh(state.cache)
+    // Small queries spend most of their time setting up accessors. For
+    // long scans the inline page checks amortize the larger handout.
+    if (invocation.depth === 1 && state.cache.records.length < 32) {
+      state.makeData ??= bindSlots(state)
+      state.serial = invocation.serial
+      state.handout = undefined
+      return state.data = state.makeData()
+    }
+    const stamp = world.currentRun()
+    if (state.handout === stamp) return state.nested!
+    state.handout = stamp
     const first = state.cache.records[0]
     const made: Record<string, unknown> = {}
     for (const plan of state.slots) {
       const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
       const accessor = makeAccessor(plan, stamp, numeric)
+      if ("ordinal" in plan) stamp.slots.push(accessor as { reset(): void })
       made[plan.slot] = accessor
     }
-    state.data = made
-    state.rowBuilder = undefined
+    if (invocation.depth === 1) {
+      state.serial = invocation.serial
+      state.data = made
+    } else {
+      state.nested = made
+    }
     return made
   }
 
@@ -974,8 +1056,23 @@ export const makeQueryEngine = (world: World) => {
     refresh(state.cache)
     const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
     if (entities.length === 0) return []
-    const made = data(state)
-    state.rowBuilder ??= makeRowBuilder(state.slots, made)
+    // Row readers never leave this call. Bind privately, independently of
+    // the public slots including any nested inspection's invocation.
+    if (state.rowBuilder === undefined) {
+      const cells: Record<string, unknown> = {}
+      const readers: Array<{ reset(): void }> = []
+      for (const plan of state.slots) {
+        const numeric = (plan.mode === "read" || plan.mode === "write") && typeof world.valueAt(entities[0]!, plan.ordinal) === "number"
+        const cell = makeAccessor(plan, { owner: world.nameAt }, numeric)
+        cells[plan.slot] = cell
+        if ("ordinal" in plan) readers.push(cell as { reset(): void })
+      }
+      const build = makeRowBuilder(state.slots, cells)
+      state.rowBuilder = (records) => {
+        for (let i = 0; i < readers.length; i++) readers[i]!.reset()
+        return build(records)
+      }
+    }
     return state.rowBuilder(entities)
   }
 
@@ -1007,7 +1104,7 @@ export const makeQueryEngine = (world: World) => {
       // Off the hot path: the entity left the slot's own query, or is not one of this runtime's.
       const recheck = (record: EntityRecord): void => {
         const used = "relation" in plan ? plan.relation.name : record.nameAt(plan.ordinal)
-        if (!record.alive) Cells.staleEntity(used, record)
+        if (record.block === null) Cells.staleEntity(used, record)
         if (holds && !world.has(record, plan.ordinal)) return
         for (const other of others) {
           if (other(record)) return
@@ -1030,10 +1127,13 @@ export const makeQueryEngine = (world: World) => {
 
   const bindData = (query: AnyQuery) => {
     const state = stateOf(query)
-    return () => data(state)
+    return {
+      data: () => data(state),
+      each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts)
+    }
   }
 
-  return { each, get, bindData, rows, guardedData, trackFilters }
+  return { get, bindData, rows, guardedData, trackFilters }
 }
 
 /** The slot methods that take an entity first: what a debug runtime's `data` checks. */
@@ -1059,7 +1159,7 @@ class GuardedSlot {
   }
 
   check(entity: unknown): void {
-    if (typeof entity === "object" && entity !== null && (!(entity as EntityRecord).alive || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
+    if (typeof entity === "object" && entity !== null && ((entity as EntityRecord).block === null || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
   }
 
   get(entity: unknown): unknown {

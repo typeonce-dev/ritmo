@@ -160,3 +160,44 @@ it("does not wrap the allocator at the safe integer limit", () => {
   expect(() => runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))).toThrow(/exhausted/)
   expect(worldOf(runtime.snapshot())).toEqual(before)
 })
+
+it("recycles whole blocks without losing order, stale references or rewind history", () => {
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3 }).value
+  const ids = Array.from({ length: 768 }, (_, i) => i + 1)
+  expect(runtime.restore(save(ids)).ok).toBe(true)
+  const retain = Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => queries.all.each())
+  const original = runtime.inspect(retain)
+  const first = original[0]!
+  const expired = original[256]!
+  let offset = 0
+  const replace = Game.Schedule(Game.System("Sparse/Recycle", {
+    queries: { all: All },
+    commands: Game.System.commands(Game.System.spawns(Value), Game.System.despawns(Value))
+  }, ({ commands, queries }) => {
+    const all = queries.all.each()
+    const start = offset === 0 ? 256 : 512
+    for (let i = start; i < start + 256; i++) commands.despawn(all[i]!)
+    for (let i = 0; i < 256; i++) commands.spawn(Game.Command.spawn([Value, offset + i]))
+  }), Game.Schedule.applyDeferred())
+  for (offset = 0; offset < 4096; offset += 256) {
+    const before = runtime.inspect(Read)
+    const mark = runtime.checkpoint(replace)
+    for (let branch = 0; branch < 2; branch++) {
+      if (branch > 0) {
+        expect(runtime.rewind(mark).ok).toBe(true)
+        expect(runtime.inspect(Read)).toEqual(before)
+      }
+      expect(runtime.tick(replace).ok).toBe(true)
+      const rows = runtime.inspect(Read)
+      expect(rows.slice(512)).toEqual(Array.from({ length: 256 }, (_, i) => [769 + offset + i, offset + i]))
+      expect(rows[256]).toEqual([513, 513])
+      expect(worldOf(runtime.snapshot()).entities.map((e) => e.id)).toEqual(rows.map((row) => row[0]))
+    }
+  }
+  expect(original[256]).toBe(expired)
+  runtime.inspect(Game.Inspector("Sparse/After", { queries: { all: All } }, ({ queries }) => {
+    const { value } = queries.all.data
+    expect(value.get(first)).toBe(1)
+    expect(() => value.get(expired)).toThrow(/despawned/)
+  }))
+})

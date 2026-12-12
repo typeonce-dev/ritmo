@@ -316,22 +316,70 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
   }
 }
 
+type CommandMethods<S extends Schema.Any, Root> = Omit<FastCommandQueue<S, Root>, "buffer" | "resetSpawns" | "discard">
+
+// Keep destructuring valid, including a detached method. Bind only methods
+// that the system actually calls. An idle command queue needs no closures.
+class CommandView<S extends Schema.Any, Root> {
+  readonly #queue: FastCommandQueue<S, Root>
+  readonly #run: { readonly owner: unknown }
+
+  constructor(queue: FastCommandQueue<S, Root>, run: { readonly owner: unknown }) {
+    this.#queue = queue
+    this.#run = run
+  }
+
+  #active() {
+    if (this.#run.owner === undefined) throw new Error("Use commands only in the system invocation that supplied them")
+    return this.#queue
+  }
+
+  #spawn: CommandMethods<S, Root>["spawn"] | undefined
+  get spawn(): CommandMethods<S, Root>["spawn"] {
+    return this.#spawn ??= (draft) => this.#active().spawn(draft)
+  }
+
+  #spawnIn: CommandMethods<S, Root>["spawnIn"] | undefined
+  get spawnIn(): CommandMethods<S, Root>["spawnIn"] {
+    return this.#spawnIn ??= (scope, draft) => this.#active().spawnIn(scope, draft)
+  }
+
+  #despawn: CommandMethods<S, Root>["despawn"] | undefined
+  get despawn(): CommandMethods<S, Root>["despawn"] {
+    return this.#despawn ??= (entity) => this.#active().despawn(entity)
+  }
+
+  #despawnScope: CommandMethods<S, Root>["despawnScope"] | undefined
+  get despawnScope(): CommandMethods<S, Root>["despawnScope"] {
+    return this.#despawnScope ??= (scope) => this.#active().despawnScope(scope)
+  }
+
+  #insert: CommandMethods<S, Root>["insert"] | undefined
+  get insert(): CommandMethods<S, Root>["insert"] {
+    return this.#insert ??= (entity, ...entries) => this.#active().insert(entity, ...entries)
+  }
+
+  #remove: CommandMethods<S, Root>["remove"] | undefined
+  get remove(): CommandMethods<S, Root>["remove"] {
+    return this.#remove ??= (entity, ...descriptors) => this.#active().remove(entity, ...descriptors)
+  }
+
+  #relate: CommandMethods<S, Root>["relate"] | undefined
+  get relate(): CommandMethods<S, Root>["relate"] {
+    return this.#relate ??= (entity, relation, target) => this.#active().relate(entity, relation, target)
+  }
+
+  #unrelate: CommandMethods<S, Root>["unrelate"] | undefined
+  get unrelate(): CommandMethods<S, Root>["unrelate"] {
+    return this.#unrelate ??= (entity, relation) => this.#active().unrelate(entity, relation)
+  }
+
+  #reorderChildren: CommandMethods<S, Root>["reorderChildren"] | undefined
+  get reorderChildren(): CommandMethods<S, Root>["reorderChildren"] {
+    return this.#reorderChildren ??= (entity, relation, children) => this.#active().reorderChildren(entity, relation, children)
+  }
+}
 
 /** A retained command method must never enqueue work in a later invocation. */
-export const commandView = <S extends Schema.Any, Root>(queue: FastCommandQueue<S, Root>, run: { readonly live: boolean }) => {
-  const check = () => {
-    if (!run.live) throw new Error("Use commands only in the system invocation that supplied them")
-  }
-  const view: Omit<FastCommandQueue<S, Root>, "buffer" | "resetSpawns" | "discard"> = {
-    spawn(draft) { check(); return queue.spawn(draft) },
-    spawnIn(scope, draft) { check(); return queue.spawnIn(scope, draft) },
-    despawn(entity) { check(); queue.despawn(entity) },
-    despawnScope(scope) { check(); queue.despawnScope(scope) },
-    insert(entity, ...entries) { check(); return queue.insert(entity, ...entries) },
-    remove(entity, ...descriptors) { check(); return queue.remove(entity, ...descriptors) },
-    relate(entity, relation, target) { check(); queue.relate(entity, relation, target) },
-    unrelate(entity, relation) { check(); queue.unrelate(entity, relation) },
-    reorderChildren(entity, relation, children) { check(); queue.reorderChildren(entity, relation, children) }
-  }
-  return view
-}
+export const commandView = <S extends Schema.Any, Root>(queue: FastCommandQueue<S, Root>, run: { readonly owner: unknown }): CommandMethods<S, Root> =>
+  new CommandView(queue, run)
