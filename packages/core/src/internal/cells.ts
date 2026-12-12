@@ -189,6 +189,7 @@ const write = (world: World, page: Page, slot: number, value: unknown, record: E
       values[slot] = PRESENT
     }
   } else {
+    page.numericOnly = false
     if (isPresent(current)) replaceNumber(page, slot)
     values[slot] = value
   }
@@ -225,7 +226,9 @@ const missingPage = (record: EntityRecord, ordinal: number): never => {
  * The page of an entity, for an accessor entering it.
  */
 const pageOfEntity = (pages: Array<Page | undefined>, index: number, record: EntityRecord, ordinal: number, stamp: Stamp): Page => {
-  addressOf(record, stamp, ordinal)
+  // Live blocks use their world's nameAt. Tombstones have their own
+  // diagnostic function, and expired stamps have no owner.
+  if (record.block.nameAt !== stamp.owner) invalidAccess(record, stamp, ordinal)
   const page = pages[index]
   if (page === undefined) missingPage(record, ordinal)
   return page!
@@ -259,14 +262,14 @@ class ReadAccessor {
     this.block = unbound
   }
 
-  enter(index: number, record: EntityRecord): void {
-    this.values = pageOfEntity(this.pages, index, record, this.ordinal, this.stamp).values
+  enter(address: number, record: EntityRecord): void {
+    this.values = pageOfEntity(this.pages, address >>> PAGE_BITS, record, this.ordinal, this.stamp).values
     this.block = record.block
   }
 
   get(record: EntityRecord): unknown {
     const id = record.address
-    if (record.block !== this.block) this.enter(id >>> PAGE_BITS, record)
+    if (record.block !== this.block) this.enter(id, record)
     const value = this.values[id & PAGE_MASK]
     if (typeof value !== "symbol") return value
     return readMarked(this.pages[id >>> PAGE_BITS]!, id & PAGE_MASK, record, this.ordinal, this.stamp)

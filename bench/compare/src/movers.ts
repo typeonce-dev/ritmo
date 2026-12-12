@@ -15,7 +15,8 @@ const check = (id: number, x: number, y: number, steps: number) => {
   assert.equal(y, p.y + steps * v.y)
 }
 
-const ritmo = (objects: boolean) => {
+const add = (value: number, delta: number) => value + delta
+const ritmo = (objects: boolean, mode: string) => {
   const P = Descriptor.TransientComponent<Vec>()("Move/P")
   const V = Descriptor.TransientComponent<Vec>()("Move/V")
   const X = Descriptor.TransientComponent<number>()("Move/X")
@@ -38,6 +39,7 @@ const ritmo = (objects: boolean) => {
   const ObjectMove = Game.System("Move/Object", {
     queries: { q: Game.Query({ selection: { p: Game.Query.write(P), v: Game.Query.read(V) } }) }
   }, ({ queries: { q } }) => {
+    if (mode === "ritmo-transform-object") return q.transform("p", "v", (p, v) => ({ x: p.x + v.x, y: p.y + v.y }))
     const { p, v } = q.data
     for (const e of q.each()) {
       const a = p.get(e)
@@ -50,6 +52,21 @@ const ritmo = (objects: boolean) => {
       x: Game.Query.write(X), y: Game.Query.write(Y), u: Game.Query.read(U), w: Game.Query.read(W)
     } }) }
   }, ({ queries: { q } }) => {
+    if (mode === "ritmo-scaled-number") {
+      q.transform("x", "u", { addScaledBy: 1 })
+      q.transform("y", "w", { addScaledBy: 1 })
+      return
+    }
+    if (mode === "ritmo-inline-number") {
+      q.transform("x", "u", (x, u) => x + u)
+      q.transform("y", "w", (y, w) => y + w)
+      return
+    }
+    if (mode === "ritmo-transform-number") {
+      q.transform("x", "u", add)
+      q.transform("y", "w", add)
+      return
+    }
     const { x, y, u, w } = q.data
     for (const e of q.each()) {
       x.set(e, x.get(e) + u.get(e))
@@ -260,10 +277,10 @@ const miniplex = async (objects: boolean) => {
 }
 
 const mode = process.argv[2]!
-assert(["ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"].includes(mode))
+assert(["ritmo-inline-number", "ritmo-scaled-number", "ritmo-transform-number", "ritmo-transform-object", "ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"].includes(mode))
 const start = performance.now()
 const objects = mode.endsWith("-object")
-const adapter = mode.startsWith("ritmo") ? ritmo(objects)
+const adapter = mode.startsWith("ritmo") ? ritmo(objects, mode)
   : mode.startsWith("koota") ? await koota(objects)
   : mode.startsWith("miniplex") ? await miniplex(objects)
   : controls(mode)

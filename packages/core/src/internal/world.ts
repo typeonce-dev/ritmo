@@ -90,6 +90,8 @@ export interface Page {
   readonly saved: Uint32Array
   /** Whether the running transaction saved a value that is not a number: commit then checks `before` per slot. */
   savedObjects: boolean
+  /** A conservative proof for bulk writes. Once mixed, this page stays on the general path. */
+  numericOnly: boolean
   before: Array<unknown> | undefined
   beforeNumbers: Float64Array | undefined
   /** The phase that copied the page, and its values and changed ticks then. */
@@ -801,7 +803,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   type Run = { owner: EntityRecord["block"]["nameAt"] | undefined; slots: Array<{ reset(): void }> }
   const runs: Array<Run | undefined> = []
   let depth = 0
-  const invocation = { serial: 0, depth: 0 }
+  const invocation = { serial: 0, depth: 0, dataSerial: -1, system: undefined as object | undefined }
   const transactionState: TransactionState = { id: 0, active: false }
 
   let phase = 0
@@ -817,7 +819,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const nameAt = (ordinal: number): string => descriptors[ordinal]?.name ?? `component #${ordinal}`
 
-  const dead = { nameAt, live: false }
+  // The lookup function doubles as the live ownership token. A tombstone
+  // can still name a component for diagnostics, but must never authenticate
+  // as this world's live block (or as an expired stamp with no owner).
+  const dead = { nameAt: (ordinal: number) => nameAt(ordinal), live: false }
 
   const ordinalOf = (descriptor: ComponentDescriptor): number => {
     const known = ordinals.get(descriptor.key)
@@ -863,6 +868,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         savedIn: 0,
         saved: new Uint32Array(PAGE_SIZE >>> 5),
         savedObjects: false,
+        numericOnly: true,
         before: undefined,
         beforeNumbers: undefined,
         phaseIn: 0,
@@ -1134,6 +1140,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       nums[slot] = value
       page.values[slot] = PRESENT
     } else {
+      page.numericOnly = false
       page.values[slot] = value
       if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
     }
@@ -2306,13 +2313,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     transactionState: transactionState as Readonly<TransactionState>,
     freezesValues,
     invocation,
-    beginRun: (): void => {
-      if (depth === 0) invocation.serial++
+    beginRun: (system?: object): void => {
+      if (depth === 0) {
+        invocation.serial++
+        invocation.system = system
+      }
       invocation.depth = ++depth
     },
     endRun: (): void => {
       const run = runs[--depth]
       invocation.depth = depth
+      if (depth === 0) invocation.system = undefined
       if (run !== undefined) {
         run.owner = undefined
         for (let i = 0; i < run.slots.length; i++) run.slots[i]!.reset()

@@ -9,6 +9,12 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
+For a uniform update across a query, use `queries.movers.transform("x", "vx", { addScaledBy: dt })`
+with a writable number `x` and a required numeric input `vx`. It computes
+`x + vx * dt` for each matching entity in order. A callback handles other
+formulas, including object replacements. Use `each()` for per-entity decisions.
+Both participate in the same change tracking, rollback and replay.
+
 Every component and resource is either saved or transient. A saved one is
 constructed from a schema the game brings (any
 [Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or

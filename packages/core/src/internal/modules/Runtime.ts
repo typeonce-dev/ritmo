@@ -1581,6 +1581,11 @@ const makeValidatedRuntime = <
       return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
     }
 
+    transform(target: string, source: string, change: Parameters<typeof queries.transform>[5]): void {
+      if (world.invocation.system !== this.reader) throw new Error("transform requires the system that declared the query")
+      queries.transform(this.query, this.reader.since, this.reader.reverts, target, source, change)
+    }
+
     get data(): QueryData<Q> {
       const made = this.bound.data()
       if (!debugEnabled) return made as QueryData<Q>
@@ -2556,7 +2561,7 @@ const makeValidatedRuntime = <
     const started = tracing ? now() : 0
     beginSystemTransaction()
     let outcome: Result.Result<unknown, unknown>
-    world.beginRun()
+    world.beginRun(reader)
     try {
       outcome = system.run(context) ?? succeeded
       if (world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
@@ -3078,7 +3083,7 @@ const makeValidatedRuntime = <
     const thisRun = world.advanceTick()
     beginSystemTransaction(step.needsInvocation)
     let outcome: Result.Result<unknown, unknown>
-    if (step.needsInvocation) world.beginRun()
+    if (step.needsInvocation) world.beginRun(reader)
     try {
       outcome = step.system.run(slot.context) ?? succeeded
       if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })

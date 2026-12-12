@@ -59,38 +59,32 @@ const ok = (ticked: { readonly ok: boolean }) => {
 const DoubleA = Game.System("Bench/DoubleA", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(A) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 const DoubleB = Game.System("Bench/DoubleB", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(B) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 const DoubleC = Game.System("Bench/DoubleC", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(C) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 const DoubleD = Game.System("Bench/DoubleD", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(D) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 const DoubleE = Game.System("Bench/DoubleE", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(E) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 const DoubleData = Game.System("Bench/DoubleData", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(Data) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) data.value.set(entity, data.value.get(entity) * 2)
+  queries.all.transform("value", "value", { addScaledBy: 1 })
 })
 
 const SwapAB = Game.System("Bench/SwapAB", {
@@ -233,12 +227,7 @@ export const ritmo: Library = {
     const Move = Game.System("Bench/Move", {
       queries: { all: Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } }) }
     }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        const position = data.position.get(entity)
-        const velocity = data.velocity.get(entity)
-        data.position.set(entity, { x: position.x + velocity.x, y: position.y + velocity.y })
-      }
+      queries.all.transform("position", "velocity", (p, v) => ({ x: p.x + v.x, y: p.y + v.y }))
     })
     const schedule = Game.Schedule(Move)
     return { run: () => ok(world.tick(schedule)) }

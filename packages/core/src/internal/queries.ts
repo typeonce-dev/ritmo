@@ -22,8 +22,8 @@ import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { EntityRecord, World } from "./world.ts"
-import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK } from "./world.ts"
+import type { EntityRecord, Page, World } from "./world.ts"
+import { ABSENT, emptyNumbers, emptyTicks, PAGE_BITS, PAGE_MASK, PAGE_SIZE } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -124,6 +124,78 @@ interface QueryState {
 const unique = <T>(values: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(values)]
 
 const emptyRecords: ReadonlyArray<EntityRecord> = []
+
+// One ordered write pass logs each ID once. Only multiple passes, backward
+// edits and overlapping filters can require a set to deduplicate candidates.
+const candidateSet = (ids: ReadonlyArray<number>, start: number, end: number): Set<number> | undefined => {
+  for (let i = start + 1; i < end; i++) {
+    if (ids[i]! <= ids[i - 1]!) return new Set()
+  }
+  return undefined
+}
+
+type Transform = (current: unknown, input: unknown) => unknown
+
+// A full page can compute directly into its undo buffer, keeping the old
+// column as history. Once any slot has borrowed storage in this invocation
+// its cached array must stay live, so copy the original and write in place.
+const accumulate = (out: Page, input: Page, scale: number, borrowed: boolean): void => {
+  const x = out.numbers
+  const y = input.numbers
+  const next = borrowed ? x : out.beforeNumbers!
+  if (borrowed) out.beforeNumbers!.set(x)
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) next[i] = x[i]! + y[i]! * scale
+  if (!borrowed) {
+    out.beforeNumbers = x
+    out.numbers = next
+  }
+}
+
+// Both pages are completely covered, in slot order. Take the undo copy before
+// entering user code. Even a nested write to a later slot sees its original
+// already saved. A callback changing the representation resumes via normal
+// accessors at the first unfinished slot. A complemented index means the
+// callback already ran there, so write its pending result exactly once.
+const transformNumbers = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
+  const x = out.numbers
+  const y = input.numbers
+  out.beforeNumbers!.set(x)
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) {
+    const next = change(x[i], y[i])
+    if (typeof next !== "number" || !out.numericOnly) {
+      pending.value = next
+      return ~i
+    }
+    x[i] = next
+    if (!input.numericOnly) return i + 1
+  }
+  return PAGE_SIZE
+}
+
+const transformObjects = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
+  const x = out.values
+  const y = input.values
+  const before = out.before!
+  for (let i = 0; i < PAGE_SIZE; i++) before[i] = x[i]
+  out.savedObjects = true
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) {
+    const next = change(x[i], y[i])
+    if (typeof next === "number" || out.numbers !== emptyNumbers) {
+      pending.value = next
+      return ~i
+    }
+    x[i] = next
+    if (input.numbers !== emptyNumbers) return i + 1
+  }
+  return PAGE_SIZE
+}
+
+interface TransformWriter extends GetterSlot {
+  set(entity: EntityRecord, value: unknown): void
+}
 
 interface GetterSlot {
   get(record: EntityRecord): unknown
@@ -891,7 +963,7 @@ export const makeQueryEngine = (world: World) => {
     }
 
     const records: Array<EntityRecord> = []
-    const seen = bestLen > 1 ? new Set<number>() : undefined
+    const seen = candidateSet(bestIds, bestStart, bestEnd)
     let sorted = true
     let prev = -1
     for (let i = bestStart; i < bestEnd; i++) {
@@ -922,8 +994,7 @@ export const makeQueryEngine = (world: World) => {
   ): Array<EntityRecord> => {
     const pages = world.pagesOf(filter.ordinal)
     const isAdded = filter.kind === "added"
-    const count = end - start
-    const seen = count > 1 ? new Set<number>() : undefined
+    const seen = candidateSet(ids, start, end)
     const records: Array<EntityRecord> = []
     let sorted = true
     let prev = -1
@@ -1042,6 +1113,7 @@ export const makeQueryEngine = (world: World) => {
 
   const data = (state: QueryState): Record<string, unknown> => {
     if (invocation.depth === 1 && state.serial === invocation.serial) return state.data!
+    invocation.dataSerial = invocation.serial
     refresh(state.cache)
     // Small queries spend most of their time setting up accessors. For
     // long scans the inline page checks amortize the larger handout.
@@ -1146,6 +1218,89 @@ export const makeQueryEngine = (world: World) => {
     return guarded
   }
 
+  const transform = (query: AnyQuery, since: number, reverts: Reverts | undefined, target: string, source: string, change: Transform | { readonly addScaledBy: number }): void => {
+    const state = stateOf(query)
+    const out = state.slots.find((slot) => slot.slot === target)
+    const input = state.slots.find((slot) => slot.slot === source)
+    if (out?.mode !== "write" || out.entityState !== undefined || (input?.mode !== "read" && input?.mode !== "write")) {
+      throw new Error("transform requires a writable component and a required input from this query")
+    }
+    const tx = world.transactionState
+    if (!tx.active || invocation.depth !== 1) throw new Error("transform requires a running system")
+    const records = each(state, since, reverts)
+    if (records.length === 0) return
+    const outputs = world.pagesOf(out.ordinal)
+    const inputs = world.pagesOf(input.ordinal)
+    const scale = typeof change === "function" ? undefined : change.addScaledBy
+    if (typeof change !== "function" && typeof scale !== "number") throw new Error("addScaledBy requires a numeric scale")
+    const pending = { value: undefined as unknown }
+    let writer: TransformWriter | undefined
+    let reader: GetterSlot | undefined
+    for (let i = 0; i < records.length;) {
+      const record = records[i]!
+      const address = record.address
+      // Addresses within a logical block increase strictly. If the last
+      // record is in this same block, all 256 slots must be represented.
+      if (!world.freezesValues && (address & PAGE_MASK) === 0 && records[i + PAGE_MASK]?.block === record.block) {
+        const page = outputs[address >>> PAGE_BITS]!
+        const from = inputs[address >>> PAGE_BITS]!
+        const numeric = page.numericOnly && from.numericOnly
+        if (page.savedIn !== tx.id && (numeric || (page.numbers === emptyNumbers && from.numbers === emptyNumbers))) {
+          world.touchPage(page)
+          if (typeof change !== "function") {
+            if (!numeric) throw new Error("addScaledBy requires two numeric columns")
+            accumulate(page, from, scale!, invocation.dataSerial === invocation.serial)
+            i += PAGE_SIZE
+            continue
+          }
+          const done = numeric ? transformNumbers(page, from, change, pending) : transformObjects(page, from, change, pending)
+          if (done >= 0) {
+            i += done
+          } else {
+            i += ~done
+            const slots = data(state)
+            writer = slots[target] as TransformWriter
+            writer.set(records[i++]!, pending.value)
+            reader = slots[source] as GetterSlot
+          }
+          continue
+        }
+      }
+      if (scale !== undefined) {
+        // Holes, partial tails and previously touched pages keep sparse undo.
+        // Never replace the original of an earlier write to the same slot.
+        const page = outputs[address >>> PAGE_BITS]!
+        const from = inputs[address >>> PAGE_BITS]!
+        if (page.numericOnly && from.numericOnly) {
+          if (page.savedIn !== tx.id) world.touchPage(page)
+          const slot = address & PAGE_MASK
+          const word = slot >>> 5
+          const bit = 1 << (slot & 31)
+          const bits = page.saved[word]!
+          const old = page.numbers[slot]!
+          if ((bits & bit) === 0) {
+            page.saved[word] = bits | bit
+            page.beforeNumbers![slot] = old
+          }
+          page.numbers[slot] = old + from.numbers[slot]! * scale
+          i++
+          continue
+        }
+      }
+      if (writer === undefined) {
+        const slots = data(state)
+        writer = slots[target] as TransformWriter
+        reader = slots[source] as GetterSlot
+      }
+      const a = writer.get(record)
+      const b = reader!.get(record)
+      if (typeof change === "function") writer.set(record, change(a, b))
+      else if (typeof a === "number" && typeof b === "number") writer.set(record, a + b * scale!)
+      else throw new Error("addScaledBy requires two numeric columns")
+      i++
+    }
+  }
+
   const bindData = (query: AnyQuery) => {
     const state = stateOf(query)
     return {
@@ -1155,7 +1310,7 @@ export const makeQueryEngine = (world: World) => {
     }
   }
 
-  return { get, bindData, rows, guardedData, trackFilters }
+  return { get, bindData, rows, transform, guardedData, trackFilters }
 }
 
 /** The slot methods that take an entity first: what a debug runtime's `data` checks. */

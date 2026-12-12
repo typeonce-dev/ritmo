@@ -58,12 +58,12 @@ export class CommandBuffer<S extends Schema.Any> {
   argA: Array<unknown> = []
   argB: Array<unknown> = []
 
-  get length(): number {
-    return this.kinds.length
-  }
+  // Keep capacity across ordinary frames. Only the active prefix belongs to
+  // this batch, including when a checkpoint is taken between two flushes.
+  length = 0
 
   push(kind: CmdKind, id: number, a: unknown, b: unknown): void {
-    const i = this.kinds.length
+    const i = this.length++
     this.kinds[i] = kind
     this.ids[i] = id
     this.argA[i] = a
@@ -71,27 +71,32 @@ export class CommandBuffer<S extends Schema.Any> {
   }
 
   truncate(length: number): void {
-    this.kinds.length = length
-    this.ids.length = length
-    this.argA.length = length
-    this.argB.length = length
+    // A level load should not pin its high-water mark on every producer.
+    if (this.kinds.length > 4096) {
+      this.kinds.length = length
+      this.ids.length = length
+      this.argA.length = length
+      this.argB.length = length
+    } else {
+      for (let i = length; i < this.length; i++) {
+        this.argA[i] = undefined
+        this.argB[i] = undefined
+      }
+    }
+    this.length = length
   }
 
   clear(): void {
-    if (this.kinds.length === 0) return
-    this.kinds.length = 0
-    this.ids.length = 0
-    this.argA.length = 0
-    this.argB.length = 0
+    if (this.length !== 0) this.truncate(0)
   }
 
   snapshot(): CommandSnapshot | undefined {
-    if (this.kinds.length === 0) return undefined
+    if (this.length === 0) return undefined
     return {
-      kinds: this.kinds.slice(),
-      ids: this.ids.slice(),
-      argA: this.argA.slice(),
-      argB: this.argB.slice()
+      kinds: this.kinds.slice(0, this.length),
+      ids: this.ids.slice(0, this.length),
+      argA: this.argA.slice(0, this.length),
+      argB: this.argB.slice(0, this.length)
     }
   }
 
@@ -101,10 +106,8 @@ export class CommandBuffer<S extends Schema.Any> {
       return
     }
     const len = snap.kinds.length
-    this.kinds.length = len
-    this.ids.length = len
-    this.argA.length = len
-    this.argB.length = len
+    if (len < this.length) this.truncate(len)
+    this.length = len
     for (let i = 0; i < len; i++) {
       this.kinds[i] = snap.kinds[i]!
       this.ids[i] = snap.ids[i]!
@@ -114,7 +117,7 @@ export class CommandBuffer<S extends Schema.Any> {
   }
 
   drainInto(target: CommandBuffer<S>): number {
-    const count = this.kinds.length
+    const count = this.length
     if (count === 0) return 0
     const dstKinds = target.kinds
     const dstIds = target.ids
@@ -123,7 +126,9 @@ export class CommandBuffer<S extends Schema.Any> {
     // A first producer can transfer its whole batch in constant time.
     // Checkpoint snapshots own copies, and the producer takes back the
     // empty vectors. Later producers must append in schedule order.
-    if (dstKinds.length === 0) {
+    if (target.length === 0) {
+      target.length = count
+      this.length = 0
       target.kinds = this.kinds
       target.ids = this.ids
       target.argA = this.argA
@@ -134,7 +139,7 @@ export class CommandBuffer<S extends Schema.Any> {
       this.argB = dstB
       return count
     }
-    let dst = dstKinds.length
+    let dst = target.length
     for (let i = 0; i < count; i++) {
       dstKinds[dst] = this.kinds[i]!
       dstIds[dst] = this.ids[i]!
@@ -142,15 +147,13 @@ export class CommandBuffer<S extends Schema.Any> {
       dstB[dst] = this.argB[i]
       dst += 1
     }
-    this.kinds.length = 0
-    this.ids.length = 0
-    this.argA.length = 0
-    this.argB.length = 0
+    target.length = dst
+    this.clear()
     return count
   }
 
   tags(): Array<string> {
-    const len = this.kinds.length
+    const len = this.length
     const out = new Array<string>(len)
     for (let i = 0; i < len; i++) out[i] = cmdTags[this.kinds[i]!]!
     return out

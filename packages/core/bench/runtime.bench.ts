@@ -237,6 +237,38 @@ const numberWrite: BenchCase = {
   }
 }
 
+const transform: BenchCase = {
+  name: "query/transform-100k",
+  description: "Transform one numeric column across full pages and a partial tail",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Transform", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", (health) => health - 0.5)
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const integrate: BenchCase = {
+  name: "query/scaled-add-100k",
+  description: "Apply a scaled numeric input to 100k independent entities",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Scaled", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", { addScaledBy: -0.000001 })
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 const setRaw: BenchCase = {
   name: "query/set-raw-10k",
   description: "Write position through its schema (setRaw) on 10k entities",
@@ -824,6 +856,8 @@ export const cases: ReadonlyArray<BenchCase> = [
   rows,
   iterateWrite,
   numberWrite,
+  transform,
+  integrate,
   setRaw,
   entityStates,
   machineUpdates,

@@ -75,6 +75,30 @@ describe("number values", () => {
     expect(runtime.inspect(AllSpeeds)).toEqual([0, 1])
   })
 
+  it("traces the same scaled pass in debug and restores a failed phase", () => {
+    const runtime = makeRuntime(true)
+    runtime.tick(Game.Schedule(spawner(300), Game.Schedule.applyDeferred()))
+    const events: Array<Debug.TraceEvent> = []
+    runtime.debug.observe((event) => events.push(event))
+    const Scale = Game.System("Numbers/Scale", { queries: { all: Speeds } }, ({ queries }) => {
+      queries.all.transform("speed", "speed", { addScaledBy: 0.5 })
+    })
+    expect(runtime.tick(Game.Schedule(Scale)).ok).toBe(true)
+    const run = events.find((event): event is Debug.SystemEvent => event.type === "system")!
+    expect(run.writes).toHaveLength(299)
+    expect(run.writes).toContainEqual({ entity: 300, component: "Numbers/Speed", before: 299, after: 448.5 })
+    const Fail = Game.System("Numbers/Reject", {}, () => Result.failure("busy"))
+    const transitions = Game.Schedule.transitions(
+      Game.Schedule.onExit(Flow, "Playing", [Scale]),
+      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Fail])
+    )
+    const Exit = Game.System("Numbers/Exit", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
+      nextMachines.flow.set({ _tag: "Menu" })
+    })
+    expect(runtime.tick(Game.Schedule(Exit, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
+    expect(runtime.inspect(AllSpeeds)).toEqual(Array.from({ length: 300 }, (_, i) => i * 1.5))
+  })
+
   it("trace a changed number with its value before and after", () => {
     const runtime = makeRuntime(true)
     runtime.tick(Game.Schedule(spawner(2), Game.Schedule.applyDeferred()))
