@@ -2,9 +2,10 @@
 import assert from "node:assert/strict"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { checksum } from "../packages/core/src/internal/checksum.ts"
+const source = "packages/core/src/internal/checksum.ts"
+const checksum: (value: unknown) => string = (await import(pathToFileURL(resolve(source)).href)).checksum
 
-const base = pathToFileURL(resolve(process.argv[2]!, "packages/core/src/internal/checksum.ts"))
+const base = pathToFileURL(resolve(process.argv[2]!, source))
 const reference = (await import(base.href)).checksum as typeof checksum
 const specimen = {
   "99": -0, "100": 2 ** 32, z: undefined, x: "❄🦕",

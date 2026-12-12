@@ -106,7 +106,11 @@ describe("Game.Query.anyOf", () => {
 it("shares exact anyOf intervals without sharing reader progress or branch history", () => {
   const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 }).value
   const fast = observer()
-  const paused = observer()
+  const runs: number[][] = []
+  const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
+    runs.push(queries.redraw.each().map((e) => queries.redraw.data.position.get(e).x))
+  })
+  const paused = { system: other, runs }
   const frame = Game.Schedule(fast.system, paused.system)
   expect(runtime.tick(Game.Schedule(spawn(40), Game.Schedule.applyDeferred())).ok).toBe(true)
   expect(runtime.tick(frame).ok).toBe(true)
