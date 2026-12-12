@@ -1,5 +1,12 @@
 # Ordered world scorecard
 
+**[Follow-up on Apple M1](COLUMNS.md)** measures the column transform,
+command reuse and ordered reader changes after `8c44b77b`. Use those results
+for the new API and current local gates. The earlier VM data below describes
+the pre-transform branch and preserves its failures for comparison.
+
+## Earlier VM assessment
+
 **Partial. Keep the PR in draft.** The demonstrated correctness fixes and
 faster ordered edits are useful. The evidence does not support a speed
 sweep, a win for games written from the published API, or a release of

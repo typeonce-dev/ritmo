@@ -9,6 +9,8 @@ longer differential, device and benchmark procedures.
 
 | Boundary | Tests or independent check |
 |---|---|
+| Column transforms, aliased reads, rollback, filters and mixed values | Runtime.data, Runtime.numbers, `packages/core/dtslint/Transform.tst.ts`, `bench/column-proof.mjs` |
+| Command buffer capacity, rollback and snapshot boundaries | CommandBuffer, Runtime.commands, Runtime.checkpoint |
 | Logical ID order, large restore, unsafe IDs and atomic rejection | Runtime.sparse-ids, Runtime.snapshot, Runtime.restore-replaces, SaveSchema.references |
 | Migration and partial saves | Runtime.snapshot-migrations, Runtime.snapshot-queued, Runtime.snapshot-scopes, Runtime.transient-never-inserted |
 | Capacity, including a caught error after a partial reservation | Runtime.sparse-ids, `packages/core/dtslint/SystemFailures.tst.ts`, `.changeset/breaking/exhausted-entity-ids.ts` |
@@ -46,8 +48,12 @@ longer differential, device and benchmark procedures.
   The public row and save formats have not changed.
 * Sorted structural merging, exact change interval reuse, component page
   recycling, private slot caches, command batch transfer, numeric hashing
-  and the top-down wall query are internal optimizations. No new opt-in API,
-  schema dialect, code-generation step or alternate runtime is required.
+  and the top-down wall query are internal optimizations. No schema dialect,
+  code-generation step or alternate runtime is required.
+* For a uniform update with one required input, a query now accepts
+  `transform(target, input, change)`. Existing games keep their semantics.
+  To revert a call, restore the corresponding ordered `each()` loop with
+  `data` getters and a setter. See [the column results](COLUMNS.md).
 
 To review in order, run
 `git log --reverse --oneline 6b11bbd8..perf/ordered-world` and

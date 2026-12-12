@@ -1,8 +1,9 @@
 # Ordered world experiments
 
 Start with the [scorecard](SCORECARD.md), [implementation ledger](CONTINUATION.md)
-and [verification map](PROOFS.md). The files here outside `second/` retain
-the first-pass data, including failed gates.
+and [verification map](PROOFS.md). The [column follow-up](COLUMNS.md)
+and `columns/` contain the newer Apple M1 runs. The original VM data,
+including failed gates, remains here and in `second/`.
 
 Base origin/main 6b11bbd84b11c93845ae78525b15281db0378808, clean work branch.
 Debian 13 x86-64, AMD EPYC 9V74 VM, 4 CPU quota, 32 GiB, Node 24.22.3,
