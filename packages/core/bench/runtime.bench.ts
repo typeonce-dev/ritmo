@@ -644,6 +644,25 @@ const hierarchy: BenchCase = {
   }
 }
 
+const snapshotChecksum: BenchCase = {
+  name: "snapshot/checksum-10k",
+  description: "Encode and canonically hash 10k entities after a numeric update",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Change = Game.System("Bench/ChangeHealth", {
+      queries: { actors: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => queries.actors.transform("health", "health", (health) => health - 0.25))
+    const frame = Game.Schedule(Change)
+    return {
+      prepare: () => runtime.tick(frame),
+      run: () => {
+        if (!runtime.checksum().ok) throw new Error("Failed to checksum benchmark world")
+      }
+    }
+  }
+}
+
 const snapshotRoundTrip: BenchCase = {
   name: "snapshot/json-roundtrip-10k",
   description: "Snapshot 10k entities, JSON stringify/parse, and restore",
@@ -901,6 +920,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   events,
   hostEvents,
   hierarchy,
+  snapshotChecksum,
   snapshotRoundTrip,
   frame,
   checkpointTick,

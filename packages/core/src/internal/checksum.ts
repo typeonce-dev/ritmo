@@ -18,11 +18,15 @@ interface Lanes {
 }
 
 const feed = (lanes: Lanes, text: string): void => {
+  let a = lanes.a
+  let b = lanes.b
   for (let index = 0; index < text.length; index++) {
     const code = text.charCodeAt(index)
-    lanes.a = Math.imul(lanes.a ^ code, 2654435761)
-    lanes.b = Math.imul(lanes.b ^ code, 1597334677)
+    a = Math.imul(a ^ code, 2654435761)
+    b = Math.imul(b ^ code, 1597334677)
   }
+  lanes.a = a
+  lanes.b = b
 }
 
 // Feed unsigned decimal text without constructing a prefixed string.
@@ -82,7 +86,16 @@ const walk = (lanes: Lanes, value: unknown): void => {
       // Most saved component objects already have canonical key order.
       for (let i = 1; i < keys.length; i++) {
         if (keys[i - 1]! > keys[i]!) {
-          keys.sort()
+          // Entity rows and many vectors have just two keys. Their only
+          // inversion needs one exchange. Sort keys before reading any
+          // value so accessors run in exactly the same canonical order.
+          if (keys.length === 2) {
+            const first = keys[0]!
+            keys[0] = keys[1]!
+            keys[1] = first
+          } else {
+            keys.sort()
+          }
           break
         }
       }
