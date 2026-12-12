@@ -23,7 +23,7 @@ import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { EntityRecord, Page, World } from "./world.ts"
-import { ABSENT, emptyNumbers, emptyTicks, PAGE_BITS, PAGE_MASK, PAGE_SIZE } from "./world.ts"
+import { ABSENT, beforeValuesOf, emptyNumbers, emptyTicks, PAGE_BITS, PAGE_MASK, PAGE_SIZE } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -157,13 +157,21 @@ const accumulate = (out: Page, input: Page, scale: number, borrowed: boolean): v
 // already saved. A callback changing the representation resumes via normal
 // accessors at the first unfinished slot. A complemented index means the
 // callback already ran there, so write its pending result exactly once.
+// A single call site sees unrelated closures even for two axes of one
+// system. Partition feedback by destination ordinal so engines can inline
+// common callbacks. Collisions only affect speed. Always call the supplied
+// closure, including when it captures a different value on every tick.
 const transformNumbers = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
+  const lane = out.ordinal & 3
   const x = out.numbers
   const y = input.numbers
   out.beforeNumbers!.set(x)
   out.saved.fill(0xffffffff)
   for (let i = 0; i < PAGE_SIZE; i++) {
-    const next = change(x[i], y[i])
+    const a = x[i]
+    const b = y[i]
+    const next = lane === 0 ? change(a, b) : lane === 1 ? change(a, b)
+      : lane === 2 ? change(a, b) : change(a, b)
     if (typeof next !== "number" || !out.numericOnly) {
       pending.value = next
       return ~i
@@ -177,7 +185,7 @@ const transformNumbers = (out: Page, input: Page, change: Transform, pending: { 
 const transformObjects = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
   const x = out.values
   const y = input.values
-  const before = out.before!
+  const before = beforeValuesOf(out)
   for (let i = 0; i < PAGE_SIZE; i++) before[i] = x[i]
   out.savedObjects = true
   out.saved.fill(0xffffffff)
@@ -692,10 +700,7 @@ export const makeQueryEngine = (world: World) => {
     const limit = cache.records.length >>> 2
     const cDeps = cache.componentDeps
     for (let index = 0; index < cDeps.length; index++) {
-      const changes = world.membershipChangesSince(cDeps[index]!, cache.componentSeen[index]!)
-      if (changes === undefined) return undefined
-      for (let c = 0; c < changes.length; c++) affected.push(changes[c]!)
-      if (affected.length > limit) return undefined
+      if (!world.collectMembershipChanges(cDeps[index]!, cache.componentSeen[index]!, affected, limit)) return undefined
     }
     return affected
   }
@@ -723,9 +728,15 @@ export const makeQueryEngine = (world: World) => {
     // Merge in logical order. Multiple components can report the same
     // record. Resolve an ID once against its final occupant, including a
     // replacement on a different checkpoint branch.
-    affected.sort(byId)
+    // Ordered despawns followed by fresh spawns already form a sorted run.
+    for (let i = 1; i < affected.length; i++) {
+      if (affected[i - 1]!.id > affected[i]!.id) {
+        affected.sort(byId)
+        break
+      }
+    }
     let from = indexOf(old, affected[0]!.id)
-    const next = new Array<EntityRecord>(old.length + affected.length)
+    const next = new Array<EntityRecord>(cache.pureSingleOrdinal === -1 ? old.length + affected.length : world.memberCount(cache.pureSingleOrdinal))
     let to = 0
     while (to < from) {
       next[to] = old[to]!

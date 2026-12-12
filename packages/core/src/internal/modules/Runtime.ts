@@ -3799,6 +3799,16 @@ const makeValidatedRuntime = <
     return result
   }
 
+  // Keep at most one window eviction's typed storage. Never pool game
+  // references or the mark itself: callers can retain a released handle.
+  interface CheckpointBuffers {
+    readonly resourceNumbers: Float64Array
+    readonly resourcePresent: Uint8Array
+    readonly resourceChangedAt: Float64Array
+    readonly readerPositions: Float64Array
+  }
+  let spareBuffers: CheckpointBuffers | undefined
+
   /** What a checkpoint holds beyond the world's mark: flat array copies of the runtime's own stores. */
   interface RuntimeMark {
     readonly owner: object
@@ -3806,9 +3816,7 @@ const makeValidatedRuntime = <
     /** How many ticks the runtime had begun when it was taken. */
     readonly frame: number
     readonly resourceValues: Array<unknown>
-    readonly resourceNumbers: Float64Array
-    readonly resourcePresent: Uint8Array
-    readonly resourceChangedAt: Float64Array
+    readonly buffers: CheckpointBuffers
     readonly currentMachines: Array<unknown>
     readonly pendingMachines: ReadonlyMap<symbol, PendingMachine> | undefined
     readonly previousMachines: ReadonlyMap<symbol, unknown> | undefined
@@ -3822,7 +3830,6 @@ const makeValidatedRuntime = <
     readonly droppedRelations: Streams.StreamMark
     /** The rewound schedule's systems (their state keys), and 4 flat numbers per system (`since === -1` when not yet run). */
     readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
-    readonly readerPositions: Float64Array
     released: Checkpoint.Released["reason"] | undefined
   }
 
@@ -3848,11 +3855,21 @@ const makeValidatedRuntime = <
     releaseStreams()
   }
 
-  const releaseStreams = (): void => {
-    events.release(runtimeMarks.map((mark) => mark.events))
-    transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
-    relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
-    droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
+  // Evicting one mark from a nonempty window only changes the bounds of
+  // logs it actually pinned. Rewind and restore still release every stream.
+  const releaseStreams = (evicted?: RuntimeMark): void => {
+    if (evicted === undefined || evicted.events.logs !== undefined) {
+      events.release(runtimeMarks.map((mark) => mark.events))
+    }
+    if (evicted === undefined || evicted.transitionEvents.logs !== undefined) {
+      transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
+    }
+    if (evicted === undefined || evicted.relationFailures.logs !== undefined) {
+      relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
+    }
+    if (evicted === undefined || evicted.droppedRelations.logs !== undefined) {
+      droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
+    }
   }
 
   /** The systems a schedule runs, transition bundles included, by the key their state is kept under. */
@@ -3887,7 +3904,22 @@ const makeValidatedRuntime = <
     if (frameOpen) throw openFrameDefect("runtime.checkpoint")
     if (inTick) throw new Error("runtime.checkpoint was called while a schedule is running: the running systems' writes are not committed yet; take it between ticks")
     const systems = rewoundSystemsOf(schedule)
-    const positions = new Float64Array(systems.length * 4)
+    const size = systems.length * 4
+    let buffers = spareBuffers
+    spareBuffers = undefined
+    if (buffers === undefined || buffers.readerPositions.length !== size) {
+      buffers = {
+        readerPositions: new Float64Array(size),
+        resourceNumbers: resourceStore.numbers.slice(),
+        resourcePresent: resourceStore.present.slice(),
+        resourceChangedAt: resourceChangedAt.slice()
+      }
+    } else {
+      buffers.resourceNumbers.set(resourceStore.numbers)
+      buffers.resourcePresent.set(resourceStore.present)
+      buffers.resourceChangedAt.set(resourceChangedAt)
+    }
+    const positions = buffers.readerPositions
     for (let i = 0; i < systems.length; i++) {
       const reader = slots.get(systems[i]!)?.reader
       const base = i * 4
@@ -3905,9 +3937,7 @@ const makeValidatedRuntime = <
       world: world.takeMark(),
       frame: frameCount,
       resourceValues: resourceStore.values.slice(),
-      resourceNumbers: resourceStore.numbers.slice(),
-      resourcePresent: resourceStore.present.slice(),
-      resourceChangedAt: resourceChangedAt.slice(),
+      buffers,
       currentMachines: machineCurrent.slice(),
       pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
       previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
@@ -3919,14 +3949,17 @@ const makeValidatedRuntime = <
       rewindables: rewindables === undefined ? undefined : RewindableInternal.saveAll(rewindables),
       droppedRelations: droppedRelations.mark(),
       readerSystems: systems,
-      readerPositions: positions,
       released: undefined
     }
     runtimeMarks.push(mark)
     if (runtimeMarks.length > checkpointWindow) {
-      runtimeMarks.shift()!.released = "window"
+      const evicted = runtimeMarks.shift()!
+      evicted.released = "window"
+      // Service restore can run user code before rewind reads its buffers.
+      // Keep independent snapshots whenever that reentrancy is possible.
+      if (rewindables === undefined) spareBuffers = evicted.buffers
       world.releaseOldestMark()
-      releaseStreams()
+      releaseStreams(evicted)
     }
     return CheckpointInternal.make(mark) as Checkpoint.Checkpoint<Root>
   }
@@ -3997,7 +4030,7 @@ const makeValidatedRuntime = <
     rewindEpoch += 1
     const epoch = rewindEpoch
     const systems = mark.readerSystems
-    const positions = mark.readerPositions
+    const positions = mark.buffers.readerPositions
     for (let i = 0; i < systems.length; i++) {
       const system = systems[i]!
       const reader = slots.get(system)?.reader
@@ -4040,10 +4073,10 @@ const makeValidatedRuntime = <
     for (let slot = 0; slot < savedResValues.length; slot++) {
       resourceStore.values[slot] = savedResValues[slot]
     }
-    resourceStore.numbers.set(mark.resourceNumbers)
-    resourceStore.present.set(mark.resourcePresent)
+    resourceStore.numbers.set(mark.buffers.resourceNumbers)
+    resourceStore.present.set(mark.buffers.resourcePresent)
     resourceStore.numericTx.fill(0)
-    resourceChangedAt.set(mark.resourceChangedAt)
+    resourceChangedAt.set(mark.buffers.resourceChangedAt)
     const savedMachines = mark.currentMachines
     for (let slot = 0; slot < machineCurrent.length; slot++) {
       machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined

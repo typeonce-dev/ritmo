@@ -10,7 +10,7 @@ import type { Construction } from "./schema.ts"
 import { deepFreeze } from "./freeze.ts"
 import { emptyStates } from "./states.ts"
 import type { EntityRecord, Page, World } from "./world.ts"
-import { ABSENT, beforeNumbersOf, hasOrdinal, numbersOf, PAGE_BITS, PAGE_MASK, PAGE_SIZE, PRESENT } from "./world.ts"
+import { ABSENT, beforeNumbersOf, beforeValuesOf, hasOrdinal, numbersOf, PAGE_BITS, PAGE_MASK, PAGE_SIZE, PRESENT } from "./world.ts"
 
 const rawAsyncFailure = Object.freeze(Result.failure({
   _tag: "SchemaIssues",
@@ -147,8 +147,9 @@ const isPresent = (value: unknown): boolean => typeof value === "symbol" && valu
  * the common writes stay small enough to inline.
  */
 const replaceNumber = (page: Page, slot: number): void => {
-  if (isPresent(page.before![slot])) {
-    page.before![slot] = page.beforeNumbers![slot]
+  const before = beforeValuesOf(page)
+  if (isPresent(before[slot])) {
+    before[slot] = page.beforeNumbers![slot]
     page.savedObjects = true
   }
   page.numbers[slot] = NaN
@@ -177,7 +178,7 @@ const write = (world: World, page: Page, slot: number, value: unknown, record: E
     if (isPresent(current)) {
       beforeNumbersOf(page)[slot] = page.numbers[slot]!
     } else {
-      page.before![slot] = current
+      beforeValuesOf(page)[slot] = current
       page.savedObjects = true
     }
   }
@@ -336,7 +337,7 @@ class WriteAccessorBase extends ReadAccessor {
     this.writeBlock = record.block
     this.writeValues = page.values
     this.saved = page.saved
-    this.before = page.before!
+    this.before = beforeValuesOf(page)
     return true
   }
 

@@ -84,7 +84,8 @@ export interface Page {
    * `beforeNumbers`). Every other slot of `before` is `PRESENT`, so saving a
    * number writes only `beforeNumbers`. A slot saved as a number still holds
    * a number: a write that replaces it with another value moves the saved
-   * number to `before`.
+   * number to `before`. Until the first object save, an absent `before`
+   * represents a page of PRESENT markers.
    */
   savedIn: number
   readonly saved: Uint32Array
@@ -140,6 +141,10 @@ export const holdsNumber = (page: Page, slot: number): boolean => {
   const value = page.values[slot]
   return value === PRESENT || (value === ABSENT && page.numbers !== emptyNumbers)
 }
+
+/** Allocate the reference journal only when a write needs an object slot. */
+export const beforeValuesOf = (page: Page): Array<unknown> =>
+  page.before ??= filled(PRESENT)
 
 /** The page's `beforeNumbers`, created on the first number a transaction saves. */
 export const beforeNumbersOf = (page: Page): Float64Array =>
@@ -771,8 +776,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let timeline = 0
   /** Whether any query tracks membership incrementally on this ordinal. */
   const querySubscribed: Array<boolean> = []
+  // Every bump either appends one record or discards the entire prefix.
+  // Thus index i has version membershipFrom + i + 1, including after a
+  // trim, overflow, first subscription or full restore.
   const membershipRecords: Array<Array<EntityRecord>> = []
-  const membershipVersions: Array<Array<number>> = []
   const membershipFrom: Array<number> = []
   const frameVersions: Array<number> = []
   let anyMembershipDirty = false
@@ -839,7 +846,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     componentVersions.push(0)
     querySubscribed.push(false)
     membershipRecords.push([])
-    membershipVersions.push([])
     membershipFrom.push(0)
     frameVersions.push(0)
     return ordinal
@@ -1005,13 +1011,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (recordsList.length >= limit) {
       if (recordsList.length > 0) {
         recordsList.length = 0
-        membershipVersions[ordinal]!.length = 0
       }
       membershipFrom[ordinal] = version
       return
     }
     recordsList.push(record)
-    membershipVersions[ordinal]!.push(version)
     anyMembershipDirty = true
   }
 
@@ -1105,7 +1109,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const touchPage = (page: Page): void => {
     page.savedIn = transaction
-    page.before ??= filled(PRESENT)
     if (page.numbers !== emptyNumbers) page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
     savedPages[savedCount++] = page
   }
@@ -1127,7 +1130,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return value === PRESENT ? page.numbers[slot] : value
   }
 
-  const savedNumber = (page: Page, slot: number): boolean => page.before![slot] === PRESENT
+  const savedNumber = (page: Page, slot: number): boolean => page.before === undefined || page.before[slot] === PRESENT
 
   const savedValue = (page: Page, slot: number): unknown =>
     savedNumber(page, slot) ? page.beforeNumbers![slot] : page.before![slot]
@@ -1396,7 +1399,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const kept = keptPage(page, true)
     const values = kept.values
     let numbers = kept.numbers
-    const before = page.before!
+    const before = page.before
     const saved = page.saved
     for (let word = 0; word < saved.length; word++) {
       let bits = saved[word]!
@@ -1404,7 +1407,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const lowest = bits & -bits
         const slot = (word << 5) + 31 - Math.clz32(lowest)
         bits ^= lowest
-        const value = before[slot]
+        const value = before === undefined ? PRESENT : before[slot]
         if (typeof value === "symbol" && value === PRESENT) {
           values[slot] = PRESENT
           numbers[slot] = page.beforeNumbers![slot]!
@@ -1537,7 +1540,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         if (log !== undefined) releaseLog(log, marks.map((mark) => mark.removedLogs?.[ordinal]), held)
       }
     }
-    releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
+    // Each mark pins this log. Evicting the oldest cannot change the
+    // newest end, and an empty grave has no dropped entries to prune.
+    if (!held || despawnedLog.grave?.positions.length) {
+      releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
+    }
   }
 
   const releaseOldestMark = (): void => {
@@ -2086,21 +2093,15 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       let stillDirty = false
       for (let ordinal = 0; ordinal < descriptors.length; ordinal++) {
         const boundary = frameVersions[ordinal]!
-        const versions = membershipVersions[ordinal]!
-        if (versions.length > 0) {
-          let count = 0
-          while (count < versions.length && versions[count]! <= boundary) count++
+        const records = membershipRecords[ordinal]!
+        if (records.length > 0) {
+          const count = boundary - membershipFrom[ordinal]!
           if (count > 0) {
-            if (count === versions.length) {
-              versions.length = 0
-              membershipRecords[ordinal]!.length = 0
-            } else {
-              versions.splice(0, count)
-              membershipRecords[ordinal]!.splice(0, count)
-            }
+            if (count === records.length) records.length = 0
+            else records.splice(0, count)
             membershipFrom[ordinal] = boundary
           }
-          if (versions.length > 0) stillDirty = true
+          if (records.length > 0) stillDirty = true
         }
         frameVersions[ordinal] = componentVersions[ordinal]!
       }
@@ -2249,7 +2250,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       const version = componentVersions[ordinal]! + 1
       componentVersions[ordinal] = version
       membershipRecords[ordinal]!.length = 0
-      membershipVersions[ordinal]!.length = 0
       membershipFrom[ordinal] = version
       frameVersions[ordinal] = version
     }
@@ -2389,18 +2389,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         membershipFrom[ordinal] = componentVersions[ordinal]!
       }
     },
-    membershipChangesSince: (ordinal: number, version: number): ReadonlyArray<EntityRecord> | undefined => {
-      if (version < membershipFrom[ordinal]!) return undefined
-      const versions = membershipVersions[ordinal]!
-      if (versions.length === 0) return emptyArray
-      let low = 0
-      let high = versions.length
-      while (low < high) {
-        const middle = (low + high) >>> 1
-        if (versions[middle]! > version) high = middle
-        else low = middle + 1
-      }
-      return low === versions.length ? emptyArray : membershipRecords[ordinal]!.slice(low)
+    collectMembershipChanges: (ordinal: number, version: number, into: Array<EntityRecord>, limit: number): boolean => {
+      const start = version - membershipFrom[ordinal]!
+      const records = membershipRecords[ordinal]!
+      if (start < 0 || into.length + records.length - start > limit) return false
+      for (let i = start; i < records.length; i++) into.push(records[i]!)
+      return true
     },
     componentVersion: (ordinal: number): number => componentVersions[ordinal]!,
     relationVersion: (key: symbol): number => relationVersions.get(key) ?? 0,

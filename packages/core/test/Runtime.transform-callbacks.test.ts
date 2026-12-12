@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest"
+import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+
+const X = Descriptor.TransientComponent<number>()("Callbacks/X")
+const Y = Descriptor.TransientComponent<number>()("Callbacks/Y")
+const Mixed = Descriptor.TransientComponent<number | { readonly n: number }>()("Callbacks/Mixed")
+const Game = Schema.bind(Schema.fragment({ components: { X, Y, Mixed } }), Schema.defineRoot("Callbacks"))
+const Horizontal = Game.Query({ selection: { value: Game.Query.write(X) } })
+const Vertical = Game.Query({ selection: { value: Game.Query.write(Y) } })
+const Both = Game.Query({ selection: { x: Game.Query.write(X), y: Game.Query.write(Y) } })
+const Read = Game.Inspector("Callbacks/Read", {
+  queries: { all: Game.Query({ selection: {
+    x: Game.Query.read(X), y: Game.Query.read(Y), mixed: Game.Query.read(Mixed)
+  } }) }
+}, ({ queries }) => queries.all.rows().map((row) => row.values))
+
+// Two complete pages plus a tail. Keep both a numeric and an object page
+// so the same callback can leave the dense loop in either direction.
+const initial = Array.from({ length: 513 }, (_, i) => ({
+  x: i, y: i + 1, mixed: i < 256 ? i : { n: i }
+}))
+const Seed = Game.System("Callbacks/Seed", {
+  commands: Game.System.commands(Game.System.spawns(X, Y, Mixed))
+}, ({ commands }) => {
+  for (const { x, y, mixed } of initial) commands.spawn(Game.Command.spawn([X, x], [Y, y], [Mixed, mixed]))
+})
+const make = () => {
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+  expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
+  return runtime
+}
+
+describe("transform callback dispatch", () => {
+  it("uses the current closure for each slot, query, system and runtime", () => {
+    let offset = 0
+    const Shift = Game.System("Callbacks/Shift", {
+      queries: { horizontal: Horizontal, vertical: Vertical }
+    }, ({ queries }) => {
+      const by = offset
+      queries.horizontal.transform("value", "value", (x) => x + by)
+      queries.vertical.transform("value", "value", (y) => y - by)
+    })
+    const Mix = Game.System("Callbacks/Mix", { queries: { both: Both } }, ({ queries: { both } }) => {
+      both.transform("x", "y", (x, y) => x + y)
+      both.transform("y", "x", (y, x) => x - y)
+    })
+    const schedule = Game.Schedule(Shift, Mix)
+    const left = make()
+    const right = make()
+    for (const runtime of [left, right, left]) {
+      const before = runtime.inspect(Read)
+      const by = ++offset
+      expect(runtime.tick(schedule).ok).toBe(true)
+      expect(runtime.inspect(Read)).toEqual(before.map(({ x, y, mixed }) => ({ x: x + y, y: x + by, mixed })))
+    }
+  })
+
+  it("resumes an outer callback with live input after a nested pass on the same query", () => {
+    const runtime = make()
+    let calls = 0
+    const Update = Game.System("Callbacks/Update", { queries: { both: Both } }, ({ queries: { both } }) => {
+      both.transform("x", "y", (x, y) => {
+        if (calls++ === 127) both.transform("y", "x", (value, input) => value - input)
+        return x + y
+      })
+    })
+    expect(runtime.tick(Game.Schedule(Update)).ok).toBe(true)
+    expect(calls).toBe(initial.length)
+    // The nested pass sees the written prefix. The outer call already read
+    // both values for row 127, and reads the updated Y from row 128 on.
+    expect(runtime.inspect(Read)).toEqual(initial.map(({ x, y, mixed }, i) => ({
+      x: i <= 127 ? x + y : x + 1, y: i < 127 ? 0 - x : 1, mixed
+    })))
+  })
+
+  it("hands off exactly once when a callback changes the representation of its own output", () => {
+    const runtime = make()
+    const shared = { n: -1 }
+    let calls = 0
+    const Convert = Game.System("Callbacks/Convert", {
+      queries: { all: Game.Query({ selection: { m: Game.Query.write(Mixed) } }) }
+    }, ({ queries: { all } }) => {
+      const rows = all.each()
+      const { m } = all.data
+      all.transform("m", "m", (a, b) => {
+        const i = calls++
+        if (a !== b || a !== initial[i]!.mixed) throw new Error("wrong input or order")
+        if (i === 1 || i === 257) {
+          m.set(rows[i]!, i === 1 ? shared : -1)
+          m.set(rows[i + 1]!, i === 1 ? shared : -1)
+          m.set(rows[i + 1]!, initial[i + 1]!.mixed)
+        }
+        return typeof a === "number" ? a + 1 : a
+      })
+    })
+    const schedule = Game.Schedule(Convert)
+    const mark = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    expect(calls).toBe(initial.length)
+    const after = runtime.inspect(Read)
+    for (const [i, { mixed }] of initial.entries()) {
+      expect(after[i]!.mixed).toBe(typeof mixed === "number" ? mixed + 1 : mixed)
+    }
+    expect(runtime.rewind(mark).ok).toBe(true)
+    const restored = runtime.inspect(Read)
+    for (const [i, { mixed }] of initial.entries()) expect(restored[i]!.mixed).toBe(mixed)
+  })
+
+  it.each([0, 256, 512])("unwinds writes through aliases at row %i and preserves the preceding system", (stop) => {
+    const runtime = make()
+    const Commit = Game.System("Callbacks/Commit", { queries: { h: Horizontal } }, ({ queries }) => {
+      queries.h.transform("value", "value", (x) => x + 1)
+    })
+    let calls = 0
+    const Fail = Game.System("Callbacks/Fail", { queries: { both: Both } }, ({ queries: { both } }) => {
+      const rows = both.each()
+      both.transform("x", "y", (x, y) => {
+        const i = calls++
+        if (i === stop) {
+          both.data.x.set(rows[i]!, -0)
+          both.data.y.set(rows[i]!, NaN)
+          throw new Error("stop here")
+        }
+        return x + y
+      })
+    })
+    expect(() => runtime.tick(Game.Schedule(Commit, Fail))).toThrow("stop here")
+    expect(calls).toBe(stop + 1)
+    const committed = initial.map(({ x, y, mixed }) => ({ x: x + 1, y, mixed }))
+    expect(runtime.inspect(Read)).toEqual(committed)
+    const Reject = Game.System("Callbacks/Reject", { queries: { both: Both } }, ({ queries: { both } }) => {
+      both.transform("x", "y", (x, y) => x - y)
+      both.transform("y", "x", (y, x) => x - y)
+      return Result.failure("retry")
+    })
+    expect(runtime.tick(Game.Schedule(Reject)).ok).toBe(false)
+    expect(runtime.inspect(Read)).toEqual(committed)
+  })
+})
