@@ -1294,10 +1294,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rollbackTransaction = (): void => {
-    if (exhausted !== undefined) {
-      nextEntity = reservationStart
-      exhausted = undefined
-    }
+    // Reservations made by this system have not reached applyDeferred.
+    // Its commands are discarded together, including on ordinary failure.
+    nextEntity = reservationStart
+    exhausted = undefined
     inTransaction = false
     transactionState.active = false
     for (let index = 0; index < savedCount; index++) {
@@ -1355,12 +1355,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     phasePages.length = 0
   }
 
+  // An exit phase can unwind several successful systems. Its command
+  // prefix and the corresponding allocator boundary must agree on retry.
+  let phaseReservationStart = nextEntity
   const beginPhase = (): void => {
+    phaseReservationStart = nextEntity
     phase += 1
     inPhase = true
   }
 
   const rollbackPhase = (): void => {
+    nextEntity = phaseReservationStart
     for (const page of phasePages) {
       const values = page.values
       const saved = page.phaseValues!

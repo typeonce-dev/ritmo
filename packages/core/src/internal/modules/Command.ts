@@ -852,7 +852,9 @@ export interface CommandsApi<
   Relates = never
 > {
   /**
-   * Queues a staged entity for spawning and returns its stable runtime id.
+   * Queues a staged entity and returns its reserved runtime id. Both
+   * `spawn` and `spawnIn` release the reservation if the system or its
+   * exit phase fails. Discard that id on failure. A retry can reserve it.
    *
    * Checks that the draft holds every component its components require
    * (`Schema.requires`); drafts are checked here, so a partial draft built

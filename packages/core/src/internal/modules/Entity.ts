@@ -58,8 +58,10 @@ export type ComponentProof = Record<string, unknown>
  * `EntityId` proves only that the id belongs to a runtime built from schema `S`.
  * It does not prove anything about the entity's current component set.
  *
- * It is a branded number: stable for the lifetime of the runtime (ids are
- * never reused), usable as a `Map` or `Set` key and as an external
+ * It is a branded number. Committed ids stay unique along one timeline.
+ * A failed system or exit phase discards its reservations, and rewind or
+ * restore can replace a timeline. Discard external ids from abandoned
+ * work. On the current timeline, use it as a `Map` or `Set` key and as an external
  * integration key (a renderer's node map), and printed as itself. The brand
  * keeps it apart from a plain number and from a `Handle` at compile time; at
  * runtime it is the number.
@@ -164,7 +166,7 @@ export type ProvenKey<D> =
  * carries its `id` and what the query proves about it, and goes to the query's
  * `data` (`data.position.get(entity)`) and to `commands`.
  *
- * It keeps naming its entity in later runs, since ids are never reused: `data`
+ * The reference identifies the original occupant even across rewind. `data`
  * reads that entity's current value, or throws once the entity no longer holds
  * the component, so a kept entity never reads another one. A runtime without
  * `debug` does not re-check the query: an entity that left through `without`

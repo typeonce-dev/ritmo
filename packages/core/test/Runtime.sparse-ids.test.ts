@@ -1,6 +1,6 @@
 import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -251,4 +251,30 @@ it.each([false, true])("rejects a partial batch even if game code catches the re
   // A retained signal from an older run is an ordinary defect.
   const Rethrow = Game.System("Sparse/Rethrow", {}, () => { throw caught })
   expect(() => runtime.tick(Game.Schedule(Rethrow))).toThrow(caught)
+})
+
+it.each([false, true])("returns uncommitted ids on failure and defects without losing prior reservations (debug=%s)", (debug) => {
+  const runtime = make(debug)
+  const first = Number.MAX_SAFE_INTEGER - 3
+  expect(runtime.restore({ ...empty, nextEntity: first }).ok).toBe(true)
+  const spec = { commands: Game.System.commands(Game.System.spawns(Value)) }
+  const Prior = Game.System("Sparse/Prior", spec, ({ commands }) => {
+    commands.spawn(Game.Command.spawn([Value, 1]))
+  })
+  let defect = false
+  const Abort = Game.System("Sparse/Abort", spec, ({ commands }) => {
+    commands.spawn(Game.Command.spawn([Value, 2]))
+    if (defect) throw new Error("abort spawn")
+    return Result.failure("retry")
+  })
+  const Retry = Game.System("Sparse/Retry", spec, ({ commands }) => {
+    commands.spawn(Game.Command.spawn([Value, 3]))
+    commands.spawn(Game.Command.spawn([Value, 4]))
+  })
+  expect(runtime.tick(Game.Schedule(Prior, Abort)).ok).toBe(false)
+  defect = true
+  expect(() => runtime.tick(Game.Schedule(Abort))).toThrow("abort spawn")
+  expect(runtime.tick(Game.Schedule(Retry, Game.Schedule.applyDeferred())).ok).toBe(true)
+  expect(runtime.inspect(Read)).toEqual([[first, 1], [first + 1, 3], [first + 2, 4]])
+  expect(worldOf(runtime.snapshot()).nextEntity).toBe(Number.MAX_SAFE_INTEGER)
 })
