@@ -165,8 +165,10 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3 }).value
   const ids = Array.from({ length: 768 }, (_, i) => i + 1)
   expect(runtime.restore(save(ids)).ok).toBe(true)
-  const retain = Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => queries.all.each())
-  const original = runtime.inspect(retain)
+  let original: ReadonlyArray<QueryEntity<typeof Game.schema, typeof All>> = []
+  runtime.inspect(Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => {
+    original = queries.all.each()
+  }))
   const first = original[0]!
   const expired = original[256]!
   let offset = 0
