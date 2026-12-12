@@ -15,6 +15,31 @@ with a writable number `x` and a required numeric input `vx`. It computes
 formulas, including object replacements. Use `each()` for per-entity decisions.
 Both participate in the same change tracking, rollback and replay.
 
+For example, these two independent updates can stay inline. Each callback
+receives the current value first and the input from the same entity second.
+
+<!-- example-check:
+const X = Descriptor.ConstructedComponent(z.number())("Motion/X")
+const Y = Descriptor.ConstructedComponent(z.number())("Motion/Y")
+const VX = Descriptor.ConstructedComponent(z.number())("Motion/VX")
+const VY = Descriptor.ConstructedComponent(z.number())("Motion/VY")
+const Game = Schema.bind(Schema.fragment({ components: { X, Y, VX, VY } }), Schema.defineRoot("Motion"))
+-->
+```ts
+const Move = Game.System("Motion/Move", {
+  queries: { movers: Game.Query({ selection: {
+    x: Game.Query.write(X), vx: Game.Query.read(VX),
+    y: Game.Query.write(Y), vy: Game.Query.read(VY)
+  } }) }
+}, ({ queries: { movers } }) => {
+  movers.transform("x", "vx", (x, vx) => x + vx)
+  movers.transform("y", "vy", (y, vy) => y + vy)
+})
+```
+
+This visits every matching X before the first Y. Keep one `each()` loop
+when other work needs to observe both writes together for each actor.
+
 Every component and resource is either saved or transient. A saved one is
 constructed from a schema the game brings (any
 [Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
