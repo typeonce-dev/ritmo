@@ -1,5 +1,9 @@
 # Ordered world experiments
 
+Start with the [scorecard](SCORECARD.md), [implementation ledger](CONTINUATION.md)
+and [verification map](PROOFS.md). The files here outside `second/` retain
+the first-pass data, including failed gates.
+
 Base origin/main 6b11bbd84b11c93845ae78525b15281db0378808, clean work branch.
 Debian 13 x86-64, AMD EPYC 9V74 VM, 4 CPU quota, 32 GiB, Node 24.22.3,
 pnpm 10.17.1, pnpm-lock.yaml SHA256
@@ -35,18 +39,21 @@ comparison and ordered churn oracle completed. Browser downloads returned HTTP 4
 
 ## Candidate and rollback
 
-The measured core is fbbb6c29. The last code changes after it are experiments
-and reports outside the published packages. The public schema, commands, schedule
-and service lookup APIs are unchanged. No baseline or tolerance was refreshed.
+The [first pass](FIRST-PASS.md) measured fbbb6c29. The current runtime
+also reuses blocks, compiles access at binding time, shares exact change
+intervals and infers a failure on spawning systems. No baseline or
+tolerance was refreshed.
 
 * The restore directory ranks saved logical IDs once in ascending order and
   assigns later reservations a consecutive range. A record carries its physical
   address. Rewind within this timeline can restore the allocator without a
   directory copy. A restore starts a new directory. Logs, journal visits,
   rewind differences, exports and handles use logical IDs. Space for the
-  directory scales with the restored population. Later allocation still
-  advances with reservations, even after despawn. Physical recycling and
-  a tenfold churn plateau remain open. Exhaustion throws RangeError.
+  directory scales with the restored population. Empty physical blocks
+  become available for reuse when the last mark that could restore an
+  occupant expires. Logical ranks still advance on later reservations.
+  Exhaustion fails the spawning system with `EntityIdExhausted`. See
+  [migration](../../.changeset/exhausted-entity-ids.md).
 * Each invocation that requests data or commands has its own token. Closing
   an invocation invalidates the token even when another invocation later uses
   the same query. The world-specific descriptor lookup distinguishes records
@@ -70,8 +77,8 @@ The new Runtime.sparse-ids tests exercise two high-ID cases, both debug modes,
 stale command access and atomic restore at 100k, 125k and 150k. Runtime.data
 and Runtime.storage-model now require expired slots to throw even on query
 reacquisition. Runtime.checkpoint covers divergent history. The existing
-suite supplies the rest of the compatibility checks. Exhaustive generated
-differential traces and new compiler diagnostic generators are outstanding.
+suite and the differential runner in the ledger cover additional boundaries.
+The tests sample behaviors and do not exhaust the space of programs.
 
 ## Reproduce from the candidate root
 
@@ -132,7 +139,7 @@ also differed in machine load. They cannot isolate any one change.
 ```sh
 mkdir -p .bench/frozen
 git archive 7a9a09e7 bench/games | tar -x -C .bench/frozen
-cp bench/games/run.ts .bench/frozen/bench/games/
+cp bench/games/{run,oracle}.ts .bench/frozen/bench/games/
 node --import tsx .bench/frozen/bench/games/run.ts > .bench/frozen.jsonl
 python3 bench/games/report.py < .bench/frozen.jsonl
 for t in 0 1 2 3 4 5; do node --import tsx bench/games/run.ts tuned "$t"; done > .bench/tuned.jsonl
@@ -162,18 +169,17 @@ pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtool
 
 The local fallback uses Debian Chromium 156.0.8078.79. It explicitly redirects
 Playwright launch and executable discovery to /usr/bin/chromium for that
-process. Remove NODE_OPTIONS when running the pinned suite. Run the static
-server in another terminal during the demo smoke check.
+process. Remove NODE_OPTIONS when running the pinned suite. Both smoke
+checks start their own loopback server.
 
 ```sh
 NODE_OPTIONS="--import=$PWD/bench/system-chromium.mjs" pnpm --dir integration/netcode exec ritmo-devtools verify replay/target.ts replay/match.json --engines node,chromium
 NODE_OPTIONS="--import=$PWD/bench/system-chromium.mjs" pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts
-python3 -m http.server 4319 --bind 127.0.0.1 --directory website/dist
-node bench/demo.mjs
+node --import ./bench/system-chromium.mjs bench/demo.mjs chromium
+node --import ./bench/system-chromium.mjs bench/present.mjs chromium
 ```
 
-For a physical phone on a trusted development network, serve that production
-directory on the development machine's LAN address, open /play/top-down/,
+For a physical phone on a trusted development network, serve `website/dist` on the development machine's LAN address, open /play/top-down/,
  /play/netcode/ and /play/rollback/ on the device, start each game and record
 input, presented frames and long tasks using the device's remote profiler.
 Record device, OS, browser, refresh rate, thermal and power state. Repeat
