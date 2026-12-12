@@ -31,6 +31,7 @@ const Toggle = Game.System("Churn/Toggle", {
 let result: ReadonlyArray<{ readonly id: number }> = []
 const Read = Game.System("Churn/Read", {
   queries: { active: Game.Query({ selection: { active: Game.Query.read(Active) } }) }
+// oxlint-disable-next-line ritmo/no-kept-query-values -- Check immutable membership and IDs after timing without accessing any slot.
 }, ({ queries }) => { result = queries.active.each() })
 const frame = Game.Schedule(Toggle, Game.Schedule.applyDeferred(), Read)
 assert(world.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Read)).ok)

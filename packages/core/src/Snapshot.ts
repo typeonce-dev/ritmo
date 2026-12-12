@@ -236,7 +236,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const isEntityId = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value > 0
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0
 
 const invalid = (path: string) => Result.failure<RestoreError>({ _tag: "InvalidSnapshot", path })
 
@@ -255,7 +255,7 @@ export const parse = (data: unknown): Result.Result<WorldSnapshot, RestoreError>
   const entities = data["entities"]
   if (!Array.isArray(entities)) return invalid("$.entities")
   for (const [index, entity] of entities.entries()) {
-    if (!isRecord(entity) || !isEntityId(entity["id"])) return invalid(`$.entities[${index}].id`)
+    if (!isRecord(entity) || !isEntityId(entity["id"]) || entity["id"] === Number.MAX_SAFE_INTEGER) return invalid(`$.entities[${index}].id`)
     if (!isRecord(entity["components"])) return invalid(`$.entities[${index}].components`)
   }
   const relations = data["relations"]

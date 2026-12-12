@@ -1,0 +1,84 @@
+import type { QueryEntity } from "@typeonce/ritmo/Query"
+import { expect, it } from "vitest"
+import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import * as Codecs from "./codecs.ts"
+import { worldOf } from "./saved.ts"
+
+const Value = Descriptor.ConstructedComponent(Codecs.number)("Sparse/Value")
+const Game = Schema.bind(Schema.fragment({ components: { Value } }), Schema.defineRoot("Sparse"))
+const make = (debug = false) => worldOf(Game.Runtime.make({
+  services: Game.Runtime.services(),
+  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+}))
+const empty = worldOf(make().snapshot())
+const save = (ids: number[]) => ({
+  ...empty,
+  entities: ids.map((id) => ({ id, components: { [Value.name]: id } }))
+})
+const All = Game.Query({ selection: { value: Game.Query.read(Value) } })
+const Read = Game.Inspector("Sparse/Read", { queries: { all: All } }, ({ queries }) =>
+  queries.all.each().map((entity) => [entity.id, queries.all.data.value.get(entity)]))
+
+it("round trips distinct ids with identical low words in logical order", () => {
+  const runtime = make()
+  const high = 2 ** 32 + 1
+  expect(runtime.restore(save([high, 1])).ok).toBe(true)
+  expect(runtime.inspect(Read)).toEqual([[1, 1], [high, high]])
+  const saved = worldOf(runtime.snapshot())
+  expect(saved.entities).toEqual(save([1, high]).entities)
+  expect(saved.nextEntity).toBe(high + 1)
+  for (const bad of [save([1, 1]), save([1, 2 ** 53]), { ...saved, nextEntity: 2 ** 53 }]) {
+    expect(runtime.restore(bad).ok).toBe(false)
+    expect(worldOf(runtime.snapshot())).toEqual(saved)
+  }
+})
+
+it("publishes each high-id change to a primed sparse reader once", () => {
+  const runtime = make()
+  const high = 2 ** 31
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8, high - 1, high]
+  expect(runtime.restore(save(ids)).ok).toBe(true)
+  const seen: number[][] = []
+  const Watch = Game.System("Sparse/Watch", {
+    queries: { changed: Game.Query({ selection: { v: Game.Query.read(Value) }, filters: [Game.Query.changed(Value)] }) }
+  }, ({ queries }) => { seen.push(queries.changed.each().map((e) => e.id)) })
+  const watch = Game.Schedule(Watch)
+  expect(runtime.tick(watch).ok).toBe(true)
+  for (const target of [high - 1, high]) {
+    const Write = Game.System("Sparse/Write", {
+      queries: { all: Game.Query({ selection: { v: Game.Query.write(Value) } }) }
+    }, ({ queries }) => {
+      for (const e of queries.all.each()) if (e.id === target) queries.all.data.v.set(e, -target)
+    })
+    expect(runtime.tick(Game.Schedule(Write, Watch)).ok).toBe(true)
+    expect(runtime.tick(watch).ok).toBe(true)
+  }
+  expect(seen).toEqual([ids, [high - 1], [], [high], []])
+})
+
+for (const debug of [false, true]) {
+  it(`rejects foreign and replaced records and expired slots (debug=${debug})`, () => {
+    const first = make(debug)
+    const second = make(debug)
+    for (const runtime of [first, second]) expect(runtime.restore(save([1])).ok).toBe(true)
+    let old: QueryEntity<typeof Game.schema, typeof All>
+    let expired: (entity: typeof old) => number
+    const Capture = Game.Inspector("Sparse/Capture", { queries: { all: All } }, ({ queries }) => {
+      old = queries.all.each()[0]!
+      const slot = queries.all.data.value
+      expired = (entity) => slot.get(entity)
+      return old.id
+    })
+    expect(first.inspect(Capture)).toBe(1)
+    const Probe = Game.Inspector("Sparse/Probe", { queries: { all: All } }, ({ queries }) => {
+      const current = queries.all.each()[0]!
+      expect(queries.all.data.value.get(current)).toBe(1)
+      expect(() => expired(current)).toThrow(/after the run/)
+      return queries.all.data.value.get(old)
+    })
+    expect(first.inspect(Probe)).toBe(1)
+    expect(() => second.inspect(Probe)).toThrow(/runtime/)
+    expect(first.restore(save([1])).ok).toBe(true)
+    expect(() => first.inspect(Probe)).toThrow(/despawned/)
+  })
+}

@@ -298,4 +298,4 @@ export const isHandle = <
   _root: Root,
   _intent?: Intent
 ): (raw: unknown) => raw is Handle<Root, Intent> =>
-  (raw: unknown): raw is Handle<Root, Intent> => typeof raw === "number" && Number.isInteger(raw) && raw > 0
+  (raw: unknown): raw is Handle<Root, Intent> => typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 && raw < Number.MAX_SAFE_INTEGER

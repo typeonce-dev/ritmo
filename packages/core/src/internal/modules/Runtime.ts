@@ -3711,7 +3711,7 @@ const makeValidatedRuntime = <
     droppedRelations.clear(loadedAt)
     for (const reader of allReaders) reader.reverts = undefined
     world.replaceAll()
-    world.setNextEntity(nextEntity)
+    world.setNextEntity(nextEntity, ids)
     for (let i = 0; i < entities.length; i++) {
       const entity = entities[i]!
       world.spawnEntity(world.entityIdOf(entity.id), entity.components)

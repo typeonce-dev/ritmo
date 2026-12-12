@@ -103,10 +103,8 @@ interface QueryState {
   readonly singleFilterRequired: boolean
   readonly slots: ReadonlyArray<SlotPlan>
   /** The run the query last handed its `data` out in, shared by every accessor it made. */
-  readonly handout: Cells.Stamp
+  handout: Cells.Stamp | undefined
   data: Record<string, unknown> | undefined
-  /** Whether `data` was made with entities to choose its accessors' classes from. */
-  dataChosen: boolean
   rowBuilder: RowBuilder | undefined
 }
 
@@ -273,7 +271,6 @@ export const makeQueryEngine = (world: World) => {
     const withRelations: Array<Relation.Relation.Any> = [...query.withRelations]
     const withRelated: Array<Relation.Relation.Any> = [...query.withRelated]
     const slots: Array<SlotPlan> = []
-    const handout: Cells.Stamp = { live: false }
 
     for (const [slot, access] of Object.entries(query.selection)) {
       switch (access.mode) {
@@ -432,9 +429,8 @@ export const makeQueryEngine = (world: World) => {
       singleFilter,
       singleFilterRequired,
       slots,
-      handout,
+      handout: undefined,
       data: undefined,
-      dataChosen: false,
       rowBuilder: undefined
     }
   }
@@ -706,7 +702,7 @@ export const makeQueryEngine = (world: World) => {
     if (state.singleFilterRequired) {
       for (let i = 0; i < len; i++) {
         const record = baseRecords[i]!
-        const id = record.id
+        const id = record.address
         const idx = id >>> PAGE_BITS
         if (idx !== pageIdx) {
           pageIdx = idx
@@ -719,7 +715,7 @@ export const makeQueryEngine = (world: World) => {
       let values: Array<unknown> | undefined
       for (let i = 0; i < len; i++) {
         const record = baseRecords[i]!
-        const id = record.id
+        const id = record.address
         const idx = id >>> PAGE_BITS
         if (idx !== pageIdx) {
           pageIdx = idx
@@ -892,9 +888,9 @@ export const makeQueryEngine = (world: World) => {
       const record = world.recordAt(id)
       if (record === undefined) continue
       if (!pureSingle && !matchesStructure(cache, record)) continue
-      const page = pages[id >>> PAGE_BITS]
+      const page = pages[record.address >>> PAGE_BITS]
       if (page === undefined) continue
-      const slot = id & PAGE_MASK
+      const slot = record.address & PAGE_MASK
       if (page.values[slot] === ABSENT) continue
       const ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
       if (ticks[slot]! <= since) continue
@@ -932,31 +928,22 @@ export const makeQueryEngine = (world: World) => {
   const get = (id: number, query: AnyQuery, since: number, reverts: Reverts | undefined): Result.Result<EntityRecord, Query.Query.LookupError> =>
     entityOf(id, stateOf(query), since, reverts)
 
-  /**
-   * The query's `data` for the running run: one accessor per slot, made once.
-   * An empty query cannot tell which class its slots want, so it chooses again
-   * once it has entities.
-   */
+  // Slot objects can escape through closures. Only share them within a run.
   const data = (query: AnyQuery): Record<string, unknown> => {
     const state = stateOf(query)
-    world.handOut(state.handout)
-    if (state.data !== undefined && state.dataChosen) return state.data
+    const stamp = world.currentRun()
+    if (state.handout === stamp) return state.data!
+    state.handout = stamp
     refresh(state.cache)
     const first = state.cache.records[0]
-    if (state.data !== undefined && first === undefined) return state.data
-    state.dataChosen = first !== undefined
     const made: Record<string, unknown> = {}
-    const accessors: Array<{ reset(): void }> = []
     for (const plan of state.slots) {
       const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
-      const accessor = makeAccessor(plan, state.handout, numeric)
+      const accessor = makeAccessor(plan, stamp, numeric)
       made[plan.slot] = accessor
-      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") accessors.push(accessor as { reset(): void })
     }
     state.data = made
-    state.rowBuilder = makeRowBuilder(state.slots, made)
-    // Accessors made while the query was empty may be kept: they keep forgetting their page with the end of a run.
-    state.handout.accessors = [...(state.handout.accessors ?? []), ...accessors]
+    state.rowBuilder = undefined
     return made
   }
 
@@ -966,8 +953,9 @@ export const makeQueryEngine = (world: World) => {
     refresh(state.cache)
     const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
     if (entities.length === 0) return []
-    data(query)
-    return state.rowBuilder!(entities)
+    const made = data(query)
+    state.rowBuilder ??= makeRowBuilder(state.slots, made)
+    return state.rowBuilder(entities)
   }
 
   /**

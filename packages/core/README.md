@@ -76,3 +76,17 @@ Related packages, released together with the same version:
 - [`@typeonce/ritmo-tools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/tools/README.md): the `ritmo-tools` command for game assets: pixel art and animation sheets fixed onto a true pixel grid and palette, sound effects as recipes, game music, and pixel art effects as code, each with a review page
 
 Source: https://github.com/typeonce-dev/ritmo
+
+### Saved IDs and live access
+
+A saved ID is a positive safe integer below `Number.MAX_SAFE_INTEGER`.
+The next-ID counter may reach that value to denote exhaustion. A runtime
+can address up to 2³² records including reservations since its last load,
+subject to memory. Spawning past either limit throws before reserving an ID.
+
+A query entity belongs to one runtime. Restore replaces all live entities.
+Rewind restores the entities of the checkpoint and invalidates entities
+created on the abandoned branch. Keep the ID for later lookup and handle
+the result of `queries.x.get(id)` in the current run. Read `queries.x.data`
+in each system or inspector invocation. Reacquiring the same query never
+reactivates an earlier slot.

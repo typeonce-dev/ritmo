@@ -229,10 +229,11 @@ describe("a query's data and entities", () => {
     })
     runtime.tick(Game.Schedule(Keep))
     runtime.tick(seed)
-    // Handed out again in this run: the kept slot is valid, and enters a page.
+    // Reacquiring the same query must never revive the original slot.
     expect(runtime.tick(Game.Schedule(Keep, Game.System("Data/UseKept", { queries: { p: Positions } }, ({ queries }) => {
-      void queries.p.data
-      kept!()
+      const current = queries.p.data.position
+      expect(kept).toThrow(/read queries\.x\.data again/)
+      expect(current.get(queries.p.each()[0]!)).toEqual({ x: 0, y: 0 })
     }))).ok).toBe(true)
     // Not handed out in this run: it must fail, not write through the page it remembers.
     expect(() => runtime.tick(Game.Schedule(Game.System("Data/Late", { queries: { h: Healths } }, () => {

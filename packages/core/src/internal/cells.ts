@@ -92,14 +92,19 @@ export const entityStatePlan = (component: string, states: Parameters<typeof emp
 
 type EntityStateMismatch = { readonly _tag: "EntityStateMismatch"; readonly component: string; readonly expected: string; readonly actual: string }
 
-/**
- * Whether a query handed its `data` out in the running run, and the accessors
- * it made: the end of the run clears `live` and makes them forget their page
- * (`World.handOut`, `World.endRun`), so a kept one fails when it enters a page.
- */
+/** Shared by slots from exactly one invocation. */
 export interface Stamp {
+  readonly owner: EntityRecord["nameAt"]
   live: boolean
-  accessors?: ReadonlyArray<{ reset(): void }>
+}
+
+// nameAt is a unique function per world. Check ownership even on page
+// hits where an unrelated record could otherwise read the same offset.
+const addressOf = (record: EntityRecord, stamp: Stamp, ordinal: number): number => {
+  if (!stamp.live) staleRun(stamp.owner(ordinal))
+  if (!record.alive) staleEntity(stamp.owner(ordinal), record)
+  if (record.nameAt !== stamp.owner) throw new Error("An entity was used with data of a runtime it does not belong to")
+  return record.address
 }
 
 /** A slot used in a later run than the one that handed it out. */
@@ -212,9 +217,7 @@ const missingPage = (record: EntityRecord, ordinal: number): never => {
 }
 
 /**
- * The page of an entity, for an accessor entering it: the one place a slot kept
- * past its run fails, since the end of a run makes every accessor forget its
- * page.
+ * The page of an entity, for an accessor entering it.
  */
 const pageOfEntity = (pages: Array<Page | undefined>, index: number, record: EntityRecord, ordinal: number, stamp: Stamp): Page => {
   if (!stamp.live) staleRun(record.nameAt(ordinal))
@@ -257,7 +260,7 @@ class ReadAccessor {
   }
 
   get(record: EntityRecord): unknown {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.pageIndex) this.enter(index, record)
     const value = this.values[id & PAGE_MASK]
@@ -289,7 +292,7 @@ class NumberReadAccessor {
   }
 
   get(record: EntityRecord): unknown {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.pageIndex) this.enter(index, record)
     const value = this.numbers[id & PAGE_MASK]!
@@ -332,7 +335,7 @@ class WriteAccessorBase extends ReadAccessor {
   }
 
   set(record: EntityRecord, value: unknown): void {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.writeIndex && !this.enterWrite(index, record)) return this.slowSet(record, value)
     const slot = id & PAGE_MASK
@@ -353,7 +356,7 @@ class WriteAccessorBase extends ReadAccessor {
 
   /** Every other write: the general path, then forget the page, whose arrays may have changed. */
   slowSet(record: EntityRecord, value: unknown): void {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     write(this.world, this.pages[id >>> PAGE_BITS]!, id & PAGE_MASK, value, record, this.ordinal, this.stamp)
     this.reset()
   }
@@ -399,7 +402,7 @@ class NumberWriteAccessor extends NumberReadAccessor {
   }
 
   set(record: EntityRecord, value: unknown): void {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.writeIndex && !this.enterWrite(index, record)) return this.slowSet(record, value)
     const slot = id & PAGE_MASK
@@ -419,7 +422,7 @@ class NumberWriteAccessor extends NumberReadAccessor {
 
   /** Every write that is not a number over a number: the general path, then forget the page, whose arrays may have changed. */
   slowSet(record: EntityRecord, value: unknown): void {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     write(this.world, this.pages[id >>> PAGE_BITS]!, id & PAGE_MASK, value, record, this.ordinal, this.stamp)
     this.reset()
   }
@@ -586,7 +589,7 @@ class OptionalReadAccessor {
   }
 
   get(record: EntityRecord): unknown {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.pageIndex) this.enter(index, record)
     const slot = id & PAGE_MASK
@@ -598,7 +601,7 @@ class OptionalReadAccessor {
   }
 
   has(record: EntityRecord): boolean {
-    const id = record.id
+    const id = addressOf(record, this.stamp, this.ordinal)
     const index = id >>> PAGE_BITS
     if (index !== this.pageIndex) this.enter(index, record)
     return this.values[id & PAGE_MASK] !== ABSENT
@@ -617,6 +620,8 @@ export const optionalAccessor = (world: World, ordinal: number, stamp: Stamp): {
 export const relationAccessor = <T>(stamp: Stamp, name: string, required: boolean, read: (id: number) => T | undefined): { get(record: EntityRecord): T | undefined; has(record: EntityRecord): boolean } => {
   const held = (record: EntityRecord): T | undefined => {
     if (!stamp.live) staleRun(name)
+    if (!record.alive) staleEntity(name, record)
+    if (record.nameAt !== stamp.owner) throw new Error("An entity was used with data of a runtime it does not belong to")
     return read(record.id)
   }
   return {
