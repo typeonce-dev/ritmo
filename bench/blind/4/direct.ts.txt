@@ -1,0 +1,97 @@
+type Kind = "catch" | "crowd" | "arena"
+
+export function make(kind: Kind, n: number, seed: number) {
+  const ids: number[] = []
+  const x: number[] = []
+  const v: number[] = []
+  let nextId = 1
+  let tick = 0
+  let points = 0
+
+  function spawn(i: number) {
+    const id = nextId++
+    ids[i] = id
+    x[i] = (id * 37 + seed) % 1024
+    v[i] = 1 + id % 7
+  }
+
+  for (let i = 0; i < n; i++) spawn(i)
+
+  function catchStep(input: number) {
+    const catcher = 32 * input
+    for (let i = 0; i < n; i++) {
+      x[i] = (x[i] + v[i]) % 1024
+      if (Math.abs(x[i] - catcher) <= 15) {
+        points++
+        v[i] = 8 - v[i]
+      }
+    }
+  }
+
+  function crowdStep(input: number) {
+    for (let i = 0; i < n; i++) {
+      x[i] = (x[i] + v[i] + input) % 1024
+    }
+
+    // Keep survivors in ID order, then fill the tail with fresh IDs.
+    let write = 0
+    for (let i = 0; i < n; i++) {
+      if ((ids[i] + tick) % 16 === 0) {
+        points += x[i]
+      } else {
+        ids[write] = ids[i]
+        x[write] = x[i]
+        v[write] = v[i]
+        write++
+      }
+    }
+    while (write < n) spawn(write++)
+  }
+
+  // Arena IDs never change, so only positions, velocities and counters roll back.
+  const previousX: number[] = []
+  const previousV: number[] = []
+  let previousPoints = 0
+  let previousTick = 0
+
+  function arenaStep(input: number) {
+    const digest = tick % 30 === 0
+    for (let i = 0; i < n; i++) {
+      if ((ids[i] + input + tick) % 31 === 0) v[i] = 8 - v[i]
+      x[i] = (x[i] + v[i]) % 1024
+      if (digest) points += ids[i] * x[i] + v[i]
+    }
+  }
+
+  const advance = kind === "catch" ? catchStep : kind === "crowd" ? crowdStep : arenaStep
+
+  return {
+    step(input: number) {
+      if (kind === "arena") {
+        previousPoints = points
+        previousTick = tick
+        for (let i = 0; i < n; i++) {
+          previousX[i] = x[i]
+          previousV[i] = v[i]
+        }
+      }
+      tick++
+      advance(input)
+    },
+    rows() {
+      return ids.map((id, i) => [id, x[i], v[i]])
+    },
+    score() {
+      return points
+    },
+    rewind() {
+      if (kind !== "arena") return
+      points = previousPoints
+      tick = previousTick
+      for (let i = 0; i < n; i++) {
+        x[i] = previousX[i]
+        v[i] = previousV[i]
+      }
+    },
+  }
+}

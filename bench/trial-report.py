@@ -51,7 +51,7 @@ for line in sys.stdin:
     side = row.get("side", row.get("tag", row.get("stack")))
     if side not in (first, second):
         continue
-    key = row.get("n"), row.get("mode", row.get("kind", row.get("engine")))
+    key = row.get("n"), row.get("mode", row.get("kind", row.get("engine"))), row.get("pair")
     t = int(row["trial"])
     assert t not in pairs[key][side]
     pairs[key][side][t] = describe(row)
@@ -61,6 +61,8 @@ for key, sides in sorted(pairs.items()):
     a, b = sides[first], sides[second]
     assert set(a) == set(b) == set(range(6))
     result = {"n": key[0], "case": key[1], first: group(list(a.values())), second: group(list(b.values()))}
+    if key[2] is not None:
+        result["pair"] = key[2]
     for metric in ("median", "p95", "p99", "setup"):
         result[metric + "DeltaMs"] = span([a[i][metric] - b[i][metric] for i in range(6)])
         if all(b[i][metric] > 0 for i in range(6)):

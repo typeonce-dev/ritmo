@@ -1,0 +1,85 @@
+export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number) {
+  // Keep the active slots sorted by ID so every pass visits actors in order.
+  const ids = new Float64Array(n);
+  const x = new Uint16Array(n);
+  const v = new Uint8Array(n);
+  let nextId = 1;
+  let tick = 0;
+  let score = 0;
+
+  function spawn(slot: number) {
+    const id = nextId++;
+    ids[slot] = id;
+    x[slot] = (id * 37 + seed) % 1024;
+    v[slot] = 1 + id % 7;
+  }
+
+  for (let i = 0; i < n; i++) spawn(i);
+
+  // Arena never changes IDs or spawns actors.
+  const previous = kind === "arena"
+    ? { x: new Uint16Array(n), v: new Uint8Array(n), tick, score }
+    : undefined;
+
+  function step(input: number) {
+    if (previous) {
+      previous.x.set(x);
+      previous.v.set(v);
+      previous.tick = tick;
+      previous.score = score;
+    }
+    tick++;
+
+    if (kind === "catch") {
+      const catcher = 32 * input;
+      for (let i = 0; i < n; i++) {
+        x[i] = (x[i] + v[i]) % 1024;
+        if (Math.abs(x[i] - catcher) <= 15) {
+          score++;
+          v[i] = 8 - v[i];
+        }
+      }
+    } else if (kind === "crowd") {
+      for (let i = 0; i < n; i++) {
+        x[i] = (x[i] + v[i] + input) % 1024;
+      }
+
+      // Compact survivors in place, then append the higher replacement IDs.
+      let write = 0;
+      for (let i = 0; i < n; i++) {
+        if ((ids[i] + tick) % 16 === 0) {
+          score += x[i];
+        } else {
+          ids[write] = ids[i];
+          x[write] = x[i];
+          v[write] = v[i];
+          write++;
+        }
+      }
+      while (write < n) spawn(write++);
+    } else {
+      const digest = tick % 30 === 0;
+      for (let i = 0; i < n; i++) {
+        if ((ids[i] + input + tick) % 31 === 0) v[i] = 8 - v[i];
+        x[i] = (x[i] + v[i]) % 1024;
+        if (digest) score += ids[i] * x[i] + v[i];
+      }
+    }
+  }
+
+  function rewind() {
+    if (!previous) return;
+    x.set(previous.x);
+    v.set(previous.v);
+    tick = previous.tick;
+    score = previous.score;
+  }
+
+  function rows() {
+    const result: number[][] = [];
+    for (let i = 0; i < n; i++) result.push([ids[i], x[i], v[i]]);
+    return result;
+  }
+
+  return { step, rows, score: () => score, rewind };
+}
