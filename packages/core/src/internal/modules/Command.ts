@@ -454,7 +454,11 @@ export const spawn = <
 >(
   ...entries: ExactEntries<S, Entries>
 ): DraftFor<S, Entries, {}, Root> => {
-  for (let i = 0; i < entries.length; i++) {
+  const len = entries.length
+  if (len === 1 && Array.isArray(entries[0])) {
+    return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+  }
+  for (let i = 0; i < len; i++) {
     if (!Array.isArray(entries[i])) {
       return build(unspawnedId, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
     }

@@ -172,4 +172,56 @@ describe("chunked ordered archetype storage", () => {
     expect(liveChunkCount(world)).toBe(0)
     expect(world.recordCount()).toBe(0)
   })
+
+  it("serves accurate lookups and lazy repair after batch compaction dirties chunk row directories", () => {
+    const world = makeWorld(Game.schema, 64)
+    const health = world.ordinalOf(Health)
+    const speed = world.ordinalOf(Speed)
+    const ids: Array<number> = []
+    for (let i = 0; i < 64; i++) {
+      const id = world.allocateEntity()
+      world.spawnEntity(id, [[Health, i * 10], [Speed, i]])
+      ids.push(id)
+    }
+    const ch = world.chunkOf(ids[0]!)!
+    expect(ch.rowDirDirty).toBe(false)
+
+    // Batch-destroy every 4th entity so surviving rows shift left and mark rowDirDirty.
+    const dead = ids.filter((_, idx) => idx % 4 === 0)
+    const alive = ids.filter((_, idx) => idx % 4 !== 0)
+    world.destroyBatch(dead, 0, dead.length)
+    expect(ch.rowDirDirty).toBe(true)
+
+    // First 4 entities (12 lookups < 16 threshold) stay in binary-search mode and return exact values & rows.
+    for (let i = 0; i < 4; i++) {
+      const id = alive[i]!
+      const orig = ids.indexOf(id)
+      expect(world.rowOf(id)).toBe(i)
+      expect(world.valueAt(id, health)).toBe(orig * 10)
+      expect(world.valueAt(id, speed)).toBe(orig)
+    }
+    expect(ch.rowDirDirty).toBe(true)
+
+    // Subsequent batch-destroy on the dirty chunk uses monotone binary search accurately.
+    const dead2 = [alive[1]!, alive[7]!, alive[20]!]
+    const alive2 = alive.filter((id) => !dead2.includes(id))
+    const mark = world.takeMark()
+    world.destroyBatch(dead2, 0, dead2.length)
+    expect(ch.rowDirDirty).toBe(true)
+    expect(world.recordCount()).toBe(alive2.length)
+
+    // Exceeding 16 random lookups triggers one-time lazy directory repair and clears rowDirDirty.
+    for (let i = 0; i < alive2.length; i++) {
+      const id = alive2[i]!
+      expect(world.rowOf(id)).toBe(i)
+    }
+    expect(ch.rowDirDirty).toBe(false)
+    assertChunkInvariants(world)
+
+    // Rewinding across a dirty-compacted chunk restores clean directory state.
+    world.rewindToMark(mark)
+    expect(ch.rowDirDirty).toBe(false)
+    expect(world.recordCount()).toBe(alive.length)
+    assertChunkInvariants(world)
+  })
 })

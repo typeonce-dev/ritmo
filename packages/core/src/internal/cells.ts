@@ -101,13 +101,13 @@ export const staleEntity = (name: string, live: boolean): never => {
   )
 }
 
-const resolveMatchChunk = (world: World, id: number, ordinal: number, serial: number): { readonly chunk: Chunk; readonly row: number } => {
-  if (!world.isRunActive(serial)) return staleRun(world.nameAt(ordinal))
-  world.flushDirtyStaging()
+const resolveMatchChunk = (world: World, id: number, ordinal: number, serial: number): Chunk => {
+  if (world.invocation.serial !== serial && !world.isRunActive(serial)) return staleRun(world.nameAt(ordinal))
+  if (world.hasDirtyStaging()) world.flushDirtyStaging()
   const chunk = world.chunkOf(id)
   if (chunk === undefined) return staleEntity(world.nameAt(ordinal), false)
   if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(world.nameAt(ordinal), true)
-  return { chunk, row: world.rowOf(id) }
+  return chunk
 }
 
 /** Single-entity read cell for `QueryMatch.data`. */
@@ -125,8 +125,8 @@ class MatchReadCell {
   }
 
   get(): unknown {
-    const { chunk, row } = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    return this.world.readChunkValue(chunk, row, this.ordinal)
+    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
+    return this.world.readChunkValue(chunk, this.world.rowOf(this.id), this.ordinal)
   }
 }
 
@@ -146,13 +146,13 @@ class MatchWriteCell extends WriteCellBase<unknown> {
   }
 
   get(): unknown {
-    const { chunk, row } = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    return this.world.readChunkValue(chunk, row, this.ordinal)
+    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
+    return this.world.readChunkValue(chunk, this.world.rowOf(this.id), this.ordinal)
   }
 
   set(value: unknown): void {
-    const { chunk, row } = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
-    this.world.writeChunkValueInTx(chunk, row, this.ordinal, value)
+    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
+    this.world.writeChunkValueInTx(chunk, this.world.rowOf(this.id), this.ordinal, value)
   }
 }
 
@@ -165,14 +165,14 @@ class MatchConstructedWriteCell extends MatchWriteCell {
   }
 
   setRaw(raw: unknown): Result.Result<void, unknown> {
-    const { chunk, row } = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
+    const chunk = resolveMatchChunk(this.world, this.id, this.ordinal, this.serial)
     const outcome = this.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
       return rawAsyncFailure
     }
     if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
-    this.world.writeChunkValueInTx(chunk, row, this.ordinal, outcome.value)
+    this.world.writeChunkValueInTx(chunk, this.world.rowOf(this.id), this.ordinal, outcome.value)
     return moved
   }
 
@@ -239,7 +239,7 @@ export const matchRelationCell = <T>(
   read: (id: number) => T | undefined
 ): { get(): T | undefined } => ({
   get() {
-    if (!world.isRunActive(serial)) staleRun(name)
+    if (world.invocation.serial !== serial && !world.isRunActive(serial)) staleRun(name)
     if (!world.isLive(id)) staleEntity(name, false)
     const value = read(id)
     if (value === undefined && required) staleEntity(name, true)
@@ -258,7 +258,7 @@ export const validateAndWriteRaw = (
   constructor: Construction,
   raw: unknown
 ): Result.Result<void, unknown> => {
-  world.flushDirtyStaging()
+  if (world.hasDirtyStaging()) world.flushDirtyStaging()
   const chunk = world.chunkOf(id)
   if (chunk === undefined) return staleEntity(world.nameAt(ordinal), false)
   if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(world.nameAt(ordinal), true)
@@ -272,85 +272,173 @@ export const validateAndWriteRaw = (
   return moved
 }
 
+interface EntityStateMeta {
+  readonly world: World
+  readonly chunk: Chunk | undefined
+  readonly colIdx: number
+  serial: number
+  readonly markWritable: (() => void) | undefined
+  readonly validateFn: Construction["codec"]["~standard"]["validate"]
+  readonly plan: EntityStatePlan
+}
+
+interface EntityStateArray extends Array<unknown> {
+  _es: EntityStateMeta
+}
+
+class EntityStateColumn extends Array<unknown> {
+  declare _es: EntityStateMeta
+
+  get(index: number): unknown {
+    const m = this._es
+    if (m.world.invocation.serial !== m.serial && !m.world.isRunActive(m.serial)) staleRun(m.plan.component)
+    return this[index]
+  }
+
+  set(index: number, value: unknown): void {
+    const m = this._es
+    const w = m.world
+    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (m.chunk !== undefined) {
+      const tx = w.transactionState
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+    } else if (m.markWritable !== undefined) {
+      m.markWritable()
+    }
+    if (w.freezesValues) deepFreeze(value)
+    this[index] = value
+  }
+
+  setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
+    const m = this._es
+    const w = m.world
+    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    const outcome = m.validateFn(raw)
+    if (outcome instanceof Promise) {
+      outcome.catch(() => {})
+      return rawAsyncFailure
+    }
+    if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+    if (m.chunk !== undefined) {
+      const tx = w.transactionState
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+    } else if (m.markWritable !== undefined) {
+      m.markWritable()
+    }
+    if (w.freezesValues) deepFreeze(outcome.value)
+    this[index] = outcome.value
+    return moved
+  }
+
+  transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
+    const m = this._es
+    const w = m.world
+    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    const current = this[index] as { readonly _tag: string }
+    if (current._tag !== move.from) {
+      return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: move.from, actual: current._tag })
+    }
+    const next = move.data === undefined ? m.plan.empty.get(move.to) ?? { _tag: move.to } : { _tag: move.to, ...move.data }
+    if (m.chunk !== undefined) {
+      const tx = w.transactionState
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+    } else if (m.markWritable !== undefined) {
+      m.markWritable()
+    }
+    if (w.freezesValues) deepFreeze(next)
+    this[index] = next
+    return moved
+  }
+
+  update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
+    const m = this._es
+    const w = m.world
+    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    const current = this[index] as { readonly _tag: string }
+    if (current._tag !== change.state) {
+      return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: change.state, actual: current._tag })
+    }
+    const next = { _tag: change.state, ...change.data(current) }
+    if (m.chunk !== undefined) {
+      const tx = w.transactionState
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+    } else if (m.markWritable !== undefined) {
+      m.markWritable()
+    }
+    if (w.freezesValues) deepFreeze(next)
+    this[index] = next
+    return moved
+  }
+}
+
 /**
- * Backing controller for an `EntityStateBatchSlot` inside a `QueryBatch`.
- * Supports direct indexing (`slot[i]`), `get(i)`, `set(i, v)`, `setRaw(i, raw)`,
- * `transition(i, move)`, and `update(i, change)`.
+ * Binds `EntityStateColumn` prototype and non-enumerable metadata onto a live chunk column array
+ * (zero Proxy traps, native V8 FAST_ELEMENTS indexing + monomorphic methods).
  */
-export const makeEntityStateBatchSlot = (
+export const bindDirectEntityStateColumn = (
+  col: Array<unknown>,
   world: World,
-  getColumn: () => Array<unknown>,
-  getLength: () => number,
-  markWritable: () => void,
-  getSerial: () => number,
+  chunk: Chunk,
+  colIdx: number,
+  serial: number,
   constructor: Construction,
   plan: EntityStatePlan
 ): unknown => {
-  const validateFn = constructor.codec["~standard"].validate
-  const checkLive = (): void => {
-    if (!world.isRunActive(getSerial())) staleRun(plan.component)
+  const es = col as EntityStateArray
+  if (es._es === undefined) {
+    Object.setPrototypeOf(col, EntityStateColumn.prototype)
+    Object.defineProperty(col, "_es", {
+      value: {
+        world,
+        chunk,
+        colIdx,
+        serial,
+        markWritable: undefined,
+        validateFn: constructor.codec["~standard"].validate,
+        plan
+      },
+      writable: true,
+      configurable: true,
+      enumerable: false
+    })
+  } else {
+    es._es.serial = serial
   }
-  const writeAt = (index: number, value: unknown): void => {
-    checkLive()
-    markWritable()
-    if (world.freezesValues) deepFreeze(value)
-    getColumn()[index] = value
+  return col
+}
+
+/**
+ * Binds `EntityStateColumn` onto a staged batch buffer (zero Proxy traps).
+ */
+export const bindStagedEntityStateColumn = (
+  buf: Array<unknown>,
+  world: World,
+  markWritable: () => void,
+  serial: number,
+  constructor: Construction,
+  plan: EntityStatePlan
+): unknown => {
+  const es = buf as EntityStateArray
+  if (es._es === undefined) {
+    Object.setPrototypeOf(buf, EntityStateColumn.prototype)
+    Object.defineProperty(buf, "_es", {
+      value: {
+        world,
+        chunk: undefined,
+        colIdx: -1,
+        serial,
+        markWritable,
+        validateFn: constructor.codec["~standard"].validate,
+        plan
+      },
+      writable: true,
+      configurable: true,
+      enumerable: false
+    })
+  } else {
+    es._es.serial = serial
   }
-  const target = {
-    get length(): number {
-      checkLive()
-      return getLength()
-    },
-    get(index: number): unknown {
-      checkLive()
-      return getColumn()[index]
-    },
-    set(index: number, value: unknown): void {
-      writeAt(index, value)
-    },
-    setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
-      checkLive()
-      const outcome = validateFn(raw)
-      if (outcome instanceof Promise) {
-        outcome.catch(() => {})
-        return rawAsyncFailure
-      }
-      if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
-      writeAt(index, outcome.value)
-      return moved
-    },
-    transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
-      checkLive()
-      const current = getColumn()[index] as { readonly _tag: string }
-      if (current._tag !== move.from) {
-        return Result.failure({ _tag: "EntityStateMismatch", component: plan.component, expected: move.from, actual: current._tag })
-      }
-      const next = move.data === undefined ? plan.empty.get(move.to) ?? { _tag: move.to } : { _tag: move.to, ...move.data }
-      writeAt(index, next)
-      return moved
-    },
-    update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
-      checkLive()
-      const current = getColumn()[index] as { readonly _tag: string }
-      if (current._tag !== change.state) {
-        return Result.failure({ _tag: "EntityStateMismatch", component: plan.component, expected: change.state, actual: current._tag })
-      }
-      writeAt(index, { _tag: change.state, ...change.data(current) })
-      return moved
-    }
-  }
-  return new Proxy(target, {
-    get(obj, prop, receiver) {
-      if (typeof prop === "string") {
-        const idx = Number(prop)
-        if (Number.isInteger(idx) && idx >= 0 && String(idx) === prop) {
-          checkLive()
-          return getColumn()[idx]
-        }
-      }
-      return Reflect.get(obj, prop, receiver)
-    }
-  })
+  return buf
 }
 
 /**

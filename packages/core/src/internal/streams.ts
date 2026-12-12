@@ -136,6 +136,8 @@ export interface Streams<T> {
   inspect(): ReadonlyArray<StreamInspection>
   /** How many dropped batches of `key` are kept for a rewind to a held mark. */
   kept(key: symbol): number
+  /** Whether any log key has been created on this stream store. */
+  hasLogs(): boolean
   readonly capacity: number
 }
 
@@ -435,6 +437,9 @@ export const make = <T>(capacity: number): Streams<T> => {
     },
     kept(key) {
       return logs.get(key)?.grave?.positions.length ?? 0
+    },
+    hasLogs() {
+      return logs.size > 0
     },
     capacity
   }

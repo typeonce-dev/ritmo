@@ -59,13 +59,17 @@ export class CommandBuffer<S extends Schema.Any> {
   argB: Array<unknown> = []
 
   length = 0
+  hasArgB = false
 
   push(kind: CmdKind, id: number, a: unknown, b: unknown): void {
     const i = this.length++
     this.kinds[i] = kind
     this.ids[i] = id
     this.argA[i] = a
-    this.argB[i] = b
+    if (b !== undefined) {
+      this.hasArgB = true
+      this.argB[i] = b
+    }
   }
 
   truncate(length: number): void {
@@ -73,13 +77,12 @@ export class CommandBuffer<S extends Schema.Any> {
       this.kinds.length = length
       this.ids.length = length
       this.argA.length = length
-      this.argB.length = length
-    } else {
-      for (let i = length; i < this.length; i++) {
-        this.argA[i] = undefined
-        this.argB[i] = undefined
-      }
+      if (this.hasArgB) this.argB.length = length
+    } else if (length < this.length) {
+      this.argA.fill(undefined, length, this.length)
+      if (this.hasArgB) this.argB.fill(undefined, length, Math.min(this.length, this.argB.length))
     }
+    if (length === 0) this.hasArgB = false
     this.length = length
   }
 
@@ -89,11 +92,12 @@ export class CommandBuffer<S extends Schema.Any> {
 
   snapshot(): CommandSnapshot | undefined {
     if (this.length === 0) return undefined
+    const len = this.length
     return {
-      kinds: this.kinds.slice(0, this.length),
-      ids: this.ids.slice(0, this.length),
-      argA: this.argA.slice(0, this.length),
-      argB: this.argB.slice(0, this.length)
+      kinds: this.kinds.slice(0, len),
+      ids: this.ids.slice(0, len),
+      argA: this.argA.slice(0, len),
+      argB: this.hasArgB ? this.argB.slice(0, len) : new Array(len)
     }
   }
 
@@ -105,12 +109,16 @@ export class CommandBuffer<S extends Schema.Any> {
     const len = snap.kinds.length
     if (len < this.length) this.truncate(len)
     this.length = len
+    let anyB = false
     for (let i = 0; i < len; i++) {
       this.kinds[i] = snap.kinds[i]!
       this.ids[i] = snap.ids[i]!
       this.argA[i] = snap.argA[i]
-      this.argB[i] = snap.argB[i]
+      const b = snap.argB[i]
+      if (b !== undefined) anyB = true
+      this.argB[i] = b
     }
+    this.hasArgB = anyB
   }
 
   drainInto(target: CommandBuffer<S>): number {
@@ -122,7 +130,9 @@ export class CommandBuffer<S extends Schema.Any> {
     const dstB = target.argB
     if (target.length === 0) {
       target.length = count
+      target.hasArgB = this.hasArgB
       this.length = 0
+      this.hasArgB = false
       target.kinds = this.kinds
       target.ids = this.ids
       target.argA = this.argA
@@ -134,11 +144,13 @@ export class CommandBuffer<S extends Schema.Any> {
       return count
     }
     let dst = target.length
+    const copyB = this.hasArgB
+    if (copyB) target.hasArgB = true
     for (let i = 0; i < count; i++) {
       dstKinds[dst] = this.kinds[i]!
       dstIds[dst] = this.ids[i]!
       dstA[dst] = this.argA[i]
-      dstB[dst] = this.argB[i]
+      if (copyB) dstB[dst] = this.argB[i]
       dst += 1
     }
     target.length = dst
@@ -246,47 +258,6 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
   let i = 0
   while (i < count) {
     const kind = kinds[i]!
-    if (!hasRequirements && (kind === CmdKind.Despawn || kind === CmdKind.Spawn)) {
-      let end = i
-      let minSpawnId = Infinity
-      let despawnCount = 0
-      let spawnCount = 0
-      while (end < count) {
-        const k = kinds[end]!
-        if (k === CmdKind.Despawn) {
-          const id = ids[end]!
-          // Stop if this despawn could target an entity spawned earlier in the same run.
-          if (id >= minSpawnId) break
-          batchDespawnIds[despawnCount++] = id
-          end++
-        } else if (k === CmdKind.Spawn) {
-          const draft = argA[end] as Entity.EntityDraft<S, any, any, any>
-          if (draft.relations.length > 0) break
-          const id = ids[end]!
-          if (id < minSpawnId) minSpawnId = id
-          batchSpawnIds[spawnCount] = id
-          batchSpawnDrafts[spawnCount] = draft
-          spawnCount++
-          end++
-        } else {
-          break
-        }
-      }
-      if (end > i) {
-        if (despawnCount > 0) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
-        if (spawnCount > 0) {
-          batchOps.spawnBatch(batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
-          for (let k = 0; k < spawnCount; k++) batchSpawnDrafts[k] = undefined as never
-          if (spawnCount > 4096) {
-            batchSpawnIds.length = 0
-            batchSpawnDrafts.length = 0
-          }
-        }
-        if (despawnCount > 4096) batchDespawnIds.length = 0
-        i = end
-        continue
-      }
-    }
     if (kind === CmdKind.Despawn) {
       let end = i + 1
       while (end < count && kinds[end] === CmdKind.Despawn) end++
@@ -297,6 +268,63 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
       }
       i = end
       continue
+    }
+    if (!hasRequirements && kind === CmdKind.Spawn) {
+      let end = i
+      while (end < count && kinds[end] === CmdKind.Spawn && (argA[end] as Entity.EntityDraft<S, any, any, any>).relations.length === 0) {
+        end++
+      }
+      // If a contiguous Spawn run is NOT followed by a Despawn (or has >= 2 spawns before any Despawn),
+      // dispatch directly with zero scratch-array copying!
+      if (end > i && (end === count || kinds[end] !== CmdKind.Despawn)) {
+        if (end - i >= 2) {
+          batchOps.spawnBatch(ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any, any>>, i, end)
+        } else {
+          const draft = argA[i] as Entity.EntityDraft<S, any, any, any>
+          commandWorld.spawnEntity(ids[i]! as Entity.EntityId<S, any>, draft.components)
+        }
+        i = end
+        continue
+      }
+      // Interleaved Spawn + Despawn run (e.g. entity_cycle): partition into batch despawns & spawns!
+      let cur = i
+      let minSpawnId = Infinity
+      let despawnCount = 0
+      let spawnCount = 0
+      while (cur < count) {
+        const k = kinds[cur]!
+        if (k === CmdKind.Despawn) {
+          const id = ids[cur]!
+          if (id >= minSpawnId) break
+          batchDespawnIds[despawnCount++] = id
+          cur++
+        } else if (k === CmdKind.Spawn) {
+          const draft = argA[cur] as Entity.EntityDraft<S, any, any, any>
+          if (draft.relations.length > 0) break
+          const id = ids[cur]!
+          if (id < minSpawnId) minSpawnId = id
+          batchSpawnIds[spawnCount] = id
+          batchSpawnDrafts[spawnCount] = draft
+          spawnCount++
+          cur++
+        } else {
+          break
+        }
+      }
+      if (cur > i) {
+        if (despawnCount > 0) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
+        if (spawnCount > 0) {
+          batchOps.spawnBatch(batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
+          for (let k = 0; k < spawnCount; k++) batchSpawnDrafts[k] = undefined as never
+          if (spawnCount > 4096) {
+            batchSpawnIds.length = 0
+            batchSpawnDrafts.length = 0
+          }
+        }
+        if (despawnCount > 4096) batchDespawnIds.length = 0
+        i = cur
+        continue
+      }
     }
     if (!hasRequirements && kind === CmdKind.Remove) {
       const firstDs = argA[i] as ReadonlyArray<Descriptor<"component", string, any>>
@@ -370,130 +398,202 @@ export interface FastCommandQueue<S extends Schema.Any, Root = unknown> extends 
  * increasing ids within a synchronous run, `spawnedThisRun` is tracked as a
  * contiguous `[firstSpawnId, lastSpawnId]` interval with no `Set`.
  */
+export class FastCommandQueueImpl<S extends Schema.Any, Root = unknown> implements FastCommandQueue<S, Root> {
+  readonly buffer = new CommandBuffer<S>()
+  readonly _alloc: () => Entity.EntityId<S, Root>
+  readonly _valid: (id: number) => boolean
+  readonly _freeze: ((value: unknown) => void) | undefined
+  firstSpawnId = -1
+  lastSpawnId = -1
+
+  constructor(
+    allocateId: () => Entity.EntityId<S, Root>,
+    isValidQueryTarget: (id: number) => boolean,
+    freeze?: (value: unknown) => void
+  ) {
+    this._alloc = allocateId
+    this._valid = isValidQueryTarget
+    this._freeze = freeze
+  }
+
+  spawn(draft: Entity.EntityDraft<S, any, Root, any>): Entity.EntityId<S, Root> {
+    const id = this._alloc()
+    if (this._freeze !== undefined) {
+      const comps = draft.components
+      for (let i = 0; i < comps.length; i++) this._freeze(comps[i]![1])
+    }
+    if (this.firstSpawnId === -1) this.firstSpawnId = id
+    this.lastSpawnId = id
+    const buf = this.buffer
+    const i = buf.length++
+    buf.kinds[i] = CmdKind.Spawn
+    buf.ids[i] = id
+    buf.argA[i] = draft
+    return id
+  }
+
+  spawnIn(scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<S, any, Root, any>): Entity.EntityId<S, Root> {
+    const id = this._alloc()
+    if (this._freeze !== undefined) {
+      const comps = draft.components
+      for (let i = 0; i < comps.length; i++) this._freeze(comps[i]![1])
+    }
+    if (this.firstSpawnId === -1) this.firstSpawnId = id
+    this.lastSpawnId = id
+    this.buffer.push(CmdKind.SpawnIn, id, draft, scope)
+    return id
+  }
+
+  insert(target: Entity.EntityId<S, Root>, entries: ReadonlyArray<Command.SchemaEntry<S>>): Entity.EntityId<S, Root> {
+    if (this._freeze !== undefined) {
+      for (let i = 0; i < entries.length; i++) this._freeze(entries[i]![1])
+    }
+    this.buffer.push(CmdKind.Insert, target, entries, undefined)
+    return target
+  }
+
+  despawn(entity: Entity.EntityId<S, Root>): void {
+    const valid = (this.firstSpawnId !== -1 && entity >= this.firstSpawnId && entity <= this.lastSpawnId) || this._valid(entity)
+    const buf = this.buffer
+    const i = buf.length++
+    buf.kinds[i] = valid ? CmdKind.Despawn : CmdKind.DespawnStale
+    buf.ids[i] = entity
+    buf.argA[i] = undefined
+  }
+
+  despawnScope(scope: EntityScope.EntityScope<string, Root>): void {
+    this.buffer.push(CmdKind.DespawnScope, 0, scope, undefined)
+  }
+
+  remove(target: Entity.EntityId<S, Root>, descriptors: ReadonlyArray<Descriptor<"component", string, any>>): Entity.EntityId<S, Root> {
+    const valid = (this.firstSpawnId !== -1 && target >= this.firstSpawnId && target <= this.lastSpawnId) || this._valid(target)
+    this.buffer.push(valid ? CmdKind.Remove : CmdKind.RemoveStale, target, descriptors, undefined)
+    return target
+  }
+
+  relate(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any, target: Entity.EntityId<S, Root>): void {
+    this.buffer.push(CmdKind.Relate, entity, relation, target)
+  }
+
+  unrelate(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any): void {
+    this.buffer.push(CmdKind.Unrelate, entity, relation, undefined)
+  }
+
+  reorderChildren(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<S, Root>>): void {
+    this.buffer.push(CmdKind.ReorderChildren, entity, relation, children)
+  }
+
+  resetSpawns(): void {
+    this.firstSpawnId = -1
+    this.lastSpawnId = -1
+  }
+
+  discard(): void {
+    this.firstSpawnId = -1
+    this.lastSpawnId = -1
+    this.buffer.clear()
+  }
+}
+
 export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
   allocateId: () => Entity.EntityId<S, Root>,
   isValidQueryTarget: (id: number) => boolean,
   freeze?: (value: unknown) => void
-): FastCommandQueue<S, Root> => {
-  const buffer = new CommandBuffer<S>()
-  let firstSpawnId = -1
-  let lastSpawnId = -1
-
-  const recordSpawn = (id: number): void => {
-    if (firstSpawnId === -1) firstSpawnId = id
-    lastSpawnId = id
-  }
-
-  const wasSpawnedThisRun = (id: number): boolean =>
-    firstSpawnId !== -1 && id >= firstSpawnId && id <= lastSpawnId
-
-  return {
-    buffer,
-    spawn(draft) {
-      const id = allocateId()
-      if (freeze !== undefined) {
-        const comps = draft.components
-        for (let i = 0; i < comps.length; i++) freeze(comps[i]![1])
-      }
-      recordSpawn(id)
-      buffer.push(CmdKind.Spawn, id, draft, undefined)
-      return id
-    },
-    spawnIn(scope, draft) {
-      const id = allocateId()
-      if (freeze !== undefined) {
-        const comps = draft.components
-        for (let i = 0; i < comps.length; i++) freeze(comps[i]![1])
-      }
-      recordSpawn(id)
-      buffer.push(CmdKind.SpawnIn, id, draft, scope)
-      return id
-    },
-    insert(target, entries) {
-      if (freeze !== undefined) {
-        for (let i = 0; i < entries.length; i++) freeze(entries[i]![1])
-      }
-      buffer.push(CmdKind.Insert, target, entries, undefined)
-      return target
-    },
-    despawn(entity) {
-      const valid = wasSpawnedThisRun(entity) || isValidQueryTarget(entity)
-      buffer.push(valid ? CmdKind.Despawn : CmdKind.DespawnStale, entity, undefined, undefined)
-    },
-    despawnScope(scope) {
-      buffer.push(CmdKind.DespawnScope, 0, scope, undefined)
-    },
-    remove(target, descriptors) {
-      const valid = wasSpawnedThisRun(target) || isValidQueryTarget(target)
-      buffer.push(valid ? CmdKind.Remove : CmdKind.RemoveStale, target, descriptors, undefined)
-      return target
-    },
-    relate(entity, relation, target) {
-      buffer.push(CmdKind.Relate, entity, relation, target)
-    },
-    unrelate(entity, relation) {
-      buffer.push(CmdKind.Unrelate, entity, relation, undefined)
-    },
-    reorderChildren(entity, relation, children) {
-      buffer.push(CmdKind.ReorderChildren, entity, relation, children)
-    },
-    resetSpawns() {
-      firstSpawnId = -1
-      lastSpawnId = -1
-    },
-    discard() {
-      firstSpawnId = -1
-      lastSpawnId = -1
-      buffer.clear()
-    }
-  }
-}
+): FastCommandQueue<S, Root> => new FastCommandQueueImpl(allocateId, isValidQueryTarget, freeze)
 
 const staleCommands = (): never => {
   throw new Error("Use commands only in the system invocation that supplied them")
 }
 
-/** A retained command method must never enqueue work in a later invocation. */
+class CommandView<S extends Schema.Any, Root> implements CommandMethods<S, Root> {
+  readonly _q: FastCommandQueueImpl<S, Root>
+  readonly _buf: CommandBuffer<S>
+  readonly _s: number
+  readonly _inv: { readonly serial: number }
+  readonly _act: (serial: number) => boolean
+
+  constructor(
+    queue: FastCommandQueue<S, Root>,
+    serial: number,
+    inv: { readonly serial: number },
+    isRunActive: (serial: number) => boolean
+  ) {
+    this._q = queue as FastCommandQueueImpl<S, Root>
+    this._buf = queue.buffer
+    this._s = serial
+    this._inv = inv
+    this._act = isRunActive
+  }
+
+  spawn(draft: Entity.EntityDraft<S, any, Root, any>): Entity.EntityId<S, Root> {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    const q = this._q
+    const id = q._alloc()
+    if (q._freeze !== undefined) {
+      const comps = draft.components
+      for (let i = 0; i < comps.length; i++) q._freeze(comps[i]![1])
+    }
+    if (q.firstSpawnId === -1) q.firstSpawnId = id
+    q.lastSpawnId = id
+    const buf = this._buf
+    const i = buf.length++
+    buf.kinds[i] = CmdKind.Spawn
+    buf.ids[i] = id
+    buf.argA[i] = draft
+    return id
+  }
+
+  spawnIn(scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<S, any, Root, any>): Entity.EntityId<S, Root> {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    return this._q.spawnIn(scope, draft)
+  }
+
+  despawn(entity: Entity.EntityId<S, Root>): void {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    const q = this._q
+    const valid = (q.firstSpawnId !== -1 && entity >= q.firstSpawnId && entity <= q.lastSpawnId) || q._valid(entity)
+    const buf = this._buf
+    const i = buf.length++
+    buf.kinds[i] = valid ? CmdKind.Despawn : CmdKind.DespawnStale
+    buf.ids[i] = entity
+    buf.argA[i] = undefined
+  }
+
+  despawnScope(scope: EntityScope.EntityScope<string, Root>): void {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    this._q.despawnScope(scope)
+  }
+
+  insert(entity: Entity.EntityId<S, Root>, ...entries: ReadonlyArray<Command.SchemaEntry<S>>): Entity.EntityId<S, Root> {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    return this._q.insert(entity, entries)
+  }
+
+  remove(entity: Entity.EntityId<S, Root>, ...descriptors: ReadonlyArray<Descriptor<"component", string, any>>): Entity.EntityId<S, Root> {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    return this._q.remove(entity, descriptors)
+  }
+
+  relate(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any, target: Entity.EntityId<S, Root>): void {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    this._q.relate(entity, relation, target)
+  }
+
+  unrelate(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any): void {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    this._q.unrelate(entity, relation)
+  }
+
+  reorderChildren(entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<S, Root>>): void {
+    if (this._inv.serial !== this._s && !this._act(this._s)) staleCommands()
+    this._q.reorderChildren(entity, relation, children)
+  }
+}
+
+/** A retained command handle must never enqueue work in a later invocation. */
 export const commandView = <S extends Schema.Any, Root>(
   queue: FastCommandQueue<S, Root>,
   serial: number,
   inv: { readonly serial: number },
   isRunActive: (serial: number) => boolean
-): CommandMethods<S, Root> => ({
-  spawn(draft) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    return queue.spawn(draft)
-  },
-  spawnIn(scope, draft) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    return queue.spawnIn(scope, draft)
-  },
-  despawn(entity) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    queue.despawn(entity)
-  },
-  despawnScope(scope) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    queue.despawnScope(scope)
-  },
-  insert(entity, ...entries) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    return queue.insert(entity, entries)
-  },
-  remove(entity, ...descriptors) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    return queue.remove(entity, descriptors)
-  },
-  relate(entity, relation, target) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    queue.relate(entity, relation, target)
-  },
-  unrelate(entity, relation) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    queue.unrelate(entity, relation)
-  },
-  reorderChildren(entity, relation, children) {
-    if (inv.serial !== serial && !isRunActive(serial)) staleCommands()
-    queue.reorderChildren(entity, relation, children)
-  }
-})
+): CommandMethods<S, Root> => new CommandView(queue, serial, inv, isRunActive)

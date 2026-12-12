@@ -91,11 +91,13 @@ describe("Schema.requires at runtime", () => {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
       commands: Game.System.commands(Game.System.spawns(Player), Game.System.inserts(Player))
     }, ({ queries, commands }) => {
-      const spawn = commands.spawn as (draft: unknown) => unknown
-      spawn(Game.Command.spawn([Player, {}], [Position, { x: 2 }]))
-      const insert = commands.insert as (entity: unknown, ...entries: ReadonlyArray<unknown>) => unknown
+      const erased = commands as unknown as {
+        spawn: (draft: unknown) => unknown
+        insert: (entity: unknown, ...entries: ReadonlyArray<unknown>) => unknown
+      }
+      erased.spawn(Game.Command.spawn([Player, {}], [Position, { x: 2 }]))
       for (const batch of queries.all.each()) {
-        for (let i = 0; i < batch.count; i++) insert(batch.entities[i]!, [Player, {}])
+        for (let i = 0; i < batch.count; i++) erased.insert(batch.entities[i]!, [Player, {}])
       }
     })
     const Place = Game.System("Requires/Place", {

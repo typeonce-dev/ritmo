@@ -297,44 +297,51 @@ export const system = <
     resources[key] = Game.System.readResource(descriptor)
   }
 
-  // Reads one row's value from either a scalar/object column or a SoA struct column group.
-  const readBatchValue = (column: unknown, row: number): unknown => {
-    if (column === undefined) return undefined
-    if (Array.isArray(column) || ArrayBuffer.isView(column)) return (column as ArrayLike<unknown>)[row]
-    const out: Record<string, unknown> = {}
-    for (const [field, arr] of Object.entries(column as Record<string, ArrayLike<unknown>>)) {
-      out[field] = arr[row]
+  // Builds a monomorphic row reader once per batch for a scalar/object or SoA struct column.
+  const makeColumnReader = (column: unknown): ((row: number) => unknown) => {
+    if (column === undefined) return () => undefined
+    if (Array.isArray(column) || ArrayBuffer.isView(column)) {
+      const arr = column as ArrayLike<unknown>
+      return (row: number) => arr[row]
     }
-    return out
+    const entries = Object.entries(column as Record<string, ArrayLike<unknown>>)
+    if (entries.length === 2) {
+      const [k0, c0] = entries[0]!
+      const [k1, c1] = entries[1]!
+      return (row: number) => ({ [k0]: c0[row], [k1]: c1[row] })
+    }
+    return (row: number) => {
+      const out: Record<string, unknown> = {}
+      for (let i = 0; i < entries.length; i++) {
+        const [field, arr] = entries[i]!
+        out[field] = arr[row]
+      }
+      return out
+    }
   }
 
   // The selected slots as read cells of one entity, for the callbacks: an optional slot is `undefined` while empty.
   const selectedSlots = Object.entries(options.select ?? {}).map(([slot, access]) => [slot, access.mode === "optional"] as const)
   const noCells = {}
-  const selectedCells = (batch: Record<string, any>, row: number): object => {
-    if (selectedSlots.length === 0) return noCells
-    const cells: Record<string, unknown> = {}
-    for (const [slot, optional] of selectedSlots) {
+  const makeSelectedReaders = (batch: Record<string, any>): ReadonlyArray<readonly [string, ((row: number) => unknown) | undefined]> => {
+    if (selectedSlots.length === 0) return []
+    return selectedSlots.map(([slot, optional]) => {
       const col = batch[slot]
-      cells[slot] = optional && col === undefined ? undefined : { get: () => readBatchValue(col, row) }
+      return [slot, optional && col === undefined ? undefined : makeColumnReader(col)] as const
+    })
+  }
+  const selectedCells = (
+    readers: ReadonlyArray<readonly [string, ((row: number) => unknown) | undefined]>,
+    row: number
+  ): object => {
+    if (readers.length === 0) return noCells
+    const cells: Record<string, unknown> = {}
+    for (let i = 0; i < readers.length; i++) {
+      const [slot, reader] = readers[i]!
+      cells[slot] = reader === undefined ? undefined : { get: () => reader(row) }
     }
     return cells
   }
-
-  const contextOf = (
-    entityId: number,
-    batch: Record<string, any>,
-    row: number,
-    provided: Record<string, unknown>,
-    cells: Record<string, unknown>
-  ): Context => ({
-    entity: entityId,
-    renderable: readBatchValue(batch["__renderable"], row),
-    transform: readBatchValue(batch["__transform"], row),
-    data: selectedCells(batch, row),
-    resources: cells,
-    services: provided
-  }) as unknown as Context
 
   // The components an entity needs to have a node: the query's required slots.
   const required = [
@@ -407,13 +414,16 @@ export const system = <
     registry: NodeRegistry<Node>,
     sources: Map<number, unknown>,
     entityId: number,
-    parentCol: ReadonlyArray<number | undefined> | undefined,
+    batch: Record<string, any>,
     row: number,
     context: Context
   ): Node => {
     // A child met before its parent's node exists starts at the root; the
     // reattach pass moves it under the parent in this same run.
-    const parent: number | undefined = hierarchy === undefined || parentCol === undefined ? undefined : parentCol[row]
+    // Read `batch.__parent` lazily here so update-only ticks never materialize the relation column.
+    const parent: number | undefined = hierarchy === undefined
+      ? undefined
+      : (batch["__parent"] as ReadonlyArray<number | undefined> | undefined)?.[row]
     creating = context
     const node = registry.ensure(entityId, createNode, parent)
     creating = undefined
@@ -430,7 +440,7 @@ export const system = <
     sources: Map<number, unknown>,
     applies: { get(entity: number): { readonly ok: boolean } },
     entityId: number,
-    parentCol: ReadonlyArray<number | undefined> | undefined,
+    batch: Record<string, any>,
     row: number,
     node: Node,
     context: Context
@@ -438,29 +448,10 @@ export const system = <
     if (!sources.has(entityId)) return options.apply(node, context)
     if (!sameValue(sources.get(entityId), context.renderable)) {
       registry.remove(entityId)
-      return options.apply(create(registry, sources, entityId, parentCol, row, context), context)
+      return options.apply(create(registry, sources, entityId, batch, row, context), context)
     }
     sources.set(entityId, context.renderable)
     if (renderableTriggers || applies.get(entityId).ok) options.apply(node, context)
-  }
-
-  // Creates, makes again, or applies the node of one entity the sync met.
-  const sync = (
-    registry: NodeRegistry<Node>,
-    sources: Map<number, unknown>,
-    applies: { get(entity: number): { readonly ok: boolean } },
-    entityId: number,
-    batch: Record<string, any>,
-    parentCol: ReadonlyArray<number | undefined> | undefined,
-    row: number,
-    provided: Record<string, unknown>,
-    cells: Record<string, unknown>
-  ): void => {
-    const context = contextOf(entityId, batch, row, provided, cells)
-    const node = registry.get(entityId)
-    if (node === undefined) options.apply(create(registry, sources, entityId, parentCol, row, context), context)
-    else if (sources.get(entityId) !== context.renderable) follow(registry, sources, applies, entityId, parentCol, row, node, context)
-    else options.apply(node, context)
   }
 
   const built = System(options.name, {
@@ -501,11 +492,27 @@ export const system = <
     }
 
     const applies = queries["applies"]
+    const hasSelected = selectedSlots.length > 0
     for (const batch of queries["sync"].each()) {
       const { count, entities } = batch
-      const parentCol = hierarchy === undefined ? undefined : (batch["__parent"] as ReadonlyArray<number | undefined> | undefined)
+      const readRenderable = makeColumnReader(batch["__renderable"])
+      const readTransform = transform === undefined ? undefined : makeColumnReader(batch["__transform"])
+      const selectedReaders = hasSelected ? makeSelectedReaders(batch) : []
       for (let i = 0; i < count; i++) {
-        sync(registry, sources, applies, entities[i], batch, parentCol, i, services, resources)
+        const entityId = entities[i]
+        const renderable = readRenderable(i)
+        const context = {
+          entity: entityId,
+          renderable,
+          transform: readTransform === undefined ? undefined : readTransform(i),
+          data: hasSelected ? selectedCells(selectedReaders, i) : noCells,
+          resources,
+          services
+        } as unknown as Context
+        const node = registry.get(entityId)
+        if (node === undefined) options.apply(create(registry, sources, entityId, batch, i, context), context)
+        else if (sources.get(entityId) !== renderable) follow(registry, sources, applies, entityId, batch, i, node, context)
+        else options.apply(node, context)
       }
     }
 

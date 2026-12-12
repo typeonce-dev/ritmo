@@ -2481,7 +2481,7 @@ const makeValidatedRuntime = <
                   return false
                 }
               })()
-      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), isValidQueryTarget, debugEnabled ? deepFreeze : undefined)
+      const commands = makeFastCommands<S, Root>(world.allocateEntity, isValidQueryTarget, debugEnabled ? deepFreeze : undefined)
       slot = { context: makeContext(system, reader, commands, queried), commands, reader, queried }
       slots.set(key, slot)
       allReaders.add(reader)
@@ -3112,15 +3112,14 @@ const makeValidatedRuntime = <
     if (phase !== undefined) journalReader(reader)
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
-    const thisRun = world.advanceTick()
+    const thisRun = world.enterStep(step.needsInvocation)
     const nonComp = step.hasNonComponentWrites
     if (nonComp) {
-      beginSystemTransaction(step.needsInvocation)
-    } else if (step.needsInvocation) {
-      world.beginTransaction()
+      resourceStore.txId += 1
+      resourceStore.dirtyCount = 0
+      machineDirtyCount = 0
     }
     let outcome: Result.Result<unknown, unknown>
-    if (step.needsInvocation) world.beginRun()
     try {
       outcome = step.system.run(slot.context) ?? succeeded
       if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
@@ -3134,17 +3133,26 @@ const makeValidatedRuntime = <
       }
       outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
-    if (step.needsInvocation) world.endRun()
     if (!outcome.ok) {
+      if (step.needsInvocation) world.endRun()
       if (nonComp) rollbackSystemTransaction(step.needsInvocation)
       else if (step.needsInvocation) world.rollbackTransaction()
       if (step.hasCommands) slot.commands.discard()
       return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
     }
+    world.exitStep(step.needsInvocation)
     if (nonComp) {
-      commitSystemTransaction(step.needsInvocation)
-    } else if (step.needsInvocation) {
-      world.commitTransaction()
+      if (
+        phase === undefined
+        && !anyWatchedResource
+        && machineDirtyCount === 0
+        && machineOriginals.size === 0
+        && dirtyEventCount === 0
+      ) {
+        resourceStore.dirtyCount = 0
+      } else {
+        commitSystemTransaction(false)
+      }
     }
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
@@ -3156,9 +3164,17 @@ const makeValidatedRuntime = <
     return succeeded
   }
 
+  let lastCompiledSchedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> } | undefined
+  let lastCompiledSteps: ReadonlyArray<CompiledStep> | undefined
+
   /** Fast non-debug schedule runner using precompiled steps and cached system slots. */
   const runCompiled = (schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): Result.Result<void, SystemFailure> => {
-    const compiled = compileSchedule(schedule)
+    let compiled = lastCompiledSchedule === schedule ? lastCompiledSteps : undefined
+    if (compiled === undefined) {
+      compiled = compileSchedule(schedule)
+      lastCompiledSchedule = schedule
+      lastCompiledSteps = compiled
+    }
     const len = compiled.length
     for (let index = 0; index < len; index++) {
       const step = compiled[index]!
@@ -3169,7 +3185,8 @@ const makeValidatedRuntime = <
         continue
       }
       if (step.kind === 1) {
-        applyDeferred()
+        if (pendingCommands.length === 0) world.advanceTick()
+        else applyDeferred()
       } else {
         const result = applyStateTransitions(step.bundle as never)
         if (!result.ok) return result
@@ -3285,20 +3302,22 @@ const makeValidatedRuntime = <
     }
   })
 
+  let hasHostReaders = false
   const hostEventReader = (descriptor: Descriptor<"event", string, any>): EventReader<unknown> => {
     if (!eventsByKey.has(descriptor.key)) throw new Error(`runtime.events: ${descriptor.name} is not an event of this runtime's schema`)
+    hasHostReaders = true
     return hostReaders.make(descriptor.key, descriptor.name)
   }
 
   const advanceFrame = (): void => {
-    if (hostReaders.active()) hostReaders.pull()
+    if (hasHostReaders && hostReaders.active()) hostReaders.pull()
     frameCount += 1
     const boundary = world.advanceFrame()
     if (tracing) emit({ type: "frame", frame: frameCount, tick: world.currentTick() })
-    events.trim(boundary)
-    transitionEvents.trim(boundary)
-    relationFailures.trim(boundary)
-    droppedRelations.trim(boundary)
+    if (events.hasLogs()) events.trim(boundary)
+    if (transitionEvents.hasLogs()) transitionEvents.trim(boundary)
+    if (relationFailures.hasLogs()) relationFailures.trim(boundary)
+    if (droppedRelations.hasLogs()) droppedRelations.trim(boundary)
   }
 
   /**
@@ -3927,16 +3946,16 @@ const makeValidatedRuntime = <
   // Evicting one mark from a nonempty window only changes the bounds of
   // logs it actually pinned. Rewind and restore still release every stream.
   const releaseStreams = (evicted?: RuntimeMark): void => {
-    if (evicted === undefined || evicted.events.logs !== undefined) {
+    if (events.hasLogs() && (evicted === undefined || evicted.events.logs !== undefined)) {
       events.release(runtimeMarks.map((mark) => mark.events))
     }
-    if (evicted === undefined || evicted.transitionEvents.logs !== undefined) {
+    if (transitionEvents.hasLogs() && (evicted === undefined || evicted.transitionEvents.logs !== undefined)) {
       transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
     }
-    if (evicted === undefined || evicted.relationFailures.logs !== undefined) {
+    if (relationFailures.hasLogs() && (evicted === undefined || evicted.relationFailures.logs !== undefined)) {
       relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
     }
-    if (evicted === undefined || evicted.droppedRelations.logs !== undefined) {
+    if (droppedRelations.hasLogs() && (evicted === undefined || evicted.droppedRelations.logs !== undefined)) {
       droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
     }
   }
@@ -3958,27 +3977,67 @@ const makeValidatedRuntime = <
     }
   }
   const emptyAnyArray: Array<unknown> = []
-  const rewoundSystemsCache = new WeakMap<object, ReadonlyArray<SystemDefinition<any, any, any>>>()
+  interface CachedRewoundSystems {
+    readonly systems: ReadonlyArray<SystemDefinition<any, any, any>>
+    readonly slots: Array<SystemSlot | undefined>
+    slotEpoch: number
+    allResolved: boolean
+  }
+  const rewoundSystemsCache = new WeakMap<object, CachedRewoundSystems>()
   let lastRewoundSchedule: object | undefined
-  let lastRewoundSystems: ReadonlyArray<SystemDefinition<any, any, any>> | undefined
-  const rewoundSystemsOf = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): ReadonlyArray<SystemDefinition<any, any, any>> => {
-    if (schedule === lastRewoundSchedule) return lastRewoundSystems!
-    let list = rewoundSystemsCache.get(schedule)
-    if (list === undefined) {
-      const set = new Set<SystemDefinition<any, any, any>>()
-      collectRewoundSystems(schedule.steps, set)
-      list = [...set]
-      rewoundSystemsCache.set(schedule, list)
+  let lastRewoundEntry: CachedRewoundSystems | undefined
+  const rewoundSystemsOf = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): CachedRewoundSystems => {
+    let entry: CachedRewoundSystems | undefined
+    if (schedule === lastRewoundSchedule) {
+      entry = lastRewoundEntry!
+    } else {
+      entry = rewoundSystemsCache.get(schedule)
+      if (entry === undefined) {
+        const set = new Set<SystemDefinition<any, any, any>>()
+        collectRewoundSystems(schedule.steps, set)
+        const systems = [...set]
+        entry = { systems, slots: new Array<SystemSlot | undefined>(systems.length), slotEpoch: -1, allResolved: false }
+        rewoundSystemsCache.set(schedule, entry)
+      }
+      lastRewoundSchedule = schedule
+      lastRewoundEntry = entry
     }
-    lastRewoundSchedule = schedule
-    lastRewoundSystems = list
-    return list
+    if (entry.slotEpoch !== slotEpoch || !entry.allResolved) {
+      const systems = entry.systems
+      const cachedSlots = entry.slots
+      let allResolved = true
+      for (let i = 0; i < systems.length; i++) {
+        const s = slots.get(systems[i]!)
+        cachedSlots[i] = s
+        if (s === undefined) allResolved = false
+      }
+      entry.slotEpoch = slotEpoch
+      entry.allResolved = allResolved
+    }
+    return entry
+  }
+
+  const snapshotBoxedResources = (): Array<unknown> => {
+    const vals = resourceStore.values
+    const len = vals.length
+    if (len === 0) return emptyAnyArray
+    const present = resourceStore.present
+    let hasBoxed = false
+    for (let i = 0; i < len; i++) {
+      if (present[i] === 1) {
+        hasBoxed = true
+        break
+      }
+    }
+    return hasBoxed ? vals.slice() : emptyAnyArray
   }
 
   const checkpoint = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): Checkpoint.Checkpoint<Root> => {
     if (frameOpen) throw openFrameDefect("runtime.checkpoint")
     if (inTick) throw new Error("runtime.checkpoint was called while a schedule is running: the running systems' writes are not committed yet; take it between ticks")
-    const systems = rewoundSystemsOf(schedule)
+    const entry = rewoundSystemsOf(schedule)
+    const systems = entry.systems
+    const cachedSlots = entry.slots
     const size = systems.length * 4
     let buffers = spareBuffers
     spareBuffers = undefined
@@ -3989,14 +4048,14 @@ const makeValidatedRuntime = <
         resourcePresent: resourceStore.present.slice(),
         resourceChangedAt: resourceChangedAt.slice()
       }
-    } else {
+    } else if (resourceStore.numbers.length > 0) {
       buffers.resourceNumbers.set(resourceStore.numbers)
       buffers.resourcePresent.set(resourceStore.present)
       buffers.resourceChangedAt.set(resourceChangedAt)
     }
     const positions = buffers.readerPositions
     for (let i = 0; i < systems.length; i++) {
-      const reader = slots.get(systems[i]!)?.reader
+      const reader = cachedSlots[i]?.reader
       const base = i * 4
       if (reader === undefined) {
         positions[base] = -1
@@ -4007,17 +4066,18 @@ const makeValidatedRuntime = <
         positions[base + 3] = reader.streamLastRun
       }
     }
+    const handle = CheckpointInternal.make()
     const mark: RuntimeMark = {
-      handle: CheckpointInternal.make(),
+      handle,
       owner: checkpointOwner,
       world: world.takeMark(),
       frame: frameCount,
-      resourceValues: resourceStore.values.length === 0 ? emptyAnyArray : resourceStore.values.slice(),
+      resourceValues: snapshotBoxedResources(),
       buffers,
       currentMachines: machineCurrent.length === 0 ? emptyAnyArray : machineCurrent.slice(),
       pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
       previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
-      pendingCommands: pendingCommands.snapshot(),
+      pendingCommands: pendingCommands.length === 0 ? undefined : pendingCommands.snapshot(),
       pendingOrigins: pendingOrigins.length === 0 ? undefined : pendingOrigins.slice(),
       events: events.mark(),
       transitionEvents: transitionEvents.mark(),
@@ -4027,6 +4087,7 @@ const makeValidatedRuntime = <
       readerSystems: systems,
       released: undefined
     }
+    CheckpointInternal.bind(handle, mark)
     runtimeMarks.push(mark)
     if (runtimeMarks.length > checkpointWindow) {
       const evicted = runtimeMarks.shift()!
@@ -4037,8 +4098,7 @@ const makeValidatedRuntime = <
       world.releaseOldestMark()
       releaseStreams(evicted)
     }
-    CheckpointInternal.bind(mark.handle, mark)
-    return mark.handle as Checkpoint.Checkpoint<Root>
+    return handle as Checkpoint.Checkpoint<Root>
   }
 
   const addAll = (into: Map<number, Set<number>>, from: ReadonlyMap<number, ReadonlySet<number>>): void => {
@@ -4101,16 +4161,20 @@ const makeValidatedRuntime = <
       const failed = RewindableInternal.restoreAll(rewindables, mark.rewindables!)
       if (failed !== undefined) return Result.failure({ _tag: "RestoreFailed", service: failed.service, error: failed.error })
     }
-    const index = runtimeMarks.indexOf(mark)
+    const index = runtimeMarks.length === 1 && runtimeMarks[0] === mark ? 0 : runtimeMarks.indexOf(mark)
 
     // Restore rewound schedule readers first and detect whether any outside reader needs a diff.
     rewindEpoch += 1
     const epoch = rewindEpoch
     const systems = mark.readerSystems
     const positions = mark.buffers.readerPositions
+    const cachedSlots = lastRewoundEntry !== undefined && lastRewoundEntry.systems === systems && lastRewoundEntry.slotEpoch === slotEpoch && lastRewoundEntry.allResolved
+      ? lastRewoundEntry.slots
+      : undefined
+    let rewoundCount = 0
     for (let i = 0; i < systems.length; i++) {
       const system = systems[i]!
-      const reader = slots.get(system)?.reader
+      const reader = cachedSlots !== undefined ? cachedSlots[i]!.reader : slots.get(system)?.reader
       if (reader === undefined) continue
       const base = i * 4
       const since = positions[base]!
@@ -4121,6 +4185,7 @@ const makeValidatedRuntime = <
         continue
       }
       reader.rewindMark = epoch
+      rewoundCount += 1
       reader.since = since
       reader.lastRun = positions[base + 1]!
       reader.streamSince = positions[base + 2]!
@@ -4128,10 +4193,12 @@ const makeValidatedRuntime = <
       reader.reverts = undefined
     }
     let needsDiff = false
-    for (const reader of allReaders) {
-      if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) {
-        needsDiff = true
-        break
+    if (allReaders.size > rewoundCount) {
+      for (const reader of allReaders) {
+        if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) {
+          needsDiff = true
+          break
+        }
       }
     }
 
@@ -4143,38 +4210,51 @@ const makeValidatedRuntime = <
       }
     }
     const rewound = world.rewindToMark(mark.world, needsDiff)
-    for (let newer = index + 1; newer < runtimeMarks.length; newer++) releaseMark(runtimeMarks[newer]!, "rewound")
-    runtimeMarks.length = index + 1
+    if (index + 1 < runtimeMarks.length) {
+      for (let newer = index + 1; newer < runtimeMarks.length; newer++) releaseMark(runtimeMarks[newer]!, "rewound")
+      runtimeMarks.length = index + 1
+    }
 
-    const savedResValues = mark.resourceValues
-    for (let slot = 0; slot < savedResValues.length; slot++) {
-      resourceStore.values[slot] = savedResValues[slot]
+    if (resourceStore.numbers.length > 0) {
+      const savedResValues = mark.resourceValues
+      if (savedResValues.length > 0) {
+        for (let slot = 0; slot < savedResValues.length; slot++) {
+          resourceStore.values[slot] = savedResValues[slot]
+        }
+      }
+      resourceStore.numbers.set(mark.buffers.resourceNumbers)
+      resourceStore.present.set(mark.buffers.resourcePresent)
+      resourceStore.numericTx.fill(0)
+      resourceChangedAt.set(mark.buffers.resourceChangedAt)
     }
-    resourceStore.numbers.set(mark.buffers.resourceNumbers)
-    resourceStore.present.set(mark.buffers.resourcePresent)
-    resourceStore.numericTx.fill(0)
-    resourceChangedAt.set(mark.buffers.resourceChangedAt)
-    const savedMachines = mark.currentMachines
-    for (let slot = 0; slot < machineCurrent.length; slot++) {
-      machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
+    if (machineCurrent.length > 0) {
+      const savedMachines = mark.currentMachines
+      for (let slot = 0; slot < machineCurrent.length; slot++) {
+        machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
+      }
     }
-    restoreOptionalMap(pendingMachines, mark.pendingMachines)
-    restoreOptionalMap(previousMachines, mark.previousMachines)
-    pendingCommands.restore(mark.pendingCommands)
-    pendingOrigins.length = 0
-    if (mark.pendingOrigins !== undefined) {
-      for (let i = 0; i < mark.pendingOrigins.length; i++) pendingOrigins.push(mark.pendingOrigins[i]!)
+    if (pendingMachines.size > 0 || mark.pendingMachines !== undefined) restoreOptionalMap(pendingMachines, mark.pendingMachines)
+    if (previousMachines.size > 0 || mark.previousMachines !== undefined) restoreOptionalMap(previousMachines, mark.previousMachines)
+    if (pendingCommands.length > 0 || mark.pendingCommands !== undefined) pendingCommands.restore(mark.pendingCommands)
+    if (pendingOrigins.length > 0 || mark.pendingOrigins !== undefined) {
+      pendingOrigins.length = 0
+      if (mark.pendingOrigins !== undefined) {
+        for (let i = 0; i < mark.pendingOrigins.length; i++) pendingOrigins.push(mark.pendingOrigins[i]!)
+      }
     }
     // Host readers copy what the undone ticks published before the streams go back.
-    if (hostReaders.active()) {
+    if (hasHostReaders && hostReaders.active()) {
       hostReaders.pull()
       hostReaders.rewound(mark.frame)
     }
-    events.rewind(mark.events, mark.world.tick)
-    transitionEvents.rewind(mark.transitionEvents, mark.world.tick)
-    relationFailures.rewind(mark.relationFailures, mark.world.tick)
-    droppedRelations.rewind(mark.droppedRelations, mark.world.tick)
-    releaseStreams()
+    const hasStreams = events.hasLogs() || transitionEvents.hasLogs() || relationFailures.hasLogs() || droppedRelations.hasLogs()
+    if (hasStreams) {
+      if (events.hasLogs()) events.rewind(mark.events, mark.world.tick)
+      if (transitionEvents.hasLogs()) transitionEvents.rewind(mark.transitionEvents, mark.world.tick)
+      if (relationFailures.hasLogs()) relationFailures.rewind(mark.relationFailures, mark.world.tick)
+      if (droppedRelations.hasLogs()) droppedRelations.rewind(mark.droppedRelations, mark.world.tick)
+      releaseStreams()
+    }
 
     if (needsDiff) {
       for (const reader of allReaders) {
@@ -4209,7 +4289,12 @@ const makeValidatedRuntime = <
         ticking = true
         inTick = true
         try {
-          advanceFrame()
+          if (!hasHostReaders && !events.hasLogs() && !transitionEvents.hasLogs() && !relationFailures.hasLogs() && !droppedRelations.hasLogs()) {
+            frameCount += 1
+            world.advanceFrame()
+          } else {
+            advanceFrame()
+          }
           if (changedMachines.size > 0) changedMachines.clear()
           return runCompiled(s0!)
         } finally {
@@ -4228,7 +4313,7 @@ const makeValidatedRuntime = <
     restore: tracedRestore,
     checkpoint: checkpoint as Runtime<S, Services, Resources, Root, Machines>["checkpoint"],
     // Restore failures are typed per service in the interface; the runtime only knows their names.
-    rewind: tracedRewind as Runtime<S, Services, Resources, Root, Machines>["rewind"],
+    rewind: (debugEnabled ? tracedRewind : rewind) as Runtime<S, Services, Resources, Root, Machines>["rewind"],
     events: hostEventReader as Runtime<S, Services, Resources, Root, Machines>["events"],
     inspect,
     send: send as Runtime<S, Services, Resources, Root, Machines>["send"]

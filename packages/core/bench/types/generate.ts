@@ -51,7 +51,7 @@ emit("  Schema.fragment({ requires: [Schema.requires(C28, C29, C30), Schema.requ
 emit("  Root")
 emit(")")
 emit()
-emit("const Flow = Game.StateMachine(\"Stress/Flow\", [\"Menu\", \"Playing\", \"Paused\"])")
+emit("const Flow = Game.StateMachine(\"Stress/Flow\", { Menu: {}, Playing: {}, Paused: {} })")
 emit()
 
 for (let index = 0; index < SYSTEMS; index++) {
@@ -85,7 +85,7 @@ for (let index = 0; index < SYSTEMS; index++) {
   emit(`  resources.value.update((value) => value + events.in.all().length)`)
   emit(`  events.out.emit({ e${index % EVENTS}: resources.value.get() })`)
   if (index % 4 === 0) emit("  void services.clock.now()")
-  if (index % 8 === 0) emit("  nextMachines.flow.set(\"Paused\")")
+  if (index % 8 === 0) emit("  nextMachines.flow.set({ _tag: \"Paused\" })")
   emit("})")
 }
 emit()
@@ -102,8 +102,8 @@ emit()
 emit("const runtime = Game.Runtime.make({")
 emit("  services: Game.Runtime.services(Game.Runtime.service(Clock, { now: () => 0 })),")
 emit(`  resources: { ${resourceKeys.map((key) => `${key}: 0`).join(", ")} },`)
-emit("  machines: Game.Runtime.machines(Game.Runtime.machine(Flow, \"Menu\"))")
-emit("})")
+emit("  machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: \"Menu\" }))")
+emit("}).value")
 emit()
 emit("runtime.tick(Update)")
 emit()
