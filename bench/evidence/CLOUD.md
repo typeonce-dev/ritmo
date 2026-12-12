@@ -27,3 +27,15 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   fully saved columns directly. Node 24 check passed 2017 tests, 23 skipped.
   Two blind builds frozen under bench/blind, separate from the original five.
   Next run `node --import ./bench/system-chromium.mjs bench/inline.mjs ../base`.
+* +21 min. Runtime a5bf954b passed the frozen comparison. Historical
+  gate missed top-down (+28%) and machine update (+26%); both already
+  missed on the frozen PR (+38%, +47%). Second game sweep passed the
+  oracle and still lost every direct pair. One new blind pair passed
+  against packed core, also zero wins. Chromium minified two-query
+  median 2.1 → 0.5 ms, 6 pairs × 1,200 frames. A dense undo prediction
+  experiment (copy the whole numeric journal when the previous tick had
+  full coverage) yielded 2.540 vs 2.575 ms ordinary median and 3.481 vs
+  3.312 p95. Discarded inside noise. At 1M scaled updates missed 120 Hz
+  on 925/1080 steps. Next measure grouped numeric allocation, then
+  `pnpm bench --against /workspace/base --warn-types`. Artifacts under
+  .bench/final. Browser CDN additions saved in environment draft only.

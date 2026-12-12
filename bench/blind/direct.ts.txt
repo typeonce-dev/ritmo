@@ -1,0 +1,83 @@
+type Kind = "catch" | "crowd" | "arena";
+
+export function make(kind: Kind, n: number, seed: number) {
+  let tick = 0;
+  let points = 0;
+  let nextId = 1;
+
+  function spawn() {
+    const id = nextId++;
+    return { id, x: (id * 37 + seed) % 1024, v: 1 + id % 7 };
+  }
+
+  const actors = Array.from({ length: n }, spawn);
+  const backup = kind === "arena"
+    ? { tick, points, actors: actors.map(actor => ({ ...actor })) }
+    : undefined;
+
+  function step(input: number): void {
+    if (backup) {
+      backup.tick = tick;
+      backup.points = points;
+      for (let i = 0; i < n; i++) {
+        backup.actors[i].x = actors[i].x;
+        backup.actors[i].v = actors[i].v;
+      }
+    }
+    tick++;
+
+    switch (kind) {
+      case "catch": {
+        const catcher = 32 * input;
+        for (const actor of actors) {
+          actor.x = (actor.x + actor.v) % 1024;
+          if (Math.abs(actor.x - catcher) <= 15) {
+            points++;
+            actor.v = 8 - actor.v;
+          }
+        }
+        break;
+      }
+      case "crowd": {
+        // Compact survivors in order, then fill the tail with increasing IDs.
+        let kept = 0;
+        for (const actor of actors) {
+          actor.x = (actor.x + actor.v + input) % 1024;
+          if ((actor.id + tick) % 16 === 0) {
+            points += actor.x;
+          } else {
+            actors[kept++] = actor;
+          }
+        }
+        while (kept < n) actors[kept++] = spawn();
+        break;
+      }
+      case "arena": {
+        const digest = tick % 30 === 0;
+        for (const actor of actors) {
+          if ((actor.id + input + tick) % 31 === 0) actor.v = 8 - actor.v;
+          actor.x = (actor.x + actor.v) % 1024;
+          if (digest) points += actor.id * actor.x + actor.v;
+        }
+        break;
+      }
+    }
+  }
+
+  function rewind(): void {
+    if (!backup) return;
+    tick = backup.tick;
+    points = backup.points;
+    for (let i = 0; i < n; i++) {
+      actors[i].x = backup.actors[i].x;
+      actors[i].v = backup.actors[i].v;
+    }
+  }
+
+  return {
+    step,
+    rows: () => actors.map(({ id, x, v }) => [id, x, v]),
+    score: () => points,
+    rewind,
+  };
+}
