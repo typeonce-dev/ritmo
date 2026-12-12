@@ -119,3 +119,44 @@ it.each([100000, 125000, 150000])("restores %i records and rejects a late invali
   expect(runtime.restore(data).ok).toBe(false)
   expect(runtime.checksum()).toEqual(before)
 }, 30000)
+
+it("reuses a reservation after rewind without reviving a discarded reference", () => {
+  const runtime = make()
+  const high = 2 ** 32 + 1
+  expect(runtime.restore(save([high, 1])).ok).toBe(true)
+  let value = 10
+  const Spawn = Game.System("Sparse/BranchSpawn", {
+    commands: Game.System.commands(Game.System.spawns(Value))
+  }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, value])) })
+  const frame = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
+  const mark = runtime.checkpoint(frame)
+  let abandoned: QueryEntity<typeof Game.schema, typeof All> | undefined
+  const Probe = Game.Inspector("Sparse/BranchProbe", { queries: { all: All } }, ({ queries }) => {
+    const entity = queries.all.each()[2]!
+    const slot = queries.all.data.value
+    if (abandoned !== undefined) {
+      const stale = abandoned
+      expect(() => slot.get(stale)).toThrow(/despawned/)
+    }
+    abandoned = entity
+    return [entity.id, slot.get(entity)]
+  })
+  for (value = 10; value <= 12; value++) {
+    expect(runtime.tick(frame).ok).toBe(true)
+    expect(runtime.inspect(Probe)).toEqual([high + 1, value])
+    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(runtime.inspect(Read)).toEqual([[1, 1], [high, high]])
+  }
+})
+
+it("does not wrap the allocator at the safe integer limit", () => {
+  const runtime = make()
+  const last = Number.MAX_SAFE_INTEGER - 1
+  expect(runtime.restore(save([last])).ok).toBe(true)
+  const before = worldOf(runtime.snapshot())
+  const Spawn = Game.System("Sparse/Exhaust", {
+    commands: Game.System.commands(Game.System.spawns(Value))
+  }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, 1])) })
+  expect(() => runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))).toThrow(/exhausted/)
+  expect(worldOf(runtime.snapshot())).toEqual(before)
+})
