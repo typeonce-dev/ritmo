@@ -1614,6 +1614,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
+    // Rewind runs between transactions. The journal's unused tail can
+    // otherwise pin the undo arrays of pages from an abandoned branch.
+    savedPages.length = 0
     timeline++
     const index = marks.indexOf(mark)
     let pages: Map<Page, KeptPage> | undefined
@@ -1716,6 +1719,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             const first = firstLivePage[ordinal]!
             while (p >= first && store[p] === undefined) p -= 1
             lastLivePage[ordinal] = p >= first ? p : -1
+            if (p < first) slabs[ordinal] = undefined
           }
         }
       }

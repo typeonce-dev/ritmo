@@ -3811,6 +3811,7 @@ const makeValidatedRuntime = <
 
   /** What a checkpoint holds beyond the world's mark: flat array copies of the runtime's own stores. */
   interface RuntimeMark {
+    readonly handle: object
     readonly owner: object
     readonly world: WorldMark
     /** How many ticks the runtime had begun when it was taken. */
@@ -3830,7 +3831,20 @@ const makeValidatedRuntime = <
     readonly droppedRelations: Streams.StreamMark
     /** The rewound schedule's systems (their state keys), and 4 flat numbers per system (`since === -1` when not yet run). */
     readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
-    released: Checkpoint.Released["reason"] | undefined
+    readonly released: undefined
+  }
+
+  interface ReleasedMark {
+    readonly owner: object
+    readonly world: Pick<WorldMark, "tick">
+    readonly released: Checkpoint.Released["reason"]
+  }
+
+  // Traces still report the original destination tick for a failed rewind.
+  // Neither that nor the failure reason needs the world or service snapshots.
+  const releaseMark = (mark: RuntimeMark, released: Checkpoint.Released["reason"]): void => {
+    const expired: ReleasedMark = { owner: checkpointOwner, world: { tick: mark.world.tick }, released }
+    CheckpointInternal.bind(mark.handle, expired)
   }
 
   /** Identifies this runtime's checkpoints. */
@@ -3845,7 +3859,7 @@ const makeValidatedRuntime = <
   /** Releases the marks from `from` on (newest last), for `reason`. */
   const releaseMarks = (from: number, reason: Checkpoint.Released["reason"]): void => {
     if (runtimeMarks.length === 0) return
-    for (let index = from; index < runtimeMarks.length; index++) runtimeMarks[index]!.released = reason
+    for (let index = from; index < runtimeMarks.length; index++) releaseMark(runtimeMarks[index]!, reason)
     if (from === 0) {
       runtimeMarks.length = 0
       world.dropMarks()
@@ -3933,6 +3947,7 @@ const makeValidatedRuntime = <
       }
     }
     const mark: RuntimeMark = {
+      handle: CheckpointInternal.make(),
       owner: checkpointOwner,
       world: world.takeMark(),
       frame: frameCount,
@@ -3954,14 +3969,15 @@ const makeValidatedRuntime = <
     runtimeMarks.push(mark)
     if (runtimeMarks.length > checkpointWindow) {
       const evicted = runtimeMarks.shift()!
-      evicted.released = "window"
+      releaseMark(evicted, "window")
       // Service restore can run user code before rewind reads its buffers.
       // Keep independent snapshots whenever that reentrancy is possible.
       if (rewindables === undefined) spareBuffers = evicted.buffers
       world.releaseOldestMark()
       releaseStreams(evicted)
     }
-    return CheckpointInternal.make(mark) as Checkpoint.Checkpoint<Root>
+    CheckpointInternal.bind(mark.handle, mark)
+    return mark.handle as Checkpoint.Checkpoint<Root>
   }
 
   const addAll = (into: Map<number, Set<number>>, from: ReadonlyMap<number, ReadonlySet<number>>): void => {
@@ -4016,7 +4032,7 @@ const makeValidatedRuntime = <
   const rewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
     if (frameOpen) throw openFrameDefect("runtime.rewind")
     if (inTick) throw new Error("runtime.rewind was called while a schedule is running: the running systems' queued commands would land on the rewound world; rewind between ticks")
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | undefined
+    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     if (mark === undefined || mark.owner !== checkpointOwner) return Result.failure({ _tag: "OtherRuntime" })
     if (mark.released !== undefined) return Result.failure({ _tag: "Released", reason: mark.released })
     // Services first: a failed restore leaves the world as it is.
@@ -4066,7 +4082,7 @@ const makeValidatedRuntime = <
       }
     }
     const rewound = world.rewindToMark(mark.world, needsDiff)
-    for (let newer = index + 1; newer < runtimeMarks.length; newer++) runtimeMarks[newer]!.released = "rewound"
+    for (let newer = index + 1; newer < runtimeMarks.length; newer++) releaseMark(runtimeMarks[newer]!, "rewound")
     runtimeMarks.length = index + 1
 
     const savedResValues = mark.resourceValues
@@ -4110,7 +4126,7 @@ const makeValidatedRuntime = <
 
   const tracedRewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
     const from = world.currentTick()
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | undefined
+    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     const result = rewind(value)
     if (tracing || hostListeners.size > 0) {
       const event: Debug.RewindEvent = { type: "rewind", frame: frameCount, tick: from, toTick: mark?.owner === checkpointOwner ? mark.world.tick : from, ok: result.ok }

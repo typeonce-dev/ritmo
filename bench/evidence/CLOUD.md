@@ -86,6 +86,16 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   Node 22 CI comparison passed on 7c9ceea0. All five GitHub checks
   passed on that revision. Next run `pnpm bench --filter checkpoint/numeric`.
 
+* +49 min. f0201033 passed Node 24 (2,023 Vitest passes, 23 skipped),
+  build and pack. Holding 128 expired or active handles at window 2 and
+  50k movers pinned 104,265,123 buffer bytes. The new expiry regression
+  failed before detaching the payload, then passed along with 23 related
+  tests. The same run retained 3,791,195 bytes. A separate 10× run had
+  3,446,171 bytes at handles 8, 640 and 1280. RSS rose from 91 to 217 MB
+  and leveled off after 640. The public handles still take space.
+  Next command `node --expose-gc --import tsx bench/retained.ts 50000 1280`.
+  Compare dense universal membership publication in .bench/experiments.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They

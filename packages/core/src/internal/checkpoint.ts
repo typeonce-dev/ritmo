@@ -7,11 +7,12 @@
  */
 const internals = new WeakMap<object, unknown>()
 
-/** A new checkpoint value standing for `internal`. */
-export const make = (internal: unknown): object => {
-  const checkpoint = Object.freeze(Object.create(null) as object)
-  internals.set(checkpoint, internal)
-  return checkpoint
+/** A new opaque value. Bind it before returning it to the caller. */
+export const make = (): object => Object.freeze(Object.create(null) as object)
+
+/** Replace the association on release so retaining a handle cannot pin its payload. */
+export const bind = (handle: object, internal: unknown): void => {
+  internals.set(handle, internal)
 }
 
 /** What a checkpoint value stands for, or `undefined` when `value` is not one. */

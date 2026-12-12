@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Checkpoint, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { Source } from "@typeonce/ritmo/Schedule"
+import { internalOf } from "@typeonce/ritmo/internal/checkpoint"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -317,6 +318,9 @@ describe("Runtime checkpoints", () => {
     game.step(1)
     expectOk(game.runtime.rewind(first))
     expect(game.runtime.rewind(second)).toEqual({ ok: false, error: { _tag: "Released", reason: "rewound" } })
+    expect(Checkpoint.isCheckpoint(second)).toBe(true)
+    expect(internalOf(second)).not.toHaveProperty("resourceValues")
+    expect(internalOf(second)).not.toHaveProperty("world.pages")
     expectOk(game.runtime.rewind(first))
 
     const taken: Array<Checkpoint.Checkpoint<typeof Root>> = []
@@ -325,6 +329,8 @@ describe("Runtime checkpoints", () => {
       game.step(tick)
     }
     expect(game.runtime.rewind(taken[0]!)).toEqual({ ok: false, error: { _tag: "Released", reason: "window" } })
+    expect(internalOf(taken[0])).not.toHaveProperty("buffers")
+    expect(internalOf(taken[0])).not.toHaveProperty("readerSystems")
     expectOk(game.runtime.rewind(taken[1]!))
   })
 
