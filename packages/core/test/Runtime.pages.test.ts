@@ -195,7 +195,7 @@ describe("data and entities from an earlier run", () => {
     runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
     const outcomes: Array<string> = []
     const Other = Game.Query({ selection: { position: Game.Query.read(Position) } })
-    let kept: { readonly get: () => number } | undefined
+    let kept: (() => number) | undefined
     const Aim = Game.System("Pages/Aim", {
       queries: { all: Healths, other: Other },
       local: () => ({ runs: 0 })
@@ -203,10 +203,10 @@ describe("data and entities from an earlier run", () => {
       local.runs += 1
       if (local.runs === 1) {
         const single = queries.all.single()
-        if (single.ok) kept = single.value.data.health
+        if (single.ok) kept = () => queries.all.read(single.value, "health")
       }
       try {
-        outcomes.push(String(kept!.get()))
+        outcomes.push(String(kept!()))
       } catch (error) {
         outcomes.push((error as Error).message)
       }
@@ -231,8 +231,8 @@ describe("data and entities from an earlier run", () => {
       local.target ??= ids[0]
       const found = queries.all.get(local.target!)
       if (found.ok) {
-        values.push(found.value.data.health.get())
-        found.value.data.health.set(found.value.data.health.get() + 1)
+        values.push(queries.all.read(found.value, "health"))
+        queries.all.write(found.value, "health", queries.all.read(found.value, "health") + 1)
       }
     })
     runtime.tick(Game.Schedule(Follow))

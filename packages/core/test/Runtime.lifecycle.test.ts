@@ -142,9 +142,9 @@ describe("Runtime change detection", () => {
       commands: Game.System.commands(Game.System.removes(Position), Game.System.despawns(Position))
     }, ({ queries, commands }) => {
       const first = queries.positions.get(ids[0]!)
-      if (first.ok) commands.remove(first.value.id, Position)
+      if (first.ok) commands.remove(first.value, Position)
       const second = queries.positions.get(ids[1]!)
-      if (second.ok) commands.despawn(second.value.id)
+      if (second.ok) commands.despawn(second.value)
     })
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(spawner([1, 2], ids), Game.Schedule.applyDeferred(), Reader))
@@ -180,7 +180,7 @@ describe("Runtime change detection", () => {
       commands: Game.System.commands(Game.System.despawns(Position))
     }, ({ queries, commands }) => {
       const match = queries.positions.get(ids[next++]!)
-      if (match.ok) commands.despawn(match.value.id)
+      if (match.ok) commands.despawn(match.value)
     })
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(spawner([1, 2, 3, 4], ids), Game.Schedule.applyDeferred(), Reader))
@@ -218,7 +218,7 @@ describe("Runtime change detection", () => {
     }, ({ queries, commands }) => {
       for (const id of ids) {
         const match = queries.positions.get(id)
-        if (match.ok) commands.despawn(match.value.id)
+        if (match.ok) commands.despawn(match.value)
       }
     })
     const runtime = Game.Runtime.make({

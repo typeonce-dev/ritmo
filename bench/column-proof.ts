@@ -1,34 +1,56 @@
-// Compare the public operations with a direct model in a production build.
-// Two full blocks plus a partial tail, then holes and a fresh block of IDs.
+// Compare the public columnar batch operations with a direct model in a production build.
+// Multiple chunks plus a partial tail, then holes and a fresh block of IDs.
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const X = Descriptor.TransientComponent<number>()("Proof/X")
-const V = Descriptor.TransientComponent<number>()("Proof/V")
+const X = Descriptor.TransientComponent(0)("Proof/X")
+const V = Descriptor.TransientComponent(0)("Proof/V")
+const Pair = Descriptor.TransientComponent({ x: 0, y: 0 })("Proof/Pair")
 const Point = Descriptor.TransientComponent<{ value: number }>()("Proof/Point")
-const G = Schema.bind(Schema.fragment({ components: { X, V, Point } }), Schema.defineRoot("Proof"))
+const G = Schema.bind(Schema.fragment({ components: { X, V, Pair, Point } }), Schema.defineRoot("Proof"))
 
 export function verify() {
   const world = G.Runtime.make({ services: G.Runtime.services(), checkpoints: 2 }).value
-  const draft = (id: number) => G.Command.spawn([X, id / 4], [V, (id % 13 - 6) / 8], [Point, { value: id / 4 }])
+  const draft = (id: number) =>
+    G.Command.spawn([X, id / 4], [V, (id % 13 - 6) / 8], [Pair, { x: id / 4, y: -id / 4 }], [Point, { value: id / 4 }])
   const seed = G.System("Proof/Seed", {
-    commands: G.System.commands(G.System.spawns(X, V, Point))
+    commands: G.System.commands(G.System.spawns(X, V, Pair, Point))
   }, ({ commands }) => {
     for (let id = 1; id <= 613; id++) commands.spawn(draft(id))
   })
-  const movers = G.Query({ selection: { x: G.Query.write(X), v: G.Query.read(V), point: G.Query.write(Point) } })
+  const movers = G.Query({
+    selection: { x: G.Query.write(X), v: G.Query.read(V), pair: G.Query.write(Pair), point: G.Query.write(Point) }
+  })
   const advance = G.System("Proof/Advance", { queries: { movers } }, ({ queries }) => {
-    queries.movers.transform("x", "v", { addScaledBy: -0.125 })
-    queries.movers.transform("point", "v", (p, v) => ({ value: p.value - v * 0.125 }))
+    for (const { count, x, v, pair, point } of queries.movers.each()) {
+      const px = pair.x
+      const py = pair.y
+      for (let i = 0; i < count; i++) {
+        const dv = v[i]! * 0.125
+        x[i] = x[i]! - dv
+        px[i] = px[i]! - dv
+        py[i] = py[i]! + dv
+        point[i] = { value: point[i]!.value - dv }
+      }
+    }
   })
   const replace = G.System("Proof/Replace", {
-    queries: { movers }, commands: G.System.commands(G.System.despawns(X), G.System.spawns(X, V, Point))
+    queries: { movers }, commands: G.System.commands(G.System.despawns(X), G.System.spawns(X, V, Pair, Point))
   }, ({ queries, commands }) => {
-    for (const e of queries.movers.each()) if (e.id % 3 === 0) commands.despawn(e)
+    for (const { count, entities } of queries.movers.each()) {
+      for (let i = 0; i < count; i++) {
+        const id = entities[i]!
+        if (id % 3 === 0) commands.despawn(id)
+      }
+    }
     for (let id = 614; id <= 901; id++) commands.spawn(draft(id))
   })
-  const read = G.Inspector("Proof/Read", { queries: { all: G.Query({
-    selection: { x: G.Query.read(X), point: G.Query.read(Point) }
-  }) } }, ({ queries }) => queries.all.rows())
+  const read = G.Inspector("Proof/Read", {
+    queries: {
+      all: G.Query({
+        selection: { x: G.Query.read(X), pair: G.Query.read(Pair), point: G.Query.read(Point) }
+      })
+    }
+  }, ({ queries }) => queries.all.rows())
   const check = (tick: number) => {
     const rows = world.inspect(read)
     let i = 0
@@ -37,7 +59,13 @@ export function verify() {
       if (tick >= 7 && id <= 613 && id % 3 === 0) continue
       const row = rows[i++]!
       const expected = id / 4 - (id % 13 - 6) * (id <= 613 ? tick : tick - 7) / 64
-      if (row.id !== id || row.values.x !== expected || row.values.point.value !== expected) {
+      if (
+        row.id !== id
+        || row.values.x !== expected
+        || row.values.pair.x !== expected
+        || row.values.pair.y !== -expected
+        || row.values.point.value !== expected
+      ) {
         throw new Error(`Column mismatch at step ${tick} and id ${id}`)
       }
       total += expected * id

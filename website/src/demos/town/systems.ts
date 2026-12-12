@@ -461,7 +461,7 @@ export const StartTalk = Game.System(
       const { speaker, pages } = found.values.talkable
       nextMachines.mode.set({ _tag: "Talking", speaker, pages, page: 0, typed: 0 })
       const listener = queries.listeners.get(found.id)
-      if (listener.ok) listener.value.data.facing.set(opposite[facing])
+      if (listener.ok) queries.listeners.write(listener.value, "facing", opposite[facing])
       return
     }
   }

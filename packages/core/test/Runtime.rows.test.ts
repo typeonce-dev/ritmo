@@ -103,7 +103,7 @@ describe("queries.x.rows()", () => {
     const kept = runtime.inspect(UnitRows)[5]!
     const Resolve = Game.Inspector("Rows/Resolve", { queries: { units: Units } }, ({ queries }) => {
       const found = queries.units.get(kept.id)
-      return found.ok ? found.value.data.health.get() : undefined
+      return found.ok ? queries.units.read(found.value, "health") : undefined
     })
 
     expect(runtime.inspect(Resolve)).toBe(kept.values.health)

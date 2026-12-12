@@ -32,7 +32,7 @@ import type { RootToken, Schema } from "../../Schema.ts"
  *       // Later (another run, or after reading it back from a component):
  *       const resolved = queries.players.get(handle)
  *       if (!resolved.ok) return
- *       console.log(resolved.value.data.position.get())
+ *       console.log(queries.players.read(resolved.value, "position"))
  *     }
  *   }
  * })
@@ -164,7 +164,8 @@ export type ProvenKey<D> =
   D extends { readonly kind: infer Kind extends string; readonly name: infer Name extends string } ? `proves ${Kind} ${Name}` : never
 
 /**
- * One proven entity identity from a query (`batch.entities[i]`, `match.id`).
+ * One proven entity identity from a query (`batch.entities[i]`, or a
+ * `QueryMatch` from `get(id)` / `single()`).
  *
  * At runtime it is the entity's numeric `EntityId` (zero heap allocation).
  * At compile time it also carries what the producing query proved about the
@@ -201,22 +202,16 @@ export type EntityRef<S extends Schema.Any, Root = unknown, Proves = never, Lack
 
 /**
  * The parameter of a lookup or command that takes an id (`queries.x.get`,
- * `lookup.related`, `commands.relate`): an `EntityId` (or `EntityRef`, which
- * is a subtype of `EntityId`), plus a diagnostic member so passing a `QueryMatch`
- * object names the fix (`pass match.id`).
+ * `lookup.related`, `commands.relate`): an `EntityId` (or `EntityRef` /
+ * `QueryMatch`, both subtypes of `EntityId`).
  */
 export type IdParameter<S extends Schema.Any, Root = unknown> =
-  | EntityId<S, Root>
-  | {
-      readonly __fixId__: "this takes an entity id, not a match object: pass match.id"
-      readonly id: unknown
-      readonly data: unknown
-      readonly __never__: never
-    }
+  EntityId<S, Root>
 
 /**
- * Anything that identifies one current-runtime entity: an id (including an
- * `EntityRef` from a query), or a `QueryMatch` object with `.id`.
+ * Anything that identifies one current-runtime entity: an `EntityId`
+ * (including `EntityRef` / `QueryMatch` from a query), or a `{ id }` row from
+ * `queries.x.rows()`.
  */
 export type HandleTarget<S extends Schema.Any, Root = unknown> =
   | EntityId<S, Root>

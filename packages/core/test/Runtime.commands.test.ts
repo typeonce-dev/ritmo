@@ -72,7 +72,7 @@ describe("Runtime commands", () => {
         {
           const result = queries.moving.single()
           resources.count.set(result.ok ? 1 : 0)
-          resources.lastX.set(result.ok ? result.value.data.position.get().x : -1)
+          resources.lastX.set(result.ok ? queries.moving.read(result.value, "position").x : -1)
         }
     )
 
@@ -168,7 +168,7 @@ describe("Runtime commands", () => {
         {
           const result = queries.moving.single()
           resources.count.set(result.ok ? 1 : 0)
-          resources.lastX.set(result.ok ? result.value.data.position.get().x : -1)
+          resources.lastX.set(result.ok ? queries.moving.read(result.value, "position").x : -1)
         }
     )
 

@@ -16,7 +16,7 @@ tester.run("no-mutate-after-write", plugin.rules["no-mutate-after-write"]!, {
       errors: [{ messageId: "mutatedAfterWrite", data: { name: "next" } }]
     },
     {
-      code: `Game.System("Game/MoveOne", { queries: { moved: Moved } }, ({ queries }) => { const m = queries.moved.single(); if (m.ok) { const next = { x: 1, y: 2 }; m.value.data.pos.set(next); next.x = 99 } })`,
+      code: `Game.System("Game/MoveOne", { queries: { moved: Moved } }, ({ queries }) => { const m = queries.moved.single(); if (m.ok) { const next = { x: 1, y: 2 }; queries.moved.write(m.value, "pos", next); next.x = 99 } })`,
       errors: [{ messageId: "mutatedAfterWrite", data: { name: "next" } }]
     },
     {

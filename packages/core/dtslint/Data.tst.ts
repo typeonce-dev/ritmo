@@ -3,17 +3,14 @@ import type { EntityId, EntityRef } from "@typeonce/ritmo/Entity"
 import type { CheckedInspectorReturn } from "@typeonce/ritmo/Inspector"
 import type {
   EntityStateBatchSlot,
-  EntityStateCell,
   QueryBatch,
   QueryEntity,
   QueryMatch,
-  QueryMatchData,
   ReadCell,
   ReadonlyColumn,
   StructReadColumns,
   StructWriteColumns,
-  WritableColumn,
-  WriteCell
+  WritableColumn
 } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
@@ -197,24 +194,66 @@ describe("columnar query batches and SoA struct columns", () => {
     })
   })
 
-  it("exposes QueryMatch cells from single(), singleOptional(), and get()", () => {
-    Game.System("Data/Matches", { queries: { movers: Movers } }, ({ queries }) => {
+  it("exposes branded numeric QueryMatch from single(), singleOptional(), and get() and rejects each() entities or other queries' matches", () => {
+    Game.System("Data/Matches", { queries: { movers: Movers, healths: Healths } }, ({ queries }) => {
       const single = queries.movers.single()
       if (single.ok) {
-        expect(single.value).type.toBe<QueryMatch<typeof Game.schema, typeof Movers>>()
-        expect(single.value.id).type.toBe<QueryEntity<typeof Game.schema, typeof Movers>>()
-        expect(single.value.data).type.toBe<QueryMatchData<typeof Movers>>()
-        expect(single.value.data.position.get()).type.toBe<{ readonly x: number; readonly y: number }>()
-        expect(single.value.data.position.setRaw({ x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
-        expect(single.value.data.velocity).type.toBe<ReadCell<{ readonly x: number; readonly y: number }>>()
-        expect(single.value.data.meta).type.toBe<ReadCell<{ readonly x: number; readonly label: string; readonly active: boolean }> | undefined>()
-        expect(single.value.data.box).type.toBe<WriteCell<{ x: number; y: number }, "Data/Box">>()
-        expect(single.value.data.phase).type.toBe<EntityStateCell<
-          typeof Phase extends Descriptor.EntityStateDescriptor<any, infer S, any> ? S : never,
-          typeof Phase extends Descriptor.EntityStateDescriptor<any, any, infer T> ? T : never
-        >>()
-        // @ts-expect-error Property 'set' does not exist on type 'ReadCell
-        single.value.data.velocity.set({ x: 0, y: 0 })
+        const match = single.value
+        expect(match).type.toBe<QueryMatch<typeof Game.schema, typeof Movers>>()
+        expect(match).type.toBeAssignableTo<QueryEntity<typeof Game.schema, typeof Movers>>()
+        expect(match).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
+        expect(match).type.not.toHaveProperty("id")
+        expect(match).type.not.toHaveProperty("data")
+        expect(queries.movers.read(match, "position")).type.toBe<{ readonly x: number; readonly y: number }>()
+        expect(queries.movers.setRaw(match, "position", { x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        expect(queries.movers.updateRaw(match, "position", (p) => ({ x: p.x + 1, y: p.y }))).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        expect(queries.movers.read(match, "velocity")).type.toBe<{ readonly x: number; readonly y: number }>()
+        expect(queries.movers.read(match, "meta")).type.toBe<{ readonly x: number; readonly label: string; readonly active: boolean } | undefined>()
+        expect(queries.movers.read(match, "box")).type.toBe<{ readonly x: number; readonly y: number }>()
+        expect(queries.movers.write(match, "box", { x: 1, y: 2 })).type.toBe<void>()
+        expect(queries.movers.update(match, "box", (b) => ({ x: b.x + 1, y: b.y }))).type.toBe<void>()
+        expect(queries.movers.read(match, "phase")).type.toBe<{ readonly _tag: "idle" } | { readonly _tag: "moving"; readonly speed: number }>()
+        expect(queries.movers.transition(match, "phase", { from: "idle", to: "moving", data: { speed: 5 } }).ok).type.toBe<boolean>()
+        expect(queries.movers.update(match, "phase", { state: "moving", data: (m) => ({ ...m, speed: m.speed + 1 }) }).ok).type.toBe<boolean>()
+        // Read-only slot cannot be written
+        // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type
+        queries.movers.write(match, "velocity", { x: 0, y: 0 })
+      }
+      // Passing entities[i] from each() to read/write/update/transition/updateRaw does not compile.
+      for (const { count, entities } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          queries.movers.read(entity, "position")
+          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          queries.movers.write(entity, "box", { x: 1, y: 2 })
+          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          queries.movers.update(entity, "box", (b) => b)
+          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          queries.movers.transition(entity, "phase", { from: "idle", to: "moving", data: { speed: 5 } })
+          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          queries.movers.updateRaw(entity, "position", (p) => ({ x: p.x, y: p.y }))
+        }
+      }
+      // Passing a QueryMatch from query A to query B's read/write/update does not compile.
+      const healthMatch = queries.healths.single()
+      if (healthMatch.ok) {
+        // @ts-expect-error Types of property '__proves' are incompatible
+        queries.movers.read(healthMatch.value, "position")
+        // @ts-expect-error Types of property '__proves' are incompatible
+        queries.movers.write(healthMatch.value, "box", { x: 1, y: 2 })
+        // @ts-expect-error Types of property '__proves' are incompatible
+        queries.movers.update(healthMatch.value, "box", (b) => b)
+      }
+    })
+    // Even two queries proving the exact same component reject each other's QueryMatch via queryMatchBrand.
+    const ReadPosA = Game.Query({ selection: { pos: Game.Query.read(Position) } })
+    const ReadPosB = Game.Query({ selection: { position: Game.Query.read(Position) } })
+    Game.System("Data/CrossQueryBrand", { queries: { a: ReadPosA, b: ReadPosB } }, ({ queries }) => {
+      const a = queries.a.single()
+      if (a.ok) {
+        // @ts-expect-error Types of property '[queryMatchBrand]' are incompatible
+        queries.b.read(a.value, "position")
       }
     })
   })
@@ -269,44 +308,38 @@ describe("columnar query batches and SoA struct columns", () => {
 })
 
 describe("CheckedInspectorReturn", () => {
-  it("allows plain data and numeric ids, and rejects QueryBatch, QueryMatch, ReadCell, and EntityStateBatchSlot", () => {
-    const ReadHealths = Game.Query({ selection: { health: Game.Query.read(Health), position: Game.Query.read(Position) } })
-    expect(Game.Inspector("Data/OkPlain", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.count())).type.not.toRaiseError()
-    expect(Game.Inspector("Data/OkRows", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.rows())).type.not.toRaiseError()
-    expect(Game.Inspector("Data/OkIds", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.each()[0]?.entities[0])).type.not.toRaiseError()
+  it("allows plain data, numeric ids, and QueryMatch, and rejects QueryBatch, ReadCell, and EntityStateBatchSlot", () => {
+    const Counter = Descriptor.TransientResource<number>()("Data/Counter")
+    const WithCounter = Schema.bind(Schema.fragment({ components: { Health, Position }, resources: { Counter } }), Schema.defineRoot("DataInspector"))
+    const ReadHealths = WithCounter.Query({ selection: { health: WithCounter.Query.read(Health), position: WithCounter.Query.read(Position) } })
+    expect(WithCounter.Inspector("Data/OkPlain", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.count())).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkRows", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.rows())).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkIds", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.each()[0]?.entities[0])).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkMatch", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.single())).type.not.toRaiseError()
 
-    Game.Inspector(
+    WithCounter.Inspector(
       "Data/BadBatches",
       { queries: { h: ReadHealths } },
       // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => queries.h.each()
     )
-    Game.Inspector(
+    WithCounter.Inspector(
       "Data/BadSingleBatch",
       { queries: { h: ReadHealths } },
       // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => ({ batch: queries.h.each()[0]! })
     )
-    Game.Inspector(
-      "Data/BadMatch",
-      { queries: { h: ReadHealths } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
-      ({ queries }) => queries.h.single()
-    )
-    Game.Inspector(
+    WithCounter.Inspector(
       "Data/BadCell",
-      { queries: { h: ReadHealths } },
+      { resources: { counter: WithCounter.System.readResource(Counter) } },
       // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
-      ({ queries }) => {
-        const one = queries.h.single()
-        return one.ok ? one.value.data.health : undefined
-      }
+      ({ resources }) => resources.counter
     )
 
     type StateBatchSlot = EntityStateBatchSlot<{ readonly a: {} }, { readonly a: readonly [] }>
     expect<CheckedInspectorReturn<StateBatchSlot>>().type.toHaveProperty("__fixInspector__")
-    expect<CheckedInspectorReturn<QueryBatch<typeof Game.schema, typeof ReadHealths>>>().type.toHaveProperty("__fixInspector__")
-    expect<CheckedInspectorReturn<QueryMatch<typeof Game.schema, typeof ReadHealths>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<QueryBatch<typeof WithCounter.schema, typeof ReadHealths>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<QueryMatch<typeof WithCounter.schema, typeof ReadHealths>>>().type.toBe<unknown>()
     expect<CheckedInspectorReturn<ReadCell<number>>>().type.toHaveProperty("__fixInspector__")
     expect<CheckedInspectorReturn<number>>().type.toBe<unknown>()
   })

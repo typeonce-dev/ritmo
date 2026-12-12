@@ -33,7 +33,7 @@ describe("an entity kept past its run", () => {
       if (!match.ok) return
       runtime.tick(Game.Schedule(Despawn, Game.Schedule.applyDeferred()))
       try {
-        match.value.data.position.get()
+        queries.positions.read(match.value, "position")
         outcomes.push("read")
       } catch (error) {
         outcomes.push((error as Error).message)
@@ -65,8 +65,8 @@ describe("an entity kept past its run", () => {
       }
       const match = queries.positions.single()
       if (!match.ok) return
-      local.held = () => match.value.data.position.set({ x: 5 })
-      commands.remove(match.value.id, Position)
+      local.held = () => queries.positions.write(match.value, "position", { x: 5 })
+      commands.remove(match.value, Position)
     })
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
@@ -90,7 +90,7 @@ describe("an entity kept past its run", () => {
       if (!match.ok) return
       runtime.tick(Game.Schedule(Remove, Game.Schedule.applyDeferred()))
       try {
-        match.value.data.position.get()
+        queries.positions.read(match.value, "position")
         removedOutcomes.push("read")
       } catch (error) {
         removedOutcomes.push((error as Error).message.split(":")[0]!)

@@ -71,7 +71,7 @@ describe("RenderSync keeps one node per entity its query matches", () => {
     step(({ commands, queries }) => {
       const found = queries.sprites.get(ids[0]!)
       if (!found.ok) throw new Error("sprite must still be alive")
-      commands.remove(found.value.id, Position)
+      commands.remove(found.value, Position)
     })
     expect(registry.size).toBe(0)
     expect(first.destroyed).toBe(true)
@@ -94,7 +94,7 @@ describe("RenderSync keeps one node per entity its query matches", () => {
     step(({ commands, queries }) => {
       const found = queries.sprites.get(ids[0]!)
       if (!found.ok) throw new Error("sprite must still be alive")
-      commands.remove(found.value.id, Visible)
+      commands.remove(found.value, Visible)
     })
     expect(registry.size).toBe(0)
   })

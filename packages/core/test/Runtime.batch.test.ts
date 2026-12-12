@@ -44,7 +44,7 @@ describe("columnar batch API and struct SoA components", () => {
       const firstId = batch.entities[0]!
       const match = queries.all.get(firstId)
       if (!match.ok) throw new Error("missing first entity")
-      keptMatchRead = () => match.value.data.x.get()
+      keptMatchRead = () => queries.all.read(match.value, "x")
 
       const initialX0 = batch.x[0]!
       const initialY0 = batch.y[0]!
@@ -56,7 +56,7 @@ describe("columnar batch API and struct SoA components", () => {
       // Outer inspector batch and match cell remain live and observe updated values after nested tick.
       const afterTick1X0 = batch.x[0]!
       const afterTick1Y0 = batch.y[0]!
-      const afterTick1Match = match.value.data.x.get()
+      const afterTick1Match = queries.all.read(match.value, "x")
       const afterTick1X5 = batch.x[5]!
 
       expect(runtime.tick(schedule).ok).toBe(true)
@@ -66,7 +66,7 @@ describe("columnar batch API and struct SoA components", () => {
       expect(runtime.rewind(mark).ok).toBe(true)
       const afterRewindX0 = batch.x[0]!
       const afterRewindY0 = batch.y[0]!
-      const afterRewindMatch = match.value.data.x.get()
+      const afterRewindMatch = queries.all.read(match.value, "x")
       const afterRewindX5 = batch.x[5]!
 
       return {
@@ -252,10 +252,10 @@ describe("columnar batch API and struct SoA components", () => {
         rawBadTag = badRes.ok ? "" : badRes.error._tag
         const match = queries.all.get(first)
         if (match.ok) {
-          singlePos = match.value.data.pos.get()
-          const tagBad = match.value.data.tag.setRaw({ label: "ok", tier: 1.5 })
+          singlePos = queries.all.read(match.value, "pos")
+          const tagBad = queries.all.setRaw(match.value, "tag", { label: "ok", tier: 1.5 })
           expect(tagBad.ok).toBe(false)
-          const tagOk = match.value.data.tag.setRaw({ label: "updated", tier: 9 })
+          const tagOk = queries.all.setRaw(match.value, "tag", { label: "updated", tier: 9 })
           expect(tagOk.ok).toBe(true)
         }
       })
@@ -274,7 +274,7 @@ describe("columnar batch API and struct SoA components", () => {
         queries: { all: Game.Query({ selection: { pos: Game.Query.read(Pos) } }) }
       }, ({ queries }) => {
         const res = queries.all.single()
-        return res.ok ? { ok: true as const, id: res.value.id } : res
+        return res.ok ? { ok: true as const, id: res.value } : res
       })
       expect(runtime.inspect(OneQuery)).toEqual({ ok: false, error: { _tag: "MultipleEntities", count: 2 } })
 
@@ -440,8 +440,8 @@ describe("columnar batch API and struct SoA components", () => {
     }, ({ queries }) => {
       const m = queries.all.single()
       if (m.ok) {
-        m.value.data.val.set(99)
-        m.value.data.val.set(10)
+        queries.all.write(m.value, "val", 99)
+        queries.all.write(m.value, "val", 10)
       }
     })
 

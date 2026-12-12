@@ -89,18 +89,24 @@ describe("Descriptor.EntityState", () => {
           expect(phase.transition(i, { from: "windup", to: "active" })).type.not.toRaiseError()
         }
       }
-      // Single-entity QueryMatch exposes EntityStateCell (without the index argument).
+      // Single-entity QueryMatch operates through the query handle (read, write, update, transition, setRaw).
       const single = queries.bodies.single()
       if (single.ok) {
-        const { contact, mode } = single.value.data
-        expect(contact.get()).type.toBe<ContactValue>()
-        expect(contact.transition({ from: "ground", to: "air", data: { vy: 2, coyote: 0 } })).type.toBe<Mismatch>()
+        const match = single.value
+        expect(queries.bodies.read(match, "contact")).type.toBe<ContactValue>()
+        expect(queries.bodies.transition(match, "contact", { from: "ground", to: "air", data: { vy: 2, coyote: 0 } })).type.toBe<Mismatch>()
         // @ts-expect-error Type '"crouch"' is not assignable to type '"ground"'.
-        contact.transition({ from: "air", to: "crouch" })
-        // @ts-expect-error this entity state declares `transitions`: move it with transition({ from, to, data }), which checks the graph and the current state, or write external data with setRaw(raw)
-        contact.set({ _tag: "ground", platform: null })
-        expect(contact.setRaw({ _tag: "crouch" })).type.not.toRaiseError()
-        expect(mode.set({ _tag: "b", n: 1 })).type.toBe<void>()
+        queries.bodies.transition(match, "contact", { from: "air", to: "crouch" })
+        // @ts-expect-error this entity state declares `transitions`: move it with transition(match, slot, { from, to, data }), which checks the graph and the current state, or write external data with setRaw(match, slot, raw)
+        queries.bodies.write(match, "contact", { _tag: "ground", platform: null })
+        expect(queries.bodies.setRaw(match, "contact", { _tag: "crouch" })).type.not.toRaiseError()
+        expect(queries.bodies.write(match, "mode", { _tag: "b", n: 1 })).type.toBe<void>()
+        expect(queries.bodies.update(match, "contact", { state: "air", data: (air) => ({ ...air, vy: air.vy - 1 }) })).type.toBe<Mismatch>()
+        // @ts-expect-error air has no field platform
+        queries.bodies.update(match, "contact", { state: "air", data: (air) => ({ ...air, platform: 1 }) })
+        // EntityState slots are excluded from updateRaw.
+        // @ts-expect-error Argument of type '"contact"' is not assignable to parameter of type 'never'
+        queries.bodies.updateRaw(match, "contact", () => ({ _tag: "crouch" }))
       }
     })
   })

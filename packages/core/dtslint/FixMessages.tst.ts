@@ -139,7 +139,7 @@ describe("value descriptors", () => {
 })
 
 describe("ids", () => {
-  it("take batch entities directly, and reject QueryMatch objects where an id is wanted", () => {
+  it("take batch entities and QueryMatch directly as ids", () => {
     const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
     const relates = Game.System.commands(Game.System.relates(ChildOf.relation))
     Game.System("Fix/Ids", { queries: { positions: Positions }, commands: relates }, ({ queries, commands, lookup }) => {
@@ -154,15 +154,11 @@ describe("ids", () => {
       const one = queries.positions.single()
       if (one.ok) {
         const match = one.value
-        queries.positions.get(match.id)
-        // @ts-expect-error pass match.id
         queries.positions.get(match)
-        lookup.related(match.id, ChildOf.relation)
-        // @ts-expect-error pass match.id
         lookup.related(match, ChildOf.relation)
-        commands.relate(match.id, ChildOf.relation, match.id)
-        // @ts-expect-error pass match.id
-        commands.relate(match, ChildOf.relation, match.id)
+        commands.relate(match, ChildOf.relation, match)
+        expect(match).type.not.toHaveProperty("id")
+        expect(match).type.not.toHaveProperty("data")
       }
     })
   })

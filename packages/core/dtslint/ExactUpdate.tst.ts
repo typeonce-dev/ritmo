@@ -61,36 +61,36 @@ describe("update returns only the value's own fields", () => {
     }, ({ queries, resources }) => {
       const one = queries.moves.single()
       if (one.ok) {
-        const { data } = one.value
-        data.position.update((p) => ({ ...p, x: p.x + 1 }))
-        data.position.update((p) => ({ x: p.x, y: p.y }))
-        data.position.update((p) => p)
-        data.position.update((p): { x: number; y: number } => ({ ...p, x: 1 }))
-        data.health.update((h) => h + 1)
-        data.path.update((path) => [...path, 1])
-        data.pair.update(([n, s]) => [n + 1, s])
-        data.scores.update((scores) => ({ ...scores, extra: 1 }))
-        data.body.update((body) => body.kind === "circle" ? { ...body, radius: body.radius + 1 } : body)
-        data.body.update(() => ({ kind: "box", width: 2 }))
-        data.named.update((n) => ({ ...n, label: "a" }))
-        data.named.update((n) => ({ x: n.x }))
-        data.seen.update((seen) => new Set([...seen, "a"]))
-        data.loose.update(() => ({ anything: 1 }))
-        data.maybe.update((m) => m === null ? { x: 0 } : null)
-        data.safe.update((s) => ({ ...s, x: s.x + 1 }))
-        data.safe.updateRaw((s) => ({ x: s.x + 1, y: s.y }))
-        data.position.update((p) => JSON.parse(JSON.stringify(p)))
-        apply(data.health, (h) => h + 1)
+        const match = one.value
+        queries.moves.update(match, "position", (p) => ({ ...p, x: p.x + 1 }))
+        queries.moves.update(match, "position", (p) => ({ x: p.x, y: p.y }))
+        queries.moves.update(match, "position", (p) => p)
+        queries.moves.update(match, "position", (p): { x: number; y: number } => ({ ...p, x: 1 }))
+        queries.moves.update(match, "health", (h) => h + 1)
+        queries.moves.update(match, "path", (path) => [...path, 1])
+        queries.moves.update(match, "pair", ([n, s]) => [n + 1, s])
+        queries.moves.update(match, "scores", (scores) => ({ ...scores, extra: 1 }))
+        queries.moves.update(match, "body", (body) => body.kind === "circle" ? { ...body, radius: body.radius + 1 } : body)
+        queries.moves.update(match, "body", () => ({ kind: "box", width: 2 }))
+        queries.moves.update(match, "named", (n) => ({ ...n, label: "a" }))
+        queries.moves.update(match, "named", (n) => ({ x: n.x }))
+        queries.moves.update(match, "seen", (seen) => new Set([...seen, "a"]))
+        queries.moves.update(match, "loose", () => ({ anything: 1 }))
+        queries.moves.update(match, "maybe", (m) => m === null ? { x: 0 } : null)
+        queries.moves.update(match, "safe", (s) => ({ ...s, x: s.x + 1 }))
+        queries.moves.updateRaw(match, "safe", (s) => ({ x: s.x + 1, y: s.y }))
+        queries.moves.update(match, "position", (p) => JSON.parse(JSON.stringify(p)))
       }
       for (const { count, entities, position } of queries.reads.each()) {
         for (let i = 0; i < count; i++) {
           const read = position[i]!
           const moved = queries.moves.get(entities[i]!)
-          if (moved.ok) moved.value.data.position.update(() => read)
+          if (moved.ok) queries.moves.update(moved.value, "position", () => read)
         }
       }
       resources.config.update((c) => ({ ...c, speed: c.speed + 1 }))
       resources.config.update((c) => c)
+      apply(resources.config, (c) => ({ ...c, speed: c.speed + 1 }))
       resources.tuning.update((t) => ({ ...t, rate: 2 }))
       resources.tuning.updateRaw((t) => ({ rate: t.rate * 2 }))
       nudge(queries.moves)
@@ -104,17 +104,17 @@ describe("update returns only the value's own fields", () => {
     }, ({ queries, resources }) => {
       const one = queries.moves.single()
       if (one.ok) {
-        const { data } = one.value
+        const match = one.value
         // @ts-expect-error Exact/Position has no field xx: return only its own fields
-        data.position.update((p) => ({ ...p, xx: p.x + 1 }))
+        queries.moves.update(match, "position", (p) => ({ ...p, xx: p.x + 1 }))
         // @ts-expect-error Exact/Position has no field zz: return only its own fields
-        data.position.update((p) => ({ x: p.x, y: p.y, zz: 1 }))
+        queries.moves.update(match, "position", (p) => ({ x: p.x, y: p.y, zz: 1 }))
         // @ts-expect-error Exact/Body has no field radiuss: return only its own fields
-        data.body.update((body) => body.kind === "circle" ? { ...body, radiuss: 1 } : body)
+        queries.moves.update(match, "body", (body) => body.kind === "circle" ? { ...body, radiuss: 1 } : body)
         // @ts-expect-error Exact/Safe has no field z: return only its own fields
-        data.safe.update((s) => ({ ...s, z: 1 }))
+        queries.moves.update(match, "safe", (s) => ({ ...s, z: 1 }))
         // @ts-expect-error Exact/Safe has no field z: return only its own fields
-        data.safe.updateRaw((s) => ({ ...s, z: 1 }))
+        queries.moves.updateRaw(match, "safe", (s) => ({ ...s, z: 1 }))
       }
       // @ts-expect-error Exact/Config has no field extra: return only its own fields
       resources.config.update((c) => ({ ...c, extra: true }))

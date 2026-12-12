@@ -68,7 +68,7 @@ describe("queries.x.rows()", () => {
       commands: Game.System.commands(Game.System.despawns(Health))
     }, ({ queries, commands }) => {
       const row = queries.units.rows()[0]!
-      // @ts-expect-error not a raw id: pass entities[i] from each() or match.id
+      // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
       commands.despawn(row.id)
       expect(queries.units.get).type.toBeCallableWith(row.id)
     })

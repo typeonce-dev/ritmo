@@ -76,15 +76,7 @@ export default defineRule({
       if (path !== undefined) {
         const head = path[0]
         if (head === "resources" || head === "events") return path.length >= 2
-        if (head === "queries") return path.length >= 4 && path[2] === "data"
-      }
-      // Match objects returned by `queries.x.get(id)` / `single()`: `match.data.pos.set(next)`
-      const expr = unwrap(receiver)
-      if (expr.type === "MemberExpression") {
-        const parent = unwrap(expr.object)
-        if (parent.type === "MemberExpression" && !parent.computed && parent.property.type === "Identifier" && parent.property.name === "data") {
-          return true
-        }
+        if (head === "queries") return path.length === 2
       }
       return false
     }
@@ -153,8 +145,9 @@ export default defineRule({
         if (systemOf(node) === undefined) return
         const method = calledMethod(node)
         if (method === undefined) return
-        if (writeMethods.has(method) && node.callee.type === "MemberExpression" && isWorldWriteReceiver(node.callee.object)) {
+        if ((writeMethods.has(method) || method === "write") && node.callee.type === "MemberExpression" && isWorldWriteReceiver(node.callee.object)) {
           const valueArg = method === "emit" ? node.arguments[0]
+            : (method === "write" || (method === "setRaw" && node.arguments.length >= 3)) ? node.arguments[2]
             : node.arguments.length >= 2 ? node.arguments[1]
             : node.arguments[0]
           markHanded(valueArg, node.range[1])

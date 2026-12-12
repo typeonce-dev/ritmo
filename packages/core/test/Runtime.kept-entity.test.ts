@@ -37,7 +37,7 @@ const homingId = (outcomes: Array<string>) => Game.System("Kept/HomingId", {
     return
   }
   const found = queries.living.get(local.target)
-  outcomes.push(found.ok ? String(found.value.data.position.get().x) : found.error._tag)
+  outcomes.push(found.ok ? String(queries.living.read(found.value, "position").x) : found.error._tag)
 })
 
 /** Keeps the first living match and batch in `local` and tries to read them on the next run. */
@@ -59,7 +59,7 @@ const homingKept = (outcomes: Array<string>) => Game.System("Kept/HomingKept", {
   }
   for (const read of [
     () => String(local.batch!.position[0]!.x),
-    () => String(local.match!.data.position.get().x)
+    () => String(queries.living.read(local.match!, "position").x)
   ]) {
     try {
       outcomes.push(read())
@@ -125,7 +125,7 @@ describe("a kept id, batch, or match past its run", () => {
         return
       }
       const found = queries.enemies.get(local.target)
-      outcomes.push(found.ok ? String(found.value.data.position.get().x) : found.error._tag)
+      outcomes.push(found.ok ? String(queries.enemies.read(found.value, "position").x) : found.error._tag)
     })
     const Calm = Game.System("Kept/Calm", {
       queries: { enemies: Enemies },
@@ -172,7 +172,7 @@ describe("a kept id, batch, or match past its run", () => {
       for (const { count, entities } of queries.enemies.each()) {
         for (let i = 0; i < count; i++) {
           const found = queries.living.get(entities[i]!)
-          xs.push(found.ok ? found.value.data.position.get().x : found.error._tag)
+          xs.push(found.ok ? queries.living.read(found.value, "position").x : found.error._tag)
         }
       }
       return xs
@@ -220,8 +220,8 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
         outcomes.push((error as Error).message.split(":")[0]!)
       }
       try {
-        outcomes.push(String(match!.data.health.get()))
-        match!.data.health.set(1000)
+        outcomes.push(String(queries.healths.read(match!, "health")))
+        queries.healths.write(match!, "health", 1000)
       } catch (error) {
         outcomes.push((error as Error).message.split(":")[0]!)
       }

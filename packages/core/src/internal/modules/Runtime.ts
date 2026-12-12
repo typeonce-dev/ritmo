@@ -1573,8 +1573,32 @@ const makeValidatedRuntime = <
       return this.bound.count(this.reader.since, this.reader.reverts)
     }
 
+    read(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string) {
+      return this.bound.read(target, slot)
+    }
+
+    write(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, value: unknown) {
+      this.bound.write(target, slot, value)
+    }
+
+    update(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, fnOrChange: unknown) {
+      return this.bound.update(target, slot, fnOrChange)
+    }
+
+    transition(
+      target: Entity.EntityId<S, Query.Query.Root<Q>>,
+      slot: string,
+      move: { readonly from: string; readonly to: string; readonly data?: object }
+    ) {
+      return this.bound.transition(target, slot, move)
+    }
+
     setRaw(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, raw: unknown) {
       return this.bound.setRaw(target, slot, raw)
+    }
+
+    updateRaw(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, fn: (current: unknown) => unknown) {
+      return this.bound.updateRaw(target, slot, fn)
     }
 
     get(target: Entity.EntityId<S, Query.Query.Root<Q>> | Entity.Handle<Root, any>) {

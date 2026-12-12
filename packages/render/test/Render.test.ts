@@ -90,7 +90,7 @@ describe("@typeonce/ritmo-render", () => {
       commands: Game.System.commands(Game.System.despawns(Sprite))
     }, ({ queries, commands }) => {
       const hero = queries.sprites.get(ids[0]!)
-      if (hero.ok) commands.despawn(hero.value.id)
+      if (hero.ok) commands.despawn(hero.value)
     })
 
     const runtime = Game.Runtime.make({

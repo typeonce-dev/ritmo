@@ -287,14 +287,14 @@ describe("command targets chosen from several queries", () => {
       commands.despawn(either ? noisy : alsoNoisy)
       // @ts-expect-error despawn needs an entity from a query proving Req/Noise (declared in despawns)
       commands.despawn(either ? noisy : moving)
-      // @ts-expect-error not a raw id: pass entities[i] from each() or match.id
+      // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
       commands.despawn(either ? noisy : rawNoisy)
 
       // remove: only what every target's query excludes counts as absent, and none may be a raw id.
       commands.remove(either ? notPlayer : alsoNotPlayer, Velocity)
       // @ts-expect-error Req/Velocity is required by Req/Player
       commands.remove(either ? notPlayer : moving, Velocity)
-      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or match.id) or the id spawn returned in this run, not a raw id
+      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id
       commands.remove(either ? notPlayer : rawNotPlayer, Velocity)
     })
   })

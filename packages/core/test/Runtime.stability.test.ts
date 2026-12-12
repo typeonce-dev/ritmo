@@ -40,7 +40,7 @@ describe("Runtime stabilization APIs", () => {
       ({ queries, resources, events, nextMachines, commands }) => {
         const position = queries.positions.single()
         if (position.ok) {
-          position.value.data.position.set({ x: 99 })
+          queries.positions.write(position.value, "position", { x: 99 })
         }
         resources.count.set(99)
         events.signal.emit(99)
@@ -68,7 +68,7 @@ describe("Runtime stabilization APIs", () => {
       },
       ({ queries, resources, events, machines }) => {
         const position = queries.positions.single()
-        observedPosition = position.ok ? position.value.data.position.get().x : -1
+        observedPosition = position.ok ? queries.positions.read(position.value, "position").x : -1
         observedCount = resources.count.get()
         observedSignals = events.signal.all()
         observedMode = machines.mode.get()._tag

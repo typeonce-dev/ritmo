@@ -123,7 +123,7 @@ describe("Runtime storage", () => {
       commands: Game.System.commands(Game.System.despawns(Position), Game.System.inserts(Tag))
     }, ({ queries, commands }) => {
       const match = queries.positions.get(target!)
-      if (match.ok) commands.despawn(match.value.id)
+      if (match.ok) commands.despawn(match.value)
       commands.insert(target!, [Tag, {}])
     })
     let found = true

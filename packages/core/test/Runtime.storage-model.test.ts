@@ -463,46 +463,52 @@ const makeHarness = (debug: boolean) => {
       for (const op of plan.ops) {
         if (op.kind === "read") {
           const fl = queries.readLeft.get(op.id)
-          if (fl.ok) void fl.value.data.x.get()
+          if (fl.ok) void queries.readLeft.read(fl.value, "x")
           const fr = queries.readRight.get(op.id)
-          if (fr.ok) void fr.value.data.x.get()
+          if (fr.ok) void queries.readRight.read(fr.value, "x")
           const fw = queries.readWide.get(op.id)
-          if (fw.ok) void fw.value.data.v.get()
+          if (fw.ok) void queries.readWide.read(fw.value, "v")
           continue
         }
         if (op.kind === "cellWrite") {
-          const found = op.via === "left" ? queries.writeLeft.get(op.id) : queries.writeRight.get(op.id)
-          if (!found.ok) continue
-          const cell = found.value.data.x
-          const cur = cell.get()
-          const next = materializeCell(op.spec, cur)
-          if (op.mode === "set") cell.set(next)
-          else cell.update(() => next)
+          if (op.via === "left") {
+            const found = queries.writeLeft.get(op.id)
+            if (!found.ok) continue
+            const cur = queries.writeLeft.read(found.value, "x")
+            const next = materializeCell(op.spec, cur)
+            if (op.mode === "set") queries.writeLeft.write(found.value, "x", next)
+            else queries.writeLeft.update(found.value, "x", () => next)
+          } else {
+            const found = queries.writeRight.get(op.id)
+            if (!found.ok) continue
+            const cur = queries.writeRight.read(found.value, "x")
+            const next = materializeCell(op.spec, cur)
+            if (op.mode === "set") queries.writeRight.write(found.value, "x", next)
+            else queries.writeRight.update(found.value, "x", () => next)
+          }
           continue
         }
         if (op.kind === "wideWrite") {
           const found = queries.writeWide.get(op.id)
           if (!found.ok) continue
-          const cell = found.value.data.v
-          const cur = cell.get()
+          const cur = queries.writeWide.read(found.value, "v")
           const next = materializeWide(op.spec, cur)
-          if (op.mode === "set") cell.set(next)
-          else cell.update(() => next)
+          if (op.mode === "set") queries.writeWide.write(found.value, "v", next)
+          else queries.writeWide.update(found.value, "v", () => next)
           continue
         }
         if (op.kind === "optRecWrite") {
           const found = queries.writeOptRec.get(op.id)
           if (!found.ok) continue
-          const cell = found.value.data.v
-          const cur = cell.get()
+          const cur = queries.writeOptRec.read(found.value, "v")
           const next = materializeOptRec(op.spec, cur)
-          if (op.mode === "set") cell.set(next)
-          else if (op.mode === "update") cell.update(() => next)
+          if (op.mode === "set") queries.writeOptRec.write(found.value, "v", next)
+          else if (op.mode === "update") queries.writeOptRec.update(found.value, "v", () => next)
           else if (op.mode === "setRaw") {
-            const res = cell.setRaw(next)
+            const res = queries.writeOptRec.setRaw(found.value, "v", next)
             if (!res.ok) rawFailures++
           } else {
-            const res = cell.updateRaw(() => next)
+            const res = queries.writeOptRec.updateRaw(found.value, "v", () => next)
             if (!res.ok) rawFailures++
           }
           continue
@@ -510,20 +516,19 @@ const makeHarness = (debug: boolean) => {
         if (op.kind === "plainConstructedWrite") {
           const found = queries.writePlainC.get(op.id)
           if (!found.ok) continue
-          const cell = found.value.data.v
-          const cur = cell.get()
+          const cur = queries.writePlainC.read(found.value, "v")
           const next = materializeXY(op.spec, cur)
-          if (op.mode === "set") cell.set(next)
-          else if (op.mode === "update") cell.update(() => next)
+          if (op.mode === "set") queries.writePlainC.write(found.value, "v", next)
+          else if (op.mode === "update") queries.writePlainC.update(found.value, "v", () => next)
           else {
-            const res = cell.setRaw(next)
+            const res = queries.writePlainC.setRaw(found.value, "v", next)
             if (!res.ok) rawFailures++
           }
           continue
         }
         if (op.kind === "highSet") {
           const found = queries.writeHigh.get(op.id)
-          if (found.ok) found.value.data.h.set(op.value)
+          if (found.ok) queries.writeHigh.write(found.value, "h", op.value)
         }
       }
 
@@ -559,29 +564,29 @@ const makeHarness = (debug: boolean) => {
         }
         if (cmd.kind === "despawn") {
           const found = queries.holders.get(cmd.id)
-          if (found.ok) commands.despawn(found.value.id)
+          if (found.ok) commands.despawn(found.value)
           continue
         }
         const found = queries.everyone.get(cmd.id)
         if (!found.ok) continue
-        if (cmd.kind === "insertCell") commands.insert(found.value.id, [Cell, materializeCell(cmd.spec, undefined)])
-        else if (cmd.kind === "removeCell") commands.remove(found.value.id, Cell)
-        else if (cmd.kind === "insertWide") commands.insert(found.value.id, [WideVec, materializeWide(cmd.spec, undefined)])
-        else if (cmd.kind === "removeWide") commands.remove(found.value.id, WideVec)
+        if (cmd.kind === "insertCell") commands.insert(found.value, [Cell, materializeCell(cmd.spec, undefined)])
+        else if (cmd.kind === "removeCell") commands.remove(found.value, Cell)
+        else if (cmd.kind === "insertWide") commands.insert(found.value, [WideVec, materializeWide(cmd.spec, undefined)])
+        else if (cmd.kind === "removeWide") commands.remove(found.value, WideVec)
         else if (cmd.kind === "insertOptRec") {
           const val = cmd.value.vx !== undefined ? { x: cmd.value.x, y: cmd.value.y, vx: cmd.value.vx } : { x: cmd.value.x, y: cmd.value.y }
           if (cmd.raw) {
             const entry = Game.Command.entryRaw(OptRec, val)
-            if (entry.ok) commands.insert(found.value.id, entry.value)
+            if (entry.ok) commands.insert(found.value, entry.value)
           } else {
-            commands.insert(found.value.id, [OptRec, val])
+            commands.insert(found.value, [OptRec, val])
           }
-        } else if (cmd.kind === "removeOptRec") commands.remove(found.value.id, OptRec)
-        else if (cmd.kind === "insertHigh") commands.insert(found.value.id, [High, cmd.value])
-        else if (cmd.kind === "removeHigh") commands.remove(found.value.id, High)
+        } else if (cmd.kind === "removeOptRec") commands.remove(found.value, OptRec)
+        else if (cmd.kind === "insertHigh") commands.insert(found.value, [High, cmd.value])
+        else if (cmd.kind === "removeHigh") commands.remove(found.value, High)
         else if (cmd.kind === "toggleHighExcl") {
-          if (cmd.add) commands.insert(found.value.id, [HighExcl, {}])
-          else commands.remove(found.value.id, HighExcl)
+          if (cmd.add) commands.insert(found.value, [HighExcl, {}])
+          else commands.remove(found.value, HighExcl)
         }
       }
 
@@ -646,8 +651,8 @@ const makeHarness = (debug: boolean) => {
       keptBatchRead = () => batch.x[0]!
       const match = queries.left.get(batch.entities[0]!)
       if (match.ok) {
-        keptGet = () => match.value.data.x.get()
-        keptSet = (v) => match.value.data.x.set(v)
+        keptGet = () => queries.left.read(match.value, "x")
+        keptSet = (v) => queries.left.write(match.value, "x", v)
       }
     }
   })
@@ -659,8 +664,8 @@ const makeHarness = (debug: boolean) => {
     if (keptSet !== undefined) expect(() => keptSet!(cur)).toThrow(/was used after the run/)
     const match = queries.left.get(batch.entities[0]!)
     if (match.ok) {
-      keptGet = () => match.value.data.x.get()
-      keptSet = (v) => match.value.data.x.set(v)
+      keptGet = () => queries.left.read(match.value, "x")
+      keptSet = (v) => queries.left.write(match.value, "x", v)
     }
     keptBatchRead = () => batch.x[0]!
     batch.x[0] = cur

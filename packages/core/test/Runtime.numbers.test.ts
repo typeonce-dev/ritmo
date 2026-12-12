@@ -41,7 +41,7 @@ describe("number values", () => {
           const entity = entities[i]!
           results.push(queries.all.setRaw(entity, "speed", 4).ok, queries.all.setRaw(entity, "speed", Number.POSITIVE_INFINITY).ok)
           const match = queries.all.get(entity)
-          results.push(match.ok && match.value.data.speed.updateRaw((speed) => speed + 1).ok)
+          results.push(match.ok && queries.all.updateRaw(match.value, "speed", (speed) => speed + 1).ok)
         }
       }
     })

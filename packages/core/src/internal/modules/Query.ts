@@ -663,16 +663,6 @@ export type StructWriteColumns<T> = {
 }
 
 /**
- * The type of an entity state cell's `set`: the unchecked write, for an
- * entity state declared without `transitions`. For one declared with them
- * it is a message naming `transition`, so calling it does not compile.
- */
-export type UncheckedEntityStateCellWrite<States extends StateDefinitions, Transitions> =
-  { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> } extends Transitions
-    ? (value: ReadonlyValue<StateValueOf<States, StateName<States>>>) => void
-    : { readonly __fixMove__: "this entity state declares `transitions`: move it with transition({ from, to, data }), which checks the graph and the current state, or write external data with setRaw(raw)" }
-
-/**
  * The type of an entity state batch slot's `set`: the unchecked write, for an
  * entity state declared without `transitions`.
  */
@@ -680,26 +670,6 @@ export type UncheckedEntityStateBatchWrite<States extends StateDefinitions, Tran
   { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> } extends Transitions
     ? (index: number, value: ReadonlyValue<StateValueOf<States, StateName<States>>>) => void
     : { readonly __fixMove__: "this entity state declares `transitions`: move it with transition(index, { from, to, data }), which checks the graph and the current state, or write external data with setRaw(index, raw)" }
-
-/**
- * Write cell of an entity state component (`Descriptor.EntityState`) on a
- * single-entity match (`single()`, `singleOptional()`, `get(id)`).
- */
-export interface EntityStateCell<States extends StateDefinitions, Transitions>
-  extends ReadCell<StateValueOf<States, StateName<States>>>
-{
-  transition<const From extends keyof States & keyof Transitions & string, const To extends StateTargets<Transitions, From> & keyof States & string>(
-    move: { readonly from: From; readonly to: To } & StateMoveData<States, To>
-  ): Result.Result<void, EntityStateMismatchError<StateName<States>>>
-  update<const State extends keyof States & string, Next extends StateUpdateResult<States, State>>(
-    change: {
-      readonly state: State
-      readonly data: (current: ReadonlyValue<StateValueOf<States, State>>) => Next
-    } & StateExactFields<States, State, Next, "transition">
-  ): Result.Result<void, EntityStateMismatchError<StateName<States>>>
-  readonly set: UncheckedEntityStateCellWrite<States, Transitions>
-  setRaw(raw: StateEncodedOf<States>): Result.Result<void, SchemaIssues>
-}
 
 /**
  * Write column of an entity state component (`Descriptor.EntityState`) inside
@@ -723,17 +693,6 @@ export interface EntityStateBatchSlot<States extends StateDefinitions, Transitio
   readonly set: UncheckedEntityStateBatchWrite<States, Transitions>
   setRaw(index: number, raw: StateEncodedOf<States>): Result.Result<void, SchemaIssues>
 }
-
-/**
- * The write cell of one queried component descriptor on a single-entity match
- * (`single()`, `singleOptional()`, `get(id)`).
- */
-export type WriteCellOf<D extends ComponentDescriptor> =
-  D extends EntityStateDescriptor<string, infer States, infer Transitions>
-    ? EntityStateCell<States, Transitions extends undefined ? { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> } : Transitions>
-    : D extends import("../../Descriptor.ts").ConstructedDescriptor<"component", string, infer Value, infer Raw, infer Error>
-    ? ConstructedWriteCell<Value, Raw, Error, DescriptorName<D>>
-    : WriteCell<Descriptor.Value<D>, DescriptorName<D>>
 
 type BatchReadColumn<D extends ComponentDescriptor> =
   D extends import("../../Descriptor.ts").StructDescriptor
@@ -772,36 +731,26 @@ export type QueryBatch<S extends Schema.Any, Q extends Query.Any> = {
   readonly [K in keyof Q["selection"]]: BatchSlot<Q["selection"][K]>
 }
 
-/** The per-slot cells of a single-entity {@link QueryMatch}. */
-export type QueryMatchData<T extends Query.Any> = {
-  readonly [K in keyof T["selection"]]:
-    T["selection"][K] extends ReadAccess<infer D> ? ReadCell<Descriptor.Value<D>>
-    : T["selection"][K] extends OptionalReadAccess<infer D> ? ReadCell<Descriptor.Value<D>> | undefined
-    : T["selection"][K] extends WriteAccess<infer D> ? WriteCellOf<D>
-    : T["selection"][K] extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadCell<EntityId<S, Root>>
-    : T["selection"][K] extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadCell<EntityId<S, Root>> | undefined
-    : T["selection"][K] extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadCell<ReadonlyArray<EntityId<S, Root>>>
-    : T["selection"][K] extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadCell<ReadonlyArray<EntityId<S, Root>>> | undefined
-    : never
-}
+declare const queryMatchBrand: unique symbol
 
 /**
  * One resolved entity from `queries.x.single()`, `singleOptional()`, `get(id)`,
  * `children(...)`, or `descendants(...)`.
  *
- * `id` is the entity's proven id (goes directly to `commands` and `lookup`).
- * `data` exposes one cell per selection slot. Valid during the run that handed
- * it out.
+ * At runtime it is the numeric `EntityId` (zero allocations). At compile time
+ * it is a {@link QueryEntity} (goes directly to `commands`, `lookup`, and
+ * `Game.Entity.handle(...)`) branded with `Q`, unlocking `queries.x.read(match, slot)`,
+ * `write(...)`, `update(...)`, `transition(...)`, `setRaw(...)`, and `updateRaw(...)`.
+ *
+ * Valid only during the run that handed it out.
  */
-export interface QueryMatch<S extends Schema.Any, Q extends Query.Any> {
-  readonly id: QueryEntity<S, Q>
-  readonly data: QueryMatchData<Q>
-}
+export type QueryMatch<S extends Schema.Any, Q extends Query.Any> =
+  QueryEntity<S, Q> & { readonly [queryMatchBrand]: Q }
 
 /**
- * The proven entity identity type of a query (`batch.entities[i]`, `match.id`).
- * At runtime it is the numeric `EntityId`; at compile time it carries the
- * query's component and relation proofs for `commands`.
+ * The proven entity identity type of a query (`batch.entities[i]`, and every
+ * {@link QueryMatch}). At runtime it is the numeric `EntityId`; at compile time
+ * it carries the query's component and relation proofs for `commands`.
  */
 export type QueryEntity<S extends Schema.Any, Q extends Query.Any> =
   EntityRef<S, Query.Root<Q>, Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
@@ -809,7 +758,8 @@ export type QueryEntity<S extends Schema.Any, Q extends Query.Any> =
 /**
  * The plain values of one entity of a query: one field per entry of its
  * `selection`, each what that slot holds (`undefined` for an optional slot
- * whose entity lacks the component). What `queries.x.rows()` holds in `values`.
+ * whose entity lacks the component). What `queries.x.rows()` holds in `values`,
+ * and what `queries.x.read(match, slot)` returns.
  */
 export type QueryValues<T extends Query.Any> = {
   readonly [K in keyof T["selection"]]:
@@ -832,6 +782,58 @@ export interface QueryRow<S extends Schema.Any, Q extends Query.Any> {
   readonly values: QueryValues<Q>
 }
 
+/** Selection slot names that are writable on query `Q`. */
+export type WriteSlotName<Q extends Query.Any> = {
+  readonly [K in keyof Q["selection"] & string]:
+    Q["selection"][K] extends WriteAccess<any> ? K : never
+}[keyof Q["selection"] & string]
+
+/** Selection slot names that are writable non-EntityState components on query `Q`. */
+export type RegularWriteSlotName<Q extends Query.Any> = {
+  readonly [K in keyof Q["selection"] & string]:
+    Q["selection"][K] extends WriteAccess<infer D>
+      ? D extends EntityStateDescriptor<any, any, any> ? never : K
+      : never
+}[keyof Q["selection"] & string]
+
+/** Selection slot names that are writable `EntityState` components on query `Q`. */
+export type EntityStateWriteSlotName<Q extends Query.Any> = {
+  readonly [K in keyof Q["selection"] & string]:
+    Q["selection"][K] extends WriteAccess<infer D>
+      ? D extends EntityStateDescriptor<any, any, any> ? K : never
+      : never
+}[keyof Q["selection"] & string]
+
+/** Value accepted by `queries.x.write(match, slot, value)`. Rejects `EntityState` with `transitions`. */
+export type WriteSlotInput<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends WriteAccess<infer D>
+    ? D extends EntityStateDescriptor<string, infer States, infer Transitions>
+      ? Transitions extends undefined
+        ? ReadonlyValue<StateValueOf<States, StateName<States>>>
+        : { readonly __fixMove__: "this entity state declares `transitions`: move it with transition(match, slot, { from, to, data }), which checks the graph and the current state, or write external data with setRaw(match, slot, raw)" }
+      : ReadonlyValue<Descriptor.Value<D>>
+    : never
+
+/** Unwrapped value type of writable slot `K` on query `Q`. */
+export type WriteSlotValue<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends WriteAccess<infer D> ? Descriptor.Value<D> : never
+
+/** Descriptor name of writable slot `K` on query `Q`. */
+export type WriteSlotDescriptorName<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends WriteAccess<infer D> ? DescriptorName<D> : string
+
+/** State definitions of writable `EntityState` slot `K` on query `Q`. */
+export type EntityStateSlotStates<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends WriteAccess<EntityStateDescriptor<string, infer States, any>> ? States : never
+
+/** Transition table of writable `EntityState` slot `K` on query `Q`. */
+export type EntityStateSlotTransitions<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends WriteAccess<EntityStateDescriptor<string, infer States, infer Transitions>>
+    ? Transitions extends undefined
+      ? { readonly [State in StateName<States>]: ReadonlyArray<StateName<States>> }
+      : Transitions
+    : never
+
 /**
  * Selection slot names that are writable constructed components on query `Q`.
  */
@@ -839,6 +841,19 @@ export type ConstructedWriteSlotName<Q extends Query.Any> = {
   readonly [K in keyof Q["selection"] & string]:
     Q["selection"][K] extends WriteAccess<infer D>
       ? D extends import("../../Descriptor.ts").ConstructedDescriptor<"component", string, any, any, any> ? K : never
+      : never
+}[keyof Q["selection"] & string]
+
+/**
+ * Selection slot names that are writable constructed non-EntityState components
+ * on query `Q` (valid targets for `updateRaw`).
+ */
+export type ConstructedRegularWriteSlotName<Q extends Query.Any> = {
+  readonly [K in keyof Q["selection"] & string]:
+    Q["selection"][K] extends WriteAccess<infer D>
+      ? D extends EntityStateDescriptor<any, any, any>
+        ? never
+        : D extends import("../../Descriptor.ts").ConstructedDescriptor<"component", string, any, any, any> ? K : never
       : never
 }[keyof Q["selection"] & string]
 

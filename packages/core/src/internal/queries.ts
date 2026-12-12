@@ -108,8 +108,12 @@ interface QueryState {
   batchFactory: ((chunk: Chunk, cols: Int32Array, serial: number) => Record<string, unknown>) | undefined
   /** ONE shared monomorphic staged-batch factory per QueryState (zero Object.defineProperty per tick!). */
   stagedFactory: ((arch: Archetype, srcChunks: ReadonlyArray<Chunk>, srcRows: ReadonlyArray<number>, ids: ReadonlyArray<number>, serial: number, reuseRead: boolean) => Record<string, unknown>) | undefined
-  /** ONE shared prototype-backed MatchData constructor per QueryState (lazy cells, zero unused-slot allocs!). */
-  matchDataCtor: (new (id: number, chunk: Chunk, serial: number) => Record<string, unknown>) | undefined
+  /** Active run serial of the last resolved single-entity match (`depth === 1`). */
+  resolvedSerial: number
+  /** Resolved entity ids in the current run (populated in debug mode only). */
+  resolvedIds: Set<number> | undefined
+  /** Resolved `(serial, id)` pairs during nested runs (`depth > 1`). */
+  nestedResolved: Array<number> | undefined
   /** Precomputed slot -> physical start column index per archetype. */
   readonly archSlotCols: Map<Archetype, Int32Array>
   /** Cached slot readers for `rows()` per archetype. */
@@ -325,7 +329,9 @@ export const makeQueryEngine = (world: World) => {
       chunkBatchCache: new WeakMap(),
       batchFactory: undefined,
       stagedFactory: undefined,
-      matchDataCtor: undefined,
+      resolvedSerial: 0,
+      resolvedIds: undefined,
+      nestedResolved: undefined,
       archSlotCols: new Map(),
       archRowReaders: new Map(),
       activeSerial: 0,
@@ -1685,148 +1691,173 @@ export const makeQueryEngine = (world: World) => {
     return countFiltered(state, since, reverts)
   }
 
-  interface MatchDataSelf {
-    _id: number
-    _chunk: Chunk
-    _serial: number
+  const isDebug = world.freezesValues
+  const moved = Object.freeze(Result.success(undefined))
+  const nobody = Object.freeze(Result.success(undefined))
+
+  const slotDisplayName = (state: QueryState, slotName: string): string => {
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined) return slotName
+    if ("relation" in plan) return plan.mode === "readRelated" || plan.mode === "optionalRelated" ? plan.relation.relatedName : plan.relation.name
+    return world.nameAt(plan.ordinal)
   }
 
-  const getMatchDataCtor = (state: QueryState): new (id: number, chunk: Chunk, serial: number) => Record<string, unknown> => {
-    if (state.matchDataCtor !== undefined) return state.matchDataCtor
-    class MatchData {
-      _id: number
-      _chunk: Chunk
-      _serial: number
-      constructor(id: number, chunk: Chunk, serial: number) {
-        this._id = id
-        this._chunk = chunk
-        this._serial = serial
+  const recordResolved = (state: QueryState, id: number, serial: number): void => {
+    if (inv.depth === 1) {
+      if (state.resolvedSerial !== serial) {
+        state.resolvedSerial = serial
+        if (isDebug && state.resolvedIds !== undefined && state.resolvedIds.size > 0) state.resolvedIds.clear()
+        if (state.nestedResolved !== undefined && state.nestedResolved.length > 0) state.nestedResolved.length = 0
       }
-    }
-    const proto = MatchData.prototype as unknown as Record<string, unknown>
-    const slots = state.slots
-    for (let s = 0; s < slots.length; s++) {
-      const plan = slots[s]!
-      if (plan.mode === "read") {
-        const ord = plan.ordinal
-        if (plan.kind === COMP_SCALAR) {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return new Cells.MatchScalarReadCell(world, this._id, this._chunk, this._chunk.arch.compStartCol[ord]!, ord, this._serial)
-            }
-          })
-        } else {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return Cells.matchReadCell(world, this._id, ord, this._serial)
-            }
-          })
-        }
-      } else if (plan.mode === "optional") {
-        const ord = plan.ordinal
-        if (plan.kind === COMP_SCALAR) {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              const colIdx = this._chunk.arch.compStartCol[ord]!
-              return colIdx < 0
-                ? undefined
-                : new Cells.MatchScalarReadCell(world, this._id, this._chunk, colIdx, ord, this._serial)
-            }
-          })
-        } else {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return this._chunk.arch.ordToLocal[ord] === -1
-                ? undefined
-                : Cells.matchReadCell(world, this._id, ord, this._serial)
-            }
-          })
-        }
-      } else if (plan.mode === "write") {
-        const ord = plan.ordinal
-        const ctor = plan.constructor
-        const es = plan.entityState
-        if (es !== undefined && ctor !== undefined) {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return new Cells.MatchEntityStateCell(world, this._id, ord, this._serial, ctor, es)
-            }
-          })
-        } else if (ctor !== undefined) {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return new Cells.MatchConstructedWriteCell(world, this._id, ord, this._serial, ctor)
-            }
-          })
-        } else {
-          Object.defineProperty(proto, plan.slot, {
-            enumerable: true,
-            get(this: MatchDataSelf) {
-              return new Cells.MatchWriteCell(world, this._id, ord, this._serial)
-            }
-          })
-        }
+      if (isDebug) {
+        if (state.resolvedIds === undefined) state.resolvedIds = new Set()
+        state.resolvedIds.add(id)
       }
+      return
     }
-    const Ctor = MatchData as unknown as new (id: number, chunk: Chunk, serial: number) => Record<string, unknown>
-    state.matchDataCtor = Ctor
-    return Ctor
+    let nested = state.nestedResolved
+    if (nested === undefined) state.nestedResolved = nested = []
+    nested.push(serial, id)
   }
 
-  const makeMatch = (state: QueryState, id: number, chunk: Chunk, serial: number): { readonly id: number; readonly data: Record<string, unknown> } => {
-    if (!state.hasRelationSlots) {
-      const Ctor = state.matchDataCtor ?? getMatchDataCtor(state)
-      return { id: world.entityIdOf(id), data: new Ctor(id, chunk, serial) }
+  const checkResolved = (state: QueryState, id: number, slotName: string): void => {
+    const s = inv.serial
+    if (s === 0) Cells.staleRun(slotDisplayName(state, slotName))
+    if (inv.depth === 1) {
+      if (state.resolvedSerial !== s) Cells.staleRun(slotDisplayName(state, slotName))
+      if (isDebug && (state.resolvedIds === undefined || !state.resolvedIds.has(id))) {
+        Cells.staleRun(slotDisplayName(state, slotName))
+      }
+      return
     }
-    const data: Record<string, unknown> = {}
-    const slots = state.slots
-    const arch = chunk.arch
-    for (let s = 0; s < slots.length; s++) {
-      const plan = slots[s]!
-      switch (plan.mode) {
-        case "read":
-          data[plan.slot] = Cells.matchReadCell(world, id, plan.ordinal, serial)
-          break
-        case "optional":
-          data[plan.slot] = arch.ordToLocal[plan.ordinal] === -1
-            ? undefined
-            : Cells.matchReadCell(world, id, plan.ordinal, serial)
-          break
-        case "write":
-          data[plan.slot] = Cells.matchWriteCell(world, id, plan.ordinal, serial, plan.constructor, plan.entityState)
-          break
-        case "readRelation":
-        case "optionalRelation": {
-          const target = world.relationTarget(plan.relation, id)
-          if (plan.mode === "optionalRelation" && target === undefined) {
-            data[plan.slot] = undefined
-          } else {
-            data[plan.slot] = Cells.matchRelationCell(world, id, serial, plan.relation.name, plan.mode === "readRelation", (eid) => {
-              const found = world.relationTarget(plan.relation, eid)
-              return found === undefined ? undefined : world.entityIdOf(found)
-            })
-          }
-          break
-        }
-        case "readRelated":
-        case "optionalRelated": {
-          const sources = world.relatedSourceIds(plan.relation, id)
-          if (plan.mode === "optionalRelated" && sources.length === 0) {
-            data[plan.slot] = undefined
-          } else {
-            data[plan.slot] = Cells.matchRelationCell(world, id, serial, plan.relation.relatedName, plan.mode === "readRelated", (eid) => relatedOrNone(plan.relation, eid))
-          }
-          break
-        }
+    const nested = state.nestedResolved
+    if (nested !== undefined) {
+      for (let i = nested.length - 2; i >= 0; i -= 2) {
+        if (nested[i] === s && nested[i + 1] === id) return
       }
     }
-    return { id: world.entityIdOf(id), data }
+    Cells.staleRun(slotDisplayName(state, slotName))
+  }
+
+  const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    const chunk = world.chunkOf(id)
+    if (chunk === undefined) return Cells.staleEntity(world.nameAt(ordinal), false)
+    if (chunk.arch.ordToLocal[ordinal] === -1) return Cells.staleEntity(world.nameAt(ordinal), true)
+    return chunk
+  }
+
+  const readSlot = (state: QueryState, id: number, slotName: string): unknown => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined) throw new Error(`Unknown query slot: ${slotName}`)
+    if (plan.mode === "read" || plan.mode === "write") {
+      const chunk = resolveSlotChunk(id, plan.ordinal)
+      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    }
+    if (plan.mode === "optional") {
+      if (world.hasDirtyStaging()) world.flushDirtyStaging()
+      const chunk = world.chunkOf(id)
+      if (chunk === undefined) return Cells.staleEntity(world.nameAt(plan.ordinal), false)
+      if (chunk.arch.ordToLocal[plan.ordinal] === -1) return undefined
+      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    }
+    if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
+      if (!world.isLive(id)) Cells.staleEntity(plan.relation.name, false)
+      const target = world.relationTarget(plan.relation, id)
+      if (target === undefined) {
+        if (plan.mode === "readRelation") Cells.staleEntity(plan.relation.name, true)
+        return undefined
+      }
+      return world.entityIdOf(target)
+    }
+    if (!world.isLive(id)) Cells.staleEntity(plan.relation.relatedName, false)
+    const related = relatedOrNone(plan.relation, id)
+    if (related === undefined && plan.mode === "readRelated") Cells.staleEntity(plan.relation.relatedName, true)
+    return related
+  }
+
+  const writeSlot = (state: QueryState, id: number, slotName: string, value: unknown): void => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write") {
+      throw new Error(`write requires a writable slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    world.writeChunkValueInTx(chunk, world.rowOf(id), plan.ordinal, value)
+  }
+
+  const updateSlot = (state: QueryState, id: number, slotName: string, fnOrChange: unknown): unknown => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write") {
+      throw new Error(`update requires a writable slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const row = world.rowOf(id)
+    if (plan.entityState !== undefined) {
+      const req = fnOrChange as { readonly state: string; readonly data: (current: object) => object }
+      const current = world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string }
+      if (current._tag !== req.state) {
+        return Result.failure({
+          _tag: "EntityStateMismatch",
+          component: plan.entityState.component,
+          expected: req.state,
+          actual: current._tag
+        })
+      }
+      world.writeChunkValueInTx(chunk, row, plan.ordinal, { _tag: req.state, ...req.data(current) })
+      return moved
+    }
+    const current = world.readChunkValue(chunk, row, plan.ordinal)
+    const next = (fnOrChange as (cur: unknown) => unknown)(current)
+    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    return undefined
+  }
+
+  const transitionSlot = (
+    state: QueryState,
+    id: number,
+    slotName: string,
+    move: { readonly from: string; readonly to: string; readonly data?: object }
+  ): Result.Result<void, Cells.EntityStateMismatch> => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write" || plan.entityState === undefined) {
+      throw new Error(`transition requires a writable EntityState slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const row = world.rowOf(id)
+    const actual = (world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string })._tag
+    if (actual !== move.from) {
+      return Result.failure({
+        _tag: "EntityStateMismatch",
+        component: plan.entityState.component,
+        expected: move.from,
+        actual
+      })
+    }
+    const next = move.data === undefined
+      ? plan.entityState.empty.get(move.to) ?? { _tag: move.to }
+      : { _tag: move.to, ...move.data }
+    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    return moved
+  }
+
+  const updateRawSlot = (
+    state: QueryState,
+    id: number,
+    slotName: string,
+    fn: (current: unknown) => unknown
+  ): Result.Result<void, unknown> => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write" || plan.constructor === undefined) {
+      throw new Error(`updateRaw requires a writable constructed slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const current = world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    return Cells.validateAndWriteRaw(world, id, plan.ordinal, plan.constructor, fn(current))
   }
 
   const get = (
@@ -1834,7 +1865,7 @@ export const makeQueryEngine = (world: World) => {
     state: QueryState,
     since: number,
     reverts: Reverts | undefined
-  ): Result.Result<{ readonly id: number; readonly data: Record<string, unknown> }, Query.Query.LookupError> => {
+  ): Result.Result<number, Query.Query.LookupError> => {
     if (world.hasDirtyStaging()) world.flushDirtyStaging()
     const chunk = world.chunkOf(id)
     if (chunk === undefined) return Result.failure(Query.missingEntityError(id))
@@ -1845,14 +1876,16 @@ export const makeQueryEngine = (world: World) => {
     }
     const serial = inv.serial
     if (serial === 0) throw new Error("Query data requires a running system or inspector")
-    return Result.success(makeMatch(state, id, chunk, serial))
+    const eid = world.entityIdOf(id)
+    recordResolved(state, eid, serial)
+    return Result.success(eid)
   }
 
   const single = (
     state: QueryState,
     since: number,
     reverts: Reverts | undefined
-  ): Result.Result<{ readonly id: number; readonly data: Record<string, unknown> }, Query.Query.SingleError> => {
+  ): Result.Result<number, Query.Query.SingleError> => {
     if (world.hasDirtyStaging()) world.flushDirtyStaging()
     refreshArchetypes(state)
     const serial = inv.serial
@@ -1878,7 +1911,9 @@ export const makeQueryEngine = (world: World) => {
       }
       if (total === 0) return Result.failure(Query.noEntitiesError())
       if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
-      return Result.success(makeMatch(state, foundChunk!.ids[0]!, foundChunk!, serial))
+      const eid = world.entityIdOf(foundChunk!.ids[0]!)
+      recordResolved(state, eid, serial)
+      return Result.success(eid)
     }
     const groups = collectFilteredByArch(state, since, reverts)
     let total = 0
@@ -1886,16 +1921,16 @@ export const makeQueryEngine = (world: World) => {
     if (total === 0) return Result.failure(Query.noEntitiesError())
     if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
     const g = groups[0]!
-    return Result.success(makeMatch(state, g.ids[0]!, g.chunks[0]!, serial))
+    const eid = world.entityIdOf(g.ids[0]!)
+    recordResolved(state, eid, serial)
+    return Result.success(eid)
   }
-
-  const nobody = Object.freeze(Result.success(undefined))
 
   const singleOptional = (
     state: QueryState,
     since: number,
     reverts: Reverts | undefined
-  ): Result.Result<{ readonly id: number; readonly data: Record<string, unknown> } | undefined, Query.Query.MultipleEntitiesError> => {
+  ): Result.Result<number | undefined, Query.Query.MultipleEntitiesError> => {
     const res = single(state, since, reverts)
     if (res.ok) return res
     return res.error._tag === "NoEntities" ? nobody : Result.failure(res.error)
@@ -2253,13 +2288,84 @@ export const makeQueryEngine = (world: World) => {
 
   const bindQuery = (query: AnyQuery) => {
     const state = stateOf(query)
+    const slots = state.slots
+    const p0 = slots[0]
+    const p1 = slots[1]
+    const k0 = p0 !== undefined && !("relation" in p0) ? p0.slot : ""
+    const ord0 = p0 !== undefined && !("relation" in p0) ? p0.ordinal : -1
+    const p0Scalar = p0 !== undefined && !("relation" in p0) && p0.kind === COMP_SCALAR
+    const p0Opt = p0 !== undefined && p0.mode === "optional"
+    const p0WriteScalar = p0Scalar && p0.mode === "write" && p0.entityState === undefined
+    const k1 = p1 !== undefined && !("relation" in p1) ? p1.slot : ""
+    const ord1 = p1 !== undefined && !("relation" in p1) ? p1.ordinal : -1
+    const p1Scalar = p1 !== undefined && !("relation" in p1) && p1.kind === COMP_SCALAR
+    const p1Opt = p1 !== undefined && p1.mode === "optional"
+
+    const fastRead = (id: number, slot: string): unknown => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0Scalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord0]!
+            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (p0Opt) return undefined
+          }
+        } else if (slot === k1 && p1Scalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord1]!
+            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (p1Opt) return undefined
+          }
+        }
+      }
+      return readSlot(state, id, slot)
+    }
+
+    const fastWrite = (id: number, slot: string, value: unknown): void => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0WriteScalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
+            world.writeChunkValueInTx(ch, world.rowOf(id), ord0, value)
+            return
+          }
+        }
+      }
+      writeSlot(state, id, slot, value)
+    }
+
+    const fastUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0WriteScalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord0]!
+            if (colIdx >= 0) {
+              const row = world.rowOf(id)
+              const cur = ch.cols[colIdx]![row]
+              const next = (fnOrChange as (v: unknown) => unknown)(cur)
+              world.writeChunkValueInTx(ch, row, ord0, next)
+              return undefined
+            }
+          }
+        }
+      }
+      return updateSlot(state, id, slot, fnOrChange)
+    }
+
+    const transition = (
+      id: number,
+      slot: string,
+      move: { readonly from: string; readonly to: string; readonly data?: object }
+    ) => transitionSlot(state, id, slot, move)
+    const setRawBound = (id: number, slot: string, raw: unknown) => setRaw(id, state, slot, raw)
+    const updateRawBound = (id: number, slot: string, fn: (current: unknown) => unknown) => updateRawSlot(state, id, slot, fn)
+
     if (state.isDirect && state.simpleMask) {
-      const Ctor = getMatchDataCtor(state)
       const req0 = state.reqMask0
       const wo0 = state.withoutMask0
-      const fastGet = (
-        id: number
-      ): Result.Result<{ readonly id: number; readonly data: Record<string, unknown> }, Query.Query.LookupError> => {
+      const fastGet = (id: number): Result.Result<number, Query.Query.LookupError> => {
         if (world.hasDirtyStaging()) world.flushDirtyStaging()
         const chunk = world.chunkOf(id)
         if (chunk === undefined) return failGetMissing(id)
@@ -2267,16 +2373,26 @@ export const makeQueryEngine = (world: World) => {
         if ((m0 & req0) !== req0 || (m0 & wo0) !== 0) return failGetMismatch(id)
         const serial = inv.serial
         if (serial === 0) return failNoRun()
-        return { ok: true as const, value: { id: id as unknown as number, data: new Ctor(id, chunk, serial) } }
+        if (inv.depth === 1 && !isDebug) {
+          state.resolvedSerial = serial
+        } else {
+          recordResolved(state, id, serial)
+        }
+        return { ok: true as const, value: id }
       }
-      const fastSingle = (): Result.Result<{ readonly id: number; readonly data: Record<string, unknown> }, Query.Query.SingleError> => {
+      const fastSingle = (): Result.Result<number, Query.Query.SingleError> => {
         const serial = inv.serial
         if (serial === 0) return failNoRun()
         const found = findSingleChunk(state)
         if (typeof found === "number") return failSingleCount(found)
         const rawId = found.ids[0]!
         const id = rawId <= 0x3fffffff ? rawId | 0 : rawId
-        return { ok: true as const, value: { id, data: new Ctor(id, found, serial) } }
+        if (inv.depth === 1 && !isDebug) {
+          state.resolvedSerial = serial
+        } else {
+          recordResolved(state, id, serial)
+        }
+        return { ok: true as const, value: id }
       }
       return {
         each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts),
@@ -2288,7 +2404,12 @@ export const makeQueryEngine = (world: World) => {
           if (res.ok) return res
           return res.error._tag === "NoEntities" ? nobody : Result.failure(res.error)
         },
-        setRaw: (id: number, slot: string, raw: unknown) => setRaw(id, state, slot, raw)
+        read: fastRead,
+        write: fastWrite,
+        update: fastUpdate,
+        transition,
+        setRaw: setRawBound,
+        updateRaw: updateRawBound
       }
     }
     return {
@@ -2297,7 +2418,12 @@ export const makeQueryEngine = (world: World) => {
       get: (id: number, since: number, reverts: Reverts | undefined) => get(id, state, since, reverts),
       single: (since: number, reverts: Reverts | undefined) => single(state, since, reverts),
       singleOptional: (since: number, reverts: Reverts | undefined) => singleOptional(state, since, reverts),
-      setRaw: (id: number, slot: string, raw: unknown) => setRaw(id, state, slot, raw)
+      read: fastRead,
+      write: fastWrite,
+      update: fastUpdate,
+      transition,
+      setRaw: setRawBound,
+      updateRaw: updateRawBound
     }
   }
 

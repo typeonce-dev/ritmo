@@ -83,8 +83,8 @@ for (const debug of [false, true]) {
       const match = queries.all.single()
       if (!match.ok) throw new Error("missing")
       expiredBatch = () => batch.value[0]!
-      expiredCell = () => match.value.data.value.get()
-      return match.value.id
+      expiredCell = () => queries.all.read(match.value, "value")
+      return match.value
     })
     expect(first.inspect(Capture)).toBe(1)
     expect(() => expiredBatch!()).toThrow(/after the run/)
@@ -150,17 +150,17 @@ it("reuses a reservation after rewind without reviving a discarded reference", (
   const mark = runtime.checkpoint(frame)
   let abandoned: (() => number) | undefined
   const Probe = Game.Inspector("Sparse/BranchProbe", { queries: { all: All } }, ({ queries }) => {
+    if (abandoned !== undefined) {
+      expect(abandoned).toThrow(/after the run/)
+    }
     const rows = queries.all.rows()
     const targetId = rows[2]!.id
     const match = queries.all.get(targetId)
     if (!match.ok) throw new Error("missing")
-    if (abandoned !== undefined) {
-      expect(abandoned).toThrow(/after the run/)
-    }
-    abandoned = () => match.value.data.value.get()
-    const observed = [match.value.id, match.value.data.value.get()] as const
+    abandoned = () => queries.all.read(match.value, "value")
+    const observed = [match.value, queries.all.read(match.value, "value")] as const
     expect(runtime.rewind(mark).ok).toBe(true)
-    expect(() => match.value.data.value.get()).toThrow(/despawned/)
+    expect(() => queries.all.read(match.value, "value")).toThrow(/despawned/)
     return observed
   })
   for (value = 10; value <= 12; value++) {
@@ -229,7 +229,7 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   runtime.inspect(Game.Inspector("Sparse/After", { queries: { all: All } }, ({ queries }) => {
     const live = queries.all.get(first)
     expect(live.ok).toBe(true)
-    if (live.ok) expect(live.value.data.value.get()).toBe(1)
+    if (live.ok) expect(queries.all.read(live.value, "value")).toBe(1)
     expect(queries.all.get(expired)).toEqual({ ok: false, error: { _tag: "MissingEntity", entityId: 257 } })
   }))
 })

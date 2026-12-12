@@ -101,8 +101,8 @@ describe("Runtime relationships", () => {
           const ancestors = lookup.ancestors(childId, ChildOf)
 
           resources.summary.set([
-            rootChildren.ok ? rootChildren.value.data.children.get().length : -1,
-            childParent.ok ? childParent.value.data.parent.get() : -1,
+            rootChildren.ok ? queries.hasChildren.read(rootChildren.value, "children").length : -1,
+            childParent.ok ? queries.parents.read(childParent.value, "parent") : -1,
             descendants.ok ? descendants.value.length : -1,
             target.ok ? target.value : -1,
             ancestors.ok ? ancestors.value.length : -1
@@ -164,7 +164,7 @@ describe("Runtime relationships", () => {
           if (rootId) {
             const root = queries.named.get(rootId)
             if (root.ok) {
-              commands.despawn(root.value.id)
+              commands.despawn(root.value)
             }
           }
         }
@@ -360,7 +360,7 @@ describe("Runtime relationships", () => {
             [
               children.ok ? children.value.map((child) => String(child)).join(",") : children.error._tag,
               descendants.ok ? descendants.value.map((child) => String(child)).join(",") : descendants.error._tag,
-              fromQuery.ok ? fromQuery.value.data.children.get().map((child) => String(child)).join(",") : fromQuery.error._tag
+              fromQuery.ok ? queries.hasChildren.read(fromQuery.value, "children").map((child) => String(child)).join(",") : fromQuery.error._tag
             ].join("/")
           )
         }
@@ -441,10 +441,10 @@ describe("Runtime relationships", () => {
 
           resources.summary.set([
             children.ok
-              ? children.value.map((entity) => entity.data.name.get().value).join(",")
+              ? children.value.map((entity) => queries.named.read(entity, "name").value).join(",")
               : children.error._tag,
             descendants.ok
-              ? descendants.value.map((entity) => entity.data.name.get().value).join(",")
+              ? descendants.value.map((entity) => queries.named.read(entity, "name").value).join(",")
               : descendants.error._tag,
             missing.ok ? "ok" : missing.error._tag
           ].join("/"))
@@ -877,7 +877,7 @@ describe("Runtime relationships", () => {
         if (step === "despawn") {
           for (const id of [parentId!, targetId!]) {
             const entity = queries.named.get(id)
-            if (entity.ok) commands.despawn(entity.value.id)
+            if (entity.ok) commands.despawn(entity.value)
           }
         }
       }
@@ -946,7 +946,7 @@ describe("Runtime relationships", () => {
       { queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }, commands: Game.System.commands(Game.System.despawns(Name)) },
       ({ queries, commands }) => {
         const root = queries.named.get(rootId!)
-        if (root.ok) commands.despawn(root.value.id)
+        if (root.ok) commands.despawn(root.value)
       }
     )
     const remaining = Game.System(

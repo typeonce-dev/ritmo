@@ -646,7 +646,7 @@ type DespawnRejections<E, Despawns> =
       ? [Extract<Spawned, Names<Despawns>>] extends [never]
         ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
         : never
-      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or match.id`
+      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
 
 type DespawnAllowed<E, Despawns> =
   DespawnRejections<E, Despawns> extends infer Rejection extends string
@@ -787,7 +787,7 @@ type RemoveTargetRejections<S extends Schema.Any, Root, E> =
     ? never
     : E extends SpawnedId<S, Root, string>
       ? never
-      : "remove needs an entity from a query (pass entities[i] from each() or match.id) or the id spawn returned in this run, not a raw id"
+      : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
 
 type RemoveTargetAllowed<S extends Schema.Any, Root, E> =
   RemoveTargetRejections<S, Root, E> extends infer Rejection extends string

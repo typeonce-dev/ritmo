@@ -254,9 +254,9 @@ describe("Schema", () => {
             return
           }
 
-          expect(result.value.data.position.get()).type.toBe<QueryTypes.ReadonlyValue<{ x: number; y: number }>>()
-          result.value.data.position.set({ x: 0, y: 0 })
-          expect(result.value.data.velocity.get()).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
+          expect(queries.moving.read(result.value, "position")).type.toBe<QueryTypes.ReadonlyValue<{ x: number; y: number }>>()
+          queries.moving.write(result.value, "position", { x: 0, y: 0 })
+          expect(queries.moving.read(result.value, "velocity")).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
         }
     )
 
@@ -583,48 +583,48 @@ describe("Schema", () => {
 
           const single = queries.player.single()
           if (single.ok) {
-            single.value.data.position.get()
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-            single.value.data.velocity.get()
+            queries.player.read(single.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(single.value, "velocity")
           }
 
           const singleOptional = queries.player.singleOptional()
           if (singleOptional.ok && singleOptional.value) {
-            singleOptional.value.data.position.get()
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-            singleOptional.value.data.velocity.get()
+            queries.player.read(singleOptional.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(singleOptional.value, "velocity")
 
-            const handle = Game.Entity.handle(singleOptional.value.id, Position)
+            const handle = Game.Entity.handle(singleOptional.value, Position)
             const fromHandle = queries.player.get(handle)
             if (fromHandle.ok) {
-              fromHandle.value.data.position.get()
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-              fromHandle.value.data.velocity.get()
+              queries.player.read(fromHandle.value, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(fromHandle.value, "velocity")
             }
           }
 
           const direct = queries.player.get(entityId)
           if (direct.ok) {
-            direct.value.data.position.get()
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-            direct.value.data.velocity.get()
+            queries.player.read(direct.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(direct.value, "velocity")
           }
 
           const children = queries.player.children(entityId, ChildOf)
           if (children.ok) {
             for (const child of children.value) {
-              child.data.position.get()
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-              child.data.velocity.get()
+              queries.player.read(child, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(child, "velocity")
             }
           }
 
           const descendants = queries.player.descendants(entityId, ChildOf, { order: "depth" })
           if (descendants.ok) {
             for (const descendant of descendants.value) {
-              descendant.data.position.get()
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryMatchData<QuerySpec<{ readonly position
-              descendant.data.velocity.get()
+              queries.player.read(descendant, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(descendant, "velocity")
             }
           }
         }
@@ -717,8 +717,8 @@ describe("Schema", () => {
     }, ({ queries, lookup }) => {
       const read = queries.readers.get(entityId)
       if (read.ok) {
-        // @ts-expect-error Property 'set' does not exist on type 'ReadCell<number>'
-        read.value.data.hp.set(0)
+        // @ts-expect-error Argument of type '"hp"' is not assignable to parameter of type 'never'
+        queries.readers.write(read.value, "hp", 0)
       }
       // @ts-expect-error Property 'get' does not exist on type 'LookupApi
       lookup.get(entityId, Game.Query({ selection: { hp: Game.Query.write(Hp) } }))

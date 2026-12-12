@@ -148,7 +148,7 @@ describe("Runtime query and lookup", () => {
         {
           const result = queries.positions.singleOptional()
           resources.lastError.set(result.ok ? "" : result.error._tag)
-          resources.lastX.set(result.ok && result.value ? result.value.data.position.get().x : -1)
+          resources.lastX.set(result.ok && result.value ? queries.positions.read(result.value, "position").x : -1)
         }
     )
 
@@ -197,11 +197,11 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          result.value.data.position.update((position) => ({
+          queries.positions.update(result.value, "position", (position) => ({
             ...position,
             x: position.x + 1
           }))
-          resources.lastX.set(result.value.data.position.get().x)
+          resources.lastX.set(queries.positions.read(result.value, "position").x)
         }
     )
 
@@ -417,8 +417,8 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastError.set(result.value.data.velocity !== undefined ? "Present" : "Missing")
-          resources.lastX.set(result.value.data.position.get().x)
+          resources.lastError.set(queries.positioned.read(result.value, "velocity") !== undefined ? "Present" : "Missing")
+          resources.lastX.set(queries.positioned.read(result.value, "position").x)
         }
     )
 
@@ -475,7 +475,7 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastX.set(result.value.data.position.get().x)
+          resources.lastX.set(queries.positions.read(result.value, "position").x)
           resources.lastError.set("")
         }
     )
@@ -499,7 +499,7 @@ describe("Runtime query and lookup", () => {
           }
           const result = queries.positions.get(currentHandle)
           if (result.ok) {
-            commands.despawn(result.value.id)
+            commands.despawn(result.value)
           }
         }
     )
@@ -591,7 +591,7 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastX.set(resourceResult.value.data.position.get().x + eventResult.value.data.position.get().x)
+          resources.lastX.set(queries.positions.read(resourceResult.value, "position").x + queries.positions.read(eventResult.value, "position").x)
           resources.lastError.set("")
         }
     )
@@ -613,7 +613,7 @@ describe("Runtime query and lookup", () => {
           if (spawnedTarget) {
             const target = queries.positions.get(spawnedTarget)
             if (target.ok) {
-              commands.despawn(target.value.id)
+              commands.despawn(target.value)
             }
           }
         }

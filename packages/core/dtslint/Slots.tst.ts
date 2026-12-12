@@ -2,7 +2,7 @@ import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type { SpawnedId } from "@typeonce/ritmo/Command"
 import type { EntityId } from "@typeonce/ritmo/Entity"
-import type { Query, QueryMatch, ReadCell, ReadonlyColumn } from "@typeonce/ritmo/Query"
+import type { Query, QueryMatch, ReadonlyColumn } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Cells/Position")
@@ -36,12 +36,14 @@ describe("query slots", () => {
       }
       const one = queries.items.single()
       if (one.ok) {
-        expect(one.value.data.position).type.not.toHaveProperty("set")
+        expect(queries.items.read(one.value, "position")).type.toBe<{ readonly x: number; readonly y: number }>()
+        // @ts-expect-error Argument of type '"position"' is not assignable to parameter of type 'never'
+        queries.items.write(one.value, "position", { x: 1, y: 2 })
       }
     })
   })
 
-  it("write columns and cells take the component's value; constructed ones also validate raw input", () => {
+  it("write columns and handle writes take the component's value; constructed ones also validate raw input", () => {
     Game.System("Cells/Write", {
       queries: {
         items: Game.Query({ selection: { health: Game.Query.write(Health), safe: Game.Query.write(Safe), label: Game.Query.write(Label) } })
@@ -67,20 +69,24 @@ describe("query slots", () => {
       }
       const one = queries.items.single()
       if (one.ok) {
-        const { data } = one.value
-        expect(data.health.set).type.toBeCallableWith(3)
-        expect(data.health.set).type.not.toBeCallableWith("3")
-        expect(data.health.update).type.toBeCallableWith((health: number) => health + 1)
-        expect(data.health).type.not.toHaveProperty("setRaw")
-        expect(data.safe.setRaw({ x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
-        expect(data.safe.set).type.not.toBeCallableWith({ x: 1, y: 2 })
-        expect(data.label.setRaw).type.toBeCallableWith("name")
-        expect(data.label.setRaw).type.not.toBeCallableWith(1)
+        const match = one.value
+        expect(queries.items.write(match, "health", 3)).type.toBe<void>()
+        // @ts-expect-error Argument of type 'string' is not assignable to parameter of type 'number'
+        queries.items.write(match, "health", "3")
+        expect(queries.items.update(match, "health", (health) => health + 1)).type.toBe<void>()
+        // @ts-expect-error Argument of type '"health"' is not assignable to parameter of type 'ConstructedWriteSlotName<
+        queries.items.setRaw(match, "health", 3)
+        expect(queries.items.setRaw(match, "safe", { x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        // @ts-expect-error Property '__publicBrand' is missing
+        queries.items.write(match, "safe", { x: 1, y: 2 })
+        expect(queries.items.setRaw(match, "label", "name")).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        // @ts-expect-error Argument of type 'number' is not assignable to parameter of type 'string'
+        queries.items.setRaw(match, "label", 1)
       }
     })
   })
 
-  it("optional columns and cells may be undefined and must be narrowed", () => {
+  it("optional columns and reads may be undefined and must be narrowed", () => {
     Game.System("Cells/Optional", {
       queries: { items: Game.Query({ selection: { health: Game.Query.optional(Health) } }) }
     }, ({ queries }) => {
@@ -96,12 +102,12 @@ describe("query slots", () => {
       }
       const one = queries.items.single()
       if (one.ok) {
-        expect(one.value.data.health).type.toBe<ReadCell<number> | undefined>()
-        // @ts-expect-error 'one.value.data.health' is possibly 'undefined'
-        one.value.data.health.get()
-        if (one.value.data.health !== undefined) {
-          expect(one.value.data.health).type.not.toHaveProperty("set")
-        }
+        const current = queries.items.read(one.value, "health")
+        expect(current).type.toBe<number | undefined>()
+        // @ts-expect-error 'current' is possibly 'undefined'
+        const _sum: number = current + 1
+        // @ts-expect-error Argument of type '"health"' is not assignable to parameter of type 'never'
+        queries.items.write(one.value, "health", 1)
       }
     })
   })
@@ -195,11 +201,11 @@ describe("writes take what reads return", () => {
       }
       const single = queries.bags.single()
       if (single.ok) {
-        const read = single.value.data.bag.get()
-        single.value.data.bag.set(read)
-        single.value.data.bag.update((current) => current)
+        const read = queries.bags.read(single.value, "bag")
+        queries.bags.write(single.value, "bag", read)
+        queries.bags.update(single.value, "bag", (current) => current)
         // @ts-expect-error Type 'string' is not assignable to type 'number'
-        single.value.data.bag.set({ items: ["a"] })
+        queries.bags.write(single.value, "bag", { items: ["a"] })
       }
       for (const hit of events.read.all()) events.write.emit(hit)
     })

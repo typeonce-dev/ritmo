@@ -181,7 +181,7 @@ const Fly = Game.System("Netcode/Fly", {
       position[i] = next
       shot[i] = { ...current, vx: current.vx * slow, vy: current.vy * slow, life: current.life - 1 }
       const owner = queries.players.get(current.owner)
-      const seat = owner.ok ? owner.value.data.player.get().seat : -1
+      const seat = owner.ok ? queries.players.read(owner.value, "player").seat : -1
       hitCheck: for (const pBatch of playerBatches) {
         for (let j = 0; j < pBatch.count; j++) {
           const other = pBatch.player[j]!.seat

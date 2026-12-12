@@ -106,11 +106,11 @@ describe("declared commands", () => {
           const entity = entities[i]!
           commands.remove(entity, Turned)
           const raw: Id = entity
-          // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or match.id)
+          // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single())
           commands.remove(raw, Turned)
         }
       }
-      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or match.id)
+      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single())
       commands.remove(id, Turned)
     })
   })
@@ -129,7 +129,7 @@ describe("declared commands", () => {
           // @ts-expect-error despawn needs an entity from a query proving Perms/Enemy (declared in despawns)
           commands.despawn(entity)
           const raw: Id = entity
-          // @ts-expect-error not a raw id: pass entities[i] from each() or match.id
+          // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
           commands.despawn(raw)
         }
       }
@@ -167,7 +167,7 @@ describe("declared commands", () => {
       // @ts-expect-error despawn needs an entity spawned with Perms/Enemy (declared in despawns)
       commands.despawn(maybe)
       const stored: Id = enemy
-      // @ts-expect-error not a raw id: pass entities[i] from each() or match.id
+      // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
       commands.despawn(stored)
     })
   })

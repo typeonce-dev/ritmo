@@ -2,11 +2,32 @@
  * Implementation of the public `System` module. `src/System.ts` re-exports
  * its types, and only the values that have no `Game.*` twin.
  */
-import type { Descriptor } from "../../Descriptor.ts"
+import type { Descriptor, StateName, StateValueOf } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import * as Machine from "./Machine.ts"
 import type * as Relation from "./Relation.ts"
-import type { ConstructedWriteError, ConstructedWriteRaw, ConstructedWriteSlotName, Query, QueryBatch, QueryEntity, QueryMatch, QueryRow } from "./Query.ts"
+import type {
+  ConstructedRegularWriteSlotName,
+  ConstructedWriteError,
+  ConstructedWriteRaw,
+  ConstructedWriteSlotName,
+  EntityStateMismatchError,
+  EntityStateSlotStates,
+  EntityStateSlotTransitions,
+  EntityStateWriteSlotName,
+  ExactUpdate,
+  Query,
+  QueryBatch,
+  QueryEntity,
+  QueryMatch,
+  QueryRow,
+  QueryValues,
+  RegularWriteSlotName,
+  WriteSlotDescriptorName,
+  WriteSlotInput,
+  WriteSlotName,
+  WriteSlotValue
+} from "./Query.ts"
 import type { ConstructedWriteCell, ReadCell, ReadonlyValue, StateExactFields, StateMoveData, StateTargets, StateUpdateResult, WriteCell } from "./Query.ts"
 import * as Requirement from "../../Requirement.ts"
 import type * as Result from "../../Result.ts"
@@ -973,6 +994,69 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   /** Total number of entities currently matching this query. */
   count(): number
   /**
+   * Reads one selected slot of an entity resolved by `get(id)`, `single()`,
+   * `singleOptional()`, `children(...)`, or `descendants(...)`.
+   *
+   * Zero-allocation single-entity read. Inside `each()`, read the batch's
+   * columns directly instead.
+   */
+  read<const K extends keyof Q["selection"] & string>(
+    entity: QueryMatch<S, Q>,
+    slot: K
+  ): QueryValues<Q>[K]
+  /**
+   * Replaces a writable slot on one resolved match (`get(id)`, `single()`,
+   * `singleOptional()`, `children(...)`, or `descendants(...)`).
+   *
+   * Rejects `Descriptor.EntityState` components that declare `transitions`
+   * (use `transition(...)` or `setRaw(...)`).
+   */
+  write<const K extends WriteSlotName<Q>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    value: WriteSlotInput<Q, K>
+  ): void
+  /**
+   * Updates a writable slot on one resolved match from its current value.
+   * Rejects callbacks returning fields the value does not have (`ExactUpdate`).
+   */
+  update<const K extends RegularWriteSlotName<Q>, const Next extends ReadonlyValue<WriteSlotValue<Q, K>>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<WriteSlotValue<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
+  ): void
+  /**
+   * Updates the fields of the current state on a writable `EntityState` slot
+   * without leaving that state; returns `EntityStateMismatch` if the entity is
+   * in a different state.
+   */
+  update<
+    const K extends EntityStateWriteSlotName<Q>,
+    const State extends keyof EntityStateSlotStates<Q, K> & string,
+    const Next extends StateUpdateResult<EntityStateSlotStates<Q, K>, State>
+  >(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    change: {
+      readonly state: State
+      readonly data: (current: ReadonlyValue<StateValueOf<EntityStateSlotStates<Q, K>, State>>) => Next
+    } & StateExactFields<EntityStateSlotStates<Q, K>, State, Next, "transition">
+  ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
+  /**
+   * Moves a writable `EntityState` slot from `move.from` to `move.to` along its
+   * declared transition graph, returning `EntityStateMismatch` if the entity is
+   * in another state.
+   */
+  transition<
+    const K extends EntityStateWriteSlotName<Q>,
+    const From extends keyof EntityStateSlotStates<Q, K> & keyof EntityStateSlotTransitions<Q, K> & string,
+    const To extends StateTargets<EntityStateSlotTransitions<Q, K>, From> & keyof EntityStateSlotStates<Q, K> & string
+  >(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    move: { readonly from: From; readonly to: To } & StateMoveData<EntityStateSlotStates<Q, K>, To>
+  ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
+  /**
    * Validates raw input for a writable constructed component slot on one
    * matching entity and writes it only on success.
    */
@@ -980,6 +1064,15 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
     entity: QueryEntity<S, Q>,
     slot: K,
     raw: ConstructedWriteRaw<Q, K>
+  ): Result.Result<void, ConstructedWriteError<Q, K>>
+  /**
+   * Derives raw input for a writable constructed component slot from its
+   * current value on one resolved match, validates it, and writes only on success.
+   */
+  updateRaw<const K extends ConstructedRegularWriteSlotName<Q>, const Next extends ConstructedWriteRaw<Q, K>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<ConstructedWriteRaw<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
   ): Result.Result<void, ConstructedWriteError<Q, K>>
   /**
    * Returns the one match when zero or one entity satisfies the query.

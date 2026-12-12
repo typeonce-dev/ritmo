@@ -54,17 +54,17 @@ describe("column batch updates", () => {
     const Move = Game.System("Data/Integrate", { queries: { h: Healths } }, ({ queries: { h } }) => {
       const firstId = nthEntity(h.each(), 1)
       const borrowed = borrow ? h.get(firstId) : undefined
-      if (borrowed?.ok) expect(borrowed.value.data.health.get()).toBe(1)
+      if (borrowed?.ok) expect(h.read(borrowed.value, "health")).toBe(1)
       for (const { count, health } of h.each()) {
         for (let i = 0; i < count; i++) health[i] = health[i]! + health[i]! * -0.25
       }
       const looked = borrowed?.ok ? borrowed : h.get(firstId)
-      expect(looked.ok && looked.value.data.health.get()).toBe(0.75)
+      expect(looked.ok && h.read(looked.value, "health")).toBe(0.75)
       for (const { count, health } of h.each()) {
         for (let i = 0; i < count; i++) health[i] = health[i]! + health[i]!
       }
       const afterSecond = h.get(firstId)
-      expect(afterSecond.ok && afterSecond.value.data.health.get()).toBe(1.5)
+      expect(afterSecond.ok && h.read(afterSecond.value, "health")).toBe(1.5)
     })
     const schedule = Game.Schedule(Move)
     for (borrow of [false, true]) {
@@ -99,7 +99,7 @@ describe("column batch updates", () => {
       const firstId = nthEntity(h.each(), 0)
       const firstMatch = h.get(firstId)
       if (!firstMatch.ok) throw new Error("missing first")
-      firstMatch.value.data.health.set(1000)
+      h.write(firstMatch.value, "health", 1000)
       for (const { count, health } of h.each()) {
         for (let i = 0; i < count; i++) {
           const a = health[i]!
@@ -108,7 +108,7 @@ describe("column batch updates", () => {
         }
       }
       const midMatch = h.get(nthEntity(h.each(), 300))
-      expect(midMatch.ok && midMatch.value.data.health.get()).toBe(600)
+      expect(midMatch.ok && h.read(midMatch.value, "health")).toBe(600)
       for (const { count, position } of p.each()) {
         for (let i = 0; i < count; i++) {
           const a = position[i]!
@@ -141,7 +141,7 @@ describe("column batch updates", () => {
         for (let i = 0; i < count; i++) {
           if (calls++ === 10) {
             const found = q.get(target15)
-            if (found.ok) found.value.data.m.set({ n: 99 })
+            if (found.ok) q.write(found.value, "m", { n: 99 })
           }
           const curM = m[i]!
           h[i] = h[i]! + (typeof curM === "number" ? curM : curM.n)
@@ -241,7 +241,7 @@ describe("a query's batches and matches", () => {
         }
       }
       const match = queries.p.get(nthEntity(queries.p.each(), 300))
-      if (match.ok) positions.push(match.value.data.position.get().x)
+      if (match.ok) positions.push(queries.p.read(match.value, "position").x)
     }))).ok).toBe(true)
     expect(runtime.inspect(Everyone)).toEqual(seeded.map((i) => i + 1))
     expect(positions).toEqual([301])
@@ -300,8 +300,8 @@ describe("a query's batches and matches", () => {
       const batches = queries.h.each()
       const first = queries.h.get(nthEntity(batches, 0))
       const mid = queries.h.get(nthEntity(batches, 300))
-      if (first.ok) first.value.data.health.set(1000)
-      if (mid.ok) mid.value.data.health.set(1000)
+      if (first.ok) queries.h.write(first.value, "health", 1000)
+      if (mid.ok) queries.h.write(mid.value, "health", 1000)
     })
     runtime.tick(Game.Schedule(Same, Reader))
     runtime.tick(Game.Schedule(AndBack, Reader))
@@ -322,9 +322,9 @@ describe("a query's batches and matches", () => {
     })))
     const first: Array<unknown> = []
     runtime.tick(Game.Schedule(Game.System("Data/ReadKept", { queries: { h: Healths } }, ({ queries }) => {
+      expect(() => queries.h.read(keptMatch!, "health")).toThrow(/was used after the run that handed it out/)
       const resolved = queries.h.get(keptId!)
-      first.push(resolved.ok ? resolved.value.data.health.get() : resolved.error)
-      expect(() => keptMatch!.data.health.get()).toThrow(/was used after the run that handed it out/)
+      first.push(resolved.ok ? queries.h.read(resolved.value, "health") : resolved.error)
     })))
     expect(first).toEqual([5])
     expect(runtime.tick(Game.Schedule(
@@ -333,7 +333,7 @@ describe("a query's batches and matches", () => {
         commands: Game.System.commands(Game.System.despawns(Health))
       }, ({ queries, commands }) => {
         const target = queries.h.get(keptId!)
-        if (target.ok) commands.despawn(target.value.id)
+        if (target.ok) commands.despawn(target.value)
       }),
       Game.Schedule.applyDeferred(),
       Game.System("Data/Respawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
@@ -410,12 +410,12 @@ describe("a query's batches and matches", () => {
       for (let i = 0; i < 10; i++) {
         const dst = queries.h.get(nthEntity(hBatches, i))
         const src = queries.h.get(nthEntity(hBatches, i + 300))
-        if (dst.ok && src.ok) dst.value.data.health.set(src.value.data.health.get() + 10_000)
+        if (dst.ok && src.ok) queries.h.write(dst.value, "health", queries.h.read(src.value, "health") + 10_000)
       }
       for (let i = 0; i < 10; i++) {
         const dst = queries.p.get(nthEntity(pBatches, i))
         const src = queries.p.get(nthEntity(pBatches, i + 300))
-        if (dst.ok && src.ok) dst.value.data.position.set({ x: src.value.data.position.get().x + 10_000, y: 0 })
+        if (dst.ok && src.ok) queries.p.write(dst.value, "position", { x: queries.p.read(src.value, "position").x + 10_000, y: 0 })
       }
     }))).ok).toBe(true)
     const expected = seeded.map((i) => i < 10 ? i + 10_300 : i)
@@ -434,7 +434,7 @@ describe("a query's batches and matches", () => {
       for (let i = 0; i < 10; i++) {
         const dst = queries.h.get(nthEntity(batches, i))
         const src = queries.h.get(nthEntity(batches, i + 300))
-        if (dst.ok && src.ok) dst.value.data.health.set(src.value.data.health.get() + 1)
+        if (dst.ok && src.ok) queries.h.write(dst.value, "health", queries.h.read(src.value, "health") + 1)
       }
       return Result.failure("Nope" as const)
     })
@@ -450,7 +450,7 @@ describe("a query's batches and matches", () => {
       const batches = queries.h.each()
       const dst = queries.h.get(nthEntity(batches, 0))
       const src = queries.h.get(nthEntity(batches, 300))
-      if (dst.ok && src.ok) dst.value.data.health.set(src.value.data.health.get() + 10_000)
+      if (dst.ok && src.ok) queries.h.write(dst.value, "health", queries.h.read(src.value, "health") + 10_000)
     })
     runtime.tick(Game.Schedule(Chase, Reader))
     expect(counts).toEqual([[10_300]])
@@ -473,7 +473,7 @@ describe("a query's batches and matches", () => {
     // Reacquiring the same query in another system must never revive the kept batch or match.
     expect(runtime.tick(Game.Schedule(Keep, Game.System("Data/UseKept", { queries: { p: Positions } }, ({ queries }) => {
       expect(() => { keptBatch!.position[0] = { x: -1, y: -1 } }).toThrow(/was used after the run that handed it out/)
-      expect(() => keptMatch!.data.position.set({ x: -1, y: -1 })).toThrow(/was used after the run that handed it out/)
+      expect(() => queries.p.write(keptMatch!, "position", { x: -1, y: -1 })).toThrow(/was used after the run that handed it out/)
       expect(queries.p.each()[0]!.position[0]).toEqual({ x: 0, y: 0 })
     }))).ok).toBe(true)
     // Not handed out in this run: it must fail, not write through the chunk it remembers.
@@ -556,7 +556,7 @@ describe("a query's batches and matches", () => {
     let lookupResult: unknown
     runtime.tick(Game.Schedule(Game.System("Data/UseForeign", { queries: { h: Healths } }, ({ queries }) => {
       lookupResult = queries.h.get(foreignId!)
-      expect(() => foreignMatch!.data.health.get()).toThrow(/was used after the run that handed it out/)
+      expect(() => queries.h.read(foreignMatch!, "health")).toThrow(/was used after the run that handed it out/)
     })))
     expect(lookupResult).toEqual(Result.failure({ _tag: "MissingEntity", entityId: foreignId }))
   })

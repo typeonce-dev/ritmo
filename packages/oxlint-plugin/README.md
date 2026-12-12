@@ -82,14 +82,14 @@ const started = performance.now()
 | [`no-brand-cast`](#ritmono-brand-cast) | simulation | `raw as UserId`, `1 as Random.State` | the schema or constructor that brands it |
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
 | [`no-module-state-in-simulation`](#ritmono-module-state-in-simulation) | simulation | mutating module-level or closed-over variables inside `Game.System` / `Game.Inspector` | components, resources, `local`, or reading `Checkpoint.rewindable`'s `.current` fresh each run |
-| [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
+| [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `write`, `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
 | [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` batches, or a `Game.Inspector` |
 | [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
 | [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
 | [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Game.StateMachine` or `Game.EntityScope` values with the same literal name in one scope | give each state machine and entity scope a unique name |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `batch.state.transition(i, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
-| [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.match = queries.x.get(id).value` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
+| [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.col = batch.position` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
 | [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
 | [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
@@ -305,7 +305,7 @@ Catches assignments (`=`, `+=`, ...), `++`/`--`, and mutating collection methods
 
 ### `ritmo/no-mutate-after-write`
 
-Once a value is passed to `set`, `setRaw`, `emit`, or a `commands.spawn` / `commands.insert` entry, the world owns it. Mutating the same object or array in place afterwards bypasses change detection and rollback, and throws a `TypeError` on a debug runtime (which freezes written values).
+Once a value is passed to `write`, `set`, `setRaw`, `emit`, a column write, or a `commands.spawn` / `commands.insert` entry, the world owns it. Mutating the same object or array in place afterwards bypasses change detection and rollback, and throws a `TypeError` on a debug runtime (which freezes written values).
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
@@ -318,7 +318,7 @@ batch.pos[i] = { x: 1, y: 2 }
 batch.pos[i] = { x: 3, y: 2 }
 ```
 
-Catches property/element assignments, `++`/`--`, and mutating array/map/set methods on a local variable inside a `Game.System` or `Game.Inspector` after that variable was passed to `set`, `setRaw`, `emit`, `commands.spawn`, or `commands.insert` (until the variable is reassigned to a new value).
+Catches property/element assignments, `++`/`--`, and mutating array/map/set methods on a local variable inside a `Game.System` or `Game.Inspector` after that variable was passed to `write`, `set`, `setRaw`, `emit`, a column write, `commands.spawn`, or `commands.insert` (until the variable is reassigned to a new value).
 
 ### `ritmo/no-rows-in-system`
 
@@ -457,21 +457,21 @@ Not reported: a value nothing in the file shows to be a state, such as a plain v
 
 ### `ritmo/no-kept-query-values`
 
-A batch from `queries.x.each()`, its columns, and a match from `queries.x.get(id)` / `single()` live for one run. Kept past it, reading them throws in the next run. The rule reports a batch, column, or match stored in `local` state (directly, in a field or element of a literal, pushed or set into a collection there, merged in with `Object.assign(local, ...)`, or captured by a closure stored there) or in a variable declared outside the system's function: the callback of `Game.System` or `Game.Inspector`, or a function of the same file passed to one by name (`Game.System(name, spec, run)`).
+A batch from `queries.x.each()` and its columns point into live chunk storage for one run. Kept past it, reading them throws or goes stale in later runs. The rule reports a batch or column stored in `local` state (directly, in a field or element of a literal, pushed or set into a collection there, merged in with `Object.assign(local, ...)`, or captured by a closure stored there) or in a variable declared outside the system's function: the callback of `Game.System` or `Game.Inspector`, or a function of the same file passed to one by name (`Game.System(name, spec, run)`).
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
 local.batch = queries.targets.each()[0]            // reported
-local.match = queries.targets.single()             // reported
+local.positions = batch.position                   // reported
 
 // instead
 local.target ??= queries.targets.each()[0]?.entities[0]
 const found = local.target === undefined ? undefined : queries.targets.get(local.target)
-if (found?.ok) aimAt(found.value.data.position.get())
+if (found?.ok) aimAt(queries.targets.read(found.value, "position"))
 local.rows = queries.targets.rows()                // plain values, safe to keep
 ```
 
-Ids (`batch.entities[i]!`, `match.id`), values read from columns (`batch.position[i]!`), and rows are not reported, nor are variables of the run itself (`let best` in the system's body). A value handed to a service (`services.cache.remember(x)`) is not judged: the rule cannot see what the service keeps.
+Ids (`batch.entities[i]!`, resolved matches from `get(id)` / `single()`), values read from columns (`batch.position[i]!`), and rows are not reported, nor are variables of the run itself (`let best` in the system's body). A value handed to a service (`services.cache.remember(x)`) is not judged: the rule cannot see what the service keeps.
 
 ### `ritmo/no-runtime-call-in-system`
 

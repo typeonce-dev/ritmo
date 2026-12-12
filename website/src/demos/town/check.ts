@@ -61,7 +61,13 @@ const ReadWalker = Game.Inspector("Town/ReadWalker", {
   queries: { walker: Game.Query({ selection: { tile: Game.Query.read(Tile), facing: Game.Query.read(Facing), stride: Game.Query.read(Stride) }, with: [Patrol] }) }
 }, ({ queries }) => {
   const match = queries.walker.single()
-  return match.ok ? { tile: match.value.data.tile.get(), facing: match.value.data.facing.get(), stride: match.value.data.stride.get().kind } : undefined
+  return match.ok
+    ? {
+      tile: queries.walker.read(match.value, "tile"),
+      facing: queries.walker.read(match.value, "facing"),
+      stride: queries.walker.read(match.value, "stride").kind
+    }
+    : undefined
 })
 
 const ReadVillagerFacing = Game.Inspector("Town/ReadVillagerFacing", {

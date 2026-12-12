@@ -27,7 +27,7 @@ export const UpdateFocusedCollectableSystem = Game.System(
         return
       }
 
-      const playerPosition = player.value.data.position.get()
+      const playerPosition = queries.player.read(player.value, "position")
       let current: import("../schema.ts").FocusedCollectableValue["current"] = null
       let label: string | null = null
       let bestDistanceSquared = Number.POSITIVE_INFINITY
@@ -89,7 +89,7 @@ export const CollectFocusedCollectableSystem = Game.System(
         return
       }
 
-      context.commands.despawn(result.value.id)
+      context.commands.despawn(result.value)
       resources.collectedCount.update((value) => value + 1)
       resources.focused.set(makeEmptyFocusedCollectable())
     }

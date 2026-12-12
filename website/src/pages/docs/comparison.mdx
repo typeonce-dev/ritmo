@@ -174,7 +174,7 @@ const Follow = Game.System("Arena/Follow", {
     local.target = undefined
     return
   }
-  const { x, y } = target.value.data.position.get()
+  const { x, y } = queries.guards.read(target.value, "position")
 })
 ```
 
@@ -540,7 +540,7 @@ them. The work the others skip:
   failing system can be rolled back.
 - **A change is a different value**: old and new are compared when the
   system commits, so `changed` never sees a write that changed nothing.
-- **Every access is checked**: a query's `data` must come from this run, and
+- **Every access is checked**: a query's batches must come from this run, and
   the entity must still hold the component.
 - **Structural changes are queued** until `applyDeferred()`, so no system
   sees the world change shape mid-run.

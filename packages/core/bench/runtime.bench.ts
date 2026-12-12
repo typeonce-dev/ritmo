@@ -383,7 +383,7 @@ const sparseSingle: BenchCase = {
     const MovePlayer = Game.System("Bench/MovePlayer", { queries: { player: PlayerQuery } }, ({ queries }) => {
       const player = queries.player.single()
       if (player.ok) {
-        player.value.data.position.update((position) => ({ x: position.x + 1, y: position.y }))
+        queries.player.update(player.value, "position", (position) => ({ x: position.x + 1, y: position.y }))
       }
     })
     const schedule = Game.Schedule(MovePlayer)
@@ -612,7 +612,7 @@ const lookupGet: BenchCase = {
       let total = 0
       for (const id of ids) {
         const match = queries.movers.get(id)
-        if (match.ok) total += match.value.data.position.get().x
+        if (match.ok) total += queries.movers.read(match.value, "position").x
       }
       resources.sum.set(total)
     })
