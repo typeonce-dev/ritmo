@@ -853,6 +853,27 @@ const moveAll = Game.System("Bench/MoveAll", { queries: { movers: Movers } }, ({
   }
 })
 
+const checkpointNumeric: BenchCase = {
+  name: "checkpoint/numeric-10k",
+  description: "Retain a checkpoint before a dense numeric update, including the partial final page",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Decay = Game.System("Bench/CheckpointNumeric", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", { addScaledBy: -0.000001 })
+    })
+    const schedule = Game.Schedule(Decay)
+    return {
+      run: () => {
+        runtime.checkpoint(schedule)
+        return runtime.tick(schedule)
+      }
+    }
+  }
+}
+
 const checkpointTick: BenchCase = {
   name: "checkpoint/take-tick-10k",
   description: "Take a checkpoint, then integrate velocity into position on 10k entities (compare query/iterate-write-10k)",
@@ -923,6 +944,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   snapshotChecksum,
   snapshotRoundTrip,
   frame,
+  checkpointNumeric,
   checkpointTick,
   rollback
 ]

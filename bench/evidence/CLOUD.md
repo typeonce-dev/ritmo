@@ -75,6 +75,17 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   Retry without the optional proxy after install. Next `pnpm run check`
   followed by the longer comparison in .bench/delivery.
 
+* +44 min. d55cd777 compared with sharing numeric checkpoint markers,
+  six fresh processes per side. At 100k inline movers and depth 16,
+  retained heap 55.93 → 30.99 MiB, buffers unchanged at 58.29 MiB,
+  RSS 412.48 → 354.13 MiB. Restore clones the markers before any
+  mutation. 13 focused tests passed including a representation change
+  across older checkpoints. A separate machine update spread experiment
+  moved median by only 3.5% and changed setter semantics. Rejected.
+  Both trials under .bench/experiments, slab suffix means experimental.
+  Node 22 CI comparison passed on 7c9ceea0. All five GitHub checks
+  passed on that revision. Next run `pnpm bench --filter checkpoint/numeric`.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They

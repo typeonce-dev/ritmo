@@ -156,6 +156,38 @@ describe("transform callback dispatch", () => {
     }
   })
 
+  it("gives restored numeric pages private markers before a representation change", () => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    const Populate = Game.System("Callbacks/Markers", {
+      commands: Game.System.commands(Game.System.spawns(X, Y, Mixed))
+    }, ({ commands }) => {
+      for (let i = 0; i < 513; i++) commands.spawn(Game.Command.spawn([X, i], [Y, i], [Mixed, i]))
+    })
+    expect(runtime.tick(Game.Schedule(Populate, Game.Schedule.applyDeferred())).ok).toBe(true)
+    const Move = Game.System("Callbacks/MarkersMove", {
+      queries: { all: Game.Query({ selection: { m: Game.Query.write(Mixed), x: Game.Query.read(X) } }) }
+    }, ({ queries: { all } }) => {
+      all.transform("m", "x", (_, x) => x + 1)
+    })
+    const Change = Game.System("Callbacks/MarkersChange", {
+      queries: { all: Game.Query({ selection: { m: Game.Query.write(Mixed) } }) }
+    }, ({ queries: { all } }) => {
+      all.data.m.set(all.each()[3]!, { n: 42 })
+    })
+    const schedule = Game.Schedule(Move)
+    const first = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    const second = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    expect(runtime.rewind(second).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(Change)).ok).toBe(true)
+    const rows = runtime.inspect(Read)
+    expect(rows[3]!.mixed).toEqual({ n: 42 })
+    expect(rows[259]!.mixed).toBe(260)
+    expect(runtime.rewind(first).ok).toBe(true)
+    expect(runtime.inspect(Read).map((row) => row.mixed)).toEqual(Array.from({ length: 513 }, (_, i) => i))
+  })
+
   it("isolates grouped numeric pages across swaps, failed writes and repeated rewind", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
     const count = 49 * 256 + 3

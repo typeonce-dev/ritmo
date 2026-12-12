@@ -126,6 +126,9 @@ const filled = (value: unknown): Array<unknown> => {
 }
 
 export const emptyValues: Array<unknown> = filled(ABSENT)
+// All slots in a full numeric snapshot have the same marker. Keep this
+// array private to snapshots and materialize a writable copy on rewind.
+const numericMarkers = filled(PRESENT)
 export const emptyTicks = new Float64Array(PAGE_SIZE)
 export const emptyNumbers = new Float64Array(PAGE_SIZE).fill(NaN)
 
@@ -1406,7 +1409,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const keptPage = (page: Page, shareAdded: boolean, values = page.values, numbers = page.numbers): KeptPage => {
     if (shareAdded && page.added !== emptyTicks) page.addedShared = true
     return {
-      values: values === emptyValues ? emptyValues : values.slice(),
+      values: values === emptyValues || values === numericMarkers ? values : values.slice(),
       numbers: numbers === emptyNumbers ? emptyNumbers : numbers.slice(),
       added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
       changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
@@ -1439,7 +1442,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     // slot. Numeric markers stay PRESENT. Mixed pages need conversion.
     if (page.count === PAGE_SIZE && (page.numericOnly || page.numbers === emptyNumbers) && fullySaved(page.saved)) {
       const snapshot = page.numericOnly
-        ? keptPage(page, true, page.values, page.beforeNumbers)
+        ? keptPage(page, true, numericMarkers, page.beforeNumbers)
         : keptPage(page, true, page.before)
       const pages = mark.pages ??= new Map()
       pages.set(page, snapshot)
@@ -1687,7 +1690,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             }
           }
         }
-        page.values = copy.values
+        page.values = copy.values === numericMarkers ? numericMarkers.slice() : copy.values
         page.numbers = copy.numbers
         page.added = copy.added
         page.addedShared = index > 0 && copy.added !== emptyTicks
