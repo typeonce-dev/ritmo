@@ -1,0 +1,115 @@
+bitecs-number control 0.2173 0.2572 0.369 0.4642
+bitecs-object control 1.7369 4.492 6.2117 26.4336
+churn-1-front candidate 0.6919 1.1896 7.042 12.6067
+churn-1-front base 0.6657 1.1877 9.3625 27.5022
+  vs churn-1-front base median 1.054 0.894 1.213
+  vs churn-1-front base p95 1.064 0.197 3.734
+churn-1-random candidate 0.6183 1.0343 2.7509 4.6087
+churn-1-random base 0.6071 0.8614 3.845 5.2092
+  vs churn-1-random base median 1.033 0.841 1.148
+  vs churn-1-random base p95 1.091 1.014 1.335
+churn-1-spread candidate 0.6524 1.1858 3.7068 18.882
+churn-1-spread base 0.6278 0.8692 2.993 4.6209
+  vs churn-1-spread base median 1.068 0.914 1.365
+  vs churn-1-spread base p95 1.249 0.89 5.633
+churn-1-tail candidate 0.637 0.902 2.7269 3.6914
+churn-1-tail base 0.6655 0.9599 3.3295 4.1765
+  vs churn-1-tail base median 1.009 0.928 1.044
+  vs churn-1-tail base p95 0.973 0.768 1.573
+churn-1000-front candidate 0.6335 0.7419 1.3844 2.7276
+churn-1000-front base 3.2599 5.2331 6.6122 18.3723
+  vs churn-1000-front base median 0.194 0.161 0.207
+  vs churn-1000-front base p95 0.148 0.136 0.191
+churn-1000-random candidate 1.1127 1.4233 3.2817 15.7254
+churn-1000-random base 3.4959 5.6299 6.6016 8.1312
+  vs churn-1000-random base median 0.319 0.219 0.439
+  vs churn-1000-random base p95 0.256 0.166 1.719
+churn-1000-spread candidate 0.8693 1.1356 2.3713 2.871
+churn-1000-spread base 3.5466 5.7026 8.9755 69.5921
+  vs churn-1000-spread base median 0.237 0.189 0.278
+  vs churn-1000-spread base p95 0.22 0.172 0.29
+churn-1000-tail candidate 0.6076 0.8459 2.4359 3.59
+churn-1000-tail base 3.3324 5.1429 6.4235 9.2186
+  vs churn-1000-tail base median 0.181 0.135 0.201
+  vs churn-1000-tail base p95 0.198 0.133 0.373
+churn-4096-front candidate 1.131 1.6354 2.208 13.9144
+churn-4096-front base 3.6417 5.8416 7.6556 15.3449
+  vs churn-4096-front base median 0.317 0.255 0.324
+  vs churn-4096-front base p95 0.332 0.184 1.081
+churn-4096-random candidate 3.1592 4.5251 6.4824 36.3468
+churn-4096-random base 5.338 7.3844 9.8893 37.105
+  vs churn-4096-random base median 0.539 0.387 1.133
+  vs churn-4096-random base p95 0.577 0.429 1.471
+churn-4096-spread candidate 1.7131 2.8757 3.451 4.2913
+churn-4096-spread base 4.4799 5.9518 7.9872 11.0063
+  vs churn-4096-spread base median 0.382 0.334 0.408
+  vs churn-4096-spread base p95 0.46 0.389 0.553
+churn-4096-tail candidate 1.08 2.2568 2.5897 50.0878
+churn-4096-tail base 3.9277 6.5933 7.506 26.8239
+  vs churn-4096-tail base median 0.265 0.236 0.289
+  vs churn-4096-tail base p95 0.35 0.304 0.394
+churn-511-front candidate 0.6128 0.8924 2.702 3.8599
+churn-511-front base 5.5455 6.2729 9.7868 12.5922
+  vs churn-511-front base median 0.114 0.102 0.122
+  vs churn-511-front base p95 0.144 0.108 0.149
+churn-511-random candidate 0.9185 1.3266 3.8466 33.2583
+churn-511-random base 3.6741 4.4041 8.1113 12.5451
+  vs churn-511-random base median 0.245 0.23 0.328
+  vs churn-511-random base p95 0.273 0.153 0.734
+churn-511-spread candidate 0.7854 1.0762 2.9069 3.266
+churn-511-spread base 3.3977 4.5615 9.5866 47.5166
+  vs churn-511-spread base median 0.23 0.189 0.244
+  vs churn-511-spread base p95 0.218 0.117 0.245
+churn-511-tail candidate 0.537 0.7886 3.5633 9.4701
+churn-511-tail base 2.2767 4.9439 9.4516 157.0107
+  vs churn-511-tail base median 0.245 0.167 0.465
+  vs churn-511-tail base p95 0.157 0.086 0.979
+churn-512-front candidate 0.5652 1.7297 3.1575 15.1847
+churn-512-front base 5.5762 6.2984 10.8574 14.6683
+  vs churn-512-front base median 0.101 0.094 0.117
+  vs churn-512-front base p95 0.239 0.06 0.503
+churn-512-random candidate 0.8688 1.3535 2.0459 8.4045
+churn-512-random base 3.6234 4.3146 7.678 208.3655
+  vs churn-512-random base median 0.236 0.168 0.284
+  vs churn-512-random base p95 0.264 0.089 0.542
+churn-512-spread candidate 0.7741 1.0586 1.1687 3.1208
+churn-512-spread base 3.4224 4.6376 8.7186 109.5678
+  vs churn-512-spread base median 0.231 0.163 0.307
+  vs churn-512-spread base p95 0.256 0.159 0.334
+churn-512-tail candidate 0.5256 0.6264 0.7847 1.1226
+churn-512-tail base 1.9214 4.1459 6.7823 19.0672
+  vs churn-512-tail base median 0.274 0.208 0.3
+  vs churn-512-tail base p95 0.142 0.117 0.192
+churn-513-front candidate 0.5455 0.7077 1.5869 11.7934
+churn-513-front base 3.4556 5.832 10.3874 44.1041
+  vs churn-513-front base median 0.159 0.108 0.172
+  vs churn-513-front base p95 0.159 0.075 0.429
+churn-513-random candidate 0.8096 1.0583 1.7894 57.9426
+churn-513-random base 3.9555 4.954 7.3752 142.6892
+  vs churn-513-random base median 0.205 0.145 0.264
+  vs churn-513-random base p95 0.249 0.114 0.467
+churn-513-spread candidate 0.6955 1.0649 2.4691 2.937
+churn-513-spread base 3.5459 5.429 6.6808 11.5629
+  vs churn-513-spread base median 0.209 0.144 0.234
+  vs churn-513-spread base p95 0.228 0.122 0.378
+churn-513-tail candidate 0.5113 0.7284 2.1537 7.7523
+churn-513-tail base 3.8063 6.2247 7.1669 12.6911
+  vs churn-513-tail base median 0.136 0.102 0.16
+  vs churn-513-tail base p95 0.109 0.091 0.638
+direct control 0.1389 0.165 0.1974 0.4518
+ritmo-number candidate 4.8676 6.3823 17.5454 79.4833
+ritmo-number base 2.9161 3.8458 7.7514 86.3534
+  vs ritmo-number base median 1.693 1.539 1.948
+  vs ritmo-number base p95 1.671 0.874 2.558
+  vs bitecs-number control median 22.432 20.745 26.353
+  vs bitecs-number control p95 25.095 18.289 35.488
+  vs direct control median 35.052 31.43 41.794
+  vs direct control p95 34.124 19.342 52.436
+ritmo-object candidate 8.4094 14.727 25.5578 132.7891
+ritmo-object base 7.915 15.0083 33.3775 117.0358
+  vs ritmo-object base median 1.098 0.693 1.155
+  vs ritmo-object base p95 0.969 0.666 1.315
+  vs bitecs-object control median 4.813 3.007 5.71
+  vs bitecs-object control p95 3.108 1.522 4.673
+  vs direct control median 60.497 36.608 66.895
+  vs direct control p95 90.768 34.059 114.019

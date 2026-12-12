@@ -70,8 +70,9 @@ export const CollectFocusedCollectableSystem = Game.System(
     },
     commands: Game.System.commands(Game.System.despawns(Collectable))
   },
-  ({ queries, resources, commands }) =>
+  (context) =>
     {
+      const { queries, resources } = context
       if (!resources.input.get().actions.interact.pressed) {
         return
       }
@@ -87,7 +88,7 @@ export const CollectFocusedCollectableSystem = Game.System(
         return
       }
 
-      commands.despawn(result.value)
+      context.commands.despawn(result.value)
       resources.collectedCount.update((value) => value + 1)
       resources.focused.set(makeEmptyFocusedCollectable())
     }

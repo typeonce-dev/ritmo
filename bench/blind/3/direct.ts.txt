@@ -1,0 +1,78 @@
+type Actor = { x: number; v: number }
+type Snapshot = { actors: Map<number, Actor>; tick: number; score: number }
+
+export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number) {
+  // Insertion order stays sorted because IDs only increase.
+  let actors = new Map<number, Actor>()
+  let nextId = 1
+  let tick = 0
+  let score = 0
+  let rollback: Snapshot | undefined
+
+  function spawn() {
+    const id = nextId++
+    actors.set(id, { x: (id * 37 + seed) % 1024, v: 1 + id % 7 })
+  }
+
+  for (let i = 0; i < n; i++) spawn()
+
+  function step(input: number) {
+    if (kind === "arena") {
+      const saved = new Map<number, Actor>()
+      for (const [id, actor] of actors) saved.set(id, { ...actor })
+      rollback = { actors: saved, tick, score }
+    }
+    tick++
+
+    switch (kind) {
+      case "catch": {
+        const catcher = 32 * input
+        for (const actor of actors.values()) {
+          actor.x = (actor.x + actor.v) % 1024
+          if (Math.abs(actor.x - catcher) <= 15) {
+            score++
+            actor.v = 8 - actor.v
+          }
+        }
+        break
+      }
+      case "crowd": {
+        for (const actor of actors.values()) {
+          actor.x = (actor.x + actor.v + input) % 1024
+        }
+        for (const [id, actor] of actors) {
+          if ((id + tick) % 16 === 0) {
+            score += actor.x
+            actors.delete(id)
+          }
+        }
+        while (actors.size < n) spawn()
+        break
+      }
+      case "arena": {
+        const digest = tick % 30 === 0
+        for (const [id, actor] of actors) {
+          if ((id + input + tick) % 31 === 0) actor.v = 8 - actor.v
+          actor.x = (actor.x + actor.v) % 1024
+          if (digest) score += id * actor.x + actor.v
+        }
+        break
+      }
+    }
+  }
+
+  function rewind() {
+    if (!rollback) return
+    actors = rollback.actors
+    tick = rollback.tick
+    score = rollback.score
+    rollback = undefined
+  }
+
+  return {
+    step,
+    rows: () => Array.from(actors, ([id, { x, v }]) => [id, x, v]),
+    score: () => score,
+    rewind,
+  }
+}

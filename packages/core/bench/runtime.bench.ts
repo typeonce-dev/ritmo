@@ -237,6 +237,67 @@ const numberWrite: BenchCase = {
   }
 }
 
+const transform: BenchCase = {
+  name: "query/transform-100k",
+  description: "Transform one numeric column across full pages and a partial tail",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Transform", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", (health) => health - 0.5)
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+// Separate closures in the same tick exercise polymorphism hidden by
+// repeatedly measuring a single transform in a fresh process.
+const inlineTransforms: BenchCase = {
+  name: "query/inline-transforms-100k",
+  description: "Two independent numeric callbacks with a shared input",
+  setup: () => {
+    const X = Descriptor.TransientComponent<number>()("Inline/X")
+    const Y = Descriptor.TransientComponent<number>()("Inline/Y")
+    const Rate = Descriptor.TransientComponent<number>()("Inline/Rate")
+    const G = Schema.bind(Schema.fragment({ components: { X, Y, Rate } }), Schema.defineRoot("Inline"))
+    const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
+    const Seed = G.System("Inline/Seed", {
+      commands: G.System.commands(G.System.spawns(X, Y, Rate))
+    }, ({ commands }) => {
+      for (let i = 0; i < 100_000; i++) commands.spawn(G.Command.spawn([X, i], [Y, -i], [Rate, 1 + i % 7]))
+    })
+    const seed = runtime.tick(G.Schedule(Seed, G.Schedule.applyDeferred()))
+    if (!seed.ok) throw new Error("Failed to seed inline benchmark")
+    const Move = G.System("Inline/Move", {
+      queries: { movers: G.Query({ selection: { x: G.Query.write(X), y: G.Query.write(Y), rate: G.Query.read(Rate) } }) }
+    }, ({ queries: { movers } }) => {
+      movers.transform("x", "rate", (x, rate) => x + rate)
+      movers.transform("y", "rate", (y, rate) => y - rate)
+    })
+    const schedule = G.Schedule(Move)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const integrate: BenchCase = {
+  name: "query/scaled-add-100k",
+  description: "Apply a scaled numeric input to 100k independent entities",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Scaled", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", { addScaledBy: -0.000001 })
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 const setRaw: BenchCase = {
   name: "query/set-raw-10k",
   description: "Write position through its schema (setRaw) on 10k entities",
@@ -374,6 +435,33 @@ const churn: BenchCase = {
       }
     })
     const schedule = Game.Schedule(Toggle, Game.Schedule.applyDeferred())
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const rotateBlock: BenchCase = {
+  name: "structural/rotate-256",
+  description: "Replace a block of 256 live actors and read the ordered result after the flush",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 256, 0)
+    const Cycle = Game.System("Bench/Rotate", {
+      queries: { movers: ReadMovers },
+      commands: Game.System.commands(Game.System.spawns(Position, Velocity), Game.System.despawns(Position))
+    }, ({ queries, commands }) => {
+      for (const e of queries.movers.each()) {
+        commands.despawn(e)
+        commands.spawn(Game.Command.spawn([Position, { x: e.id, y: 0 }], [Velocity, { x: 1, y: 1 }]))
+      }
+    })
+    const Verify = Game.System("Bench/Rotated", { queries: { movers: ReadMovers } }, ({ queries }) => {
+      const actors = queries.movers.each()
+      const first = actors[0]!
+      if (actors.length !== 256 || actors[255]!.id !== first.id + 255 || queries.movers.data.position.get(first).x !== first.id - 256) {
+        throw new Error("Replacement block lost its order or addressed the wrong occupant")
+      }
+    })
+    const schedule = Game.Schedule(Cycle, Game.Schedule.applyDeferred(), Verify)
     return { run: () => runtime.tick(schedule) }
   }
 }
@@ -553,6 +641,25 @@ const hierarchy: BenchCase = {
       })
     const schedule = Game.Schedule(Traverse)
     return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const snapshotChecksum: BenchCase = {
+  name: "snapshot/checksum-10k",
+  description: "Encode and canonically hash 10k entities after a numeric update",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Change = Game.System("Bench/ChangeHealth", {
+      queries: { actors: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => queries.actors.transform("health", "health", (health) => health - 0.25))
+    const frame = Game.Schedule(Change)
+    return {
+      prepare: () => runtime.tick(frame),
+      run: () => {
+        if (!runtime.checksum().ok) throw new Error("Failed to checksum benchmark world")
+      }
+    }
   }
 }
 
@@ -746,6 +853,27 @@ const moveAll = Game.System("Bench/MoveAll", { queries: { movers: Movers } }, ({
   }
 })
 
+const checkpointNumeric: BenchCase = {
+  name: "checkpoint/numeric-10k",
+  description: "Retain a checkpoint before a dense numeric update, including the partial final page",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Decay = Game.System("Bench/CheckpointNumeric", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      queries.healths.transform("health", "health", { addScaledBy: -0.000001 })
+    })
+    const schedule = Game.Schedule(Decay)
+    return {
+      run: () => {
+        runtime.checkpoint(schedule)
+        return runtime.tick(schedule)
+      }
+    }
+  }
+}
+
 const checkpointTick: BenchCase = {
   name: "checkpoint/take-tick-10k",
   description: "Take a checkpoint, then integrate velocity into position on 10k entities (compare query/iterate-write-10k)",
@@ -797,20 +925,26 @@ export const cases: ReadonlyArray<BenchCase> = [
   rows,
   iterateWrite,
   numberWrite,
+  transform,
+  inlineTransforms,
+  integrate,
   setRaw,
   entityStates,
   machineUpdates,
   sparseSingle,
   changedFilter,
   churn,
+  rotateBlock,
   scheduleOverhead,
   longOrdered,
   lookupGet,
   events,
   hostEvents,
   hierarchy,
+  snapshotChecksum,
   snapshotRoundTrip,
   frame,
+  checkpointNumeric,
   checkpointTick,
   rollback
 ]

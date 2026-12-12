@@ -1,13 +1,13 @@
 import { PLAYER_SPEED } from "../constants.ts"
 import { resolveHorizontalMovement, resolveVerticalMovement } from "../math.ts"
-import { PlayerMovementQuery, WallCollisionQuery } from "../queries.ts"
+import { PlanVelocityQuery, PlayerMovementQuery, WallCollisionQuery } from "../queries.ts"
 import { DeltaTime, Game, InputState } from "../schema.ts"
 
 export const PlanPlayerVelocitySystem = Game.System(
   "TopDown/PlanPlayerVelocity",
   {
     queries: {
-      player: PlayerMovementQuery
+      player: PlanVelocityQuery
     },
     resources: {
       input: Game.System.readResource(InputState)
@@ -22,12 +22,10 @@ export const PlanPlayerVelocitySystem = Game.System(
 
       // Length at most 1: keys and the d-pad give a unit direction, the stick keeps its tilt.
       const direction = resources.input.get().vectors.move
-      queries.player.data.velocity.updateRaw(player.value, () =>
-        ({
-          x: direction.x * PLAYER_SPEED,
-          y: direction.y * PLAYER_SPEED
-        })
-      )
+      queries.player.data.velocity.setRaw(player.value, {
+        x: direction.x * PLAYER_SPEED,
+        y: direction.y * PLAYER_SPEED
+      })
     }
 )
 
@@ -55,15 +53,12 @@ export const MovePlayerSystem = Game.System(
         return
       }
 
-      const walls = queries.walls.each().map((entity) => ({
-        position: queries.walls.data.position.get(entity),
-        collider: queries.walls.data.collider.get(entity)
-      }))
-
+      const walls = queries.walls.each()
+      const wallData = queries.walls.data
       const position = queries.player.data.position.get(player.value)
       const collider = queries.player.data.collider.get(player.value)
-      const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls)
-      const nextY = resolveVerticalMovement({ x: nextX, y: position.y }, velocity.y * dt, collider, walls)
+      const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls, wallData)
+      const nextY = resolveVerticalMovement({ x: nextX, y: position.y }, velocity.y * dt, collider, walls, wallData)
 
       queries.player.data.position.setRaw(player.value, {
         x: nextX,

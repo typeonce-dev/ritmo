@@ -31,6 +31,7 @@ describe("the exit phase of a transition", () => {
   it("rolls back as one when a system in it fails, so the retry starts from the same state", () => {
     let failures = 1
     const seen: Array<ReadonlyArray<string>> = []
+    const reservations: number[] = []
     const SaveScore = Game.System("ExitPhase/SaveScore", {
       resources: { saved: Game.System.writeResource(Saved) },
       events: { left: Game.System.writeEvent(Left) },
@@ -40,7 +41,7 @@ describe("the exit phase of a transition", () => {
       resources.saved.update((saved) => saved + 1)
       events.left.emit("score saved")
       nextMachines.music.set({ _tag: "Quiet" })
-      commands.spawn(Game.Command.spawn([Name, "ghost"]))
+      reservations.push(commands.spawn(Game.Command.spawn([Name, "ghost"])))
     })
     const ReadLeft = Game.System("ExitPhase/ReadLeft", {
       events: { left: Game.System.readEvent(Left) }
@@ -71,6 +72,7 @@ describe("the exit phase of a transition", () => {
     // The retry: the queued transition runs the phase once more, from the same state.
     const retried = runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(transitions), Game.Schedule.applyDeferred()))
     expect(retried.ok).toBe(true)
+    expect(reservations).toEqual([1, 1])
     expect(runtime.inspect(State)).toEqual({ flow: { _tag: "Menu" }, music: { _tag: "Loud" }, saved: 1, names: 1 })
     // The rolled-back event was retracted: the reader sees the new one, once.
     expect(seen).toEqual([["score saved"], ["score saved"]])

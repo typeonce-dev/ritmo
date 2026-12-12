@@ -532,6 +532,14 @@ const main = async (): Promise<void> => {
     const missing = Object.keys(againstDir === undefined ? reference ?? {} : {}).filter((name) => !(name in runtime.results) && !filter && name in (baseline?.runtime.cases ?? {}))
     for (const name of missing) failures.push(`runtime ${name}: case exists in the ${referenceLabel} but no longer runs`)
     if (failures.length > 0) {
+      // Surface the exact failing cells in the PR check without requiring
+      // access to the downloadable workflow log.
+      if (process.env.GITHUB_ACTIONS === "true") {
+        for (const failure of failures) {
+          const detail = failure.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")
+          console.error(`::error title=Performance regression::${detail}`)
+        }
+      }
       console.error(`\nPerformance regressions:\n${failures.map((failure) => `  - ${failure}`).join("\n")}`)
       process.exit(1)
     }

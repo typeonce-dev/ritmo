@@ -53,17 +53,17 @@ export interface CommandSnapshot {
 }
 
 export class CommandBuffer<S extends Schema.Any> {
-  readonly kinds: Array<CmdKind> = []
-  readonly ids: Array<number> = []
-  readonly argA: Array<unknown> = []
-  readonly argB: Array<unknown> = []
+  kinds: Array<CmdKind> = []
+  ids: Array<number> = []
+  argA: Array<unknown> = []
+  argB: Array<unknown> = []
 
-  get length(): number {
-    return this.kinds.length
-  }
+  // Keep capacity across ordinary frames. Only the active prefix belongs to
+  // this batch, including when a checkpoint is taken between two flushes.
+  length = 0
 
   push(kind: CmdKind, id: number, a: unknown, b: unknown): void {
-    const i = this.kinds.length
+    const i = this.length++
     this.kinds[i] = kind
     this.ids[i] = id
     this.argA[i] = a
@@ -71,27 +71,32 @@ export class CommandBuffer<S extends Schema.Any> {
   }
 
   truncate(length: number): void {
-    this.kinds.length = length
-    this.ids.length = length
-    this.argA.length = length
-    this.argB.length = length
+    // A level load should not pin its high-water mark on every producer.
+    if (this.kinds.length > 4096) {
+      this.kinds.length = length
+      this.ids.length = length
+      this.argA.length = length
+      this.argB.length = length
+    } else {
+      for (let i = length; i < this.length; i++) {
+        this.argA[i] = undefined
+        this.argB[i] = undefined
+      }
+    }
+    this.length = length
   }
 
   clear(): void {
-    if (this.kinds.length === 0) return
-    this.kinds.length = 0
-    this.ids.length = 0
-    this.argA.length = 0
-    this.argB.length = 0
+    if (this.length !== 0) this.truncate(0)
   }
 
   snapshot(): CommandSnapshot | undefined {
-    if (this.kinds.length === 0) return undefined
+    if (this.length === 0) return undefined
     return {
-      kinds: this.kinds.slice(),
-      ids: this.ids.slice(),
-      argA: this.argA.slice(),
-      argB: this.argB.slice()
+      kinds: this.kinds.slice(0, this.length),
+      ids: this.ids.slice(0, this.length),
+      argA: this.argA.slice(0, this.length),
+      argB: this.argB.slice(0, this.length)
     }
   }
 
@@ -101,10 +106,8 @@ export class CommandBuffer<S extends Schema.Any> {
       return
     }
     const len = snap.kinds.length
-    this.kinds.length = len
-    this.ids.length = len
-    this.argA.length = len
-    this.argB.length = len
+    if (len < this.length) this.truncate(len)
+    this.length = len
     for (let i = 0; i < len; i++) {
       this.kinds[i] = snap.kinds[i]!
       this.ids[i] = snap.ids[i]!
@@ -114,13 +117,29 @@ export class CommandBuffer<S extends Schema.Any> {
   }
 
   drainInto(target: CommandBuffer<S>): number {
-    const count = this.kinds.length
+    const count = this.length
     if (count === 0) return 0
     const dstKinds = target.kinds
     const dstIds = target.ids
     const dstA = target.argA
     const dstB = target.argB
-    let dst = dstKinds.length
+    // A first producer can transfer its whole batch in constant time.
+    // Checkpoint snapshots own copies, and the producer takes back the
+    // empty vectors. Later producers must append in schedule order.
+    if (target.length === 0) {
+      target.length = count
+      this.length = 0
+      target.kinds = this.kinds
+      target.ids = this.ids
+      target.argA = this.argA
+      target.argB = this.argB
+      this.kinds = dstKinds
+      this.ids = dstIds
+      this.argA = dstA
+      this.argB = dstB
+      return count
+    }
+    let dst = target.length
     for (let i = 0; i < count; i++) {
       dstKinds[dst] = this.kinds[i]!
       dstIds[dst] = this.ids[i]!
@@ -128,15 +147,13 @@ export class CommandBuffer<S extends Schema.Any> {
       dstB[dst] = this.argB[i]
       dst += 1
     }
-    this.kinds.length = 0
-    this.ids.length = 0
-    this.argA.length = 0
-    this.argB.length = 0
+    target.length = dst
+    this.clear()
     return count
   }
 
   tags(): Array<string> {
-    const len = this.kinds.length
+    const len = this.length
     const out = new Array<string>(len)
     for (let i = 0; i < len; i++) out[i] = cmdTags[this.kinds[i]!]!
     return out
@@ -202,7 +219,7 @@ export const applyCommand = <S extends Schema.Any>(
   }
 }
 
-export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
+interface CommandMethods<S extends Schema.Any, Root> {
   readonly spawn: (draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
   readonly spawnIn: (scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
   readonly insert: (entity: Entity.EntityId<S, Root> | { readonly id: Entity.EntityId<S, Root> }, ...entries: ReadonlyArray<Command.SchemaEntry<S>>) => Entity.EntityId<S, Root>
@@ -212,6 +229,11 @@ export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
   readonly relate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any, target: Entity.EntityId<S, Root>) => void
   readonly unrelate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any) => void
   readonly reorderChildren: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<S, Root>>) => void
+}
+
+export interface FastCommandQueue<S extends Schema.Any, Root = unknown> extends Omit<CommandMethods<S, Root>, "insert" | "remove"> {
+  readonly insert: (target: Parameters<CommandMethods<S, Root>["insert"]>[0], entries: ReadonlyArray<Command.SchemaEntry<S>>) => Entity.EntityId<S, Root>
+  readonly remove: (target: Parameters<CommandMethods<S, Root>["remove"]>[0], descriptors: ReadonlyArray<Descriptor<"component", string, any>>) => Entity.EntityId<S, Root>
   readonly buffer: CommandBuffer<S>
   readonly resetSpawns: () => void
   readonly discard: () => void
@@ -225,11 +247,19 @@ export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
  */
 export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
   allocateId: () => Entity.EntityId<S, Root>,
+  recordAt: (id: number) => unknown,
   freeze?: (value: unknown) => void
 ): FastCommandQueue<S, Root> => {
   const buffer = new CommandBuffer<S>()
   let firstSpawnId = -1
   let lastSpawnId = -1
+
+  const targetId = (target: { readonly id: Entity.EntityId<S, Root> }): Entity.EntityId<S, Root> => {
+    const current = recordAt(target.id)
+    // Missing targets retain the established deferred stale-target semantics.
+    if (current !== undefined && current !== target) throw new Error("Resolve the entity in this runtime before queuing a command")
+    return target.id
+  }
 
   const recordSpawn = (id: number): void => {
     if (firstSpawnId === -1) firstSpawnId = id
@@ -261,8 +291,8 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
       buffer.push(CmdKind.SpawnIn, id, draft, scope)
       return id
     },
-    insert(target, ...entries) {
-      const entity = typeof target === "object" ? target.id : target
+    insert(target, entries) {
+      const entity = typeof target === "object" ? targetId(target) : target
       if (freeze !== undefined) {
         for (let i = 0; i < entries.length; i++) freeze(entries[i]![1])
       }
@@ -271,7 +301,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     },
     despawn(entity) {
       if (typeof entity === "object") {
-        buffer.push(CmdKind.Despawn, entity.id, undefined, undefined)
+        buffer.push(CmdKind.Despawn, targetId(entity), undefined, undefined)
       } else {
         buffer.push(wasSpawnedThisRun(entity) ? CmdKind.Despawn : CmdKind.DespawnStale, entity, undefined, undefined)
       }
@@ -279,9 +309,9 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     despawnScope(scope) {
       buffer.push(CmdKind.DespawnScope, 0, scope, undefined)
     },
-    remove(target, ...descriptors) {
+    remove(target, descriptors) {
       if (typeof target === "object") {
-        buffer.push(CmdKind.Remove, target.id, descriptors, undefined)
+        buffer.push(CmdKind.Remove, targetId(target), descriptors, undefined)
         return target.id
       }
       buffer.push(wasSpawnedThisRun(target) ? CmdKind.Remove : CmdKind.RemoveStale, target, descriptors, undefined)
@@ -307,3 +337,69 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     }
   }
 }
+
+// Keep destructuring valid, including a detached method. Bind only methods
+// that the system actually calls. An idle command queue needs no closures.
+class CommandView<S extends Schema.Any, Root> {
+  readonly #queue: FastCommandQueue<S, Root>
+  readonly #run: { readonly owner: unknown }
+
+  constructor(queue: FastCommandQueue<S, Root>, run: { readonly owner: unknown }) {
+    this.#queue = queue
+    this.#run = run
+  }
+
+  #active() {
+    if (this.#run.owner === undefined) throw new Error("Use commands only in the system invocation that supplied them")
+    return this.#queue
+  }
+
+  #spawn: CommandMethods<S, Root>["spawn"] | undefined
+  get spawn(): CommandMethods<S, Root>["spawn"] {
+    return this.#spawn ??= (draft) => this.#active().spawn(draft)
+  }
+
+  #spawnIn: CommandMethods<S, Root>["spawnIn"] | undefined
+  get spawnIn(): CommandMethods<S, Root>["spawnIn"] {
+    return this.#spawnIn ??= (scope, draft) => this.#active().spawnIn(scope, draft)
+  }
+
+  #despawn: CommandMethods<S, Root>["despawn"] | undefined
+  get despawn(): CommandMethods<S, Root>["despawn"] {
+    return this.#despawn ??= (entity) => this.#active().despawn(entity)
+  }
+
+  #despawnScope: CommandMethods<S, Root>["despawnScope"] | undefined
+  get despawnScope(): CommandMethods<S, Root>["despawnScope"] {
+    return this.#despawnScope ??= (scope) => this.#active().despawnScope(scope)
+  }
+
+  #insert: CommandMethods<S, Root>["insert"] | undefined
+  get insert(): CommandMethods<S, Root>["insert"] {
+    return this.#insert ??= (entity, ...entries) => this.#active().insert(entity, entries)
+  }
+
+  #remove: CommandMethods<S, Root>["remove"] | undefined
+  get remove(): CommandMethods<S, Root>["remove"] {
+    return this.#remove ??= (entity, ...descriptors) => this.#active().remove(entity, descriptors)
+  }
+
+  #relate: CommandMethods<S, Root>["relate"] | undefined
+  get relate(): CommandMethods<S, Root>["relate"] {
+    return this.#relate ??= (entity, relation, target) => this.#active().relate(entity, relation, target)
+  }
+
+  #unrelate: CommandMethods<S, Root>["unrelate"] | undefined
+  get unrelate(): CommandMethods<S, Root>["unrelate"] {
+    return this.#unrelate ??= (entity, relation) => this.#active().unrelate(entity, relation)
+  }
+
+  #reorderChildren: CommandMethods<S, Root>["reorderChildren"] | undefined
+  get reorderChildren(): CommandMethods<S, Root>["reorderChildren"] {
+    return this.#reorderChildren ??= (entity, relation, children) => this.#active().reorderChildren(entity, relation, children)
+  }
+}
+
+/** A retained command method must never enqueue work in a later invocation. */
+export const commandView = <S extends Schema.Any, Root>(queue: FastCommandQueue<S, Root>, run: { readonly owner: unknown }): CommandMethods<S, Root> =>
+  new CommandView(queue, run)

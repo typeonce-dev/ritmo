@@ -14,7 +14,7 @@ import type { Descriptor } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import type * as Inspector from "./Inspector.ts"
 import * as Cells from "../cells.ts"
-import { applyCommand, CommandBuffer, commandTag, makeFastCommands } from "../commands.ts"
+import { applyCommand, CommandBuffer, commandTag, commandView, makeFastCommands } from "../commands.ts"
 import type { CommandSnapshot, FastCommandQueue } from "../commands.ts"
 import { sameValue } from "../equal.ts"
 import { construction, constructionOf } from "../schema.ts"
@@ -1550,12 +1550,15 @@ const makeValidatedRuntime = <
     return lookup
   }
 
+  const nobody = Object.freeze(Result.success(undefined))
+
   class QueryHandle<Q extends Query.Query.Any<Root>> {
     readonly query: Q
     readonly reader: ReaderState
     readonly lookup: LookupApi<S, Root>
     readonly system: string
     readonly systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+    readonly bound: ReturnType<typeof queries.bindData>
     guardedFor: Record<string, unknown> | undefined = undefined
     guarded: Record<string, unknown> | undefined = undefined
 
@@ -1567,6 +1570,7 @@ const makeValidatedRuntime = <
       systemQueries: ReadonlyArray<Query.Query.Any<Root>>
     ) {
       this.query = query
+      this.bound = queries.bindData(query)
       this.reader = reader
       this.lookup = lookup
       this.system = system
@@ -1574,11 +1578,16 @@ const makeValidatedRuntime = <
     }
 
     each(): ReadonlyArray<QueryEntity<S, Q>> {
-      return queries.each(this.query, this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
+      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
+    }
+
+    transform(target: string, source: string, change: Parameters<typeof queries.transform>[5]): void {
+      if (world.invocation.system !== this.reader) throw new Error("transform requires the system that declared the query")
+      queries.transform(this.query, this.reader.since, this.reader.reverts, target, source, change)
     }
 
     get data(): QueryData<Q> {
-      const made = queries.data(this.query)
+      const made = this.bound.data()
       if (!debugEnabled) return made as QueryData<Q>
       // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
       if (made !== this.guardedFor) {
@@ -1589,7 +1598,7 @@ const makeValidatedRuntime = <
     }
 
     get(target: Entity.EntityId<S, Query.Query.Root<Q>> | Entity.Handle<Root, any>) {
-      return resolve(target, this.query, this.reader)
+      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryEntity<S, Q>, Query.Query.LookupError>
     }
 
     private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryEntity<S, Q>> {
@@ -1611,6 +1620,14 @@ const makeValidatedRuntime = <
       return ids.ok ? Result.success(this.matching(ids.value)) : ids
     }
 
+    // Results are immutable. A membership edit or rewind may replace the
+    // record even when the serialized ID stays the same.
+    private one: Result.Success<QueryEntity<S, Q>> | undefined
+    private found(entity: QueryEntity<S, Q>) {
+      if (this.one?.value === entity) return this.one
+      return this.one = Object.freeze(Result.success(entity))
+    }
+
     single() {
       const entities = this.each()
       if (entities.length === 0) {
@@ -1619,7 +1636,7 @@ const makeValidatedRuntime = <
       if (entities.length > 1) {
         return Result.failure(Query.multipleEntitiesError(entities.length))
       }
-      return Result.success(entities[0]!)
+      return this.found(entities[0]!)
     }
 
     singleOptional() {
@@ -1627,7 +1644,7 @@ const makeValidatedRuntime = <
       if (entities.length > 1) {
         return Result.failure(Query.multipleEntitiesError(entities.length))
       }
-      return Result.success(entities[0])
+      return entities.length === 0 ? nobody : this.found(entities[0]!)
     }
 
     rows(): Array<QueryRow<S, Q>> {
@@ -1701,15 +1718,17 @@ const makeValidatedRuntime = <
     }
   }
 
-  const beginSystemTransaction = (): void => {
-    world.beginTransaction()
+  // A compiled system without queries or commands cannot access component
+  // pages. Resource, stream and machine journals are still independent.
+  const beginSystemTransaction = (components = true): void => {
+    if (components) world.beginTransaction()
     resourceStore.txId += 1
     resourceStore.dirtyCount = 0
     machineDirtyCount = 0
   }
 
-  const commitSystemTransaction = (): void => {
-    world.commitTransaction()
+  const commitSystemTransaction = (components = true): void => {
+    if (components) world.commitTransaction()
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -1766,8 +1785,8 @@ const makeValidatedRuntime = <
     }
   }
 
-  const rollbackSystemTransaction = (): void => {
-    world.rollbackTransaction()
+  const rollbackSystemTransaction = (components = true): void => {
+    if (components) world.rollbackTransaction()
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -2241,7 +2260,7 @@ const makeValidatedRuntime = <
       debugEnabled ? watchStreamLoss(view, system.name, stream, paused) : view
     const queryValues = Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)
     for (let i = 0; i < queryValues.length; i++) queries.trackFilters(queryValues[i]!)
-    return {
+    const context = {
       local: (spec.local as (() => unknown) | undefined)?.(),
       // A filtered query hands out the same object; its type hides the lookups.
       queries: mapRecord(spec.queries as Record<string, Query.Query.Any<Root>>, (query) =>
@@ -2267,9 +2286,26 @@ const makeValidatedRuntime = <
       relationFailures: mapRecord(spec.relationFailures as Record<string, any>, (access) => watch(makeRelationFailureReadView(access.relation, reader), `relation failures ${access.relation.name}`)),
       droppedRelations: mapRecord(spec.droppedRelations as Record<string, any>, (access) => watch(makeDroppedRelationReadView(access.relation, reader), `dropped relations ${access.relation.name}`)),
       services: liveServices(spec.services as Record<string, { readonly descriptor: Descriptor.Any }>),
-      // The queue serves every declared permission set; the spec's types narrow it.
-      commands: queue as unknown
-    } as SystemContext<any>
+      commands: undefined as unknown
+    }
+    // An own getter changes the shape of every context that has it. Only
+    // command producers need a new queue view for each invocation.
+    if (spec.commands !== undefined) {
+      let commandRun: ReturnType<typeof world.currentRun> | undefined
+      let commands: ReturnType<typeof commandView<S, Root>>
+      Object.defineProperty(context, "commands", {
+        enumerable: true,
+        get() {
+          const run = world.currentRun()
+          if (commandRun !== run) {
+            commandRun = run
+            commands = commandView(queue, run)
+          }
+          return commands
+        }
+      })
+    }
+    return context as SystemContext<any>
   }
 
   interface SystemSlot {
@@ -2456,7 +2492,7 @@ const makeValidatedRuntime = <
     let slot = slots.get(key)
     if (!slot) {
       const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined, rewindMark: 0 }
-      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), debugEnabled ? deepFreeze : undefined)
+      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), world.recordAt, debugEnabled ? deepFreeze : undefined)
       slot = { context: makeContext(system, reader, commands), commands, reader }
       slots.set(key, slot)
       allReaders.add(reader)
@@ -2525,16 +2561,19 @@ const makeValidatedRuntime = <
     const started = tracing ? now() : 0
     beginSystemTransaction()
     let outcome: Result.Result<unknown, unknown>
-    world.beginRun()
+    world.beginRun(reader)
     try {
-      // A system that returns nothing cannot fail; otherwise it returned a `Result`.
       outcome = system.run(context) ?? succeeded
+      if (world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
-      world.endRun()
-      if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
-      rollbackSystemTransaction()
-      commands.discard()
-      throw defect
+      if (!world.isExhaustion(defect)) {
+        world.endRun()
+        if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
+        rollbackSystemTransaction()
+        commands.discard()
+        throw defect
+      }
+      outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
     world.endRun()
     if (!outcome.ok) {
@@ -2694,6 +2733,15 @@ const makeValidatedRuntime = <
     }
   }
 
+  // A whole batch of identical setIfChanged requests has no observable
+  // transitions. Only reference equality is safe to test ahead of order:
+  // structural comparison could call user-defined property getters.
+  let unchangedRequests = true
+  const checkRequest = (request: PendingMachine, key: symbol): void => {
+    if (!request.skipIfSame || request.from !== undefined || discardedPending.has(request)
+      || !Object.is(getMachine(key), request.value)) unchangedRequests = false
+  }
+
   /**
    * Applies queued commands, then queued machine transitions, running the
    * matching exit, transition, and enter schedules from the bundle.
@@ -2705,6 +2753,14 @@ const makeValidatedRuntime = <
     if (changedMachines.size > 0) changedMachines.clear()
     // Most frames request no transition: skip building and sorting the queue.
     if (pendingMachines.size === 0) return succeeded
+    if (!tracing) {
+      unchangedRequests = true
+      pendingMachines.forEach(checkRequest)
+      if (unchangedRequests) {
+        pendingMachines.clear()
+        return succeeded
+      }
+    }
     const scheduledTransitions = Array.from(pendingMachines.entries())
       .sort(([leftKey], [rightKey]) =>
         (machineDefinitionOrder.get(leftKey) ?? Number.MAX_SAFE_INTEGER)
@@ -2918,6 +2974,7 @@ const makeValidatedRuntime = <
     readonly hasPauseWhile: boolean
     readonly whenAlwaysFalse: boolean
     readonly hasCommands: boolean
+    readonly needsInvocation: boolean
     readonly hasStreams: boolean
     slot: SystemSlot | undefined
     slotEpoch: number
@@ -2976,6 +3033,7 @@ const makeValidatedRuntime = <
           hasPauseWhile: compiledPause.length > 0,
           whenAlwaysFalse,
           hasCommands: system.spec.commands !== undefined,
+          needsInvocation: system.spec.commands !== undefined || Object.keys(system.spec.queries).length > 0,
           hasStreams: systemHasStreams(system),
           slot: undefined,
           slotEpoch: -1
@@ -3040,24 +3098,28 @@ const makeValidatedRuntime = <
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
     const thisRun = world.advanceTick()
-    beginSystemTransaction()
+    beginSystemTransaction(step.needsInvocation)
     let outcome: Result.Result<unknown, unknown>
-    world.beginRun()
+    if (step.needsInvocation) world.beginRun(reader)
     try {
       outcome = step.system.run(slot.context) ?? succeeded
+      if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
-      world.endRun()
-      rollbackSystemTransaction()
-      if (step.hasCommands) slot.commands.discard()
-      throw defect
+      if (!world.isExhaustion(defect)) {
+        if (step.needsInvocation) world.endRun()
+        rollbackSystemTransaction(step.needsInvocation)
+        if (step.hasCommands) slot.commands.discard()
+        throw defect
+      }
+      outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
-    world.endRun()
+    if (step.needsInvocation) world.endRun()
     if (!outcome.ok) {
-      rollbackSystemTransaction()
+      rollbackSystemTransaction(step.needsInvocation)
       if (step.hasCommands) slot.commands.discard()
       return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
     }
-    commitSystemTransaction()
+    commitSystemTransaction(step.needsInvocation)
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
     reader.reverts = undefined
@@ -3711,7 +3773,7 @@ const makeValidatedRuntime = <
     droppedRelations.clear(loadedAt)
     for (const reader of allReaders) reader.reverts = undefined
     world.replaceAll()
-    world.setNextEntity(nextEntity)
+    world.setNextEntity(nextEntity, ids)
     for (let i = 0; i < entities.length; i++) {
       const entity = entities[i]!
       world.spawnEntity(world.entityIdOf(entity.id), entity.components)
@@ -3754,16 +3816,25 @@ const makeValidatedRuntime = <
     return result
   }
 
+  // Keep at most one window eviction's typed storage. Never pool game
+  // references or the mark itself: callers can retain a released handle.
+  interface CheckpointBuffers {
+    readonly resourceNumbers: Float64Array
+    readonly resourcePresent: Uint8Array
+    readonly resourceChangedAt: Float64Array
+    readonly readerPositions: Float64Array
+  }
+  let spareBuffers: CheckpointBuffers | undefined
+
   /** What a checkpoint holds beyond the world's mark: flat array copies of the runtime's own stores. */
   interface RuntimeMark {
+    readonly handle: object
     readonly owner: object
     readonly world: WorldMark
     /** How many ticks the runtime had begun when it was taken. */
     readonly frame: number
     readonly resourceValues: Array<unknown>
-    readonly resourceNumbers: Float64Array
-    readonly resourcePresent: Uint8Array
-    readonly resourceChangedAt: Float64Array
+    readonly buffers: CheckpointBuffers
     readonly currentMachines: Array<unknown>
     readonly pendingMachines: ReadonlyMap<symbol, PendingMachine> | undefined
     readonly previousMachines: ReadonlyMap<symbol, unknown> | undefined
@@ -3777,8 +3848,20 @@ const makeValidatedRuntime = <
     readonly droppedRelations: Streams.StreamMark
     /** The rewound schedule's systems (their state keys), and 4 flat numbers per system (`since === -1` when not yet run). */
     readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
-    readonly readerPositions: Float64Array
-    released: Checkpoint.Released["reason"] | undefined
+    readonly released: undefined
+  }
+
+  interface ReleasedMark {
+    readonly owner: object
+    readonly world: Pick<WorldMark, "tick">
+    readonly released: Checkpoint.Released["reason"]
+  }
+
+  // Traces still report the original destination tick for a failed rewind.
+  // Neither that nor the failure reason needs the world or service snapshots.
+  const releaseMark = (mark: RuntimeMark, released: Checkpoint.Released["reason"]): void => {
+    const expired: ReleasedMark = { owner: checkpointOwner, world: { tick: mark.world.tick }, released }
+    CheckpointInternal.bind(mark.handle, expired)
   }
 
   /** Identifies this runtime's checkpoints. */
@@ -3793,7 +3876,7 @@ const makeValidatedRuntime = <
   /** Releases the marks from `from` on (newest last), for `reason`. */
   const releaseMarks = (from: number, reason: Checkpoint.Released["reason"]): void => {
     if (runtimeMarks.length === 0) return
-    for (let index = from; index < runtimeMarks.length; index++) runtimeMarks[index]!.released = reason
+    for (let index = from; index < runtimeMarks.length; index++) releaseMark(runtimeMarks[index]!, reason)
     if (from === 0) {
       runtimeMarks.length = 0
       world.dropMarks()
@@ -3803,11 +3886,21 @@ const makeValidatedRuntime = <
     releaseStreams()
   }
 
-  const releaseStreams = (): void => {
-    events.release(runtimeMarks.map((mark) => mark.events))
-    transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
-    relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
-    droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
+  // Evicting one mark from a nonempty window only changes the bounds of
+  // logs it actually pinned. Rewind and restore still release every stream.
+  const releaseStreams = (evicted?: RuntimeMark): void => {
+    if (evicted === undefined || evicted.events.logs !== undefined) {
+      events.release(runtimeMarks.map((mark) => mark.events))
+    }
+    if (evicted === undefined || evicted.transitionEvents.logs !== undefined) {
+      transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
+    }
+    if (evicted === undefined || evicted.relationFailures.logs !== undefined) {
+      relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
+    }
+    if (evicted === undefined || evicted.droppedRelations.logs !== undefined) {
+      droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
+    }
   }
 
   /** The systems a schedule runs, transition bundles included, by the key their state is kept under. */
@@ -3842,7 +3935,22 @@ const makeValidatedRuntime = <
     if (frameOpen) throw openFrameDefect("runtime.checkpoint")
     if (inTick) throw new Error("runtime.checkpoint was called while a schedule is running: the running systems' writes are not committed yet; take it between ticks")
     const systems = rewoundSystemsOf(schedule)
-    const positions = new Float64Array(systems.length * 4)
+    const size = systems.length * 4
+    let buffers = spareBuffers
+    spareBuffers = undefined
+    if (buffers === undefined || buffers.readerPositions.length !== size) {
+      buffers = {
+        readerPositions: new Float64Array(size),
+        resourceNumbers: resourceStore.numbers.slice(),
+        resourcePresent: resourceStore.present.slice(),
+        resourceChangedAt: resourceChangedAt.slice()
+      }
+    } else {
+      buffers.resourceNumbers.set(resourceStore.numbers)
+      buffers.resourcePresent.set(resourceStore.present)
+      buffers.resourceChangedAt.set(resourceChangedAt)
+    }
+    const positions = buffers.readerPositions
     for (let i = 0; i < systems.length; i++) {
       const reader = slots.get(systems[i]!)?.reader
       const base = i * 4
@@ -3856,13 +3964,12 @@ const makeValidatedRuntime = <
       }
     }
     const mark: RuntimeMark = {
+      handle: CheckpointInternal.make(),
       owner: checkpointOwner,
       world: world.takeMark(),
       frame: frameCount,
       resourceValues: resourceStore.values.slice(),
-      resourceNumbers: resourceStore.numbers.slice(),
-      resourcePresent: resourceStore.present.slice(),
-      resourceChangedAt: resourceChangedAt.slice(),
+      buffers,
       currentMachines: machineCurrent.slice(),
       pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
       previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
@@ -3874,16 +3981,20 @@ const makeValidatedRuntime = <
       rewindables: rewindables === undefined ? undefined : RewindableInternal.saveAll(rewindables),
       droppedRelations: droppedRelations.mark(),
       readerSystems: systems,
-      readerPositions: positions,
       released: undefined
     }
     runtimeMarks.push(mark)
     if (runtimeMarks.length > checkpointWindow) {
-      runtimeMarks.shift()!.released = "window"
+      const evicted = runtimeMarks.shift()!
+      releaseMark(evicted, "window")
+      // Service restore can run user code before rewind reads its buffers.
+      // Keep independent snapshots whenever that reentrancy is possible.
+      if (rewindables === undefined) spareBuffers = evicted.buffers
       world.releaseOldestMark()
-      releaseStreams()
+      releaseStreams(evicted)
     }
-    return CheckpointInternal.make(mark) as Checkpoint.Checkpoint<Root>
+    CheckpointInternal.bind(mark.handle, mark)
+    return mark.handle as Checkpoint.Checkpoint<Root>
   }
 
   const addAll = (into: Map<number, Set<number>>, from: ReadonlyMap<number, ReadonlySet<number>>): void => {
@@ -3938,7 +4049,7 @@ const makeValidatedRuntime = <
   const rewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
     if (frameOpen) throw openFrameDefect("runtime.rewind")
     if (inTick) throw new Error("runtime.rewind was called while a schedule is running: the running systems' queued commands would land on the rewound world; rewind between ticks")
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | undefined
+    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     if (mark === undefined || mark.owner !== checkpointOwner) return Result.failure({ _tag: "OtherRuntime" })
     if (mark.released !== undefined) return Result.failure({ _tag: "Released", reason: mark.released })
     // Services first: a failed restore leaves the world as it is.
@@ -3952,7 +4063,7 @@ const makeValidatedRuntime = <
     rewindEpoch += 1
     const epoch = rewindEpoch
     const systems = mark.readerSystems
-    const positions = mark.readerPositions
+    const positions = mark.buffers.readerPositions
     for (let i = 0; i < systems.length; i++) {
       const system = systems[i]!
       const reader = slots.get(system)?.reader
@@ -3988,17 +4099,17 @@ const makeValidatedRuntime = <
       }
     }
     const rewound = world.rewindToMark(mark.world, needsDiff)
-    for (let newer = index + 1; newer < runtimeMarks.length; newer++) runtimeMarks[newer]!.released = "rewound"
+    for (let newer = index + 1; newer < runtimeMarks.length; newer++) releaseMark(runtimeMarks[newer]!, "rewound")
     runtimeMarks.length = index + 1
 
     const savedResValues = mark.resourceValues
     for (let slot = 0; slot < savedResValues.length; slot++) {
       resourceStore.values[slot] = savedResValues[slot]
     }
-    resourceStore.numbers.set(mark.resourceNumbers)
-    resourceStore.present.set(mark.resourcePresent)
+    resourceStore.numbers.set(mark.buffers.resourceNumbers)
+    resourceStore.present.set(mark.buffers.resourcePresent)
     resourceStore.numericTx.fill(0)
-    resourceChangedAt.set(mark.resourceChangedAt)
+    resourceChangedAt.set(mark.buffers.resourceChangedAt)
     const savedMachines = mark.currentMachines
     for (let slot = 0; slot < machineCurrent.length; slot++) {
       machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
@@ -4032,7 +4143,7 @@ const makeValidatedRuntime = <
 
   const tracedRewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
     const from = world.currentTick()
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | undefined
+    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     const result = rewind(value)
     if (tracing || hostListeners.size > 0) {
       const event: Debug.RewindEvent = { type: "rewind", frame: frameCount, tick: from, toTick: mark?.owner === checkpointOwner ? mark.world.tick : from, ok: result.ok }

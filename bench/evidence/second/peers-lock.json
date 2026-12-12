@@ -1,0 +1,35 @@
+{
+  "name": "peers",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@lastolivegames/becsy": "0.16.1",
+        "piecs": "0.4.0",
+        "wolf-ecs": "2.1.3"
+      }
+    },
+    "node_modules/@lastolivegames/becsy": {
+      "version": "0.16.1",
+      "resolved": "https://registry.npmjs.org/@lastolivegames/becsy/-/becsy-0.16.1.tgz",
+      "integrity": "sha512-EfhC0szlITNFKdOQVF3ERYRSrMUl8do3EP0S7e53am/2sFN57g52c7x5bgiBkWlu2Vx66yyP7yhg73t/vG4LJA==",
+      "license": "MIT",
+      "engines": {
+        "node": ">=16"
+      }
+    },
+    "node_modules/piecs": {
+      "version": "0.4.0",
+      "resolved": "https://registry.npmjs.org/piecs/-/piecs-0.4.0.tgz",
+      "integrity": "sha512-NiGuWHykjFCahsYzn7U3+Q0nk9wUr0wITRioTVCZkK6nk8P4Px/arWYviezyMDT5OaqNmLg4eL00Udj4txlhrQ==",
+      "license": "MIT"
+    },
+    "node_modules/wolf-ecs": {
+      "version": "2.1.3",
+      "resolved": "https://registry.npmjs.org/wolf-ecs/-/wolf-ecs-2.1.3.tgz",
+      "integrity": "sha512-zTmUsc85VrvFWi7BtZGgF2ZVtcohtMEeSC3fQrWVOENDJkXEm380EFsthr6tFWRJACFLWkw0zUCR6aBFuyTq+A==",
+      "license": "MIT"
+    }
+  }
+}

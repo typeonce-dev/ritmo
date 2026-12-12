@@ -1,0 +1,52 @@
+Runtime suite (Apple M1 / node v22.24.0 / darwin)
+case                                     min ms   base   delta  alloc/run       base   delta
+top-down/frame-x60 *                      0.159  0.163   -2.5%   273.1 KB   273.0 KB   +0.0%
+random/next-100k                              -      -       -     1.3 KB     1.3 KB   -0.5%
+random/draw-resource-100k                     -      -       -    29.6 KB    29.6 KB   -0.0%
+ops/steer-10k                                 -      -       -     1.1 MB     1.1 MB   +0.0%
+clock/advance-1000                            -      -       -    62.8 KB    62.8 KB   +0.0%
+spawn/10k-3c                                  -      -       -     7.4 MB     7.4 MB   -0.0%
+despawn/10k                                   -      -       -     3.3 MB     3.3 MB   +0.0%
+query/iterate-read-10k-of-20k *           0.060  0.059   +2.4%     8.1 KB     8.1 KB   -0.1%
+query/optional-read-20k                       -      -       -    14.7 KB    14.7 KB   -0.1%
+query/rows-10k                                -      -       -  1016.0 KB  1023.9 KB   -0.8%
+query/iterate-write-10k *                 0.185  0.163  +13.8%   403.9 KB   403.9 KB   -0.0%
+query/number-write-10k                        -      -       -     8.8 KB     8.9 KB   -0.5%
+query/transform-100k                          -      -       -     1.2 KB          -       -
+query/scaled-add-100k                         -      -       -      495 B          -       -
+query/set-raw-10k                             -      -       -     1.2 MB     1.2 MB   +0.0%
+entity-state/update-transition-10k            -      -       -     3.5 MB     3.5 MB   +0.0%
+machine/update-10k                            -      -       -     5.1 MB     5.1 MB   +0.0%
+query/single-in-20k-x1000                     -      -       -    70.6 KB    70.6 KB   +0.0%
+query/changed-100-of-10k-x20                  -      -       -   160.5 KB   264.4 KB  -39.3%
+structural/insert-remove-1k                   -      -       -   205.4 KB   317.9 KB  -35.4%
+structural/rotate-256                         -      -       -   149.0 KB   193.8 KB  -23.1%
+schedule/100-systems-x10                      -      -       -      871 B      871 B   +0.0%
+schedule/150-systems-thistick-x10 *       0.061  0.055  +10.1%      711 B      711 B   +0.0%
+lookup/get-10k                                -      -       -     9.6 KB     9.7 KB   -0.4%
+events/emit-read-10k                          -      -       -   240.0 KB   240.0 KB   +0.0%
+events/host-reader-10k                        -      -       -   932.5 KB   932.5 KB   +0.0%
+relations/descendants-100x100                 -      -       -   313.5 KB   313.6 KB   -0.0%
+snapshot/json-roundtrip-10k                   -      -       -    15.0 MB    15.0 MB   +0.0%
+frame/50-systems-5k *                     0.534  0.531   +0.5%   401.3 KB   423.6 KB   -5.2%
+checkpoint/take-tick-10k                      -      -       -   502.7 KB   502.7 KB   -0.0%
+checkpoint/rollback-8-of-5k *             2.287  2.225   +2.8%     3.9 MB     3.9 MB   -0.1%
+math/vec2-steer-10k                           -      -       -     3.2 MB     3.2 MB   -0.0%
+math/scalar-spring-10k                        -      -       -     1.6 MB     1.6 MB   +0.0%
+math/flow-field-search                        -      -       -      531 B      531 B   +0.0%
+math/flow-field-way-1k                        -      -       -    68.4 KB    68.4 KB   +0.0%
+math/collide-move-circle-1k                   -      -       -   234.4 KB   234.4 KB   +0.0%
+math/collide-move-circle-segments-1k          -      -       -   221.8 KB   221.8 KB   +0.0%
+netcode/rollback-frame-2-peers *          0.059  0.058   +0.6%   127.8 KB   129.3 KB   -1.2%
+netcode/lockstep-frame-2-peers                -      -       -    21.2 KB    21.5 KB   -1.3%
+render/sync-1k-changed-of-10k *           0.148  0.174  -14.8%   155.5 KB   203.2 KB  -23.5%
+render/sync-hierarchy-1k-changed-of-10k       -      -       -   159.1 KB   199.4 KB  -20.2%
+render/sync-spawn-despawn-500                 -      -       -   884.9 KB     1.0 MB  -15.2%
+render/interpolate-10k *                  0.285  0.286   -0.3%     1.1 KB     1.1 KB   +0.0%
+* critical: timed against the base; other cases gate only their allocations.
+
+Type suite (Version 7.0.2)
+types                120080  baseline 118922  +1.0%
+instantiations      1087292  baseline 1076712  +1.0%
+
+No blocking performance regressions.

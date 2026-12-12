@@ -1,0 +1,30 @@
+import { expect, it } from "vitest"
+import { CmdKind, CommandBuffer } from "@typeonce/ritmo/internal/commands"
+
+it("reuses command capacity without retaining discarded payloads or replaying stale entries", () => {
+  const first = new CommandBuffer()
+  const second = new CommandBuffer()
+  const pending = new CommandBuffer()
+  const payload = { x: 1 }
+  for (let i = 0; i < 40; i++) first.push(CmdKind.Spawn, i, payload, payload)
+  first.truncate(1)
+  expect(first.argA.slice(1).every((value) => value === undefined)).toBe(true)
+  expect(first.argB.slice(1).every((value) => value === undefined)).toBe(true)
+  const mark = first.snapshot()
+  expect(mark?.ids).toEqual([0])
+  expect(first.drainInto(pending)).toBe(1)
+  second.push(CmdKind.Despawn, 0, undefined, undefined)
+  expect(second.drainInto(pending)).toBe(1)
+  expect(pending.tags()).toEqual(["spawn", "despawn"])
+  expect(second.snapshot()).toBeUndefined()
+  pending.restore(mark)
+  expect(pending.tags()).toEqual(["spawn"])
+  pending.clear()
+  expect(pending.snapshot()).toBeUndefined()
+  expect(pending.argA[0]).toBeUndefined()
+  expect(mark?.argA).toEqual([payload])
+  for (let i = 0; i < 5000; i++) pending.push(CmdKind.Despawn, i, payload, payload)
+  pending.clear()
+  expect(pending.argA.length).toBe(0)
+  expect(pending.ids.length).toBe(0)
+})

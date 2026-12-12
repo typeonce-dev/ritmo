@@ -28,6 +28,142 @@ const Everyone = Game.Inspector("Data/Everyone", {
 }, ({ queries }) => queries.all.each().map((entity) => queries.all.data.health.get(entity)))
 const seeded = Array.from({ length: 600 }, (_, i) => i)
 
+describe("column transforms", () => {
+  const Read = Game.Inspector("Data/Columns", {
+    queries: { all: Game.Query({ selection: {
+      h: Game.Query.read(Health), p: Game.Query.read(Position), m: Game.Query.read(Mixed)
+    } }) }
+  }, ({ queries }) => queries.all.rows().map((row) => row.values))
+
+  it("keeps scaled updates visible to borrowed slots and repeatable through rewind", () => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    runtime.tick(seed)
+    let borrow = false
+    const Move = Game.System("Data/Integrate", { queries: { h: Healths } }, ({ queries: { h } }) => {
+      const first = h.each()[1]!
+      const slot = borrow ? h.data.health : undefined
+      if (slot) expect(slot.get(first)).toBe(1)
+      h.transform("health", "health", { addScaledBy: -0.25 })
+      expect((slot ?? h.data.health).get(first)).toBe(0.75)
+      h.transform("health", "health", { addScaledBy: 1 })
+      expect(h.data.health.get(first)).toBe(1.5)
+    })
+    const schedule = Game.Schedule(Move)
+    for (borrow of [false, true]) {
+      const mark = runtime.checkpoint(schedule)
+      expect(runtime.tick(schedule).ok).toBe(true)
+      expect(runtime.inspect(Everyone)).toEqual(seeded.map((i) => 1.5 * i))
+      expect(runtime.rewind(mark).ok).toBe(true)
+      expect(runtime.inspect(Everyone)).toEqual(seeded)
+    }
+  })
+
+  it("rejects a transform captured by another system, including with an active transaction", () => {
+    const runtime = make()
+    runtime.tick(seed)
+    let retained: () => void
+    const Capture = Game.System("Data/Capture", { queries: { h: Healths } }, ({ queries }) => {
+      retained = () => queries.h.transform("health", "health", { addScaledBy: 1 })
+    })
+    const Attempt = Game.System("Data/Attempt", { queries: { p: Positions } }, () => {
+      expect(() => retained()).toThrow("system that declared")
+    })
+    expect(runtime.tick(Game.Schedule(Capture, Attempt)).ok).toBe(true)
+    expect(runtime.inspect(Everyone)).toEqual(seeded)
+  })
+
+  it("preserves order, prior writes, aliased reads, object identity and checkpoint history", () => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    runtime.tick(seed)
+    const initial = runtime.inspect(Read)
+    const order: number[] = []
+    const Move = Game.System("Data/Transform", { queries: { h: Healths, p: Positions } }, ({ queries: { h, p } }) => {
+      const { health } = h.data
+      health.set(h.each()[0]!, 1000)
+      h.transform("health", "health", (a, b) => {
+        order.push(a)
+        return a + b
+      })
+      expect(health.get(h.each()[300]!)).toBe(600)
+      p.transform("position", "position", (a, b) => ({ x: a.x + 1, y: b.x }))
+      h.transform("health", "health", (value) => value - 1)
+    })
+    const schedule = Game.Schedule(Move)
+    const mark = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    expect(order).toEqual([1000, ...seeded.slice(1)])
+    expect(runtime.inspect(Read)).toEqual(seeded.map((i) => ({
+      h: i === 0 ? 1999 : i * 2 - 1, p: { x: i + 1, y: i }, m: i
+    })))
+    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(runtime.inspect(Read)).toEqual(initial)
+  })
+
+  it("resumes exactly once at a representation change, even from a nested write to a future input", () => {
+    const runtime = make()
+    runtime.tick(seed)
+    const units = Game.Query({ selection: { h: Game.Query.write(Health), m: Game.Query.write(Mixed) } })
+    const Move = Game.System("Data/MixedTransform", { queries: { units } }, ({ queries: { units: q } }) => {
+      let calls = 0
+      q.transform("h", "m", (x, m) => {
+        if (calls++ === 10) q.data.m.set(q.each()[15]!, { n: 99 })
+        return x + (typeof m === "number" ? m : m.n)
+      })
+      expect(calls).toBe(600)
+      q.transform("m", "h", (m, h) => typeof m === "number" && h < 600 ? { n: h } : h)
+    })
+    expect(runtime.tick(Game.Schedule(Move)).ok).toBe(true)
+    expect(runtime.inspect(Read).map(({ h, m }) => [h, m])).toEqual(seeded.map((i) =>
+      i === 15 ? [114, 114] : [2 * i, i < 300 ? { n: 2 * i } : 2 * i]))
+  })
+
+  it("restores all touched pages on failure or a defect in the middle of an update", () => {
+    const runtime = make()
+    runtime.tick(seed)
+    const initial = runtime.inspect(Read)
+    let defect = false
+    const Fail = Game.System("Data/FailColumn", { queries: { h: Healths, p: Positions, m: Mixes } }, ({ queries }) => {
+      queries.h.transform("health", "health", { addScaledBy: 0.25 })
+      queries.h.transform("health", "health", () => NaN)
+      queries.m.transform("mixed", "mixed", () => ({ n: 1 }))
+      queries.p.transform("position", "position", (p) => {
+        if (defect && p.x === 300) throw new Error("bad row")
+        return { x: -1, y: 2 }
+      })
+      return Result.failure("stop")
+    })
+    const schedule = Game.Schedule(Fail)
+    expect(runtime.tick(schedule).ok).toBe(false)
+    expect(runtime.inspect(Read)).toEqual(initial)
+    defect = true
+    expect(() => runtime.tick(schedule)).toThrow("bad row")
+    expect(runtime.inspect(Read)).toEqual(initial)
+  })
+
+  it("uses each reader's filtered matches and only publishes net changes", () => {
+    const runtime = make()
+    runtime.tick(seed)
+    const changed = Game.Query({ selection: { h: Game.Query.write(Health) }, filters: [Game.Query.changed(Health)] })
+    const counts: number[] = []
+    const Watch = Game.System("Data/Watch", { queries: { changed } }, ({ queries }) => {
+      let count = 0
+      queries.changed.transform("h", "h", (h) => {
+        count++
+        return h
+      })
+      counts.push(count)
+    })
+    const Move = Game.System("Data/NetChange", { queries: { h: Healths } }, ({ queries: { h } }) => {
+      h.transform("health", "health", (v) => v + 1)
+      h.transform("health", "health", (v) => v % 3 === 0 ? v : v - 1)
+    })
+    runtime.tick(Game.Schedule(Watch))
+    runtime.tick(Game.Schedule(Move, Watch))
+    runtime.tick(Game.Schedule(Watch))
+    expect(counts).toEqual([600, 200, 0])
+  })
+})
+
 describe("a query's data and entities", () => {
   it("reads and writes numbers and objects across pages", () => {
     const runtime = make()
@@ -229,10 +365,11 @@ describe("a query's data and entities", () => {
     })
     runtime.tick(Game.Schedule(Keep))
     runtime.tick(seed)
-    // Handed out again in this run: the kept slot is valid, and enters a page.
+    // Reacquiring the same query must never revive the original slot.
     expect(runtime.tick(Game.Schedule(Keep, Game.System("Data/UseKept", { queries: { p: Positions } }, ({ queries }) => {
-      void queries.p.data
-      kept!()
+      const current = queries.p.data.position
+      expect(kept).toThrow(/read queries\.x\.data again/)
+      expect(current.get(queries.p.each()[0]!)).toEqual({ x: 0, y: 0 })
     }))).ok).toBe(true)
     // Not handed out in this run: it must fail, not write through the page it remembers.
     expect(() => runtime.tick(Game.Schedule(Game.System("Data/Late", { queries: { h: Healths } }, () => {

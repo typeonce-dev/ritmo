@@ -3,8 +3,8 @@
  *
  * Each query spec gets one compiled state per world. The state caches the
  * ordered list of its entities' records and is recomputed only when a component
- * or relation it depends on changed membership. A query keeps one accessor per
- * slot and no object per entity, so iteration allocates nothing.
+ * or relation it depends on changed membership. A query hands out one accessor
+ * per slot per invocation. Iteration allocates no objects per entity.
  *
  * Lifecycle filters (`added`, `changed`) are evaluated per call against the
  * reading system's previous-run tick (`since`), starting from the smaller of
@@ -22,8 +22,8 @@ import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { EntityRecord, World } from "./world.ts"
-import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK } from "./world.ts"
+import type { EntityRecord, Page, World } from "./world.ts"
+import { ABSENT, beforeValuesOf, emptyNumbers, emptyTicks, PAGE_BITS, PAGE_MASK, PAGE_SIZE } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -93,26 +93,125 @@ interface StructuralCache {
   entitiesSeen: number
   records: ReadonlyArray<EntityRecord>
   built: boolean
+  /** At most one covered change interval per shared structural shape. */
+  recent?: {
+    readonly key: string
+    readonly ranges: Float64Array
+    timeline: number
+    members: ReadonlyArray<EntityRecord>
+    result: ReadonlyArray<EntityRecord>
+  }
 }
 
 interface QueryState {
   readonly ordinal: number
   readonly cache: StructuralCache
   readonly filters: ReadonlyArray<FilterPlan>
+  readonly filterKey: string
+  readonly filterDeps: ReadonlyArray<number>
   readonly singleFilter: LifecycleFilterPlan | undefined
   readonly singleFilterRequired: boolean
   readonly slots: ReadonlyArray<SlotPlan>
-  /** The run the query last handed its `data` out in, shared by every accessor it made. */
-  readonly handout: Cells.Stamp
+  /** Nested inspections have independent leases. */
+  handout: Cells.Stamp | undefined
+  serial: number
+  makeData: (() => Record<string, unknown>) | undefined
   data: Record<string, unknown> | undefined
-  /** Whether `data` was made with entities to choose its accessors' classes from. */
-  dataChosen: boolean
+  nested: Record<string, unknown> | undefined
   rowBuilder: RowBuilder | undefined
 }
 
 const unique = <T>(values: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(values)]
 
 const emptyRecords: ReadonlyArray<EntityRecord> = []
+
+// One ordered write pass logs each ID once. Only multiple passes, backward
+// edits and overlapping filters can require a set to deduplicate candidates.
+const candidateSet = (ids: ReadonlyArray<number>, start: number, end: number): Set<number> | undefined => {
+  for (let i = start + 1; i < end; i++) {
+    if (ids[i]! <= ids[i - 1]!) return new Set()
+  }
+  return undefined
+}
+
+type Transform = (current: unknown, input: unknown) => unknown
+
+// A full page can compute directly into its undo buffer, keeping the old
+// column as history. Once any slot has borrowed storage in this invocation
+// its cached array must stay live, so copy the original and write in place.
+const accumulate = (out: Page, input: Page, scale: number, borrowed: boolean): void => {
+  const x = out.numbers
+  const y = input.numbers
+  const next = borrowed ? x : out.beforeNumbers!
+  if (borrowed) out.beforeNumbers!.set(x)
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) next[i] = x[i]! + y[i]! * scale
+  if (!borrowed) {
+    out.beforeNumbers = x
+    out.numbers = next
+  }
+}
+
+// Both pages are completely covered, in slot order. Take the undo copy before
+// entering user code. Even a nested write to a later slot sees its original
+// already saved. A callback changing the representation resumes via normal
+// accessors at the first unfinished slot. A complemented index means the
+// callback already ran there, so write its pending result exactly once.
+//
+// A single call site sees unrelated closures even for two axes of one
+// system. Partition feedback by destination ordinal so engines can inline
+// common callbacks. Collisions only affect speed. Always call the supplied
+// closure, including when it captures a different value on every tick.
+// Keep the switch: Vite folds a chain of identical ternaries to one call.
+const transformNumbers = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
+  const lane = out.ordinal & 3
+  const x = out.numbers
+  out.beforeNumbers!.set(x)
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) {
+    const a = x[i]
+    // The target is already journaled. A nested scaled transform can
+    // swap the input's storage, though, so resolve it on every row.
+    const b = input.numbers[i]
+    let next: unknown
+    switch (lane) {
+      case 0: next = change(a, b); break
+      case 1: next = change(a, b); break
+      case 2: next = change(a, b); break
+      default: next = change(a, b)
+    }
+    if (typeof next !== "number" || !out.numericOnly) {
+      pending.value = next
+      return ~i
+    }
+    x[i] = next
+    if (!input.numericOnly) return i + 1
+  }
+  return PAGE_SIZE
+}
+
+const transformObjects = (out: Page, input: Page, change: Transform, pending: { value: unknown }): number => {
+  const x = out.values
+  const y = input.values
+  const before = beforeValuesOf(out)
+  for (let i = 0; i < PAGE_SIZE; i++) before[i] = x[i]
+  out.savedObjects = true
+  out.saved.fill(0xffffffff)
+  for (let i = 0; i < PAGE_SIZE; i++) {
+    const next = change(x[i], y[i])
+    if (typeof next === "number" || out.numbers !== emptyNumbers) {
+      pending.value = next
+      return ~i
+    }
+    x[i] = next
+    if (input.numbers !== emptyNumbers) return i + 1
+  }
+  return PAGE_SIZE
+}
+
+interface TransformWriter extends GetterSlot {
+  set(entity: EntityRecord, value: unknown): void
+}
 
 interface GetterSlot {
   get(record: EntityRecord): unknown
@@ -273,7 +372,6 @@ export const makeQueryEngine = (world: World) => {
     const withRelations: Array<Relation.Relation.Any> = [...query.withRelations]
     const withRelated: Array<Relation.Relation.Any> = [...query.withRelated]
     const slots: Array<SlotPlan> = []
-    const handout: Cells.Stamp = { live: false }
 
     for (const [slot, access] of Object.entries(query.selection)) {
       switch (access.mode) {
@@ -429,12 +527,16 @@ export const makeQueryEngine = (world: World) => {
       ordinal: nextOrdinal++,
       cache,
       filters,
+      filterKey: filters.length === 0 ? "" : JSON.stringify(filters),
+      filterDeps: unique(filters.flat().map((f) => f.ordinal)),
       singleFilter,
       singleFilterRequired,
       slots,
-      handout,
+      handout: undefined,
+      serial: 0,
+      makeData: undefined,
       data: undefined,
-      dataChosen: false,
+      nested: undefined,
       rowBuilder: undefined
     }
   }
@@ -596,20 +698,17 @@ export const makeQueryEngine = (world: World) => {
    * the cache was built, or `undefined` when an incremental update is not
    * possible or not worth it.
    */
-  const affectedRecords = (cache: StructuralCache): ReadonlyArray<EntityRecord> | undefined => {
+  const affectedRecords = (cache: StructuralCache): Array<EntityRecord> | undefined => {
     if (!cache.built || cache.required.length === 0) return undefined
     const rDeps = cache.relationDeps
     for (let index = 0; index < rDeps.length; index++) {
       if (cache.relationSeen[index] !== world.relationVersion(rDeps[index]!)) return undefined
     }
     const affected: Array<EntityRecord> = []
-    const limit = Math.min(512, cache.records.length >>> 2)
+    const limit = cache.records.length >>> 2
     const cDeps = cache.componentDeps
     for (let index = 0; index < cDeps.length; index++) {
-      const changes = world.membershipChangesSince(cDeps[index]!, cache.componentSeen[index]!)
-      if (changes === undefined) return undefined
-      for (let c = 0; c < changes.length; c++) affected.push(changes[c]!)
-      if (affected.length > limit) return undefined
+      if (!world.collectMembershipChanges(cDeps[index]!, cache.componentSeen[index]!, affected, limit)) return undefined
     }
     return affected
   }
@@ -618,27 +717,50 @@ export const makeQueryEngine = (world: World) => {
    * Applies membership changes to the cached, id-ordered entity set. A new
    * array is built so arrays handed out earlier never change.
    */
-  const refreshIncrementally = (cache: StructuralCache, affected: ReadonlyArray<EntityRecord>): void => {
-    const records = cache.records.slice()
-    const visited = affected.length > 1 ? new Set<EntityRecord>() : undefined
-    for (let i = 0; i < affected.length; i++) {
-      const record = affected[i]!
-      if (visited !== undefined) {
-        if (visited.has(record)) continue
-        visited.add(record)
-      }
-      const index = indexOf(records, record.id)
-      const present = records[index] === record
-      const belongs = record.alive && matchesStructure(cache, record)
-      if (belongs && !present) {
-        if (index === records.length) records.push(record)
-        else records.splice(index, 0, record)
-      } else if (!belongs && present) {
-        if (index === records.length - 1) records.pop()
-        else records.splice(index, 1)
+  const refreshIncrementally = (cache: StructuralCache, affected: Array<EntityRecord>): void => {
+    if (affected.length === 0) return
+    const old = cache.records
+    if (affected.length === 1) {
+      const record = affected[0]!
+      const index = indexOf(old, record.id)
+      const present = old[index] === record
+      const belongs = record.block.live && matchesStructure(cache, record)
+      if (present === belongs) return
+      const next = old.slice()
+      if (belongs) next.splice(index, 0, record)
+      else next.splice(index, 1)
+      cache.records = next
+      return
+    }
+
+    // Merge in logical order. Multiple components can report the same
+    // record. Resolve an ID once against its final occupant, including a
+    // replacement on a different checkpoint branch.
+    // Ordered despawns followed by fresh spawns already form a sorted run.
+    for (let i = 1; i < affected.length; i++) {
+      if (affected[i - 1]!.id > affected[i]!.id) {
+        affected.sort(byId)
+        break
       }
     }
-    cache.records = records
+    let from = indexOf(old, affected[0]!.id)
+    const next = new Array<EntityRecord>(cache.pureSingleOrdinal === -1 ? old.length + affected.length : world.memberCount(cache.pureSingleOrdinal))
+    let to = 0
+    while (to < from) {
+      next[to] = old[to]!
+      to++
+    }
+    for (let i = 0; i < affected.length;) {
+      const id = affected[i++]!.id
+      while (i < affected.length && affected[i]!.id === id) i++
+      while (from < old.length && old[from]!.id < id) next[to++] = old[from++]!
+      if (from < old.length && old[from]!.id === id) from++
+      const record = world.recordAt(id)
+      if (record !== undefined && matchesStructure(cache, record)) next[to++] = record
+    }
+    while (from < old.length) next[to++] = old[from++]!
+    next.length = to
+    cache.records = next
   }
 
   const refresh = (cache: StructuralCache): void => {
@@ -706,7 +828,7 @@ export const makeQueryEngine = (world: World) => {
     if (state.singleFilterRequired) {
       for (let i = 0; i < len; i++) {
         const record = baseRecords[i]!
-        const id = record.id
+        const id = record.address
         const idx = id >>> PAGE_BITS
         if (idx !== pageIdx) {
           pageIdx = idx
@@ -719,7 +841,7 @@ export const makeQueryEngine = (world: World) => {
       let values: Array<unknown> | undefined
       for (let i = 0; i < len; i++) {
         const record = baseRecords[i]!
-        const id = record.id
+        const id = record.address
         const idx = id >>> PAGE_BITS
         if (idx !== pageIdx) {
           pageIdx = idx
@@ -756,35 +878,44 @@ export const makeQueryEngine = (world: World) => {
       return result
     }
 
+    // Membership is published by replacement. Sharing this array never
+    // shares reader cursors or write permissions. Compare every dependency,
+    // including optional and excluded components mentioned by a filter.
+    const deps = state.filterDeps
+    let recent = cache.recent
+    if (recent === undefined || recent.key !== state.filterKey) {
+      recent = cache.recent = {
+        key: state.filterKey,
+        ranges: new Float64Array(deps.length * 3),
+        timeline: -1,
+        members: emptyRecords,
+        result: emptyRecords
+      }
+    }
+    const timeline = world.timeline()
+    let hit = recent.timeline === timeline && recent.members === cache.records
+    for (let i = 0; i < deps.length; i++) {
+      const same = world.matchInterval(deps[i]!, since, recent.ranges, i * 3)
+      if (same === undefined) {
+        recent.timeline = -1
+        return selectChanges(state, since)
+      }
+      if (!same) hit = false
+    }
+    if (hit) return recent.result
+    recent.timeline = -1
+    const result = selectChanges(state, since)
+    recent.members = cache.records
+    recent.timeline = timeline
+    recent.result = result
+    return result
+  }
+
+  const selectChanges = (state: QueryState, since: number): ReadonlyArray<EntityRecord> => {
+    const cache = state.cache
     const single = state.singleFilter
     if (single !== undefined) {
       const ordinal = single.ordinal
-      // Cross-system cache for pure single-component `changed(X)` queries.
-      if (single.kind === "changed" && cache.pureSingleOrdinal === ordinal) {
-        const range = world.changedRange(ordinal, since)
-        if (range !== undefined) {
-          const fromPos = range[0]
-          const toPos = range[1]
-          if (fromPos === toPos) return emptyRecords
-          const compVer = world.componentVersion(ordinal)
-          const cached = world.changedCache(ordinal)
-          if (cached !== undefined && cached.version === compVer && cached.fromPos === fromPos && cached.toPos === toPos) {
-            return cached.records
-          }
-          const view = world.changedCandidatesView(ordinal, since)!
-          const count = view.end - view.start
-          let result: Array<EntityRecord>
-          if (count * 4 >= cache.records.length) {
-            result = scanSingleFilter(state, single, since)
-          } else {
-            result = collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
-          }
-          world.setChangedCache(ordinal, { version: compVer, fromPos, toPos, records: result })
-          return result
-        }
-        return scanSingleFilter(state, single, since)
-      }
-
       const view = world.changedCandidatesView(ordinal, since)
       if (view !== undefined) {
         const count = view.end - view.start
@@ -815,23 +946,28 @@ export const makeQueryEngine = (world: World) => {
           bestLen = len
         }
       } else {
-        let union: Array<number> | undefined = []
-        for (let m = 0; m < filter.length; m++) {
-          const view = world.changedCandidatesView(filter[m]!.ordinal, since)
-          if (view === undefined) {
-            union = undefined
-            break
-          }
-          for (let i = view.start; i < view.end; i++) union.push(view.ids[i]!)
+        // Inspect ranges before copying ids. A dense union would be
+        // discarded immediately in favour of a scan or a narrower filter.
+        const ranges = []
+        let count = 0
+        for (const member of filter) {
+          const view = world.changedCandidatesView(member.ordinal, since)
+          if (view === undefined) break
+          count += view.end - view.start
+          if (count >= bestLen || count * 4 >= cache.records.length) break
+          ranges.push(view)
         }
-        if (union === undefined) continue
-        if (union.length === 0) return emptyRecords
-        if (union.length < bestLen) {
-          bestIds = union
-          bestStart = 0
-          bestEnd = union.length
-          bestLen = union.length
+        if (ranges.length !== filter.length) continue
+        if (count === 0) return emptyRecords
+        const union = new Array<number>(count)
+        let at = 0
+        for (const view of ranges) {
+          for (let i = view.start; i < view.end; i++) union[at++] = view.ids[i]!
         }
+        bestIds = union
+        bestStart = 0
+        bestEnd = count
+        bestLen = count
       }
     }
 
@@ -846,7 +982,7 @@ export const makeQueryEngine = (world: World) => {
     }
 
     const records: Array<EntityRecord> = []
-    const seen = bestLen > 1 ? new Set<number>() : undefined
+    const seen = candidateSet(bestIds, bestStart, bestEnd)
     let sorted = true
     let prev = -1
     for (let i = bestStart; i < bestEnd; i++) {
@@ -877,8 +1013,7 @@ export const makeQueryEngine = (world: World) => {
   ): Array<EntityRecord> => {
     const pages = world.pagesOf(filter.ordinal)
     const isAdded = filter.kind === "added"
-    const count = end - start
-    const seen = count > 1 ? new Set<number>() : undefined
+    const seen = candidateSet(ids, start, end)
     const records: Array<EntityRecord> = []
     let sorted = true
     let prev = -1
@@ -892,9 +1027,9 @@ export const makeQueryEngine = (world: World) => {
       const record = world.recordAt(id)
       if (record === undefined) continue
       if (!pureSingle && !matchesStructure(cache, record)) continue
-      const page = pages[id >>> PAGE_BITS]
+      const page = pages[record.address >>> PAGE_BITS]
       if (page === undefined) continue
-      const slot = id & PAGE_MASK
+      const slot = record.address & PAGE_MASK
       if (page.values[slot] === ABSENT) continue
       const ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
       if (ticks[slot]! <= since) continue
@@ -923,8 +1058,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   /** The entities of a query: their records, in id order. */
-  const each = (query: AnyQuery, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
-    const state = stateOf(query)
+  const each = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
     refresh(state.cache)
     return state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
   }
@@ -932,31 +1066,104 @@ export const makeQueryEngine = (world: World) => {
   const get = (id: number, query: AnyQuery, since: number, reverts: Reverts | undefined): Result.Result<EntityRecord, Query.Query.LookupError> =>
     entityOf(id, stateOf(query), since, reverts)
 
-  /**
-   * The query's `data` for the running run: one accessor per slot, made once.
-   * An empty query cannot tell which class its slots want, so it chooses again
-   * once it has entities.
-   */
-  const data = (query: AnyQuery): Record<string, unknown> => {
-    const state = stateOf(query)
-    world.handOut(state.handout)
-    if (state.data !== undefined && state.dataChosen) return state.data
-    refresh(state.cache)
+  // Bind the page caches once. Only the identity handed to the caller
+  // changes on each invocation. A nested inspection uses separate caches
+  // and a stamp of its own, leaving the outer invocation live.
+  const invocation = world.invocation
+  const bindSlot = (plan: SlotPlan, first: EntityRecord | undefined, single: boolean) => {
+    const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
+    const cell = makeAccessor(plan, { owner: world.nameAt }, numeric) as SlotAccessor & { reset?: () => void }
+    const name = "relation" in plan ? plan.relation.name : world.nameAt(plan.ordinal)
+    let current: object
+    let serial = 0
+    class Slot {
+      [key: string]: unknown
+      constructor() {
+        if (single) this[plan.slot] = this
+      }
+      update(record: unknown, f: (value: unknown) => unknown) {
+        this.set(record, f(this.get(record)))
+      }
+      get(record: unknown) {
+        if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+        return cell.get(record)
+      }
+      set(record: unknown, value: unknown) {
+        if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+        return cell.set(record, value)
+      }
+    }
+    for (const method of entityMethods) {
+      if (typeof cell[method] !== "function") {
+        Reflect.deleteProperty(Slot.prototype, method)
+      } else if (method !== "get" && method !== "set" && (method !== "update" || (plan.mode === "write" && plan.entityState !== undefined))) {
+        Object.defineProperty(Slot.prototype, method, {
+          value(this: object, record: unknown, value: unknown) {
+            if (current !== this || invocation.depth === 0 || invocation.serial !== serial) Cells.staleRun(name)
+            return cell[method](record, value)
+          }
+        })
+      }
+    }
+    return () => {
+      cell.reset?.()
+      // Small systems cannot rewind while running. Inspectors can, so
+      // include their bound page caches with the other live readers.
+      if (invocation.system === undefined && cell.reset !== undefined) {
+        world.currentRun().slots.push(cell as { reset(): void })
+      }
+      serial = invocation.serial
+      return current = new Slot()
+    }
+  }
+
+  const bindSlots = (state: QueryState) => {
     const first = state.cache.records[0]
-    if (state.data !== undefined && first === undefined) return state.data
-    state.dataChosen = first !== undefined
+    const slots = state.slots
+    // For one key, the invocation object can serve both as selection and
+    // slot. Its sole enumerable property is the declared selection key.
+    // Method names and inherited keys always get a separate container.
+    const single = slots.length === 1 && !(slots[0]!.slot in Object.prototype) && !entityMethods.some((method) => method === slots[0]!.slot)
+    if (single) return bindSlot(slots[0]!, first, true)
+    const create = slots.map((plan) => bindSlot(plan, first, false))
+    class Selection {
+      [key: string]: unknown
+      constructor() {
+        for (let i = 0; i < slots.length; i++) this[slots[i]!.slot] = create[i]!()
+      }
+    }
+    return () => new Selection()
+  }
+
+  const data = (state: QueryState): Record<string, unknown> => {
+    if (invocation.depth === 1 && state.serial === invocation.serial) return state.data!
+    invocation.dataSerial = invocation.serial
+    refresh(state.cache)
+    // Small queries spend most of their time setting up accessors. For
+    // long scans the inline page checks amortize the larger handout.
+    if (invocation.depth === 1 && state.cache.records.length < 32) {
+      state.makeData ??= bindSlots(state)
+      state.serial = invocation.serial
+      state.handout = undefined
+      return state.data = state.makeData()
+    }
+    const stamp = world.currentRun()
+    if (state.handout === stamp) return state.nested!
+    state.handout = stamp
+    const first = state.cache.records[0]
     const made: Record<string, unknown> = {}
-    const accessors: Array<{ reset(): void }> = []
     for (const plan of state.slots) {
       const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
-      const accessor = makeAccessor(plan, state.handout, numeric)
+      const accessor = makeAccessor(plan, stamp, numeric)
+      if ("ordinal" in plan) stamp.slots.push(accessor as { reset(): void })
       made[plan.slot] = accessor
-      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") accessors.push(accessor as { reset(): void })
     }
-    state.data = made
-    state.rowBuilder = makeRowBuilder(state.slots, made)
-    // Accessors made while the query was empty may be kept: they keep forgetting their page with the end of a run.
-    state.handout.accessors = [...(state.handout.accessors ?? []), ...accessors]
+    if (invocation.depth === 1) {
+      state.serial = invocation.serial
+      state.data = made
+    } else {
+      state.nested = made
+    }
     return made
   }
 
@@ -966,8 +1173,24 @@ export const makeQueryEngine = (world: World) => {
     refresh(state.cache)
     const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
     if (entities.length === 0) return []
-    data(query)
-    return state.rowBuilder!(entities)
+    // Row readers never leave this call. Bind privately, independently of
+    // the public slots including any nested inspection's invocation.
+    if (state.rowBuilder === undefined) {
+      const cells: Record<string, unknown> = {}
+      const readers: Array<{ reset(): void }> = []
+      for (const plan of state.slots) {
+        const numeric = (plan.mode === "read" || plan.mode === "write") && typeof world.valueAt(entities[0]!, plan.ordinal) === "number"
+        const cell = makeAccessor(plan, { owner: world.nameAt }, numeric)
+        cells[plan.slot] = cell
+        if ("ordinal" in plan) readers.push(cell as { reset(): void })
+      }
+      const build = makeRowBuilder(state.slots, cells)
+      state.rowBuilder = (records) => {
+        for (let i = 0; i < readers.length; i++) readers[i]!.reset()
+        return build(records)
+      }
+    }
+    return state.rowBuilder(entities)
   }
 
   /**
@@ -997,8 +1220,8 @@ export const makeQueryEngine = (world: World) => {
       const holds = plan.mode === "read" || plan.mode === "write"
       // Off the hot path: the entity left the slot's own query, or is not one of this runtime's.
       const recheck = (record: EntityRecord): void => {
-        const used = "relation" in plan ? plan.relation.name : record.nameAt(plan.ordinal)
-        if (!record.alive) Cells.staleEntity(used, record)
+        const used = "relation" in plan ? plan.relation.name : record.block.nameAt(plan.ordinal)
+        if (!record.block.live) Cells.staleEntity(used, record)
         if (holds && !world.has(record, plan.ordinal)) return
         for (const other of others) {
           if (other(record)) return
@@ -1019,7 +1242,99 @@ export const makeQueryEngine = (world: World) => {
     return guarded
   }
 
-  return { each, get, data, rows, guardedData, trackFilters }
+  const transform = (query: AnyQuery, since: number, reverts: Reverts | undefined, target: string, source: string, change: Transform | { readonly addScaledBy: number }): void => {
+    const state = stateOf(query)
+    const out = state.slots.find((slot) => slot.slot === target)
+    const input = state.slots.find((slot) => slot.slot === source)
+    if (out?.mode !== "write" || out.entityState !== undefined || (input?.mode !== "read" && input?.mode !== "write")) {
+      throw new Error("transform requires a writable component and a required input from this query")
+    }
+    const tx = world.transactionState
+    if (!tx.active || invocation.depth !== 1) throw new Error("transform requires a running system")
+    const records = each(state, since, reverts)
+    if (records.length === 0) return
+    const outputs = world.pagesOf(out.ordinal)
+    const inputs = world.pagesOf(input.ordinal)
+    const scale = typeof change === "function" ? undefined : change.addScaledBy
+    if (typeof change !== "function" && typeof scale !== "number") throw new Error("addScaledBy requires a numeric scale")
+    const pending = { value: undefined as unknown }
+    let writer: TransformWriter | undefined
+    let reader: GetterSlot | undefined
+    for (let i = 0; i < records.length;) {
+      const record = records[i]!
+      const address = record.address
+      // Addresses within a logical block increase strictly. If the last
+      // record is in this same block, all 256 slots must be represented.
+      if (!world.freezesValues && (address & PAGE_MASK) === 0 && records[i + PAGE_MASK]?.block === record.block) {
+        const page = outputs[address >>> PAGE_BITS]!
+        const from = inputs[address >>> PAGE_BITS]!
+        const numeric = page.numericOnly && from.numericOnly
+        if (page.savedIn !== tx.id && (numeric || (page.numbers === emptyNumbers && from.numbers === emptyNumbers))) {
+          world.touchPage(page)
+          if (typeof change !== "function") {
+            if (!numeric) throw new Error("addScaledBy requires two numeric columns")
+            accumulate(page, from, scale!, invocation.dataSerial === invocation.serial)
+            i += PAGE_SIZE
+            continue
+          }
+          const done = numeric ? transformNumbers(page, from, change, pending) : transformObjects(page, from, change, pending)
+          if (done >= 0) {
+            i += done
+          } else {
+            i += ~done
+            const slots = data(state)
+            writer = slots[target] as TransformWriter
+            writer.set(records[i++]!, pending.value)
+            reader = slots[source] as GetterSlot
+          }
+          continue
+        }
+      }
+      if (scale !== undefined) {
+        // Holes, partial tails and previously touched pages keep sparse undo.
+        // Never replace the original of an earlier write to the same slot.
+        const page = outputs[address >>> PAGE_BITS]!
+        const from = inputs[address >>> PAGE_BITS]!
+        if (page.numericOnly && from.numericOnly) {
+          if (page.savedIn !== tx.id) world.touchPage(page)
+          const slot = address & PAGE_MASK
+          const word = slot >>> 5
+          const bit = 1 << (slot & 31)
+          const bits = page.saved[word]!
+          const old = page.numbers[slot]!
+          if ((bits & bit) === 0) {
+            page.saved[word] = bits | bit
+            page.beforeNumbers![slot] = old
+          }
+          page.numbers[slot] = old + from.numbers[slot]! * scale
+          i++
+          continue
+        }
+      }
+      if (writer === undefined) {
+        const slots = data(state)
+        writer = slots[target] as TransformWriter
+        reader = slots[source] as GetterSlot
+      }
+      const a = writer.get(record)
+      const b = reader!.get(record)
+      if (typeof change === "function") writer.set(record, change(a, b))
+      else if (typeof a === "number" && typeof b === "number") writer.set(record, a + b * scale!)
+      else throw new Error("addScaledBy requires two numeric columns")
+      i++
+    }
+  }
+
+  const bindData = (query: AnyQuery) => {
+    const state = stateOf(query)
+    return {
+      data: () => data(state),
+      get: (id: number, since: number, reverts: Reverts | undefined) => entityOf(id, state, since, reverts),
+      each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts)
+    }
+  }
+
+  return { get, bindData, rows, transform, guardedData, trackFilters }
 }
 
 /** The slot methods that take an entity first: what a debug runtime's `data` checks. */
@@ -1045,7 +1360,7 @@ class GuardedSlot {
   }
 
   check(entity: unknown): void {
-    if (typeof entity === "object" && entity !== null && (!(entity as EntityRecord).alive || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
+    if (typeof entity === "object" && entity !== null && (!(entity as EntityRecord).block.live || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
   }
 
   get(entity: unknown): unknown {

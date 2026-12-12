@@ -1,0 +1,36 @@
+{"compiler": "6", "case": "duplicate", "diagnostic": "TS2345", "fragment": "duplicate system step: Generated/Inspect"}
+{"compiler": "6", "case": "foreign", "diagnostic": "TS2345", "fragment": "Foreign"}
+{"compiler": "6", "case": "no-permission", "diagnostic": "TS2339", "fragment": "commands are not declared for this system"}
+{"compiler": "6", "case": "no-root", "diagnostic": "TS2769", "fragment": "Schema.bind takes the game's root last"}
+{"compiler": "6", "case": "repeated", "diagnostic": "TS2345", "fragment": "duplicate system step: Generated/Spawn"}
+{"compiler": "6", "case": "spawn0depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn0depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn0depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn0depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn1depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn1depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn1depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn1depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn2depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn2depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn2depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "spawn2depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "6", "case": "wrong-return", "diagnostic": "TS2322", "fragment": "a system returns nothing"}
+{"compiler": "7", "case": "duplicate", "diagnostic": "TS2345", "fragment": "duplicate system step: Generated/Inspect"}
+{"compiler": "7", "case": "foreign", "diagnostic": "TS2345", "fragment": "Foreign"}
+{"compiler": "7", "case": "no-permission", "diagnostic": "TS2339", "fragment": "commands are not declared for this system"}
+{"compiler": "7", "case": "no-root", "diagnostic": "TS2769", "fragment": "Schema.bind takes the game's root last"}
+{"compiler": "7", "case": "repeated", "diagnostic": "TS2345", "fragment": "duplicate system step: Generated/Spawn"}
+{"compiler": "7", "case": "spawn0depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn0depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn0depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn0depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn1depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn1depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn1depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn1depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn2depth0", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn2depth1", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn2depth3", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "spawn2depth6", "diagnostic": "TS2322", "fragment": "EntityIdExhausted"}
+{"compiler": "7", "case": "wrong-return", "diagnostic": "TS2322", "fragment": "a system returns nothing"}

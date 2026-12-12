@@ -4,13 +4,13 @@
  * Layout:
  *
  * - every component ordinal has a store: its values in pages of
- *   `PAGE_SIZE` entities indexed by entity id (`ABSENT` marks an entity
+ *   `PAGE_SIZE` entities indexed by physical address (`ABSENT` marks an entity
  *   without it), next to the tick each value was added and (when tracked or
  *   checkpointed) last changed at. A page exists while one of its entities
  *   holds the component: one left empty leaves its store, so ids no entity
  *   holds any more cost nothing
  * - every live entity is one `EntityRecord` stored in paged arrays indexed by
- *   id (`recordPages`), holding a 32-bit `heldMask` for ordinals 0..31 (and
+ *   address (`recordPages`), holding a 32-bit `heldMask` for ordinals 0..31 (and
  *   an overflow `heldExtra` array only when an entity holds ordinal >= 32)
  * - every component ordinal keeps a live `memberCount` and walks its own
  *   sorted store pages on full query rebuilds, eliminating per-component `Set`
@@ -45,13 +45,13 @@ import type { Schema } from "../Schema.ts"
  */
 export const ABSENT: unique symbol = Symbol("ritmo/absent")
 
-/** Entities per page: an entity's page is `id >>> PAGE_BITS`, its slot `id & PAGE_MASK`. */
+/** Entities per page: page and slot use the physical address only. */
 export const PAGE_BITS = 8
 export const PAGE_SIZE = 1 << PAGE_BITS
 export const PAGE_MASK = PAGE_SIZE - 1
 
 /**
- * `PAGE_SIZE` consecutive entity ids of one component's store. Once none of
+ * `PAGE_SIZE` consecutive addresses of one component's store. Once none of
  * its entities holds the component, its arrays become the shared empty ones
  * (every slot `ABSENT`), which nothing writes to, and it leaves the store.
  * Cells look a page up in the store when they enter it and forget it with the
@@ -60,7 +60,7 @@ export const PAGE_MASK = PAGE_SIZE - 1
  */
 export interface Page {
   readonly ordinal: number
-  /** The id of the page's first slot. */
+  /** The address of the page's first slot. */
   readonly base: number
   /**
    * Each slot's value, `ABSENT`, or `PRESENT` when the value is a number:
@@ -84,12 +84,15 @@ export interface Page {
    * `beforeNumbers`). Every other slot of `before` is `PRESENT`, so saving a
    * number writes only `beforeNumbers`. A slot saved as a number still holds
    * a number: a write that replaces it with another value moves the saved
-   * number to `before`.
+   * number to `before`. Until the first object save, an absent `before`
+   * represents a page of PRESENT markers.
    */
   savedIn: number
   readonly saved: Uint32Array
   /** Whether the running transaction saved a value that is not a number: commit then checks `before` per slot. */
   savedObjects: boolean
+  /** A conservative proof for bulk writes. Once mixed, this page stays on the general path. */
+  numericOnly: boolean
   before: Array<unknown> | undefined
   beforeNumbers: Float64Array | undefined
   /** The phase that copied the page, and its values and changed ticks then. */
@@ -123,6 +126,9 @@ const filled = (value: unknown): Array<unknown> => {
 }
 
 export const emptyValues: Array<unknown> = filled(ABSENT)
+// All slots in a full numeric snapshot have the same marker. Keep this
+// array private to snapshots and materialize a writable copy on rewind.
+const numericMarkers = filled(PRESENT)
 export const emptyTicks = new Float64Array(PAGE_SIZE)
 export const emptyNumbers = new Float64Array(PAGE_SIZE).fill(NaN)
 
@@ -139,18 +145,27 @@ export const holdsNumber = (page: Page, slot: number): boolean => {
   return value === PRESENT || (value === ABSENT && page.numbers !== emptyNumbers)
 }
 
+/** Allocate the reference journal only when a write needs an object slot. */
+export const beforeValuesOf = (page: Page): Array<unknown> =>
+  page.before ??= filled(PRESENT)
+
 /** The page's `beforeNumbers`, created on the first number a transaction saves. */
 export const beforeNumbersOf = (page: Page): Float64Array =>
   page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
+
+interface RecordBlock {
+  readonly nameAt: (ordinal: number) => string
+  readonly live: boolean
+}
 
 export interface EntityRecord {
   /** What an entity from a query is typed as for `commands`. */
   readonly kind: "EntityRef"
   readonly id: number
   /**
-   * The public id value handed out for this entity, created once.
+   * Dense physical address, independent of the logical id after a restore.
    */
-  readonly entityId: Entity.EntityId<any, any>
+  readonly address: number
   /**
    * Bitmask of held component ordinals 0..31.
    */
@@ -160,9 +175,8 @@ export interface EntityRecord {
    * `undefined` whenever the entity holds no ordinal >= 32.
    */
   heldExtra: Array<number> | undefined
-  /** The name of the component at an ordinal, for error messages (shared by the world's records). */
-  readonly nameAt: (ordinal: number) => string
-  alive: boolean
+  /** Each live page gets a distinct key. Dead records retain the world's diagnostic names. */
+  block: RecordBlock
 }
 
 export const hasOrdinal = (record: EntityRecord, ordinal: number): boolean =>
@@ -572,14 +586,6 @@ export interface CandidateSlice {
   readonly end: number
 }
 
-/** Per-ordinal cache for pure single-component `changed(X)` query results. */
-export interface ChangedQueryCache {
-  version: number
-  fromPos: number
-  toPos: number
-  records: ReadonlyArray<EntityRecord>
-}
-
 export type World = ReturnType<typeof makeWorld>
 
 /**
@@ -603,27 +609,97 @@ export interface WorldHooks {
  */
 export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: number, freezesValues = false) => {
   let nextEntity = 1
+  // Rank arbitrary saved ids once. Fresh reservations extend that ordering.
+  // Only populated blocks of ranks need physical addresses. A record keeps
+  // its address until it dies, including across every retained rewind.
+  let restoredIds: number[] = []
+  let restoredAddresses = new Map<number, number>()
+  let firstFresh = 1
+  const rankOf = (id: number): number =>
+    id >= firstFresh ? (id - firstFresh) + restoredIds.length : restoredAddresses.get(id) ?? -1
+  const blocks = new Map<number, number>()
+  const blockAt: number[] = []
+  const identities: RecordBlock[] = []
+  const vacant: number[] = []
+  const retired = new Map<number, number>()
+  const ordered: number[] = []
+  let orderDirty = false
+
+  const orderedPages = (): readonly number[] => {
+    if (orderDirty) {
+      ordered.length = 0
+      for (const page of blocks.values()) ordered.push(page)
+      ordered.sort((a, b) => blockAt[a]! - blockAt[b]!)
+      orderDirty = false
+    }
+    return ordered
+  }
+
+  const allocateAddress = (id: number): number => {
+    const rank = rankOf(id)
+    const block = rank >>> PAGE_BITS
+    let page = blockAt[block] === block ? block : blocks.get(block)
+    if (page === undefined) {
+      page = vacant.pop() ?? blockAt.length
+      blockAt[page] = block
+      identities[page] = { nameAt, live: true }
+      blocks.set(block, page)
+      if (!orderDirty) {
+        if (ordered.length === 0 || blockAt[ordered[ordered.length - 1]!]! < block) ordered.push(page)
+        else orderDirty = true
+      }
+    }
+    return page * PAGE_SIZE + (rank & PAGE_MASK)
+  }
+
+  const logicalId = (address: number): number => {
+    const rank = blockAt[address >>> PAGE_BITS]! * PAGE_SIZE + (address & PAGE_MASK)
+    return rank < restoredIds.length ? restoredIds[rank]! : firstFresh + (rank - restoredIds.length)
+  }
+
+  const vacate = (page: number): void => {
+    blocks.delete(blockAt[page]!)
+    blockAt[page] = -1
+    vacant.push(page)
+    orderDirty = true
+  }
+
+  // A mark that remembers an occupant can still restore its page. After
+  // the last such mark expires, no observer can revive that mapping.
+  const reclaim = (): void => {
+    if (retired.size === 0) return
+    const oldest = marks[0]?.id ?? Infinity
+    for (const [page, last] of retired) {
+      if (last >= oldest) continue
+      retired.delete(page)
+      vacate(page)
+    }
+  }
+
   const recordPages: Array<Array<EntityRecord | undefined> | undefined> = []
   const recordPageCounts: Array<number> = []
   const freeRecordPages: Array<Array<EntityRecord | undefined>> = []
-  let firstRecordPage = Infinity
-  let lastRecordPage = -1
   let liveEntityCount = 0
 
   const recordAt = (id: number): EntityRecord | undefined => {
-    if (id < 0) return undefined
-    const page = recordPages[id >>> PAGE_BITS]
+    const address = rankOf(id)
+    if (address < 0 || address >= 0x1_0000_0000) return undefined
+    const block = address >>> PAGE_BITS
+    const page = recordPages[blockAt[block] === block ? block : blocks.get(block) ?? -1]
     if (page === undefined) return undefined
-    const record = page[id & PAGE_MASK]
+    const record = page[address & PAGE_MASK]
     return record !== undefined && record.id === id ? record : undefined
   }
 
   const hasRecord = (id: number): boolean => recordAt(id) !== undefined
 
-  const setRecord = (id: number, record: EntityRecord): void => {
-    const pIdx = id >>> PAGE_BITS
+  const setRecord = (record: EntityRecord): void => {
+    const address = record.address
+    const pIdx = address >>> PAGE_BITS
+    record.block = identities[pIdx]!
     let page = recordPages[pIdx]
     if (page === undefined) {
+      retired.delete(pIdx)
       page = freeRecordPages.length > 0 ? freeRecordPages.pop()! : new Array<EntityRecord | undefined>(PAGE_SIZE)
       while (recordPages.length < pIdx) {
         recordPages.push(undefined)
@@ -631,10 +707,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       }
       recordPages[pIdx] = page
       recordPageCounts[pIdx] = 0
-      if (pIdx < firstRecordPage) firstRecordPage = pIdx
-      if (pIdx > lastRecordPage) lastRecordPage = pIdx
     }
-    const slot = id & PAGE_MASK
+    const slot = address & PAGE_MASK
     if (page[slot] === undefined) {
       recordPageCounts[pIdx] = recordPageCounts[pIdx]! + 1
       liveEntityCount += 1
@@ -642,11 +716,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     page[slot] = record
   }
 
-  const deleteRecord = (id: number): void => {
-    const pIdx = id >>> PAGE_BITS
+  const deleteRecord = (record: EntityRecord): void => {
+    const address = record.address
+    const pIdx = address >>> PAGE_BITS
     const page = recordPages[pIdx]
     if (page === undefined) return
-    const slot = id & PAGE_MASK
+    const slot = address & PAGE_MASK
     if (page[slot] !== undefined) {
       page[slot] = undefined
       liveEntityCount -= 1
@@ -654,29 +729,16 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       recordPageCounts[pIdx] = nextCount
       if (nextCount === 0) {
         recordPages[pIdx] = undefined
+        if (newestMark === undefined) vacate(pIdx)
+        else retired.set(pIdx, newestMark.id)
         if (freeRecordPages.length < 64) freeRecordPages.push(page)
-        if (liveEntityCount === 0) {
-          firstRecordPage = Infinity
-          lastRecordPage = -1
-        } else {
-          if (pIdx === firstRecordPage) {
-            let p = pIdx + 1
-            while (p <= lastRecordPage && recordPages[p] === undefined) p += 1
-            firstRecordPage = p <= lastRecordPage ? p : Infinity
-          }
-          if (pIdx === lastRecordPage) {
-            let p = pIdx - 1
-            while (p >= firstRecordPage && recordPages[p] === undefined) p -= 1
-            lastRecordPage = p >= firstRecordPage ? p : -1
-          }
-        }
       }
     }
   }
 
   const forEachRecord = (visit: (record: EntityRecord) => void): void => {
     if (liveEntityCount === 0) return
-    for (let p = firstRecordPage; p <= lastRecordPage; p++) {
+    for (const p of orderedPages()) {
       const page = recordPages[p]
       if (page === undefined) continue
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
@@ -694,6 +756,23 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const lastLivePage: Array<number> = []
   const freeValues: Array<Array<unknown>> = []
   const freeNumbers: Array<Float64Array> = []
+  // Keep large columns contiguous without moving existing pages. Current
+  // and undo pages can swap views, but no slice is issued twice. Never
+  // recycle an individual slice into another column and pin the entire
+  // backing store. Small columns continue to use single-page allocations.
+  const slabs: Array<Float64Array | undefined> = []
+  const offsets: Array<number> = []
+  const allocateNumbers = (ordinal: number): Float64Array => {
+    if (memberCounts[ordinal]! < 16 * PAGE_SIZE) return new Float64Array(PAGE_SIZE)
+    let slab = slabs[ordinal]
+    let offset = offsets[ordinal] ?? 0
+    if (slab === undefined || offset === slab.length) {
+      slab = slabs[ordinal] = new Float64Array(32 * PAGE_SIZE)
+      offset = 0
+    }
+    offsets[ordinal] = offset + PAGE_SIZE
+    return slab.subarray(offset, offset + PAGE_SIZE)
+  }
   const freeTicks: Array<Float64Array> = []
   const componentVersions: Array<number> = []
   /**
@@ -714,11 +793,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
    */
   let tick = 0
   const changedLogs: Array<TickLog | undefined> = []
-  const changedCaches: Array<ChangedQueryCache | undefined> = []
+  let timeline = 0
   /** Whether any query tracks membership incrementally on this ordinal. */
   const querySubscribed: Array<boolean> = []
+  // Every bump either appends one record or discards the entire prefix.
+  // Thus index i has version membershipFrom + i + 1, including after a
+  // trim, overflow, first subscription or full restore.
   const membershipRecords: Array<Array<EntityRecord>> = []
-  const membershipVersions: Array<Array<number>> = []
   const membershipFrom: Array<number> = []
   const frameVersions: Array<number> = []
   let anyMembershipDirty = false
@@ -744,9 +825,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let inTransaction = false
   const savedPages: Array<Page> = []
   let savedCount = 0
-  let inRun = false
-  const handedOut: Array<{ live: boolean; accessors?: ReadonlyArray<{ reset(): void }> }> = []
-  let handedOutCount = 0
+  // Nested inspectors have separate lifetimes. Only allocate a token if
+  // this invocation actually hands out slots.
+  type Run = { owner: EntityRecord["block"]["nameAt"] | undefined; slots: Array<{ reset(): void }> }
+  const runs: Array<Run | undefined> = []
+  let depth = 0
+  const invocation = { serial: 0, depth: 0, dataSerial: -1, system: undefined as object | undefined }
   const transactionState: TransactionState = { id: 0, active: false }
 
   let phase = 0
@@ -761,6 +845,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let hookDepth = 0
 
   const nameAt = (ordinal: number): string => descriptors[ordinal]?.name ?? `component #${ordinal}`
+
+  // The lookup function doubles as the live ownership token. A tombstone
+  // can still name a component for diagnostics, but must never authenticate
+  // as this world's live block (or as an expired stamp with no owner).
+  const dead = { nameAt: (ordinal: number) => nameAt(ordinal), live: false }
 
   const ordinalOf = (descriptor: ComponentDescriptor): number => {
     const known = ordinals.get(descriptor.key)
@@ -777,10 +866,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     componentVersions.push(0)
     querySubscribed.push(false)
     membershipRecords.push([])
-    membershipVersions.push([])
     membershipFrom.push(0)
     frameVersions.push(0)
-    changedCaches.push(undefined)
     return ordinal
   }
 
@@ -797,7 +884,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (page === undefined) {
       page = {
         ordinal,
-        base: index << PAGE_BITS,
+        base: index * PAGE_SIZE,
         values: emptyValues,
         numbers: emptyNumbers,
         added: emptyTicks,
@@ -807,6 +894,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         savedIn: 0,
         saved: new Uint32Array(PAGE_SIZE >>> 5),
         savedObjects: false,
+        numericOnly: true,
         before: undefined,
         beforeNumbers: undefined,
         phaseIn: 0,
@@ -849,9 +937,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   /** The value of a component the entity holds (`ABSENT` when it does not). */
   const valueAt = (record: EntityRecord, ordinal: number): unknown => {
-    const page = pageAt(ordinal, record.id)
+    const page = pageAt(ordinal, record.address)
     if (page === undefined) return ABSENT
-    const slot = record.id & PAGE_MASK
+    const slot = record.address & PAGE_MASK
     const value = page.values[slot]
     return value === PRESENT ? page.numbers[slot] : value
   }
@@ -882,10 +970,23 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return page
   }
 
+  // Inspectors can rewind or run a schedule. A surviving record keeps
+  // its block even when a component page is replaced or recycled into
+  // another column. Forget every borrowed page, keeping the runs live.
+  const invalidateBorrowedPages = (): void => {
+    for (let i = 0; i < depth; i++) {
+      const run = runs[i]
+      if (run !== undefined) for (const cell of run.slots) cell.reset()
+    }
+  }
+
   const releasePage = (page: Page, recycle = true): void => {
+    if (depth !== 0) invalidateBorrowedPages()
     if (recycle) {
       if (page.values !== emptyValues && freeValues.length < 64) freeValues.push(page.values)
-      if (page.numbers !== emptyNumbers && freeNumbers.length < 64) freeNumbers.push(page.numbers)
+      if (page.numbers !== emptyNumbers && freeNumbers.length < 64 && page.numbers.buffer.byteLength === page.numbers.byteLength) {
+        freeNumbers.push(page.numbers)
+      }
       if (page.added !== emptyTicks && !page.addedShared && freeTicks.length < 64) freeTicks.push(page.added)
       if (page.changed !== emptyTicks && freeTicks.length < 64) freeTicks.push(page.changed)
     }
@@ -912,14 +1013,15 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const first = firstLivePage[ord]!
         while (p >= first && pages[p] === undefined) p -= 1
         lastLivePage[ord] = p >= first ? p : -1
+        if (p < first) slabs[ord] = undefined
       }
     }
   }
 
   const clearSlot = (record: EntityRecord, ordinal: number): void => {
-    const page = pageAt(ordinal, record.id)!
+    const page = pageAt(ordinal, record.address)!
     if (newestMark !== undefined) keepPage(page)
-    const slot = record.id & PAGE_MASK
+    const slot = record.address & PAGE_MASK
     page.values[slot] = ABSENT
     if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
     page.count -= 1
@@ -939,17 +1041,15 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       return
     }
     const recordsList = membershipRecords[ordinal]!
-    const limit = Math.min(512, (memberCounts[ordinal]! >>> 2) + 64)
+    const limit = Math.min(8192, (memberCounts[ordinal]! >>> 2) + 64)
     if (recordsList.length >= limit) {
       if (recordsList.length > 0) {
         recordsList.length = 0
-        membershipVersions[ordinal]!.length = 0
       }
       membershipFrom[ordinal] = version
       return
     }
     recordsList.push(record)
-    membershipVersions[ordinal]!.push(version)
     anyMembershipDirty = true
   }
 
@@ -975,7 +1075,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (changed[slot] === tick) return
     changed[slot] = tick
     if (logged) {
-      appendLog(logFor(changedLogs, ordinal, false), page.base + slot, tick)
+      appendLog(logFor(changedLogs, ordinal, false), logicalId(page.base + slot), tick)
     }
   }
 
@@ -985,7 +1085,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const entityIdOf = (id: number): Entity.EntityId<any, any> => makeEntityId(id)
 
+  // A failed reservation poisons only this transaction. A game may catch
+  // the signal inside the system, but cannot accidentally commit the prefix.
+  let exhausted: object | undefined
+  let reservationStart = nextEntity
   const allocateEntity = (): Entity.EntityId<any, any> => {
+    if (nextEntity >= Number.MAX_SAFE_INTEGER || rankOf(nextEntity) >= 0x1_0000_0000) {
+      throw (exhausted ??= Object.freeze({ _tag: "EntityIdExhausted" }))
+    }
     const id = makeEntityId(nextEntity)
     nextEntity += 1
     return id
@@ -1001,13 +1108,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       record = {
         kind: "EntityRef",
         id: entityId,
-        entityId,
+        address: allocateAddress(entityId),
+        block: dead,
         heldMask: 0,
-        heldExtra: undefined,
-        nameAt,
-        alive: true
+        heldExtra: undefined
       }
-      setRecord(record.id, record)
+      setRecord(record)
       entitiesVersion += 1
     }
     if (hooks !== undefined) {
@@ -1037,8 +1143,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const touchPage = (page: Page): void => {
     page.savedIn = transaction
-    page.before ??= filled(PRESENT)
-    if (page.numbers !== emptyNumbers) page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
+    if (page.numbers !== emptyNumbers) page.beforeNumbers ??= allocateNumbers(page.ordinal)
     savedPages[savedCount++] = page
   }
 
@@ -1059,7 +1164,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return value === PRESENT ? page.numbers[slot] : value
   }
 
-  const savedNumber = (page: Page, slot: number): boolean => page.before![slot] === PRESENT
+  const savedNumber = (page: Page, slot: number): boolean => page.before === undefined || page.before[slot] === PRESENT
 
   const savedValue = (page: Page, slot: number): unknown =>
     savedNumber(page, slot) ? page.beforeNumbers![slot] : page.before![slot]
@@ -1067,11 +1172,12 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const writeSlot = (page: Page, slot: number, value: unknown): void => {
     if (typeof value === "number") {
       const nums = page.numbers === emptyNumbers
-        ? (page.numbers = freeNumbers.length > 0 ? freeNumbers.pop()! : new Float64Array(PAGE_SIZE).fill(NaN))
+        ? (page.numbers = freeNumbers.length > 0 ? freeNumbers.pop()! : allocateNumbers(page.ordinal).fill(NaN))
         : page.numbers
       nums[slot] = value
       page.values[slot] = PRESENT
     } else {
+      page.numericOnly = false
       page.values[slot] = value
       if (page.numbers !== emptyNumbers) page.numbers[slot] = NaN
     }
@@ -1085,6 +1191,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const beginTransaction = (): void => {
     transaction += 1
+    reservationStart = nextEntity
     inTransaction = true
     transactionState.id = transaction
     transactionState.active = true
@@ -1165,7 +1272,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         if (a !== b && (a === a || b === b)) {
           if (changed[slot] !== now) {
             changed[slot] = now
-            if (log !== undefined) appendLog(log, pageBase + slot, now)
+            if (log !== undefined) appendLog(log, logicalId(pageBase + slot), now)
           }
         }
         bits ^= lowest
@@ -1188,6 +1295,14 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (bits === 0) continue
       saved[word] = 0
       const base = word << 5
+      // No number has occupied any slot, so plain identity is exact.
+      if (bits === -1 && !logged && page.numbers === emptyNumbers) {
+        for (let slot = base, end = base + 32; slot < end; slot++) {
+          if (before[slot] !== values[slot]) changed[slot] = now
+          before[slot] = PRESENT
+        }
+        continue
+      }
       while (bits !== 0) {
         const lowest = bits & -bits
         const slot = base + 31 - Math.clz32(lowest)
@@ -1204,7 +1319,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         if (differ) {
           if (changed[slot] !== now) {
             changed[slot] = now
-            if (log !== undefined) appendLog(log, pageBase + slot, now)
+            if (log !== undefined) appendLog(log, logicalId(pageBase + slot), now)
           }
         }
       }
@@ -1213,6 +1328,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rollbackTransaction = (): void => {
+    // Reservations made by this system have not reached applyDeferred.
+    // Its commands are discarded together, including on ordinary failure.
+    nextEntity = reservationStart
+    exhausted = undefined
     inTransaction = false
     transactionState.active = false
     for (let index = 0; index < savedCount; index++) {
@@ -1270,12 +1389,17 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     phasePages.length = 0
   }
 
+  // An exit phase can unwind several successful systems. Its command
+  // prefix and the corresponding allocator boundary must agree on retry.
+  let phaseReservationStart = nextEntity
   const beginPhase = (): void => {
+    phaseReservationStart = nextEntity
     phase += 1
     inPhase = true
   }
 
   const rollbackPhase = (): void => {
+    nextEntity = phaseReservationStart
     for (const page of phasePages) {
       const values = page.values
       const saved = page.phaseValues!
@@ -1286,18 +1410,18 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       else ensureChangedTicks(page).set(page.phaseChanged!)
     }
     clearPhase()
-    changedCaches.fill(undefined)
+    timeline++
   }
 
   const marks: Array<WorldMark> = []
   let newestMark: WorldMark | undefined
   let markCount = 0
 
-  const keptPage = (page: Page, shareAdded: boolean): KeptPage => {
+  const keptPage = (page: Page, shareAdded: boolean, values = page.values, numbers = page.numbers): KeptPage => {
     if (shareAdded && page.added !== emptyTicks) page.addedShared = true
     return {
-      values: page.values === emptyValues ? emptyValues : page.values.slice(),
-      numbers: page.numbers === emptyNumbers ? emptyNumbers : page.numbers.slice(),
+      values: values === emptyValues || values === numericMarkers ? values : values.slice(),
+      numbers: numbers === emptyNumbers ? emptyNumbers : numbers.slice(),
       added: shareAdded || page.added === emptyTicks ? page.added : page.added.slice(),
       changed: page.changed === emptyTicks ? emptyTicks : page.changed.slice(),
       count: page.count
@@ -1316,13 +1440,29 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     pagesMap.set(page, keptPage(page, false))
   }
 
+  const fullySaved = (saved: Uint32Array): boolean => {
+    for (let i = 0; i < saved.length; i++) if (saved[i] !== 0xffffffff) return false
+    return true
+  }
+
   const keepCommittedPage = (page: Page): void => {
     const mark = newestMark!
     page.keptIn = mark.id
+    // A full homogeneous journal already is the checkpoint image. Copy
+    // straight from it instead of cloning the new page and undoing every
+    // slot. Numeric markers stay PRESENT. Mixed pages need conversion.
+    if (page.count === PAGE_SIZE && (page.numericOnly || page.numbers === emptyNumbers) && fullySaved(page.saved)) {
+      const snapshot = page.numericOnly
+        ? keptPage(page, true, numericMarkers, page.beforeNumbers)
+        : keptPage(page, true, page.before)
+      const pages = mark.pages ??= new Map()
+      pages.set(page, snapshot)
+      return
+    }
     const kept = keptPage(page, true)
     const values = kept.values
     let numbers = kept.numbers
-    const before = page.before!
+    const before = page.before
     const saved = page.saved
     for (let word = 0; word < saved.length; word++) {
       let bits = saved[word]!
@@ -1330,7 +1470,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const lowest = bits & -bits
         const slot = (word << 5) + 31 - Math.clz32(lowest)
         bits ^= lowest
-        const value = before[slot]
+        const value = before === undefined ? PRESENT : before[slot]
         if (typeof value === "symbol" && value === PRESENT) {
           values[slot] = PRESENT
           numbers[slot] = page.beforeNumbers![slot]!
@@ -1463,22 +1603,33 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         if (log !== undefined) releaseLog(log, marks.map((mark) => mark.removedLogs?.[ordinal]), held)
       }
     }
-    releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
+    // Each mark pins this log. Evicting the oldest cannot change the
+    // newest end, and an empty grave has no dropped entries to prune.
+    if (!held || despawnedLog.grave?.positions.length) {
+      releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
+    }
   }
 
   const releaseOldestMark = (): void => {
     marks.shift()
     if (marks.length === 0) newestMark = undefined
     releaseLogs()
+    reclaim()
   }
 
   const dropMarks = (): void => {
     marks.length = 0
     newestMark = undefined
     releaseLogs()
+    reclaim()
   }
 
   const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
+    // Rewind runs between transactions. The journal's unused tail can
+    // otherwise pin the undo arrays of pages from an abandoned branch.
+    savedPages.length = 0
+    invalidateBorrowedPages()
+    timeline++
     const index = marks.indexOf(mark)
     let pages: Map<Page, KeptPage> | undefined
     let kept: Map<number, KeptRecord> | undefined
@@ -1541,7 +1692,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
           for (let slot = 0; slot < PAGE_SIZE; slot++) {
             const before = curValues[slot] !== ABSENT
             const after = copyValues[slot] !== ABSENT
-            const id = base + slot
+            const id = logicalId(base + slot)
             if (before && (curChanged === emptyTicks ? curAdded[slot]! : curChanged[slot]!) > markTick) {
               addTo(written!, ordinal, id)
             }
@@ -1554,7 +1705,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             }
           }
         }
-        page.values = copy.values
+        page.values = copy.values === numericMarkers ? numericMarkers.slice() : copy.values
         page.numbers = copy.numbers
         page.added = copy.added
         page.addedShared = index > 0 && copy.added !== emptyTicks
@@ -1580,10 +1731,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             const first = firstLivePage[ordinal]!
             while (p >= first && store[p] === undefined) p -= 1
             lastLivePage[ordinal] = p >= first ? p : -1
+            if (p < first) slabs[ordinal] = undefined
           }
         }
       }
-      changedCaches.fill(undefined)
     }
 
     if (kept !== undefined) {
@@ -1596,8 +1747,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             memberCounts[ordinal] = memberCounts[ordinal]! - 1
             bumpMembership(current, ordinal)
           })
-          current.alive = false
-          deleteRecord(id)
+          current.block = dead
+          deleteRecord(current)
           entitiesVersion += 1
           if (despawned !== undefined) despawned.add(id)
           continue
@@ -1605,8 +1756,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const beforeMask = current === undefined ? 0 : record.heldMask
         const beforeExtra = current === undefined ? undefined : record.heldExtra
         if (current === undefined) {
-          record.alive = true
-          setRecord(id, record)
+          setRecord(record)
           entitiesVersion += 1
         }
         // Diff ordinals 0..31 via bitwise XOR.
@@ -1774,8 +1924,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const writeRecord = (record: EntityRecord, ordinal: number, value: unknown): void => {
-    const page = ensurePage(ordinal, record.id)
-    const slot = record.id & PAGE_MASK
+    const page = ensurePage(ordinal, record.address)
+    const slot = record.address & PAGE_MASK
     if (page.values[slot] === ABSENT) {
       if (newestMark !== undefined) keepRecord(record.id)
       page.count += 1
@@ -1995,8 +2145,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     }
     if (scopeByEntity.size > 0) clearEntityScope(id)
     if (recording) appendLog(despawnedLog, id, tick)
-    record.alive = false
-    deleteRecord(id)
+    record.block = dead
+    deleteRecord(record)
     entitiesVersion += 1
     if (hooks !== undefined) hookDepth -= 1
   }
@@ -2011,21 +2161,15 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       let stillDirty = false
       for (let ordinal = 0; ordinal < descriptors.length; ordinal++) {
         const boundary = frameVersions[ordinal]!
-        const versions = membershipVersions[ordinal]!
-        if (versions.length > 0) {
-          let count = 0
-          while (count < versions.length && versions[count]! <= boundary) count++
+        const records = membershipRecords[ordinal]!
+        if (records.length > 0) {
+          const count = boundary - membershipFrom[ordinal]!
           if (count > 0) {
-            if (count === versions.length) {
-              versions.length = 0
-              membershipRecords[ordinal]!.length = 0
-            } else {
-              versions.splice(0, count)
-              membershipRecords[ordinal]!.splice(0, count)
-            }
+            if (count === records.length) records.length = 0
+            else records.splice(0, count)
             membershipFrom[ordinal] = boundary
           }
-          if (versions.length > 0) stillDirty = true
+          if (records.length > 0) stillDirty = true
         }
         frameVersions[ordinal] = componentVersions[ordinal]!
       }
@@ -2066,7 +2210,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const last = lastLivePage[ordinal]!
     if (first > last) return
     const pages = stores[ordinal]!.pages
-    for (let p = first; p <= last; p++) {
+    for (const p of orderedPages()) {
+      if (p < first || p > last) continue
       const page = pages[p]
       if (page === undefined || page.count === 0) continue
       const values = page.values
@@ -2083,7 +2228,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   /**
    * Plain export of every live entity: id and component values by
-   * descriptor name, in spawn order (already ascending across `recordPages`),
+   * descriptor name, in ascending logical id order,
    * leaving out `skip`ped descriptors.
    */
   const exportEntities = (
@@ -2126,6 +2271,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
    * and despawn record.
    */
   const replaceAll = (): void => {
+    timeline++
     if (hooks !== undefined) {
       // Debug tracing active: fire per-entity despawn hooks cleanly.
       const listener = droppedEdge
@@ -2149,15 +2295,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (page === undefined) continue
       for (let slot = 0; slot < PAGE_SIZE; slot++) {
         const record = page[slot]
-        if (record !== undefined) record.alive = false
+        if (record !== undefined) record.block = dead
       }
       recordPages[p] = undefined
       recordPageCounts[p] = 0
     }
     recordPages.length = 0
     recordPageCounts.length = 0
-    firstRecordPage = Infinity
-    lastRecordPage = -1
     liveEntityCount = 0
     entitiesVersion += 1
     // Clear every component store and bump versions so queries rebuild.
@@ -2170,14 +2314,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       pages.length = 0
       firstLivePage[ordinal] = Infinity
       lastLivePage[ordinal] = -1
+      slabs[ordinal] = undefined
       memberCounts[ordinal] = 0
       const version = componentVersions[ordinal]! + 1
       componentVersions[ordinal] = version
       membershipRecords[ordinal]!.length = 0
-      membershipVersions[ordinal]!.length = 0
       membershipFrom[ordinal] = version
       frameVersions[ordinal] = version
-      changedCaches[ordinal] = undefined
     }
     anyMembershipDirty = false
     if (activeRelations > 0) {
@@ -2199,12 +2342,23 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     for (let index = 0; index < savedCount; index++) {
       const page = savedPages[index]!
       forEachSaved(page, (slot) => {
-        if (savedDiffers(page, slot)) visit(page.base + slot, page.ordinal, savedValue(page, slot), slotValue(page, slot))
+        if (savedDiffers(page, slot)) visit(logicalId(page.base + slot), page.ordinal, savedValue(page, slot), slotValue(page, slot))
       })
     }
   }
 
-  const setNextEntity = (value: number): void => {
+  const setNextEntity = (value: number, ids: ReadonlySet<number>): void => {
+    blocks.clear()
+    retired.clear()
+    blockAt.length = 0
+    identities.length = 0
+    vacant.length = 0
+    ordered.length = 0
+    orderDirty = false
+    restoredIds = [...ids].sort((a, b) => a - b)
+    restoredAddresses = new Map()
+    for (let i = 0; i < restoredIds.length; i++) restoredAddresses.set(restoredIds[i]!, i)
+    firstFresh = value
     nextEntity = value
   }
 
@@ -2221,28 +2375,34 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     valueAt,
     pagesOf: (ordinal: number): Array<Page | undefined> => stores[ordinal]!.pages,
     entityIdOf,
+    isExhaustion: (defect: unknown): boolean => exhausted !== undefined && exhausted === defect,
+    reservationFailed: (): boolean => exhausted !== undefined,
     allocateEntity,
     spawnEntity,
     transactionState: transactionState as Readonly<TransactionState>,
     freezesValues,
-    beginRun: (): void => {
-      inRun = true
+    invocation,
+    beginRun: (system?: object): void => {
+      if (depth === 0) {
+        invocation.serial++
+        invocation.system = system
+      }
+      invocation.depth = ++depth
     },
     endRun: (): void => {
-      inRun = false
-      for (let index = 0; index < handedOutCount; index++) {
-        const stamp = handedOut[index]!
-        stamp.live = false
-        const accessors = stamp.accessors
-        if (accessors !== undefined) for (let at = 0; at < accessors.length; at++) accessors[at]!.reset()
+      const run = runs[--depth]
+      invocation.depth = depth
+      if (depth === 0) invocation.system = undefined
+      if (run !== undefined) {
+        run.owner = undefined
+        for (let i = 0; i < run.slots.length; i++) run.slots[i]!.reset()
+        run.slots.length = 0
+        runs[depth] = undefined
       }
-      handedOutCount = 0
     },
-    handOut: (stamp: { live: boolean; accessors?: ReadonlyArray<{ reset(): void }> }): void => {
-      if (inRun && !stamp.live) {
-        stamp.live = true
-        handedOut[handedOutCount++] = stamp
-      }
+    currentRun: (): Run => {
+      if (depth === 0) throw new Error("Query data requires a running system or inspector")
+      return runs[depth - 1] ??= { owner: nameAt, slots: [] }
     },
     touchPage,
     writeOutsideTransaction,
@@ -2298,32 +2458,26 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         membershipFrom[ordinal] = componentVersions[ordinal]!
       }
     },
-    membershipChangesSince: (ordinal: number, version: number): ReadonlyArray<EntityRecord> | undefined => {
-      if (version < membershipFrom[ordinal]!) return undefined
-      const versions = membershipVersions[ordinal]!
-      if (versions.length === 0) return emptyArray
-      let low = 0
-      let high = versions.length
-      while (low < high) {
-        const middle = (low + high) >>> 1
-        if (versions[middle]! > version) high = middle
-        else low = middle + 1
-      }
-      return low === versions.length ? emptyArray : membershipRecords[ordinal]!.slice(low)
+    collectMembershipChanges: (ordinal: number, version: number, into: Array<EntityRecord>, limit: number): boolean => {
+      const start = version - membershipFrom[ordinal]!
+      const records = membershipRecords[ordinal]!
+      if (start < 0 || into.length + records.length - start > limit) return false
+      for (let i = start; i < records.length; i++) into.push(records[i]!)
+      return true
     },
     componentVersion: (ordinal: number): number => componentVersions[ordinal]!,
     relationVersion: (key: symbol): number => relationVersions.get(key) ?? 0,
     entitiesVersion: (): number => entitiesVersion,
     currentTick: (): number => tick,
     addedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
-      const page = pageAt(ordinal, record.id)
-      const slot = record.id & PAGE_MASK
+      const page = pageAt(ordinal, record.address)
+      const slot = record.address & PAGE_MASK
       return page !== undefined && page.values[slot] !== ABSENT && page.added[slot]! > since
     },
     changedSince: (record: EntityRecord, ordinal: number, since: number): boolean => {
-      const page = pageAt(ordinal, record.id)
+      const page = pageAt(ordinal, record.address)
       if (page === undefined) return false
-      const slot = record.id & PAGE_MASK
+      const slot = record.address & PAGE_MASK
       if (page.values[slot] === ABSENT) return false
       const ticks = page.changed === emptyTicks ? page.added : page.changed
       return ticks[slot]! > since
@@ -2337,17 +2491,21 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (startPos >= log.tailPos) return { ids: emptyArray, start: 0, end: 0 }
       return { ids: log.ids, start: log.head + (startPos - log.base), end: log.ids.length }
     },
-    /** Range `[fromPos, toPos)` of changes to `ordinal` after `since`, or `undefined` if not covered by the log. */
-    changedRange: (ordinal: number, since: number): readonly [fromPos: number, toPos: number] | undefined => {
+    timeline: (): number => timeline,
+    // Compare and refresh one dependency's absolute log interval. A missing
+    // prefix means the caller must consult authoritative per-slot ticks.
+    matchInterval: (ordinal: number, since: number, ranges: Float64Array, at: number): boolean | undefined => {
       const from = changedLogFrom[ordinal]
       if (from === undefined || since < from || since < retainedAfter) return undefined
       const log = changedLogs[ordinal]
-      if (log === undefined) return [0, 0]
-      return [firstAfterPos(log, since), log.tailPos]
-    },
-    changedCache: (ordinal: number): ChangedQueryCache | undefined => changedCaches[ordinal],
-    setChangedCache: (ordinal: number, cache: ChangedQueryCache): void => {
-      changedCaches[ordinal] = cache
+      const start = log === undefined ? 0 : firstAfterPos(log, since)
+      const end = log?.tailPos ?? 0
+      const version = componentVersions[ordinal]!
+      if (ranges[at] === start && ranges[at + 1] === end && ranges[at + 2] === version) return true
+      ranges[at] = start
+      ranges[at + 1] = end
+      ranges[at + 2] = version
+      return false
     },
     trackChanges: (ordinal: number): void => {
       if (changedLogFrom[ordinal] === undefined) {

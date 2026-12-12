@@ -102,3 +102,32 @@ describe("Game.Query.anyOf", () => {
     expect(query?.changed).toEqual([])
   })
 })
+
+it("shares exact anyOf intervals without sharing reader progress or branch history", () => {
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 }).value
+  const fast = observer()
+  const runs: number[][] = []
+  const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
+    runs.push(queries.redraw.each().map((e) => queries.redraw.data.position.get(e).x))
+  })
+  const paused = { system: other, runs }
+  const frame = Game.Schedule(fast.system, paused.system)
+  expect(runtime.tick(Game.Schedule(spawn(40), Game.Schedule.applyDeferred())).ok).toBe(true)
+  expect(runtime.tick(frame).ok).toBe(true)
+  const first = touch("AnyOf/First", (x) => x === 3, "position")
+  const second = touch("AnyOf/Second", (x) => x === 37, "sprite")
+  expect(runtime.tick(Game.Schedule(first, fast.system)).ok).toBe(true)
+  expect(runtime.tick(Game.Schedule(fast.system)).ok).toBe(true)
+  expect(runtime.tick(Game.Schedule(second, fast.system, paused.system)).ok).toBe(true)
+  expect(fast.runs.slice(1)).toEqual([[3], [], [37]])
+  expect(paused.runs[1]).toEqual([3, 37])
+
+  const point = runtime.checkpoint(frame)
+  for (const x of [7, 11, 7]) {
+    expect(runtime.rewind(point).ok).toBe(true)
+    const update = touch("AnyOf/Branch", (index) => index === x, "position")
+    expect(runtime.tick(Game.Schedule(update, fast.system, paused.system)).ok).toBe(true)
+    expect(fast.runs.at(-1)).toEqual([x])
+    expect(paused.runs.at(-1)).toEqual([x])
+  }
+})

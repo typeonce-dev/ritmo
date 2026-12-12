@@ -588,11 +588,14 @@ const makeHarness = (debug: boolean) => {
     keptSet = (e, v) => x.set(e, v)
   })
   const UseKept = Game.System("Model/UseKept", { queries: { left: WriteLeft } }, ({ queries }) => {
-    void queries.left.data
+    const { x } = queries.left.data
     keptEntity = queries.left.each()[0]
     if (keptEntity === undefined) return
-    const cur = keptGet!(keptEntity)
-    keptSet!(keptEntity, cur)
+    const entity = keptEntity
+    const cur = x.get(entity)
+    expect(() => keptGet!(entity)).toThrow(/was used after the run/)
+    expect(() => keptSet!(entity, cur)).toThrow(/was used after the run/)
+    x.set(entity, cur)
   })
 
   const observe = () => {

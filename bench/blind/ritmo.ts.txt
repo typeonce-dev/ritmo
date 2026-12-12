@@ -1,0 +1,97 @@
+import { Descriptor, Schema, type Checkpoint } from "@typeonce/ritmo"
+
+const Motion = Descriptor.TransientComponent<{ x: number, v: number }>()("Game/Motion")
+const State = Descriptor.TransientResource<{ tick: number, score: number, nextId: number }>()("Game/State")
+const Input = Descriptor.Service<{ snapshot(): number }>()("Game/Input")
+const Root = Schema.defineRoot("Game")
+const Game = Schema.bind(Schema.fragment({
+  components: { Motion },
+  resources: { State }
+}), Root)
+
+const Rows = Game.Inspector("Game/Rows", {
+  queries: { actors: Game.Query({ selection: { motion: Game.Query.read(Motion) } }) }
+}, ({ queries }) => {
+  const { motion } = queries.actors.data
+  return queries.actors.each().map(entity => {
+    const { x, v } = motion.get(entity)
+    return [entity.id, x, v]
+  })
+})
+
+const Score = Game.Inspector("Game/Score", {
+  resources: { state: Game.System.readResource(State) }
+}, ({ resources }) => resources.state.get().score)
+
+export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number) {
+  let currentInput = 0
+  const runtime = Game.Runtime.make({
+    services: Game.Runtime.services(Game.Runtime.service(Input, { snapshot: () => currentInput })),
+    resources: { State: { tick: 0, score: 0, nextId: n + 1 } },
+    checkpoints: 1
+  }).value
+
+  const actor = (id: number) => Game.Command.spawn([Motion, {
+    x: (id * 37 + seed) % 1024,
+    v: 1 + id % 7
+  }])
+
+  const Setup = Game.System("Game/Setup", {
+    commands: Game.System.commands(Game.System.spawns(Motion))
+  }, ({ commands }) => {
+    for (let id = 1; id <= n; id++) commands.spawn(actor(id))
+  })
+  const setup = runtime.tick(Game.Schedule(Setup, Game.Schedule.applyDeferred()))
+  if (!setup.ok) throw setup.error
+
+  const Move = Game.System("Game/Move", {
+    queries: { actors: Game.Query({ selection: { motion: Game.Query.write(Motion) } }) },
+    services: { input: Game.System.service(Input) },
+    resources: { state: Game.System.writeResource(State) },
+    commands: Game.System.commands(Game.System.spawns(Motion), Game.System.despawns(Motion))
+  }, ({ queries, services, resources, commands }) => {
+    const input = services.input.snapshot()
+    let { tick, score, nextId } = resources.state.get()
+    tick++
+    const { motion } = queries.actors.data
+    let replacements = 0
+    for (const entity of queries.actors.each()) {
+      const id = entity.id
+      let { x, v } = motion.get(entity)
+      if (kind === "arena" && (id + input + tick) % 31 === 0) v = 8 - v
+      x = (x + v + (kind === "crowd" ? input : 0)) % 1024
+      if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
+        score++
+        v = 8 - v
+      }
+      if (kind === "arena" && tick % 30 === 0) score += id * x + v
+      motion.set(entity, { x, v })
+      if (kind === "crowd" && (id + tick) % 16 === 0) {
+        score += x
+        commands.despawn(entity)
+        replacements++
+      }
+    }
+    for (let i = 0; i < replacements; i++) commands.spawn(actor(nextId++))
+    resources.state.set({ tick, score, nextId })
+  })
+  const update = Game.Schedule(Move, Game.Schedule.applyDeferred())
+  let point: Checkpoint.Checkpoint<typeof Root> | undefined
+
+  return {
+    step(input: number): void {
+      if (kind === "arena") point = runtime.checkpoint(update)
+      currentInput = input
+      const result = runtime.tick(update)
+      if (!result.ok) throw result.error
+    },
+    rows(): number[][] { return runtime.inspect(Rows) },
+    score(): number { return runtime.inspect(Score) },
+    rewind(): void {
+      if (!point) return
+      const result = runtime.rewind(point)
+      if (!result.ok) throw result.error
+      point = undefined
+    }
+  }
+}

@@ -1,3 +1,6 @@
+import type * as Query from "@typeonce/ritmo/Query"
+import type { GameSchema } from "./schema.ts"
+import type { WallCollisionQuery } from "./queries.ts"
 import type { Vec2 } from "@typeonce/ritmo-math"
 import { WORLD_HEIGHT, WORLD_WIDTH } from "./constants.ts"
 
@@ -17,7 +20,8 @@ export const resolveHorizontalMovement = (
   position: Vec2.Vec2,
   deltaX: number,
   collider: { width: number; height: number },
-  walls: ReadonlyArray<{ position: Vec2.Vec2; collider: { width: number; height: number } }>
+  walls: ReadonlyArray<Query.QueryEntity<GameSchema, typeof WallCollisionQuery>>,
+  data: Query.QueryData<typeof WallCollisionQuery>
 ): number => {
   if (deltaX === 0) {
     return position.x
@@ -27,15 +31,17 @@ export const resolveHorizontalMovement = (
   let nextX = clamp(position.x + deltaX, halfWidth, WORLD_WIDTH - halfWidth)
 
   for (const wall of walls) {
-    if (!intersects({ x: nextX, y: position.y }, collider, wall.position, wall.collider)) {
+    const center = data.position.get(wall)
+    const size = data.collider.get(wall)
+    if (!intersects({ x: nextX, y: position.y }, collider, center, size)) {
       continue
     }
 
-    const wallHalfWidth = wall.collider.width * 0.5
+    const wallHalfWidth = size.width * 0.5
     nextX =
       deltaX > 0
-        ? wall.position.x - wallHalfWidth - halfWidth
-        : wall.position.x + wallHalfWidth + halfWidth
+        ? center.x - wallHalfWidth - halfWidth
+        : center.x + wallHalfWidth + halfWidth
   }
 
   return clamp(nextX, halfWidth, WORLD_WIDTH - halfWidth)
@@ -45,7 +51,8 @@ export const resolveVerticalMovement = (
   position: Vec2.Vec2,
   deltaY: number,
   collider: { width: number; height: number },
-  walls: ReadonlyArray<{ position: Vec2.Vec2; collider: { width: number; height: number } }>
+  walls: ReadonlyArray<Query.QueryEntity<GameSchema, typeof WallCollisionQuery>>,
+  data: Query.QueryData<typeof WallCollisionQuery>
 ): number => {
   if (deltaY === 0) {
     return position.y
@@ -55,15 +62,17 @@ export const resolveVerticalMovement = (
   let nextY = clamp(position.y + deltaY, halfHeight, WORLD_HEIGHT - halfHeight)
 
   for (const wall of walls) {
-    if (!intersects({ x: position.x, y: nextY }, collider, wall.position, wall.collider)) {
+    const center = data.position.get(wall)
+    const size = data.collider.get(wall)
+    if (!intersects({ x: position.x, y: nextY }, collider, center, size)) {
       continue
     }
 
-    const wallHalfHeight = wall.collider.height * 0.5
+    const wallHalfHeight = size.height * 0.5
     nextY =
       deltaY > 0
-        ? wall.position.y - wallHalfHeight - halfHeight
-        : wall.position.y + wallHalfHeight + halfHeight
+        ? center.y - wallHalfHeight - halfHeight
+        : center.y + wallHalfHeight + halfHeight
   }
 
   return clamp(nextY, halfHeight, WORLD_HEIGHT - halfHeight)

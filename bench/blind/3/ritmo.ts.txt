@@ -1,0 +1,101 @@
+import { type Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
+
+const Actor = Descriptor.TransientComponent<{ x: number, v: number }>()("Game/Actor")
+const Round = Descriptor.TransientResource<{ tick: number, score: number, nextId: number }>()("Game/Round")
+const Input = Descriptor.Service<{ snapshot(): number }>()("Game/Input")
+const Root = Schema.defineRoot("Game")
+const Game = Schema.bind(Schema.fragment({
+  components: { Actor },
+  resources: { Round }
+}), Root)
+
+const view = Game.Inspector("Game/Rows", {
+  queries: { actors: Game.Query({ selection: { actor: Game.Query.read(Actor) } }) }
+}, ({ queries }) => {
+  const { actor } = queries.actors.data
+  const rows: number[][] = []
+  for (const entity of queries.actors.each()) {
+    const { x, v } = actor.get(entity)
+    rows.push([entity.id, x, v])
+  }
+  return rows.sort((a, b) => a[0] - b[0])
+})
+
+const points = Game.Inspector("Game/Score", {
+  resources: { round: Game.System.readResource(Round) }
+}, ({ resources }) => resources.round.get().score)
+
+export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number) {
+  let input = 0
+  const world = Game.Runtime.make({
+    services: Game.Runtime.services(Game.Runtime.service(Input, { snapshot: () => input })),
+    resources: { Round: { tick: 0, score: 0, nextId: n + 1 } },
+    checkpoints: 1
+  })
+  const runtime = world.value
+
+  // Only actors are spawned, so Ritmo's consecutive entity IDs are the game IDs.
+  const draft = (id: number) => Game.Command.spawn([Actor, {
+    x: (id * 37 + seed) % 1024,
+    v: 1 + id % 7
+  }])
+  const setup = Game.System("Game/Setup", {
+    commands: Game.System.commands(Game.System.spawns(Actor))
+  }, ({ commands }) => {
+    for (let id = 1; id <= n; id++) commands.spawn(draft(id))
+  })
+  const initialized = runtime.tick(Game.Schedule(setup, Game.Schedule.applyDeferred()))
+  if (!initialized.ok) throw initialized.error
+
+  const play = Game.System("Game/Play", {
+    queries: { actors: Game.Query({ selection: { actor: Game.Query.write(Actor) } }) },
+    resources: { round: Game.System.writeResource(Round) },
+    services: { controls: Game.System.consumeService(Input) },
+    commands: Game.System.commands(Game.System.spawns(Actor), Game.System.despawns(Actor))
+  }, ({ queries, resources, services, commands }) => {
+    let { tick, score, nextId } = resources.round.get()
+    tick++
+    const action = services.controls.snapshot()
+    const { actor } = queries.actors.data
+    const actors = [...queries.actors.each()].sort((a, b) => a.id - b.id)
+    let removed = 0
+    for (const entity of actors) {
+      const id = entity.id
+      let { x, v } = actor.get(entity)
+      if (kind === "arena" && (id + action + tick) % 31 === 0) v = 8 - v
+      x = (x + v + (kind === "crowd" ? action : 0)) % 1024
+      if (kind === "catch" && Math.abs(x - 32 * action) <= 15) {
+        score++
+        v = 8 - v
+      }
+      actor.set(entity, { x, v })
+      if (kind === "arena" && tick % 30 === 0) score += id * x + v
+      if (kind === "crowd" && (id + tick) % 16 === 0) {
+        score += x
+        commands.despawn(entity)
+        removed++
+      }
+    }
+    for (let i = 0; i < removed; i++) commands.spawn(draft(nextId++))
+    resources.round.set({ tick, score, nextId })
+  })
+
+  const simulate = Game.Schedule(play, Game.Schedule.applyDeferred())
+  let before: Checkpoint.Checkpoint<typeof Root> | undefined
+  return {
+    step(value: number): void {
+      if (kind === "arena") before = runtime.checkpoint(simulate)
+      input = value
+      const result = runtime.tick(simulate)
+      if (!result.ok) throw result.error
+    },
+    rows: () => runtime.inspect(view),
+    score: () => runtime.inspect(points),
+    rewind(): void {
+      if (!before) return
+      const result = runtime.rewind(before)
+      if (!result.ok) throw result.error
+      before = undefined
+    }
+  }
+}

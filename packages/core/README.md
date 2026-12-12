@@ -9,6 +9,37 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
+For a uniform update across a query, use `queries.movers.transform("x", "vx", { addScaledBy: dt })`
+with a writable number `x` and a required numeric input `vx`. It computes
+`x + vx * dt` for each matching entity in order. A callback handles other
+formulas, including object replacements. Use `each()` for per-entity decisions.
+Both participate in the same change tracking, rollback and replay.
+
+For example, these two independent updates can stay inline. Each callback
+receives the current value first and the input from the same entity second.
+
+<!-- example-check:
+const X = Descriptor.ConstructedComponent(z.number())("Motion/X")
+const Y = Descriptor.ConstructedComponent(z.number())("Motion/Y")
+const VX = Descriptor.ConstructedComponent(z.number())("Motion/VX")
+const VY = Descriptor.ConstructedComponent(z.number())("Motion/VY")
+const Game = Schema.bind(Schema.fragment({ components: { X, Y, VX, VY } }), Schema.defineRoot("Motion"))
+-->
+```ts
+const Move = Game.System("Motion/Move", {
+  queries: { movers: Game.Query({ selection: {
+    x: Game.Query.write(X), vx: Game.Query.read(VX),
+    y: Game.Query.write(Y), vy: Game.Query.read(VY)
+  } }) }
+}, ({ queries: { movers } }) => {
+  movers.transform("x", "vx", (x, vx) => x + vx)
+  movers.transform("y", "vy", (y, vy) => y + vy)
+})
+```
+
+This visits every matching X before the first Y. Keep one `each()` loop
+when other work needs to observe both writes together for each actor.
+
 Every component and resource is either saved or transient. A saved one is
 constructed from a schema the game brings (any
 [Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
@@ -76,3 +107,22 @@ Related packages, released together with the same version:
 - [`@typeonce/ritmo-tools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/tools/README.md): the `ritmo-tools` command for game assets: pixel art and animation sheets fixed onto a true pixel grid and palette, sound effects as recipes, game music, and pixel art effects as code, each with a review page
 
 Source: https://github.com/typeonce-dev/ritmo
+
+### Saved IDs and live access
+
+A saved ID is a positive safe integer below `Number.MAX_SAFE_INTEGER`.
+The next-ID counter may reach that value to denote exhaustion. A runtime
+can address up to 2³² records including reservations since its last load,
+subject to memory. A system with spawn permission can fail with
+`System.EntityIdExhausted`. When a reservation would exceed either limit,
+`runtime.tick` returns a `SystemFailure` whose `error._tag` is
+`"EntityIdExhausted"`. That system's writes, reservations and queued commands
+roll back. Earlier successful systems stay committed. Let the compiler infer
+the tick result and check `result.ok` before continuing.
+
+A query entity belongs to one runtime. Restore replaces all live entities.
+Rewind restores the entities of the checkpoint and invalidates entities
+created on the abandoned branch. Keep the ID for later lookup and handle
+the result of `queries.x.get(id)` in the current run. Read `queries.x.data`
+in each system or inspector invocation. Reacquiring the same query never
+reactivates an earlier slot.

@@ -1,0 +1,87 @@
+type Actor = { x: number; v: number };
+
+export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number) {
+  // IDs only increase, so insertion order stays in ascending ID order.
+  const actors = new Map<number, Actor>();
+  let nextId = 1;
+  let tick = 0;
+  let score = 0;
+
+  function spawn() {
+    const id = nextId++;
+    actors.set(id, { x: (id * 37 + seed) % 1024, v: 1 + id % 7 });
+  }
+  for (let i = 0; i < n; i++) spawn();
+
+  function catchStep(input: number) {
+    const catcher = 32 * input;
+    for (const actor of actors.values()) {
+      actor.x = (actor.x + actor.v) % 1024;
+      if (Math.abs(actor.x - catcher) <= 15) {
+        score++;
+        actor.v = 8 - actor.v;
+      }
+    }
+  }
+
+  function crowdStep(input: number) {
+    for (const actor of actors.values()) {
+      actor.x = (actor.x + actor.v + input) % 1024;
+    }
+    for (const [id, actor] of actors) {
+      if ((id + tick) % 16 === 0) {
+        score += actor.x;
+        actors.delete(id);
+      }
+    }
+    while (actors.size < n) spawn();
+  }
+
+  // Arena membership never changes. Save each actor's fields in iteration order.
+  const previous = kind === "arena" ? new Uint16Array(2 * n) : undefined;
+  let previousScore = 0;
+  let previousTick = 0;
+
+  function arenaStep(input: number) {
+    const digest = tick % 30 === 0;
+    for (const [id, actor] of actors) {
+      if ((id + input + tick) % 31 === 0) actor.v = 8 - actor.v;
+      actor.x = (actor.x + actor.v) % 1024;
+      if (digest) score += id * actor.x + actor.v;
+    }
+  }
+
+  return {
+    step(input: number) {
+      if (previous) {
+        previousTick = tick;
+        previousScore = score;
+        let i = 0;
+        for (const { x, v } of actors.values()) {
+          previous[i++] = x;
+          previous[i++] = v;
+        }
+      }
+      tick++;
+      if (kind === "catch") catchStep(input);
+      else if (kind === "crowd") crowdStep(input);
+      else arenaStep(input);
+    },
+    rows() {
+      return Array.from(actors, ([id, { x, v }]) => [id, x, v]);
+    },
+    score() {
+      return score;
+    },
+    rewind() {
+      if (!previous) return;
+      tick = previousTick;
+      score = previousScore;
+      let i = 0;
+      for (const actor of actors.values()) {
+        actor.x = previous[i++];
+        actor.v = previous[i++];
+      }
+    },
+  };
+}

@@ -2,11 +2,11 @@
  * Implementation of the public `System` module. `src/System.ts` re-exports
  * its types, and only the values that have no `Game.*` twin.
  */
-import type { Descriptor } from "../../Descriptor.ts"
+import type { Descriptor, EntityStateDescriptor } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import * as Machine from "./Machine.ts"
 import type * as Relation from "./Relation.ts"
-import type { Query, QueryData, QueryEntity, QueryRow } from "./Query.ts"
+import type { ExactUpdate, Query, QueryData, QueryEntity, QueryRow, ReadAccess, WriteAccess } from "./Query.ts"
 import type { ConstructedWriteCell, ReadCell, ReadonlyValue, StateExactFields, StateMoveData, StateTargets, StateUpdateResult, WriteCell } from "./Query.ts"
 import * as Requirement from "../../Requirement.ts"
 import type * as Result from "../../Result.ts"
@@ -934,6 +934,24 @@ export type QueryHandle<S extends Schema.Any, Q extends Query.Any> =
   & QueryIteration<S, Q>
   & (Q["filters"] extends readonly [] ? QueryLookups<S, Q> : FilteredQueryLookups)
 
+type TransformKey<Q extends Query.Any, Target extends boolean> = {
+  [K in keyof Q["selection"]]: Q["selection"][K] extends WriteAccess<infer D>
+    ? Target extends true ? D extends EntityStateDescriptor<string, any, any> ? never : K : K
+    : Target extends false ? Q["selection"][K] extends ReadAccess<any> ? K : never : never
+}[keyof Q["selection"]] & string
+
+type TransformValue<Q extends Query.Any, K extends keyof Q["selection"]> =
+  Q["selection"][K] extends ReadAccess<infer D> | WriteAccess<infer D> ? Descriptor.Value<D> : never
+
+// Arithmetic must be able to store *any* number. A literal or a branded
+// number needs a game callback that returns a value of its narrower type.
+type ScaledAdd<T, U> = [T, U] extends [number, number]
+  ? number extends T ? { readonly addScaledBy: number } : never
+  : never
+
+// Returning the union of two slots' values could write the wrong type to either.
+type OneTarget<K, All = K> = K extends All ? [All] extends [K] ? K : never : never
+
 /**
  * What every query handle has: iteration over its current entities, and their
  * data. Type a game helper that takes a query with this, from the game's
@@ -962,6 +980,37 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * ```
    */
   each(): ReadonlyArray<QueryEntity<S, Q>>
+  /**
+   * Replaces a whole selected column in entity order. Use for a uniform pass
+   * over two required components, such as integrating a velocity. The first
+   * key must be writable. The second can be the same key. Each call sees
+   * prior writes and participates in normal change tracking and rollback.
+   * For scalar integration use `{ addScaledBy: dt }` to add input × dt
+   * without a callback per row. For other formulas return a replacement
+   * value from a synchronous callback. The world takes ownership of it.
+   * Use `each()` when the operation needs entity identity, optional values,
+   * per-entity commands or state transitions.
+   *
+   * @example
+   * ```ts
+   * Game.System("Game/Move", {
+   *   queries: { moves: Game.Query({ selection: { p: Game.Query.write(Position), v: Game.Query.read(Velocity) } }) }
+   * }, ({ queries }) => {
+   *   queries.moves.transform("p", "v", (p, v) => ({ x: p.x + v.x, y: p.y + v.y }))
+   * })
+   * ```
+   */
+  transform<
+    const K extends TransformKey<Q, true>,
+    const Source extends TransformKey<Q, false>,
+    Next extends ReadonlyValue<TransformValue<Q, K>>
+  >(
+    target: K & OneTarget<K>,
+    source: Source,
+    change: (((current: ReadonlyValue<TransformValue<Q, K>>, input: ReadonlyValue<TransformValue<Q, Source>>) => Next)
+      & ExactUpdate<TransformValue<Q, K>, Next, K>)
+      | ScaledAdd<TransformValue<Q, K>, TransformValue<Q, Source>>
+  ): void
   /**
    * The query's slots, one per entry of its `selection`, each taking an entity:
    * `data.position.get(entity)`. A read slot has no `set`. Valid during this
@@ -1525,6 +1574,11 @@ export interface SystemFailure<
   readonly error: Error
 }
 
+/** A system with spawn permission ran out of exact entity identifiers. */
+export interface EntityIdExhausted {
+  readonly _tag: "EntityIdExhausted"
+}
+
 /** Extracts the normalized failure carried by one system definition. */
 export type FailureOf<Value> =
   Value extends SystemDefinition<any, infer Error, any, infer Name, any>
@@ -1613,6 +1667,13 @@ export type SystemReturnFix = "a system returns nothing or Result.failure(...), 
 /** The failure type of a system body that returns `R`: the union of the errors of every `Result.failure(...)` it returns. */
 export type BodyFailure<R> = R extends Result.Failure<infer E> ? E : never
 
+/** The failures carried by a declaration, including its command permissions. */
+export type DeclaredFailure<Access, R> = BodyFailure<R> | (
+  Access extends { readonly commands: CommandAccess<infer Spawns, any, any, any, any, any> }
+    ? [Spawns] extends [never] ? never : EntityIdExhausted
+    : never
+)
+
 /**
  * The body `Game.System(...)` takes: a {@link SystemRun} whose whole return
  * type `R` is inferred, so a body returning failures of different shapes
@@ -1694,7 +1755,7 @@ export function System<
     readonly [Key in Exclude<keyof Access, keyof SystemAccessInput | "schema">]: UnknownCategory<Key>
   },
   run: SystemBody<SystemSpec<Access["schema"], Access, Root>, R>
-): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, BodyFailure<R>, Root, Name, SystemAccessNeeds<Access>>
+): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, DeclaredFailure<Access, R>, Root, Name, SystemAccessNeeds<Access>>
 
 export function System(
   name: string,
