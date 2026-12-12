@@ -1,6 +1,6 @@
 # Cloud continuation
 
-Started 2026-12-12 08:09 UTC, deadline 17:09 UTC. Debian x64, four CPUs
+Started 2026-12-12 08:09:38 UTC, deadline 17:09:38 UTC. Debian x64, four CPUs
 by quota, 32 GiB RAM. Node 24.22.3, pnpm 10.17.1. PR #258 open in draft.
 Frozen archives with independent installs and checked local package links:
 PR 1423fcf6b6208733ae3154762ac05fa1baff9554 (/workspace/base),
@@ -43,3 +43,94 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   transform swapped the input page. New test failed on row 128 (257 vs
   385), passed after resolving input.numbers per iteration. Recheck
   callback performance on this fix. The earlier data remains separate.
+* +29 min. Restored uncommitted IDs on ordinary failure, thrown defects
+  and outer phase rollback. Three new failures reproduced, then 19/19
+  focused tests passed. 731497d2 preserves the canonical hash while
+  sorting pairs by exchange. The first 10k-row differential dropped from
+  5.84 to 3.37 ms median and matched the original digest. Node 24 PR
+  alternating gate passed on the preceding iteration. 78 paired mover
+  and edit processes completed. 1k front, spread and tail medians 0.542,
+  0.737, 0.510 ms. 100k numeric each 2.629 ms, object 6.716 ms.
+  Next `pnpm run check` on the integrated tree. All experimental patches
+  under .bench/experiments. The separate early sweep process time for
+  row 57 includes a verification pause, outside the measured frame loop.
+* +31 min. 81bafbfc passed 48 differential traces (seeds 1729–1752,
+  128 operations in both normal and debug) and the 600-tick Chromium
+  replay. All 91 exploratory scale cells ran. All 90 checked sparse
+  exchange processes ran. Next `pnpm pack:check` after Node 24 checks.
+
+* +34 min. Last integrated Node 24 green 81bafbfc, runtime 731497d2.
+  2,021 Vitest passes and 23 skips, 1,276 TSTyche passes, 200 examples
+  compiled and 21 excluded by the runner. Package check passed, including
+  TypeScript 6 and 7 consumers, plain Node, packed CLI and replay. The
+  draft stays open. Next measure Node 22 against the CI main archive.
+
+## Why these changes are safe
+
+The callback sites depend on the destination ordinal modulo four. They
+do not memoize a function, inspect its source or compare arguments. Two
+closures can collide, which can cost time but cannot change the callback
+used. Numeric writes still protect the exact original before entering user
+code. A nested transform can replace an input column, so each iteration
+reads the current input array. The output page has already been touched
+and cannot be swapped out by another transform in the same transaction.
+
+The numeric journal omits the object array until a reference is saved.
+Missing entries mean the same PRESENT marker that used to fill a new
+journal. Checkpoint capture uses the original column directly only when
+all saved bits are set and the representation is homogeneous. The image
+is copied before clearing the journal. In particular a partial, mixed or
+sparsely written page still reconstructs every saved slot. Released marks
+can donate only fixed-size numeric buffers. They never donate their
+handles, live references or stream positions still needed by a live mark.
+Service restore callbacks disable pooling because they can reenter.
+
+A membership bump either appends exactly one record or drops coverage.
+This makes the retained suffix addressable by version subtraction. Changes
+from several components still resolve the final occupant in ID order.
+Already ordered changes skip sorting. The published selection always
+owns its array. The exchange fixtures verify both odd and even steps, all
+IDs and values, including actors outside the sparse selection.
+
+No generated game code, alternate runtime, schema assumptions or migration
+of save data. Automatic conversion of arbitrary objects to numeric records
+would lose identity, prototypes or accessor behavior. The runtime still
+stores the actual objects and pays their replacement cost. No digest is
+reused across calls to arbitrary codecs. The two-key hash optimization
+exchanges key names before it reads either value.
+
+## Reproduce
+
+Use Node 24 with pnpm 10.17.1. From the repo root, set BASE to a clean
+archive of the frozen PR revision with its own frozen install. Both trees
+must resolve their own workspace packages. Run the commands in
+[CONTINUATION.md](CONTINUATION.md) for the existing fixtures, with the
+PR as BASE. The archived PR already contains the unchanged game sources.
+Extra checks use the following commands.
+
+```sh
+mkdir -p .bench
+python3 bench/scale.py --base "$BASE" --sizes 100000 --trials 6 --frames 180 --modes ritmo-inline-number ritmo-transform-number ritmo-scaled-number > .bench/inline.jsonl
+python3 bench/trial-report.py < .bench/inline.jsonl
+node --import ./bench/system-chromium.mjs bench/inline.mjs "$BASE" chromium 6 1200 > .bench/browser.jsonl
+python3 bench/trial-report.py < .bench/browser.jsonl
+node --expose-gc --import tsx bench/memory.ts 1000000 180 ritmo-scaled-number 0
+node --expose-gc --import tsx bench/recycle.ts 100000
+python3 bench/compare/exchange.py > .bench/exchange.jsonl
+python3 bench/trial-report.py ritmo bitecs < .bench/exchange.jsonl
+pnpm build
+pnpm --dir packages/core pack --pack-destination "$PWD/.bench"
+python3 bench/blind/run.py .bench/typeonce-ritmo-0.29.0.tgz > .bench/blind.jsonl
+python3 bench/trial-report.py ritmo direct < .bench/blind.jsonl
+```
+
+The Chromium preload uses Debian's installed browser. Omit it for a
+Playwright-managed browser. Raw durations are milliseconds unless the
+field specifies seconds. Memory is in bytes. Trial reports give the
+median, minimum and maximum paired differences and ratios. They do not
+classify a win. Six processes per side can still miss rare stalls.
+
+To undo this continuation, revert its commits newest first back to
+1423fcf6. That also restores the nested callback and reservation defects.
+A failed spawn attempt will then consume an ID again. Do not compare
+newly recorded failed-attempt histories across that boundary.
