@@ -1593,7 +1593,7 @@ const makeValidatedRuntime = <
     }
 
     get(target: Entity.EntityId<S, Query.Query.Root<Q>> | Entity.Handle<Root, any>) {
-      return resolve(target, this.query, this.reader)
+      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryEntity<S, Q>, Query.Query.LookupError>
     }
 
     private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryEntity<S, Q>> {

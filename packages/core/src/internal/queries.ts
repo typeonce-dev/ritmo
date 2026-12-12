@@ -93,12 +93,22 @@ interface StructuralCache {
   entitiesSeen: number
   records: ReadonlyArray<EntityRecord>
   built: boolean
+  /** At most one covered change interval per shared structural shape. */
+  recent?: {
+    readonly key: string
+    readonly ranges: Float64Array
+    timeline: number
+    members: ReadonlyArray<EntityRecord>
+    result: ReadonlyArray<EntityRecord>
+  }
 }
 
 interface QueryState {
   readonly ordinal: number
   readonly cache: StructuralCache
   readonly filters: ReadonlyArray<FilterPlan>
+  readonly filterKey: string
+  readonly filterDeps: ReadonlyArray<number>
   readonly singleFilter: LifecycleFilterPlan | undefined
   readonly singleFilterRequired: boolean
   readonly slots: ReadonlyArray<SlotPlan>
@@ -429,6 +439,8 @@ export const makeQueryEngine = (world: World) => {
       ordinal: nextOrdinal++,
       cache,
       filters,
+      filterKey: filters.length === 0 ? "" : JSON.stringify(filters),
+      filterDeps: unique(filters.flat().map((f) => f.ordinal)),
       singleFilter,
       singleFilterRequired,
       slots,
@@ -775,35 +787,44 @@ export const makeQueryEngine = (world: World) => {
       return result
     }
 
+    // Membership is published by replacement. Sharing this array never
+    // shares reader cursors or write permissions. Compare every dependency,
+    // including optional and excluded components mentioned by a filter.
+    const deps = state.filterDeps
+    let recent = cache.recent
+    if (recent === undefined || recent.key !== state.filterKey) {
+      recent = cache.recent = {
+        key: state.filterKey,
+        ranges: new Float64Array(deps.length * 3),
+        timeline: -1,
+        members: emptyRecords,
+        result: emptyRecords
+      }
+    }
+    const timeline = world.timeline()
+    let hit = recent.timeline === timeline && recent.members === cache.records
+    for (let i = 0; i < deps.length; i++) {
+      const same = world.matchInterval(deps[i]!, since, recent.ranges, i * 3)
+      if (same === undefined) {
+        recent.timeline = -1
+        return selectChanges(state, since)
+      }
+      if (!same) hit = false
+    }
+    if (hit) return recent.result
+    recent.timeline = -1
+    const result = selectChanges(state, since)
+    recent.members = cache.records
+    recent.timeline = timeline
+    recent.result = result
+    return result
+  }
+
+  const selectChanges = (state: QueryState, since: number): ReadonlyArray<EntityRecord> => {
+    const cache = state.cache
     const single = state.singleFilter
     if (single !== undefined) {
       const ordinal = single.ordinal
-      // Cross-system cache for pure single-component `changed(X)` queries.
-      if (single.kind === "changed" && cache.pureSingleOrdinal === ordinal) {
-        const range = world.changedRange(ordinal, since)
-        if (range !== undefined) {
-          const fromPos = range[0]
-          const toPos = range[1]
-          if (fromPos === toPos) return emptyRecords
-          const compVer = world.componentVersion(ordinal)
-          const cached = world.changedCache(ordinal)
-          if (cached !== undefined && cached.version === compVer && cached.fromPos === fromPos && cached.toPos === toPos) {
-            return cached.records
-          }
-          const view = world.changedCandidatesView(ordinal, since)!
-          const count = view.end - view.start
-          let result: Array<EntityRecord>
-          if (count * 4 >= cache.records.length) {
-            result = scanSingleFilter(state, single, since)
-          } else {
-            result = collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
-          }
-          world.setChangedCache(ordinal, { version: compVer, fromPos, toPos, records: result })
-          return result
-        }
-        return scanSingleFilter(state, single, since)
-      }
-
       const view = world.changedCandidatesView(ordinal, since)
       if (view !== undefined) {
         const count = view.end - view.start
@@ -1129,6 +1150,7 @@ export const makeQueryEngine = (world: World) => {
     const state = stateOf(query)
     return {
       data: () => data(state),
+      get: (id: number, since: number, reverts: Reverts | undefined) => entityOf(id, state, since, reverts),
       each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts)
     }
   }

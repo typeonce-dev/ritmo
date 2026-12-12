@@ -53,10 +53,10 @@ export interface CommandSnapshot {
 }
 
 export class CommandBuffer<S extends Schema.Any> {
-  readonly kinds: Array<CmdKind> = []
-  readonly ids: Array<number> = []
-  readonly argA: Array<unknown> = []
-  readonly argB: Array<unknown> = []
+  kinds: Array<CmdKind> = []
+  ids: Array<number> = []
+  argA: Array<unknown> = []
+  argB: Array<unknown> = []
 
   get length(): number {
     return this.kinds.length
@@ -120,6 +120,20 @@ export class CommandBuffer<S extends Schema.Any> {
     const dstIds = target.ids
     const dstA = target.argA
     const dstB = target.argB
+    // A first producer can transfer its whole batch in constant time.
+    // Checkpoint snapshots own copies, and the producer takes back the
+    // empty vectors. Later producers must append in schedule order.
+    if (dstKinds.length === 0) {
+      target.kinds = this.kinds
+      target.ids = this.ids
+      target.argA = this.argA
+      target.argB = this.argB
+      this.kinds = dstKinds
+      this.ids = dstIds
+      this.argA = dstA
+      this.argB = dstB
+      return count
+    }
     let dst = dstKinds.length
     for (let i = 0; i < count; i++) {
       dstKinds[dst] = this.kinds[i]!
@@ -202,7 +216,7 @@ export const applyCommand = <S extends Schema.Any>(
   }
 }
 
-export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
+interface CommandMethods<S extends Schema.Any, Root> {
   readonly spawn: (draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
   readonly spawnIn: (scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
   readonly insert: (entity: Entity.EntityId<S, Root> | { readonly id: Entity.EntityId<S, Root> }, ...entries: ReadonlyArray<Command.SchemaEntry<S>>) => Entity.EntityId<S, Root>
@@ -212,6 +226,11 @@ export interface FastCommandQueue<S extends Schema.Any, Root = unknown> {
   readonly relate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any, target: Entity.EntityId<S, Root>) => void
   readonly unrelate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any) => void
   readonly reorderChildren: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<S, Root>>) => void
+}
+
+export interface FastCommandQueue<S extends Schema.Any, Root = unknown> extends Omit<CommandMethods<S, Root>, "insert" | "remove"> {
+  readonly insert: (target: Parameters<CommandMethods<S, Root>["insert"]>[0], entries: ReadonlyArray<Command.SchemaEntry<S>>) => Entity.EntityId<S, Root>
+  readonly remove: (target: Parameters<CommandMethods<S, Root>["remove"]>[0], descriptors: ReadonlyArray<Descriptor<"component", string, any>>) => Entity.EntityId<S, Root>
   readonly buffer: CommandBuffer<S>
   readonly resetSpawns: () => void
   readonly discard: () => void
@@ -269,7 +288,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
       buffer.push(CmdKind.SpawnIn, id, draft, scope)
       return id
     },
-    insert(target, ...entries) {
+    insert(target, entries) {
       const entity = typeof target === "object" ? targetId(target) : target
       if (freeze !== undefined) {
         for (let i = 0; i < entries.length; i++) freeze(entries[i]![1])
@@ -287,7 +306,7 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     despawnScope(scope) {
       buffer.push(CmdKind.DespawnScope, 0, scope, undefined)
     },
-    remove(target, ...descriptors) {
+    remove(target, descriptors) {
       if (typeof target === "object") {
         buffer.push(CmdKind.Remove, targetId(target), descriptors, undefined)
         return target.id
@@ -315,8 +334,6 @@ export const makeFastCommands = <S extends Schema.Any, Root = unknown>(
     }
   }
 }
-
-type CommandMethods<S extends Schema.Any, Root> = Omit<FastCommandQueue<S, Root>, "buffer" | "resetSpawns" | "discard">
 
 // Keep destructuring valid, including a detached method. Bind only methods
 // that the system actually calls. An idle command queue needs no closures.
@@ -356,12 +373,12 @@ class CommandView<S extends Schema.Any, Root> {
 
   #insert: CommandMethods<S, Root>["insert"] | undefined
   get insert(): CommandMethods<S, Root>["insert"] {
-    return this.#insert ??= (entity, ...entries) => this.#active().insert(entity, ...entries)
+    return this.#insert ??= (entity, ...entries) => this.#active().insert(entity, entries)
   }
 
   #remove: CommandMethods<S, Root>["remove"] | undefined
   get remove(): CommandMethods<S, Root>["remove"] {
-    return this.#remove ??= (entity, ...descriptors) => this.#active().remove(entity, ...descriptors)
+    return this.#remove ??= (entity, ...descriptors) => this.#active().remove(entity, descriptors)
   }
 
   #relate: CommandMethods<S, Root>["relate"] | undefined

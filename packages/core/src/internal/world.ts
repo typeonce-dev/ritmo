@@ -573,14 +573,6 @@ export interface CandidateSlice {
   readonly end: number
 }
 
-/** Per-ordinal cache for pure single-component `changed(X)` query results. */
-export interface ChangedQueryCache {
-  version: number
-  fromPos: number
-  toPos: number
-  records: ReadonlyArray<EntityRecord>
-}
-
 export type World = ReturnType<typeof makeWorld>
 
 /**
@@ -630,13 +622,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     return ordered
   }
 
-  const addressOf = (id: number, create = false): number => {
+  const allocateAddress = (id: number): number => {
     const rank = rankOf(id)
-    if (rank < 0) return -1
-    const block = Math.floor(rank / PAGE_SIZE)
+    const block = rank >>> PAGE_BITS
     let page = blockAt[block] === block ? block : blocks.get(block)
     if (page === undefined) {
-      if (!create) return -1
       page = vacant.pop() ?? blockAt.length
       blockAt[page] = block
       identities[page] = {}
@@ -679,9 +669,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   let liveEntityCount = 0
 
   const recordAt = (id: number): EntityRecord | undefined => {
-    const address = addressOf(id)
+    const address = rankOf(id)
     if (address < 0 || address >= 0x1_0000_0000) return undefined
-    const page = recordPages[address >>> PAGE_BITS]
+    const block = address >>> PAGE_BITS
+    const page = recordPages[blockAt[block] === block ? block : blocks.get(block) ?? -1]
     if (page === undefined) return undefined
     const record = page[address & PAGE_MASK]
     return record !== undefined && record.id === id ? record : undefined
@@ -712,8 +703,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     page[slot] = record
   }
 
-  const deleteRecord = (id: number): void => {
-    const address = addressOf(id)
+  const deleteRecord = (record: EntityRecord): void => {
+    const address = record.address
     const pIdx = address >>> PAGE_BITS
     const page = recordPages[pIdx]
     if (page === undefined) return
@@ -772,7 +763,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
    */
   let tick = 0
   const changedLogs: Array<TickLog | undefined> = []
-  const changedCaches: Array<ChangedQueryCache | undefined> = []
+  let timeline = 0
   /** Whether any query tracks membership incrementally on this ordinal. */
   const querySubscribed: Array<boolean> = []
   const membershipRecords: Array<Array<EntityRecord>> = []
@@ -841,7 +832,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     membershipVersions.push([])
     membershipFrom.push(0)
     frameVersions.push(0)
-    changedCaches.push(undefined)
     return ordinal
   }
 
@@ -1065,7 +1055,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       record = {
         kind: "EntityRef",
         id: entityId,
-        address: addressOf(entityId, true),
+        address: allocateAddress(entityId),
         block: null,
         heldMask: 0,
         heldExtra: undefined,
@@ -1350,7 +1340,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       else ensureChangedTicks(page).set(page.phaseChanged!)
     }
     clearPhase()
-    changedCaches.fill(undefined)
+    timeline++
   }
 
   const marks: Array<WorldMark> = []
@@ -1545,6 +1535,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
+    timeline++
     const index = marks.indexOf(mark)
     let pages: Map<Page, KeptPage> | undefined
     let kept: Map<number, KeptRecord> | undefined
@@ -1649,7 +1640,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
           }
         }
       }
-      changedCaches.fill(undefined)
     }
 
     if (kept !== undefined) {
@@ -1663,7 +1653,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
             bumpMembership(current, ordinal)
           })
           current.block = null
-          deleteRecord(id)
+          deleteRecord(current)
           entitiesVersion += 1
           if (despawned !== undefined) despawned.add(id)
           continue
@@ -2061,7 +2051,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     if (scopeByEntity.size > 0) clearEntityScope(id)
     if (recording) appendLog(despawnedLog, id, tick)
     record.block = null
-    deleteRecord(id)
+    deleteRecord(record)
     entitiesVersion += 1
     if (hooks !== undefined) hookDepth -= 1
   }
@@ -2192,6 +2182,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
    * and despawn record.
    */
   const replaceAll = (): void => {
+    timeline++
     if (hooks !== undefined) {
       // Debug tracing active: fire per-entity despawn hooks cleanly.
       const listener = droppedEdge
@@ -2241,7 +2232,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       membershipVersions[ordinal]!.length = 0
       membershipFrom[ordinal] = version
       frameVersions[ordinal] = version
-      changedCaches[ordinal] = undefined
     }
     anyMembershipDirty = false
     if (activeRelations > 0) {
@@ -2412,17 +2402,21 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       if (startPos >= log.tailPos) return { ids: emptyArray, start: 0, end: 0 }
       return { ids: log.ids, start: log.head + (startPos - log.base), end: log.ids.length }
     },
-    /** Range `[fromPos, toPos)` of changes to `ordinal` after `since`, or `undefined` if not covered by the log. */
-    changedRange: (ordinal: number, since: number): readonly [fromPos: number, toPos: number] | undefined => {
+    timeline: (): number => timeline,
+    // Compare and refresh one dependency's absolute log interval. A missing
+    // prefix means the caller must consult authoritative per-slot ticks.
+    matchInterval: (ordinal: number, since: number, ranges: Float64Array, at: number): boolean | undefined => {
       const from = changedLogFrom[ordinal]
       if (from === undefined || since < from || since < retainedAfter) return undefined
       const log = changedLogs[ordinal]
-      if (log === undefined) return [0, 0]
-      return [firstAfterPos(log, since), log.tailPos]
-    },
-    changedCache: (ordinal: number): ChangedQueryCache | undefined => changedCaches[ordinal],
-    setChangedCache: (ordinal: number, cache: ChangedQueryCache): void => {
-      changedCaches[ordinal] = cache
+      const start = log === undefined ? 0 : firstAfterPos(log, since)
+      const end = log?.tailPos ?? 0
+      const version = componentVersions[ordinal]!
+      if (ranges[at] === start && ranges[at + 1] === end && ranges[at + 2] === version) return true
+      ranges[at] = start
+      ranges[at + 1] = end
+      ranges[at + 2] = version
+      return false
     },
     trackChanges: (ordinal: number): void => {
       if (changedLogFrom[ordinal] === undefined) {
