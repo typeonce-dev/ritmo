@@ -25,6 +25,24 @@ const feed = (lanes: Lanes, text: string): void => {
   }
 }
 
+// Feed unsigned decimal text without constructing a prefixed string.
+// Restrict the direct conversion to 32-bit integers. All other numbers,
+// including non-finite values and exponent notation, use JS formatting.
+const decimal = (lanes: Lanes, value: number): void => {
+  if (value !== (value >>> 0)) return feed(lanes, String(value))
+  if (value >= 10) decimal(lanes, Math.floor(value / 10))
+  const code = 48 + value % 10
+  lanes.a = Math.imul(lanes.a ^ code, 2654435761)
+  lanes.b = Math.imul(lanes.b ^ code, 1597334677)
+}
+
+const text = (lanes: Lanes, value: string): void => {
+  feed(lanes, "s")
+  decimal(lanes, value.length)
+  feed(lanes, ":")
+  feed(lanes, value)
+}
+
 const walk = (lanes: Lanes, value: unknown): void => {
   switch (typeof value) {
     case "undefined":
@@ -32,11 +50,13 @@ const walk = (lanes: Lanes, value: unknown): void => {
     case "boolean":
       return feed(lanes, value ? "t" : "f")
     case "number":
-      return feed(lanes, `d${String(value)};`)
+      feed(lanes, "d")
+      decimal(lanes, value)
+      return feed(lanes, ";")
     case "bigint":
       return feed(lanes, `b${String(value)};`)
     case "string":
-      return feed(lanes, `s${value.length}:${value}`)
+      return text(lanes, value)
     case "object":
       if (value === null) return feed(lanes, "n")
       if (Array.isArray(value)) {
@@ -58,10 +78,18 @@ const walk = (lanes: Lanes, value: unknown): void => {
         return feed(lanes, "]")
       }
       feed(lanes, "{")
-      for (const key of Object.keys(value).sort()) {
+      const keys = Object.keys(value)
+      // Most saved component objects already have canonical key order.
+      for (let i = 1; i < keys.length; i++) {
+        if (keys[i - 1]! > keys[i]!) {
+          keys.sort()
+          break
+        }
+      }
+      for (const key of keys) {
         const item = (value as Record<string, unknown>)[key]
         if (item === undefined) continue
-        walk(lanes, key)
+        text(lanes, key)
         walk(lanes, item)
       }
       return feed(lanes, "}")
