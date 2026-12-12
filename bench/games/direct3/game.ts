@@ -39,7 +39,7 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
       previousPoints = points
       const digest = tick % 30 === 0
       for (const a of actors) {
-        const next = previous[a.id - 1]
+        const next = previous[a.id - 1]!
         next.v = (a.id + input + tick) % 31 === 0 ? 8 - a.v : a.v
         next.x = (a.x + next.v) % 1024
         if (digest) points += a.id * next.x + next.v

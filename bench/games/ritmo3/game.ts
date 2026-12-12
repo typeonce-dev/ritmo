@@ -78,14 +78,14 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     resources: { State: { tick: 0, score: 0, nextId: n + 1 } },
     checkpoints: 1
   }).value
-  runtime.tick(Game.Schedule(Start, Game.Schedule.applyDeferred()))
+  if (!runtime.tick(Game.Schedule(Start, Game.Schedule.applyDeferred())).ok) throw new Error("Tick failed")
   const simulate = Game.Schedule(Move, Game.Schedule.applyDeferred())
   let previous: Checkpoint.Checkpoint<typeof Root> | undefined
   return {
     step(input: number) {
       if (kind === "arena") previous = runtime.checkpoint(simulate)
       currentInput = input
-      runtime.tick(simulate)
+      if (!runtime.tick(simulate).ok) throw new Error("Tick failed")
     },
     rows: () => runtime.inspect(Rows),
     score: () => runtime.inspect(Score),
