@@ -2036,7 +2036,7 @@ const makeValidatedRuntime = <
         if (current._tag !== change.state) {
           return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: change.state, actual: current._tag })
         }
-        const next = { _tag: current._tag, ...change.data(current as never) }
+        const next = Object.assign({ _tag: current._tag }, change.data(current as never))
         if (debugEnabled) deepFreeze(next)
         const tx = resourceStore.txId
         if (machineSavedIn[slot] !== tx) {
@@ -2558,10 +2558,10 @@ const makeValidatedRuntime = <
     let outcome: Result.Result<unknown, unknown>
     world.beginRun()
     try {
-      // A system that returns nothing cannot fail; otherwise it returned a `Result`.
       outcome = system.run(context) ?? succeeded
+      if (world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
-      if (!world.cancelExhausted(defect)) {
+      if (!world.isExhaustion(defect)) {
         world.endRun()
         if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
         rollbackSystemTransaction()
@@ -3081,8 +3081,9 @@ const makeValidatedRuntime = <
     if (step.needsInvocation) world.beginRun()
     try {
       outcome = step.system.run(slot.context) ?? succeeded
+      if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
-      if (!world.cancelExhausted(defect)) {
+      if (!world.isExhaustion(defect)) {
         if (step.needsInvocation) world.endRun()
         rollbackSystemTransaction(step.needsInvocation)
         if (step.hasCommands) slot.commands.discard()

@@ -227,3 +227,28 @@ it.each([true, false])("rolls back a partly reserved batch when capacity runs ou
     expect(worldOf(runtime.snapshot())).toEqual(before)
   }
 })
+
+it.each([false, true])("rejects a partial batch even if game code catches the reservation signal (debug=%s)", (debug) => {
+  const runtime = make(debug)
+  expect(runtime.restore(save([Number.MAX_SAFE_INTEGER - 2])).ok).toBe(true)
+  const before = worldOf(runtime.snapshot())
+  let caught: unknown
+  const Spawn = Game.System("Sparse/Caught", {
+    commands: Game.System.commands(Game.System.spawns(Value))
+  }, ({ commands }) => {
+    commands.spawn(Game.Command.spawn([Value, 1]))
+    try {
+      commands.spawn(Game.Command.spawn([Value, 2]))
+    } catch (error) {
+      caught = error
+    }
+  })
+  const result = runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
+  expect(result).toEqual({
+    ok: false, error: { kind: "SystemFailure", system: "Sparse/Caught", error: { _tag: "EntityIdExhausted" } }
+  })
+  expect(worldOf(runtime.snapshot())).toEqual(before)
+  // A retained signal from an older run is an ordinary defect.
+  const Rethrow = Game.System("Sparse/Rethrow", {}, () => { throw caught })
+  expect(() => runtime.tick(Game.Schedule(Rethrow))).toThrow(caught)
+})

@@ -1036,12 +1036,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const entityIdOf = (id: number): Entity.EntityId<any, any> => makeEntityId(id)
 
-  // Private to this world. Only this exact signal is caught by the scheduler.
-  const exhausted = Object.freeze({ _tag: "EntityIdExhausted" } as const)
+  // A failed reservation poisons only this transaction. A game may catch
+  // the signal inside the system, but cannot accidentally commit the prefix.
+  let exhausted: object | undefined
   let reservationStart = nextEntity
   const allocateEntity = (): Entity.EntityId<any, any> => {
     if (nextEntity >= Number.MAX_SAFE_INTEGER || rankOf(nextEntity) >= 0x1_0000_0000) {
-      throw exhausted
+      throw (exhausted ??= Object.freeze({ _tag: "EntityIdExhausted" }))
     }
     const id = makeEntityId(nextEntity)
     nextEntity += 1
@@ -1271,6 +1272,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rollbackTransaction = (): void => {
+    if (exhausted !== undefined) {
+      nextEntity = reservationStart
+      exhausted = undefined
+    }
     inTransaction = false
     transactionState.active = false
     for (let index = 0; index < savedCount; index++) {
@@ -2290,11 +2295,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     valueAt,
     pagesOf: (ordinal: number): Array<Page | undefined> => stores[ordinal]!.pages,
     entityIdOf,
-    cancelExhausted: (defect: unknown): boolean => {
-      if (defect !== exhausted) return false
-      nextEntity = reservationStart
-      return true
-    },
+    isExhaustion: (defect: unknown): boolean => exhausted !== undefined && exhausted === defect,
+    reservationFailed: (): boolean => exhausted !== undefined,
     allocateEntity,
     spawnEntity,
     transactionState: transactionState as Readonly<TransactionState>,
