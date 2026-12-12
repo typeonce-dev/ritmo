@@ -378,6 +378,33 @@ const churn: BenchCase = {
   }
 }
 
+const rotateBlock: BenchCase = {
+  name: "structural/rotate-256",
+  description: "Replace a block of 256 live actors and read the ordered result after the flush",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 256, 0)
+    const Cycle = Game.System("Bench/Rotate", {
+      queries: { movers: ReadMovers },
+      commands: Game.System.commands(Game.System.spawns(Position, Velocity), Game.System.despawns(Position))
+    }, ({ queries, commands }) => {
+      for (const e of queries.movers.each()) {
+        commands.despawn(e)
+        commands.spawn(Game.Command.spawn([Position, { x: e.id, y: 0 }], [Velocity, { x: 1, y: 1 }]))
+      }
+    })
+    const Verify = Game.System("Bench/Rotated", { queries: { movers: ReadMovers } }, ({ queries }) => {
+      const actors = queries.movers.each()
+      const first = actors[0]!
+      if (actors.length !== 256 || actors[255]!.id !== first.id + 255 || queries.movers.data.position.get(first).x !== first.id - 256) {
+        throw new Error("Replacement block lost its order or addressed the wrong occupant")
+      }
+    })
+    const schedule = Game.Schedule(Cycle, Game.Schedule.applyDeferred(), Verify)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 const scheduleOverhead: BenchCase = {
   name: "schedule/100-systems-x10",
   description: "Run a schedule of 100 small systems (one resource read each) 10 times",
@@ -803,6 +830,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   sparseSingle,
   changedFilter,
   churn,
+  rotateBlock,
   scheduleOverhead,
   longOrdered,
   lookupGet,
