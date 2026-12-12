@@ -106,6 +106,16 @@ jobs:
       - name: Browser engine tests
         run: pnpm vitest run packages/devtools/test/PlaywrightEngine.test.ts packages/devtools/test/KeyboardWalk.test.ts
 
+      # A replay proves simulation equality. Exercise real production bundles
+      # and canvas presentation too, without a timing gate on shared runners.
+      - name: Check production games and website canvases
+        run: |
+          pnpm --dir website build
+          for engine in chromium firefox webkit; do
+            node bench/present.mjs "$engine" 30
+            node bench/demo.mjs "$engine"
+          done
+
   # Pull requests only: on main the change is already merged, so a result
   # there could not stop it.
   bench:
