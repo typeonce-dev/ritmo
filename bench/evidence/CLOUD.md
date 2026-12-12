@@ -149,6 +149,17 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   but worsened 1M p99 8.73 → 18.94 ms. Rejected both. Next
   `pnpm bench:check` on integrated code. Logs under .bench/machines.
 
+* +105 min. Runtime 771341fea663cd75de7af8c24f3f39f2d8233355 with
+  test lint fix 7acdbf196c120425e5f7fa5874f10eb92b6280d4 passed all
+  five GitHub jobs. Local Node 24 check, package, site, PR comparison,
+  48 traces, 600-tick replay, demos and 288 frozen game rows passed.
+  No game beat direct. Crowd 2 lost 11.48× (+.17149 ms). Top-down
+  .251 → .177 ms median but a 14.18 ms spike. Historical full gate
+  missed machine/update-10k at +31.1%, filtered retry passed at +18.9%.
+  Compiling just the caller with esbuild keepNames on vs off gave
+  4.02 vs .61 ms median. Kept the original gate. Next run
+  `pnpm bench:check` twice more after capacity, retaining all results.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
