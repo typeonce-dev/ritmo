@@ -31,6 +31,33 @@ const make = () => {
 }
 
 describe("transform callback dispatch", () => {
+  it.each([1, 256])("rejects a removed component after another column reuses its page with %i rows", (count) => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const Populate = Game.System("Callbacks/Reuse", {
+      commands: Game.System.commands(Game.System.spawns(X))
+    }, ({ commands }) => {
+      for (let i = 0; i < count; i++) commands.spawn(Game.Command.spawn([X, i]))
+    })
+    expect(runtime.tick(Game.Schedule(Populate, Game.Schedule.applyDeferred())).ok).toBe(true)
+    const Move = Game.System("Callbacks/Remove", {
+      queries: { all: Game.Query({ selection: { x: Game.Query.read(X) } }) },
+      commands: Game.System.commands(Game.System.removes(X), Game.System.inserts(Y))
+    }, ({ commands, queries }) => {
+      for (const entity of queries.all.each()) commands.remove(entity, X)
+      for (const entity of queries.all.each()) commands.insert(entity, [Y, 42])
+    })
+    const During = Game.Inspector("Callbacks/Moving", {
+      queries: { all: Game.Query({ selection: { x: Game.Query.read(X) } }) }
+    }, ({ queries: { all } }) => {
+      const { x } = all.data
+      const entity = all.each()[0]!
+      expect(x.get(entity)).toBe(0)
+      expect(runtime.tick(Game.Schedule(Move, Game.Schedule.applyDeferred())).ok).toBe(true)
+      expect(() => x.get(entity)).toThrow("that lost it")
+    })
+    runtime.inspect(During)
+  })
+
   it("uses the current closure for each slot, query, system and runtime", () => {
     let offset = 0
     const Shift = Game.System("Callbacks/Shift", {
