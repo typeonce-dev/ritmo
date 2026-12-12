@@ -1617,6 +1617,13 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     // Rewind runs between transactions. The journal's unused tail can
     // otherwise pin the undo arrays of pages from an abandoned branch.
     savedPages.length = 0
+    // A host inspector can rewind while an outer inspector still has
+    // live slots. Surviving records keep their block, but restoring the
+    // mark replaces page arrays. Forget every borrowed page, not the run.
+    for (let i = 0; i < depth; i++) {
+      const run = runs[i]
+      if (run !== undefined) for (const cell of run.slots) cell.reset()
+    }
     timeline++
     const index = marks.indexOf(mark)
     let pages: Map<Page, KeptPage> | undefined

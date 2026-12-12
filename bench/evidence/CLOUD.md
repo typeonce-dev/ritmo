@@ -109,6 +109,19 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   Logs under .bench/delivery. The site.cmd end time includes a pause
   before recording the command status. Use complete-site.cmd instead.
 
+* +67 min. Node 22.24 passed the check, pack and main comparison without
+  the optional proxy at 6ebbbeb4. All five remote checks passed. Frozen
+  fresh submissions now total five pairs. Four new pairs passed strict
+  packed typechecking. Found a stale numeric and object read after a
+  nested inspector rewound the surviving record. Both 1 and 513 rows
+  failed, then 26 focused tests passed after invalidating live caches.
+  The temporary sparse page trimming patch also risks stale caches, and
+  copies all pages for some survivor distributions. Rejected. Leaving
+  one survivor per 8,192 entities at 262,144 retained 4.64 MB of buffers
+  against 0.78 MB ungrouped. Rewinding the empty branch reduced buffer
+  bytes to the initial level (284,067). Next `pnpm run check`, logs in
+  .bench/release, followed by the game and comparison suites.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They

@@ -156,6 +156,44 @@ describe("transform callback dispatch", () => {
     }
   })
 
+  it.each([1, 513])("refreshes live inspector slots across a nested rewind with %i rows", (count) => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    const Populate = Game.System("Callbacks/BeforeSeed", {
+      commands: Game.System.commands(Game.System.spawns(X, Y, Mixed))
+    }, ({ commands }) => {
+      for (let i = 0; i < count; i++) commands.spawn(Game.Command.spawn([X, 128], [Y, 129], [Mixed, { n: 42 }]))
+    })
+    expect(runtime.tick(Game.Schedule(Populate, Game.Schedule.applyDeferred())).ok).toBe(true)
+    const Move = Game.System("Callbacks/BeforeInspection", {
+      queries: { both: Both, objects: Game.Query({ selection: { m: Game.Query.write(Mixed) } }) }
+    }, ({ queries: { both, objects } }) => {
+      both.transform("x", "y", (x, y) => x + y)
+      objects.transform("m", "m", () => ({ n: 99 }))
+    })
+    const schedule = Game.Schedule(Move)
+    const mark = runtime.checkpoint(schedule)
+    expect(runtime.tick(schedule).ok).toBe(true)
+    const Inner = Game.Inspector("Callbacks/Inner", {
+      queries: { all: Game.Query({ selection: { mixed: Game.Query.read(Mixed) } }) }
+    }, ({ queries: { all } }) => {
+      const { mixed } = all.data
+      const entity = all.each()[0]!
+      const before = mixed.get(entity)
+      expect(runtime.rewind(mark).ok).toBe(true)
+      return [before, mixed.get(entity)]
+    })
+    const During = Game.Inspector("Callbacks/During", {
+      queries: { all: Game.Query({ selection: { x: Game.Query.read(X) } }) }
+    }, ({ queries: { all } }) => {
+      const { x } = all.data
+      const entity = all.each()[0]!
+      const before = x.get(entity)
+      const values = runtime.inspect(Inner)
+      return [before, x.get(entity), ...values]
+    })
+    expect(runtime.inspect(During)).toEqual([257, 128, { n: 99 }, { n: 42 }])
+  })
+
   it("gives restored numeric pages private markers before a representation change", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
     const Populate = Game.System("Callbacks/Markers", {

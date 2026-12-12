@@ -1107,6 +1107,11 @@ export const makeQueryEngine = (world: World) => {
     }
     return () => {
       cell.reset?.()
+      // Small systems cannot rewind while running. Inspectors can, so
+      // include their bound page caches with the other live readers.
+      if (invocation.system === undefined && cell.reset !== undefined) {
+        world.currentRun().slots.push(cell as { reset(): void })
+      }
       serial = invocation.serial
       return current = new Slot()
     }
