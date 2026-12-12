@@ -14,7 +14,7 @@ movers = "bench/compare/src/movers.ts"
 for script in [churn, movers]:
     assert (base / script).read_bytes() == (candidate / script).read_bytes()
 rng = Random(6703)
-modes = ["churn", "ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "direct"]
+modes = ["churn", "ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"]
 # Three AB and three BA trials for each cell. Randomize both orientation
 # and workload order. Keep every frame, including outliers.
 orders = {}

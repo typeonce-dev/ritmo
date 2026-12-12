@@ -143,10 +143,130 @@ const controls = (mode: string) => {
   }
 }
 
+// Keep peer imports out of the other processes. Koota installs methods on
+// numbers, which should not affect compilation in any other adapter.
+const koota = async (objects: boolean) => {
+  const { createWorld, trait } = await import("koota")
+  const world = createWorld()
+  const ids = new Uint32Array(n + 1)
+  if (objects) {
+    const P = trait(() => ({ x: 0, y: 0 }))
+    const V = trait(() => ({ x: 0, y: 0 }))
+    for (let i = 1; i <= n; i++) ids[world.spawn(P(position(i)), V(velocity(i))).id()] = i
+    return {
+      step() {
+        world.query(P, V).useStores(([positions, velocities], entities) => {
+          for (const entity of entities) {
+            const i = entity.id()
+            const a = positions[i]!
+            const b = velocities[i]!
+            positions[i] = { x: a.x + b.x, y: a.y + b.y }
+          }
+        })
+      },
+      verify(count: number) {
+        world.query(P, V).useStores(([positions], entities) => {
+          assert.equal(entities.length, n)
+          const seen = new Set<number>()
+          for (const entity of entities) {
+            const i = entity.id()
+            seen.add(i)
+            check(ids[i]!, positions[i]!.x, positions[i]!.y, count)
+          }
+          assert.equal(seen.size, n)
+        })
+      }
+    }
+  }
+  const P = trait({ x: 0, y: 0 })
+  const V = trait({ x: 0, y: 0 })
+  for (let i = 1; i <= n; i++) ids[world.spawn(P(position(i)), V(velocity(i))).id()] = i
+  return {
+    step() {
+      world.query(P, V).useStores(([p, v], entities) => {
+        const x = p.x
+        const y = p.y
+        const u = v.x
+        const w = v.y
+        for (const entity of entities) {
+          const id = entity.id()
+          x[id]! += u[id]!
+          y[id]! += w[id]!
+        }
+      })
+    },
+    verify(count: number) {
+      world.query(P, V).useStores(([p], entities) => {
+        assert.equal(entities.length, n)
+        const seen = new Set<number>()
+        for (const entity of entities) {
+          const i = entity.id()
+          seen.add(i)
+          check(ids[i]!, p.x[i]!, p.y[i]!, count)
+        }
+        assert.equal(seen.size, n)
+      })
+    }
+  }
+}
+
+const miniplex = async (objects: boolean) => {
+  const { World } = await import("miniplex")
+  if (objects) {
+    const world = new World<{ id: number; p: Vec; v: Vec }>()
+    for (let id = 1; id <= n; id++) world.add({ id, p: position(id), v: velocity(id) })
+    const group = world.with("p", "v")
+    return {
+      step() {
+        for (const actor of group) {
+          const a = actor.p
+          const b = actor.v
+          actor.p = { x: a.x + b.x, y: a.y + b.y }
+        }
+      },
+      verify(count: number) {
+        const seen = new Set<number>()
+        for (const actor of group) {
+          seen.add(actor.id)
+          check(actor.id, actor.p.x, actor.p.y, count)
+        }
+        assert.equal(seen.size, n)
+      }
+    }
+  }
+  const world = new World<{ id: number; x: number; y: number; u: number; w: number }>()
+  for (let id = 1; id <= n; id++) {
+    const p = position(id)
+    const v = velocity(id)
+    world.add({ id, x: p.x, y: p.y, u: v.x, w: v.y })
+  }
+  const group = world.with("x", "y", "u", "w")
+  return {
+    step() {
+      for (const actor of group) {
+        actor.x += actor.u
+        actor.y += actor.w
+      }
+    },
+    verify(count: number) {
+      const seen = new Set<number>()
+      for (const actor of group) {
+        seen.add(actor.id)
+        check(actor.id, actor.x, actor.y, count)
+      }
+      assert.equal(seen.size, n)
+    }
+  }
+}
+
 const mode = process.argv[2]!
-assert(["ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "direct"].includes(mode))
+assert(["ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"].includes(mode))
 const start = performance.now()
-const adapter = mode.startsWith("ritmo") ? ritmo(mode === "ritmo-object") : controls(mode)
+const objects = mode.endsWith("-object")
+const adapter = mode.startsWith("ritmo") ? ritmo(objects)
+  : mode.startsWith("koota") ? await koota(objects)
+  : mode.startsWith("miniplex") ? await miniplex(objects)
+  : controls(mode)
 const setupMs = performance.now() - start
 adapter.verify(0)
 for (let i = 0; i < warmup; i++) adapter.step()

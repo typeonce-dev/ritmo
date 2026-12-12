@@ -27,7 +27,7 @@ for case in sorted(cases):
         print(case, side, *(round(x, 4) for x in summary(case, side)))
     if "candidate" not in cases[case]:
         continue
-    for other, side in [(case, "base")] + ([(case.replace("ritmo", "bitecs"), "control"), ("direct", "control")] if case.startswith("ritmo") else []):
+    for other, side in [(case, "base")] + ([(case.replace("ritmo", peer), "control") for peer in ("bitecs", "koota", "miniplex") if case.replace("ritmo", peer) in cases] + [("direct", "control")] if case.startswith("ritmo") else []):
         for i, stat in enumerate(["median", "p95"]):
             ratios = [cases[case]["candidate"][j][i] / cases[other][side][j][i] for j in range(6)]
             # Nonparametric 96.875% interval for a population median given
