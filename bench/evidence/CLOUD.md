@@ -96,6 +96,19 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   Next command `node --expose-gc --import tsx bench/retained.ts 50000 1280`.
   Compare dense universal membership publication in .bench/experiments.
 
+* +57 min. 6ebbbeb4670f93f6e1d9152c58ac23c9acd07efe passed Node 24
+  check, build, pack, website, 48 differential traces and GitHub's
+  cross-engine determinism and alternating performance jobs. Two Crowd
+  universal-membership trials reduced median 14–16%, but neither cleared
+  noise and second p99 worsened. Rejected both. One million scaled
+  movers, 6 × 360 steps per side, median 8.184 → 6.575 ms, p95
+  9.931 → 8.146, p99 18.027 → 10.793. 120 Hz misses 1,128 → 151,
+  60 Hz 25 → 11. Peak 870 MiB RSS in the separate memory fixture.
+  Chromium inline 2.10 → 0.50, p95 2.95 → 0.70, worst 102.3 → 119.7.
+  Next `python3 bench/race.py ../base` and fresh packed game builds.
+  Logs under .bench/delivery. The site.cmd end time includes a pause
+  before recording the command status. Use complete-site.cmd instead.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They
