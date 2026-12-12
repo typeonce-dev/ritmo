@@ -5,7 +5,7 @@ import { Lint } from "@typeonce/ritmo-devtools"
 const hostClock = HostClock.test()
 
 const Ping = Descriptor.Event<number>()("LintTest/Ping")
-const Score = Descriptor.TransientComponent<number>()("LintTest/Score")
+const Score = Descriptor.TransientComponent(0)("LintTest/Score")
 const Root = Schema.defineRoot("LintTest")
 const Game = Schema.bind(Schema.fragment({ components: { Score }, events: { Ping } }), Root)
 const Emit = Game.System("LintTest/Emit", { events: { ping: Game.System.writeEvent(Ping) } }, ({ events }) => {
@@ -15,8 +15,9 @@ const Read = Game.System("LintTest/Read", { events: { ping: Game.System.readEven
 const Count = Game.System("LintTest/Count", {
   queries: { scores: Game.Query({ selection: { score: Game.Query.write(Score) } }) }
 }, ({ queries }) => {
-  const { data } = queries.scores
-  for (const entity of queries.scores.each()) data.score.update(entity, (score) => score + 1)
+  for (const { count, score } of queries.scores.each()) {
+    for (let i = 0; i < count; i++) score[i] = score[i]! + 1
+  }
 })
 const runtime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
 

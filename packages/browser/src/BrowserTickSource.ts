@@ -23,7 +23,7 @@
  * const step = Clock.hz(60)
  * const Time = Clock.resource("Toy/Time", step)
  * const Input = Descriptor.TransientResource<InputCapture.SnapshotOf<typeof ControlsInput>>()("Toy/Input")
- * const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Toy/Position")
+ * const Position = Descriptor.TransientComponent({ x: 0, y: 0 })("Toy/Position")
  * const Game = Schema.bind(Schema.fragment({ components: { Position }, resources: { Time, Input } }), Schema.defineRoot("Toy"))
  *
  * // Rules
@@ -37,12 +37,17 @@
  * }, ({ queries, resources }) => {
  *   const { dt } = resources.time.get()
  *   const input = resources.input.get()
- *   const { data } = queries.player
- *   for (const entity of queries.player.each()) {
- *     const { x, y } = data.position.get(entity)
- *     // A button reads as `held` / `pressed` / `released`; `act` sends the square home.
- *     if (input.actions.act.pressed) data.position.set(entity, { x: 100, y: 100 })
- *     else data.position.set(entity, { x: x + input.vectors.move.x * 200 * dt, y: y + input.vectors.move.y * 200 * dt })
+ *   for (const { count, position } of queries.player.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       // A button reads as `held` / `pressed` / `released`; `act` sends the square home.
+ *       if (input.actions.act.pressed) {
+ *         position.x[i] = 100
+ *         position.y[i] = 100
+ *       } else {
+ *         position.x[i] = position.x[i]! + input.vectors.move.x * 200 * dt
+ *         position.y[i] = position.y[i]! + input.vectors.move.y * 200 * dt
+ *       }
+ *     }
  *   }
  * })
  * const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
@@ -55,7 +60,7 @@
  * // What the page draws: plain data, read once per frame.
  * const ReadSquares = Game.Inspector("Toy/ReadSquares", {
  *   queries: { squares: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
- * }, ({ queries }) => queries.squares.each().map((entity) => queries.squares.data.position.get(entity)))
+ * }, ({ queries }) => queries.squares.rows().map((row) => row.values.position))
  *
  * // The page
  * const keyboard = Keyboard.actions(window, keys)

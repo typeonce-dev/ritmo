@@ -22,7 +22,7 @@ export const PlanPlayerVelocitySystem = Game.System(
 
       // Length at most 1: keys and the d-pad give a unit direction, the stick keeps its tilt.
       const direction = resources.input.get().vectors.move
-      queries.player.data.velocity.setRaw(player.value, {
+      player.value.data.velocity.setRaw({
         x: direction.x * PLAYER_SPEED,
         y: direction.y * PLAYER_SPEED
       })
@@ -48,19 +48,18 @@ export const MovePlayerSystem = Game.System(
       }
 
       const dt = resources.deltaTime.get()
-      const velocity = queries.player.data.velocity.get(player.value)
+      const velocity = player.value.data.velocity.get()
       if (velocity.x === 0 && velocity.y === 0) {
         return
       }
 
       const walls = queries.walls.each()
-      const wallData = queries.walls.data
-      const position = queries.player.data.position.get(player.value)
-      const collider = queries.player.data.collider.get(player.value)
-      const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls, wallData)
-      const nextY = resolveVerticalMovement({ x: nextX, y: position.y }, velocity.y * dt, collider, walls, wallData)
+      const position = player.value.data.position.get()
+      const collider = player.value.data.collider.get()
+      const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls)
+      const nextY = resolveVerticalMovement({ x: nextX, y: position.y }, velocity.y * dt, collider, walls)
 
-      queries.player.data.position.setRaw(player.value, {
+      player.value.data.position.setRaw({
         x: nextX,
         y: nextY
       })

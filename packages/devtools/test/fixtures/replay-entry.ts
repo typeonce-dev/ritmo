@@ -24,8 +24,9 @@ export const makeGame = (input: Schedule.Source<{ readonly dx: number }>, extra:
     services: { input: Game.System.service(Input) }
   }, ({ queries, services }) => {
     const dx = services.input.snapshot().dx + extra()
-    const { data } = queries.movers
-    for (const entity of queries.movers.each()) data.position.setRaw(entity, { x: data.position.get(entity).x + dx })
+    for (const { count, entities, position } of queries.movers.each()) {
+      for (let i = 0; i < count; i++) queries.movers.setRaw(entities[i]!, "position", { x: position[i]!.x + dx })
+    }
   })
   return { runtime: made.value, schedules: { update: Game.Schedule(Move) }, hostClock }
 }

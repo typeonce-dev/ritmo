@@ -15,23 +15,25 @@ const check = (id: number, x: number, y: number, steps: number) => {
   assert.equal(y, p.y + steps * v.y)
 }
 
-const add = (value: number, delta: number) => value + delta
-const ritmo = (objects: boolean, mode: string) => {
+const ritmo = (mode: "ritmo-object" | "ritmo-struct" | "ritmo-number") => {
   const P = Descriptor.TransientComponent<Vec>()("Move/P")
   const V = Descriptor.TransientComponent<Vec>()("Move/V")
-  const X = Descriptor.TransientComponent<number>()("Move/X")
-  const Y = Descriptor.TransientComponent<number>()("Move/Y")
-  const U = Descriptor.TransientComponent<number>()("Move/U")
-  const W = Descriptor.TransientComponent<number>()("Move/W")
-  const Game = Schema.bind(Schema.fragment({ components: { P, V, X, Y, U, W } }), Schema.defineRoot("Move"))
+  const SP = Descriptor.TransientComponent({ x: 0, y: 0 })("Move/SP")
+  const SV = Descriptor.TransientComponent({ x: 0, y: 0 })("Move/SV")
+  const X = Descriptor.TransientComponent(0)("Move/X")
+  const Y = Descriptor.TransientComponent(0)("Move/Y")
+  const U = Descriptor.TransientComponent(0)("Move/U")
+  const W = Descriptor.TransientComponent(0)("Move/W")
+  const Game = Schema.bind(Schema.fragment({ components: { P, V, SP, SV, X, Y, U, W } }), Schema.defineRoot("Move"))
   const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
   const Spawn = Game.System("Move/Spawn", {
-    commands: Game.System.commands(Game.System.spawns(P, V, X, Y, U, W))
+    commands: Game.System.commands(Game.System.spawns(P, V, SP, SV, X, Y, U, W))
   }, ({ commands }) => {
     for (let id = 1; id <= n; id++) {
       const p = position(id)
       const v = velocity(id)
-      if (objects) commands.spawn(Game.Command.spawn([P, p], [V, v]))
+      if (mode === "ritmo-object") commands.spawn(Game.Command.spawn([P, p], [V, v]))
+      else if (mode === "ritmo-struct") commands.spawn(Game.Command.spawn([SP, p], [SV, v]))
       else commands.spawn(Game.Command.spawn([X, p.x], [Y, p.y], [U, v.x], [W, v.y]))
     }
   })
@@ -39,12 +41,24 @@ const ritmo = (objects: boolean, mode: string) => {
   const ObjectMove = Game.System("Move/Object", {
     queries: { q: Game.Query({ selection: { p: Game.Query.write(P), v: Game.Query.read(V) } }) }
   }, ({ queries: { q } }) => {
-    if (mode === "ritmo-transform-object") return q.transform("p", "v", (p, v) => ({ x: p.x + v.x, y: p.y + v.y }))
-    const { p, v } = q.data
-    for (const e of q.each()) {
-      const a = p.get(e)
-      const b = v.get(e)
-      p.set(e, { x: a.x + b.x, y: a.y + b.y })
+    for (const { count, p, v } of q.each()) {
+      for (let i = 0; i < count; i++) {
+        const a = p[i]!
+        const b = v[i]!
+        p[i] = { x: a.x + b.x, y: a.y + b.y }
+      }
+    }
+  })
+  const StructMove = Game.System("Move/Struct", {
+    queries: { q: Game.Query({ selection: { p: Game.Query.write(SP), v: Game.Query.read(SV) } }) }
+  }, ({ queries: { q } }) => {
+    for (const { count, p, v } of q.each()) {
+      const { x: px, y: py } = p
+      const { x: vx, y: vy } = v
+      for (let i = 0; i < count; i++) {
+        px[i]! += vx[i]!
+        py[i]! += vy[i]!
+      }
     }
   })
   const NumericMove = Game.System("Move/Number", {
@@ -52,44 +66,46 @@ const ritmo = (objects: boolean, mode: string) => {
       x: Game.Query.write(X), y: Game.Query.write(Y), u: Game.Query.read(U), w: Game.Query.read(W)
     } }) }
   }, ({ queries: { q } }) => {
-    if (mode === "ritmo-scaled-number") {
-      q.transform("x", "u", { addScaledBy: 1 })
-      q.transform("y", "w", { addScaledBy: 1 })
-      return
-    }
-    if (mode === "ritmo-inline-number") {
-      q.transform("x", "u", (x, u) => x + u)
-      q.transform("y", "w", (y, w) => y + w)
-      return
-    }
-    if (mode === "ritmo-transform-number") {
-      q.transform("x", "u", add)
-      q.transform("y", "w", add)
-      return
-    }
-    const { x, y, u, w } = q.data
-    for (const e of q.each()) {
-      x.set(e, x.get(e) + u.get(e))
-      y.set(e, y.get(e) + w.get(e))
+    for (const { count, x, y, u, w } of q.each()) {
+      for (let i = 0; i < count; i++) {
+        x[i]! += u[i]!
+        y[i]! += w[i]!
+      }
     }
   })
-  const schedule = objects ? Game.Schedule(ObjectMove) : Game.Schedule(NumericMove)
+  const schedule = mode === "ritmo-object" ? Game.Schedule(ObjectMove)
+    : mode === "ritmo-struct" ? Game.Schedule(StructMove)
+    : Game.Schedule(NumericMove)
   let steps = 0
   const Inspect = Game.Inspector("Move/Inspect", {
     queries: {
       vectors: Game.Query({ selection: { p: Game.Query.read(P) } }),
+      structs: Game.Query({ selection: { p: Game.Query.read(SP) } }),
       numbers: Game.Query({ selection: { x: Game.Query.read(X), y: Game.Query.read(Y) } })
     }
-  }, ({ queries: { vectors, numbers } }) => {
+  }, ({ queries: { vectors, structs, numbers } }) => {
     let seen = 0
-    for (const e of vectors.each()) {
-      assert.equal(e.id, ++seen)
-      const p = vectors.data.p.get(e)
-      check(e.id, p.x, p.y, steps)
+    for (const { count, entities, p } of vectors.each()) {
+      for (let i = 0; i < count; i++) {
+        const id = entities[i]!
+        assert.equal(id, ++seen)
+        const v = p[i]!
+        check(id, v.x, v.y, steps)
+      }
     }
-    for (const e of numbers.each()) {
-      assert.equal(e.id, ++seen)
-      check(e.id, numbers.data.x.get(e), numbers.data.y.get(e), steps)
+    for (const { count, entities, p } of structs.each()) {
+      for (let i = 0; i < count; i++) {
+        const id = entities[i]!
+        assert.equal(id, ++seen)
+        check(id, p.x[i]!, p.y[i]!, steps)
+      }
+    }
+    for (const { count, entities, x, y } of numbers.each()) {
+      for (let i = 0; i < count; i++) {
+        const id = entities[i]!
+        assert.equal(id, ++seen)
+        check(id, x[i]!, y[i]!, steps)
+      }
     }
     assert.equal(seen, n)
   })
@@ -277,10 +293,10 @@ const miniplex = async (objects: boolean) => {
 }
 
 const mode = process.argv[2]!
-assert(["ritmo-inline-number", "ritmo-scaled-number", "ritmo-transform-number", "ritmo-transform-object", "ritmo-object", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"].includes(mode))
+assert(["ritmo-object", "ritmo-struct", "ritmo-number", "bitecs-object", "bitecs-number", "koota-object", "koota-number", "miniplex-object", "miniplex-number", "direct"].includes(mode))
 const start = performance.now()
 const objects = mode.endsWith("-object")
-const adapter = mode.startsWith("ritmo") ? ritmo(objects, mode)
+const adapter = mode === "ritmo-object" || mode === "ritmo-struct" || mode === "ritmo-number" ? ritmo(mode)
   : mode.startsWith("koota") ? await koota(objects)
   : mode.startsWith("miniplex") ? await miniplex(objects)
   : controls(mode)

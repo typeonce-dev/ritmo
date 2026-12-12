@@ -18,7 +18,7 @@ const State = Game.Inspector("ExitPhase/State", {
   flow: machines.flow.get(),
   music: machines.music.get(),
   saved: resources.saved.get(),
-  names: queries.named.each().length
+  names: queries.named.count()
 }))
 
 const makeRuntime = () => Game.Runtime.make({

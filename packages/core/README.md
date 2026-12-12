@@ -9,40 +9,38 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
-For a uniform update across a query, use `queries.movers.transform("x", "vx", { addScaledBy: dt })`
-with a writable number `x` and a required numeric input `vx`. It computes
-`x + vx * dt` for each matching entity in order. A callback handles other
-formulas, including object replacements. Use `each()` for per-entity decisions.
-Both participate in the same change tracking, rollback and replay.
-
-For example, these two independent updates can stay inline. Each callback
-receives the current value first and the input from the same entity second.
+Queries yield contiguous columnar batches (`for (const { count, ... } of queries.movers.each())`).
+Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })` or
+`Descriptor.TransientComponent({ x: 0, y: 0 })`) store each field in its own packed column (SoA)
+with `Float64Array` backing for numeric fields, and scalar numeric transient components pass `0`
+(`Descriptor.TransientComponent(0)`). The same loop participates in change tracking, rollback,
+checkpoints, and replay with zero per-entity allocation.
 
 <!-- example-check:
-const X = Descriptor.ConstructedComponent(z.number())("Motion/X")
-const Y = Descriptor.ConstructedComponent(z.number())("Motion/Y")
-const VX = Descriptor.ConstructedComponent(z.number())("Motion/VX")
-const VY = Descriptor.ConstructedComponent(z.number())("Motion/VY")
-const Game = Schema.bind(Schema.fragment({ components: { X, Y, VX, VY } }), Schema.defineRoot("Motion"))
+const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Motion/Position")
+const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Motion/Velocity")
+const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity } }), Schema.defineRoot("Motion"))
 -->
 ```ts
 const Move = Game.System("Motion/Move", {
   queries: { movers: Game.Query({ selection: {
-    x: Game.Query.write(X), vx: Game.Query.read(VX),
-    y: Game.Query.write(Y), vy: Game.Query.read(VY)
+    pos: Game.Query.write(Position),
+    vel: Game.Query.read(Velocity)
   } }) }
 }, ({ queries: { movers } }) => {
-  movers.transform("x", "vx", (x, vx) => x + vx)
-  movers.transform("y", "vy", (y, vy) => y + vy)
+  for (const { count, pos, vel } of movers.each()) {
+    const px = pos.x, py = pos.y, vx = vel.x, vy = vel.y
+    for (let i = 0; i < count; i++) {
+      px[i] = px[i]! + vx[i]!
+      py[i] = py[i]! + vy[i]!
+    }
+  }
 })
 ```
 
-This visits every matching X before the first Y. Keep one `each()` loop
-when other work needs to observe both writes together for each actor.
-
 Every component and resource is either saved or transient. A saved one is
-constructed from a schema the game brings (any
-[Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
+constructed from a schema (or a flat record of field schemas for SoA struct storage)
+the game brings (any [Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
 Effect), which validates raw input and saved values; a transient one has no
 schema, and saves leave it out.
 
@@ -50,10 +48,10 @@ schema, and saves leave it out.
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
-// Game state a save keeps.
-const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Example/Position")
+// Game state a save keeps (SoA struct: x and y stored in packed Float64Arrays).
+const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Example/Position")
 // Rebuilt after a load, never saved.
-const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Example/Sprite")
+const Sprite = Descriptor.TransientComponent({ frame: 0 })("Example/Sprite")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
 ```
@@ -120,9 +118,9 @@ subject to memory. A system with spawn permission can fail with
 roll back. Earlier successful systems stay committed. Let the compiler infer
 the tick result and check `result.ok` before continuing.
 
-A query entity belongs to one runtime. Restore replaces all live entities.
-Rewind restores the entities of the checkpoint and invalidates entities
-created on the abandoned branch. Keep the ID for later lookup and handle
-the result of `queries.x.get(id)` in the current run. Read `queries.x.data`
-in each system or inspector invocation. Reacquiring the same query never
-reactivates an earlier slot.
+A query batch and its columns belong to one runtime and one system or inspector
+run. Restore replaces all live entities. Rewind restores the entities of the
+checkpoint and invalidates entities created on the abandoned branch. Keep the
+entity id (`entities[i]!`) for later lookup and handle the result of
+`queries.x.get(id)` in the current run. Reacquiring the same query never
+reactivates an earlier batch or column.

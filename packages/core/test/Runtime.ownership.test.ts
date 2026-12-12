@@ -34,13 +34,14 @@ const spawning = (body: Body) => Game.System("Ownership/Spawn", {
 const setting = (body: Body) => Game.System("Ownership/Set", {
   queries: { bodies: Game.Query({ selection: { body: Game.Query.write(BodyC) } }) }
 }, ({ queries }) => {
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) data.body.set(entity, body)
+  for (const { count, body: bodies } of queries.bodies.each()) {
+    for (let i = 0; i < count; i++) bodies[i] = body
+  }
 })
 
 const ReadX = Game.Inspector("Ownership/ReadX", {
   queries: { bodies: Game.Query({ selection: { body: Game.Query.read(BodyC) } }) }
-}, ({ queries }) => queries.bodies.each().map((entity) => queries.bodies.data.body.get(entity).x))
+}, ({ queries }) => queries.bodies.rows().map((row) => row.values.body.x))
 
 describe("values handed to the world", () => {
   it("are frozen in a debug runtime, so mutating a spawned value throws where it mutates", () => {

@@ -57,15 +57,16 @@ const Move = Game.System("NetTest/Move", {
   commands: Game.System.commands(Game.System.spawns(Marker))
 }, ({ resources, queries, events, commands }) => {
   const inputs = resources.inputs.get()
-  const { data } = queries.players
-  for (const entity of queries.players.each()) {
-    const player = data.player.get(entity)
-    const input = inputs[player.seat]!
-    data.player.set(entity, { ...player, x: player.x + input.dx })
-    resources.total.update((total) => (total * 3 + input.dx + resources.drift.get()) % 1_000_003)
-    if (input.fire) {
-      commands.spawn(Game.Command.spawn([Marker, 4]))
-      events.fired.emit({ seat: player.seat, x: player.x + input.dx })
+  for (const { count, player } of queries.players.each()) {
+    for (let i = 0; i < count; i++) {
+      const current = player[i]!
+      const input = inputs[current.seat]!
+      player[i] = { ...current, x: current.x + input.dx }
+      resources.total.update((total) => (total * 3 + input.dx + resources.drift.get()) % 1_000_003)
+      if (input.fire) {
+        commands.spawn(Game.Command.spawn([Marker, 4]))
+        events.fired.emit({ seat: current.seat, x: current.x + input.dx })
+      }
     }
   }
 })
@@ -74,11 +75,12 @@ const Fade = Game.System("NetTest/Fade", {
   queries: { markers: Game.Query({ selection: { marker: Game.Query.write(Marker) } }) },
   commands: Game.System.commands(Game.System.despawns(Marker))
 }, ({ queries, commands }) => {
-  const { data } = queries.markers
-  for (const entity of queries.markers.each()) {
-    const left = data.marker.get(entity) - 1
-    if (left <= 0) commands.despawn(entity)
-    else data.marker.set(entity, left)
+  for (const { count, entities, marker } of queries.markers.each()) {
+    for (let i = 0; i < count; i++) {
+      const left = marker[i]! - 1
+      if (left <= 0) commands.despawn(entities[i]!)
+      else marker[i] = left
+    }
   }
 })
 

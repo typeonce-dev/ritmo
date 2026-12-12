@@ -105,15 +105,16 @@ const Move = Game.System(
   },
   ({ queries, resources }) => {
     const { dt } = resources.time.get()
-    const { data } = queries.moving
-    for (const entity of queries.moving.each()) {
-      const position = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
-      //    ^?
-      data.position.set(entity, {
-        x: position.x + velocity.x * dt,
-        y: position.y + velocity.y * dt
-      })
+    for (const { count, position: positions, velocity: velocities } of queries.moving.each()) {
+      for (let i = 0; i < count; i++) {
+        const position = positions[i]!
+        const velocity = velocities[i]!
+        //    ^?
+        positions[i] = {
+          x: position.x + velocity.x * dt,
+          y: position.y + velocity.y * dt
+        }
+      }
     }
   }
 )
@@ -236,7 +237,7 @@ const Positions = Game.Inspector(
     }
   },
   ({ queries }) =>
-    queries.all.each().map((entity) => queries.all.data.position.get(entity))
+    queries.all.rows().map((row) => row.values.position)
 )
 
 // After the sixty ticks above

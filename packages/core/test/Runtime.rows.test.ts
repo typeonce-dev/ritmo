@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Rows/Position")
-const Health = Descriptor.TransientComponent<number>()("Rows/Health")
+const Health = Descriptor.TransientComponent(0)("Rows/Health")
 const Shield = Descriptor.TransientComponent<{ readonly charges: number }>()("Rows/Shield")
 const Enemy = Descriptor.Tag("Rows/Enemy")
 const Root = Schema.defineRoot("Rows")
@@ -33,7 +33,7 @@ const Units = Game.Query({
 const UnitRows = Game.Inspector("Rows/Units", { queries: { units: Units } }, ({ queries }) => queries.units.rows())
 
 describe("queries.x.rows()", () => {
-  it("reads every entity of the query into plain values, in each() order", () => {
+  it("reads every entity of the query into plain values, in ascending entity id order", () => {
     const runtime = make()
     runtime.tick(seed)
     const rows = runtime.inspect(UnitRows)
@@ -46,7 +46,13 @@ describe("queries.x.rows()", () => {
       { id: rows[3]!.id, values: { position: { x: 6, y: 60 }, health: 6, shield: { charges: 6 } } }
     ])
     expect(rows.map((row) => row.values.health)).toEqual(Array.from({ length: 150 }, (_, i) => i * 2))
-    const ids = Game.Inspector("Rows/Ids", { queries: { units: Units } }, ({ queries }) => queries.units.each().map((entity) => entity.id))
+    const ids = Game.Inspector("Rows/Ids", { queries: { units: Units } }, ({ queries }) => {
+      const out: Array<number> = []
+      for (const batch of queries.units.each()) {
+        for (let i = 0; i < batch.count; i++) out.push(batch.entities[i]!)
+      }
+      return out.sort((a, b) => a - b)
+    })
     expect(rows.map((row) => row.id)).toEqual(runtime.inspect(ids))
   })
 
@@ -55,8 +61,10 @@ describe("queries.x.rows()", () => {
     runtime.tick(seed)
     const before = runtime.inspect(UnitRows)
     const Heal = Game.System("Rows/Heal", { queries: { units: Game.Query({ selection: { health: Game.Query.write(Health) } }) } }, ({ queries }) => {
-      const { data } = queries.units
-      for (const entity of queries.units.each()) data.health.update(entity, (health) => health + 1000)
+      for (const batch of queries.units.each()) {
+        const { health } = batch
+        for (let i = 0; i < batch.count; i++) health[i] = health[i]! + 1000
+      }
     })
     runtime.tick(Game.Schedule(Heal))
 
@@ -74,9 +82,13 @@ describe("queries.x.rows()", () => {
       seen.push(queries.moved.rows().map((row) => row.values.position.x))
     })
     const MoveTen = Game.System("Rows/MoveTen", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, ({ queries }) => {
-      const { data } = queries.all
-      const entity = queries.all.each()[10]!
-      data.position.update(entity, (position) => ({ x: position.x + 0.5, y: position.y }))
+      for (const batch of queries.all.each()) {
+        const { position } = batch
+        for (let i = 0; i < batch.count; i++) {
+          const current = position[i]!
+          if (current.x === 10) position[i] = { x: current.x + 0.5, y: current.y }
+        }
+      }
     })
     runtime.tick(Game.Schedule(Moved))
     runtime.tick(Game.Schedule(MoveTen, Moved))
@@ -91,7 +103,7 @@ describe("queries.x.rows()", () => {
     const kept = runtime.inspect(UnitRows)[5]!
     const Resolve = Game.Inspector("Rows/Resolve", { queries: { units: Units } }, ({ queries }) => {
       const found = queries.units.get(kept.id)
-      return found.ok ? queries.units.data.health.get(found.value) : undefined
+      return found.ok ? found.value.data.health.get() : undefined
     })
 
     expect(runtime.inspect(Resolve)).toBe(kept.values.health)

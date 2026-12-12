@@ -1,12 +1,13 @@
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Command from "@typeonce/ritmo/Command"
+import type { EntityId } from "@typeonce/ritmo/Entity"
 import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Req/Position")
 const Velocity = Descriptor.TransientComponent<{ readonly x: number }>()("Req/Velocity")
 const Body = Descriptor.TransientComponent<{}>()("Req/Body")
 const Player = Descriptor.TransientComponent<{}>()("Req/Player")
-const Noise = Descriptor.TransientComponent<number>()("Req/Noise")
+const Noise = Descriptor.TransientComponent(0)("Req/Noise")
 const A = Descriptor.TransientComponent<{}>()("Req/A")
 const B = Descriptor.TransientComponent<{}>()("Req/B")
 
@@ -50,7 +51,7 @@ describe("Schema.requires", () => {
   })
 
   it("rejects a saved component requiring a transient one", () => {
-    const Trail = Descriptor.TransientComponent<number>()("Req/Trail")
+    const Trail = Descriptor.TransientComponent(0)("Req/Trail")
     const Ghost = Descriptor.Tag("Req/Ghost")
     const Shade = Descriptor.TransientComponent<{}>()("Req/Shade")
     // @ts-expect-error Req/Ghost requires Req/Trail, which is transient and not saved: make Req/Ghost transient too
@@ -144,20 +145,26 @@ describe("commands.insert with requirements", () => {
       queries: { bodies: Bodies, maybe: MaybeBody },
       commands: Game.System.commands(Game.System.inserts(Player, Velocity, Noise))
     }, ({ queries, commands }) => {
-      for (const entity of queries.bodies.each()) {
-        expect(commands.insert(entity, [Player, {}], [Velocity, { x: 0 }])).type.toBe<typeof entity.id>()
-        // @ts-expect-error Req/Player requires Req/Velocity: insert it in the same call, or pass an entity from a query that proves it
-        commands.insert(entity, [Player, {}])
-        // a raw id proves nothing
-        // @ts-expect-error Req/Player requires Req/Body
-        commands.insert(entity.id, [Player, {}], [Velocity, { x: 0 }])
-        // components without requirements still take raw ids
-        commands.insert(entity.id, [Noise, 1])
+      for (const { count, entities } of queries.bodies.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          const raw: EntityId<typeof Game.schema, typeof Root> = entity
+          expect(commands.insert(entity, [Player, {}], [Velocity, { x: 0 }])).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+          // @ts-expect-error Req/Player requires Req/Velocity: insert it in the same call, or pass an entity from a query that proves it
+          commands.insert(entity, [Player, {}])
+          // a raw id proves nothing
+          // @ts-expect-error Req/Player requires Req/Body
+          commands.insert(raw, [Player, {}], [Velocity, { x: 0 }])
+          // components without requirements still take raw ids
+          commands.insert(raw, [Noise, 1])
+        }
       }
-      for (const entity of queries.maybe.each()) {
-        // optional(Body) does not prove Body
-        // @ts-expect-error Req/Player requires Req/Body
-        commands.insert(entity, [Player, {}], [Velocity, { x: 0 }])
+      for (const { count, entities } of queries.maybe.each()) {
+        for (let i = 0; i < count; i++) {
+          // optional(Body) does not prove Body
+          // @ts-expect-error Req/Player requires Req/Body
+          commands.insert(entities[i]!, [Player, {}], [Velocity, { x: 0 }])
+        }
       }
     })
   })
@@ -169,12 +176,16 @@ describe("commands.insert with requirements", () => {
     }, ({ queries, commands }) => {
       const parts: Array<readonly [typeof Player, {}] | readonly [typeof Velocity, { readonly x: number }]> = [[Player, {}]]
       const noises: Array<readonly [typeof Noise, number]> = [[Noise, 1]]
-      for (const entity of queries.bodies.each()) {
-        // Velocity may be among the parts, or not.
-        // @ts-expect-error Req/Player requires Req/Velocity
-        commands.insert(entity, ...parts)
-        commands.insert(entity, [Velocity, { x: 0 }], ...parts)
-        commands.insert(entity.id, ...noises)
+      for (const { count, entities } of queries.bodies.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          const raw: EntityId<typeof Game.schema, typeof Root> = entity
+          // Velocity may be among the parts, or not.
+          // @ts-expect-error Req/Player requires Req/Velocity
+          commands.insert(entity, ...parts)
+          commands.insert(entity, [Velocity, { x: 0 }], ...parts)
+          commands.insert(raw, ...noises)
+        }
       }
     })
   })
@@ -199,21 +210,28 @@ describe("commands.remove with requirements", () => {
       },
       commands: Game.System.commands(Game.System.removes(Velocity, Noise, Player))
     }, ({ queries, commands }) => {
-      for (const match of queries.players.each()) {
-        // @ts-expect-error Req/Velocity is required by Req/Player: remove Req/Player in the same call, or match the entity with a query that has without: [Req/Player]
-        commands.remove(match, Velocity)
-        commands.remove(match, Noise)
-        commands.remove(match, Player)
-        expect(commands.remove(match, Player, Velocity)).type.toBe<typeof match.id>()
+      for (const { count, entities } of queries.players.each()) {
+        for (let i = 0; i < count; i++) {
+          const match = entities[i]!
+          // @ts-expect-error Req/Velocity is required by Req/Player: remove Req/Player in the same call, or match the entity with a query that has without: [Req/Player]
+          commands.remove(match, Velocity)
+          commands.remove(match, Noise)
+          commands.remove(match, Player)
+          expect(commands.remove(match, Player, Velocity)).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+        }
       }
       // The query proves Velocity but not Player: the entity may still hold Player.
-      for (const entity of queries.moving.each()) {
-        // @ts-expect-error Req/Velocity is required by Req/Player
-        commands.remove(entity, Velocity)
+      for (const { count, entities } of queries.moving.each()) {
+        for (let i = 0; i < count; i++) {
+          // @ts-expect-error Req/Velocity is required by Req/Player
+          commands.remove(entities[i]!, Velocity)
+        }
       }
       // without: [Player] proves Player is absent.
-      for (const entity of queries.notPlayers.each()) {
-        commands.remove(entity, Velocity)
+      for (const { count, entities } of queries.notPlayers.each()) {
+        for (let i = 0; i < count; i++) {
+          commands.remove(entities[i]!, Velocity)
+        }
       }
     })
   })
@@ -247,13 +265,15 @@ describe("command targets chosen from several queries", () => {
       },
       commands: Game.System.commands(Game.System.inserts(Player, Velocity), Game.System.removes(Velocity), Game.System.despawns(Noise))
     }, ({ queries, commands }) => {
-      const body = queries.bodies.each()[0]!
-      const player = queries.players.each()[0]!
-      const moving = queries.moving.each()[0]!
-      const notPlayer = queries.notPlayers.each()[0]!
-      const alsoNotPlayer = queries.alsoNotPlayers.each()[0]!
-      const noisy = queries.noisy.each()[0]!
-      const alsoNoisy = queries.alsoNoisy.each()[0]!
+      const body = queries.bodies.each()[0]!.entities[0]!
+      const player = queries.players.each()[0]!.entities[0]!
+      const moving = queries.moving.each()[0]!.entities[0]!
+      const notPlayer = queries.notPlayers.each()[0]!.entities[0]!
+      const alsoNotPlayer = queries.alsoNotPlayers.each()[0]!.entities[0]!
+      const noisy = queries.noisy.each()[0]!.entities[0]!
+      const alsoNoisy = queries.alsoNoisy.each()[0]!.entities[0]!
+      const rawNoisy: EntityId<typeof Game.schema, typeof Root> = noisy
+      const rawNotPlayer: EntityId<typeof Game.schema, typeof Root> = notPlayer
 
       // insert: only what every target proves counts.
       commands.insert(either ? body : player, [Player, {}], [Velocity, { x: 0 }])
@@ -267,15 +287,15 @@ describe("command targets chosen from several queries", () => {
       commands.despawn(either ? noisy : alsoNoisy)
       // @ts-expect-error despawn needs an entity from a query proving Req/Noise (declared in despawns)
       commands.despawn(either ? noisy : moving)
-      // @ts-expect-error not a raw id: pass the entity from each()
-      commands.despawn(either ? noisy : noisy.id)
+      // @ts-expect-error not a raw id: pass entities[i] from each() or match.id
+      commands.despawn(either ? noisy : rawNoisy)
 
       // remove: only what every target's query excludes counts as absent, and none may be a raw id.
       commands.remove(either ? notPlayer : alsoNotPlayer, Velocity)
       // @ts-expect-error Req/Velocity is required by Req/Player
       commands.remove(either ? notPlayer : moving, Velocity)
-      // @ts-expect-error remove needs an entity from a query (pass the entity from each()) or the id spawn returned in this run, not a raw id
-      commands.remove(either ? notPlayer : notPlayer.id, Velocity)
+      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or match.id) or the id spawn returned in this run, not a raw id
+      commands.remove(either ? notPlayer : rawNotPlayer, Velocity)
     })
   })
 })

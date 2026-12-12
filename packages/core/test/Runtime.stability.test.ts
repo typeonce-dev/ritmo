@@ -40,7 +40,7 @@ describe("Runtime stabilization APIs", () => {
       ({ queries, resources, events, nextMachines, commands }) => {
         const position = queries.positions.single()
         if (position.ok) {
-          queries.positions.data.position.set(position.value, { x: 99 })
+          position.value.data.position.set({ x: 99 })
         }
         resources.count.set(99)
         events.signal.emit(99)
@@ -68,7 +68,7 @@ describe("Runtime stabilization APIs", () => {
       },
       ({ queries, resources, events, machines }) => {
         const position = queries.positions.single()
-        observedPosition = position.ok ? queries.positions.data.position.get(position.value).x : -1
+        observedPosition = position.ok ? position.value.data.position.get().x : -1
         observedCount = resources.count.get()
         observedSignals = events.signal.all()
         observedMode = machines.mode.get()._tag
@@ -120,10 +120,16 @@ describe("Runtime stabilization APIs", () => {
         },
         resources: { score: Game.System.readResource(Score) }
       },
-      ({ queries, resources }) => ({
-        positions: queries.positions.each().map((entity) => queries.positions.data.position.get(entity).x),
-        score: resources.score.get()
-      })
+      ({ queries, resources }) => {
+        const positions: Array<number> = []
+        for (const batch of queries.positions.each()) {
+          for (let i = 0; i < batch.count; i++) positions.push(batch.position[i]!.x)
+        }
+        return {
+          positions,
+          score: resources.score.get()
+        }
+      }
     )
 
     const runtime = Game.Runtime.make({

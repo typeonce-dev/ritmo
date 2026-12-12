@@ -17,15 +17,19 @@ const Spawn = Game.System("Lost/Spawn", { commands: Game.System.commands(Game.Sy
 const Move = Game.System("Lost/Move", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.write(Position), health: Game.Query.read(Health) } }) }
 }, ({ queries }) => {
-  const { data } = queries.movers
-  for (const entity of queries.movers.each()) data.position.update(entity, (position) => ({ x: position.x + 1 }))
+  for (const batch of queries.movers.each()) {
+    const { position } = batch
+    for (let i = 0; i < batch.count; i++) position[i] = { x: position[i]!.x + 1 }
+  }
 })
 // Puts Position back on every entity that gains Health, a restored one included.
 const Place = Game.System("Lost/Place", {
   queries: { placed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)], without: [Position] }) },
   commands: Game.System.commands(Game.System.inserts(Position))
 }, ({ queries, commands }) => {
-  for (const entity of queries.placed.each()) commands.insert(entity, [Position, { x: 0 }])
+  for (const batch of queries.placed.each()) {
+    for (let i = 0; i < batch.count; i++) commands.insert(batch.entities[i]!, [Position, { x: 0 }])
+  }
 })
 // Effects are transient throughout: nothing of them is saved.
 const Emit = Game.System("Lost/Emit", { commands: Game.System.commands(Game.System.spawns(Spark)) }, ({ commands }) => {
@@ -34,8 +38,10 @@ const Emit = Game.System("Lost/Emit", { commands: Game.System.commands(Game.Syst
 const Fade = Game.System("Lost/Fade", {
   queries: { sparks: Game.Query({ selection: { spark: Game.Query.write(Spark) } }) }
 }, ({ queries }) => {
-  const { data } = queries.sparks
-  for (const entity of queries.sparks.each()) data.spark.update(entity, (spark) => ({ life: spark.life - 1 }))
+  for (const batch of queries.sparks.each()) {
+    const { spark } = batch
+    for (let i = 0; i < batch.count; i++) spark[i] = { life: spark[i]!.life - 1 }
+  }
 })
 
 const lost = (runtime: { readonly debug: { readonly describe: () => { readonly lints: ReadonlyArray<{ readonly code: string; readonly message: string }> } } }) =>
@@ -103,7 +109,7 @@ describe("transient-component-never-inserted", () => {
   it("says what a save round trip shows: restored entities lose it until a system inserts it", () => {
     const Movers = Game.Inspector("Lost/Movers", {
       queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Health] }) }
-    }, ({ queries }) => queries.movers.each().length)
+    }, ({ queries }) => queries.movers.count())
     const runtime = make()
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     const saved = runtime.snapshot()

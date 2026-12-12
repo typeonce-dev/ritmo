@@ -5,10 +5,10 @@ import { describe, expect, it } from "tstyche"
 
 type Shape = { readonly kind: "circle"; readonly radius: number } | { readonly kind: "box"; readonly width: number }
 
-const Hp = Descriptor.TransientComponent<number>()("Entries/Hp")
+const Hp = Descriptor.TransientComponent(0)("Entries/Hp")
 const Name = Descriptor.TransientComponent<string>()("Entries/Name")
 const Phase = Descriptor.EntityState("Entries/Phase", { ready: {}, windup: Codecs.struct({ frames: Codecs.integer }) })
-const Stranger = Descriptor.TransientComponent<number>()("Entries/Stranger")
+const Stranger = Descriptor.TransientComponent(0)("Entries/Stranger")
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Entries/Position")
 const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Entries/Velocity")
 const Path = Descriptor.TransientComponent<Array<number>>()("Entries/Path")
@@ -133,20 +133,23 @@ describe("an entry is checked against its own component", () => {
       queries: { positions: Positions },
       commands: Game.System.commands(Game.System.inserts(Position, Hp))
     }, ({ queries, commands }) => {
-      for (const entity of queries.positions.each()) {
-        commands.insert(entity, [Position, { x: 0, y: 0 }], [Hp, 1])
-        // @ts-expect-error Entries/Position has no field zzz: pass only its own fields
-        commands.insert(entity, [Position, { x: 0, y: 0, zzz: 1 }])
-        // @ts-expect-error Type 'string' is not assignable to type 'number & ValueOf<"Entries/Hp">'
-        commands.insert(entity, [Hp, "full"])
-        // @ts-expect-error Entries/Stranger is not a component of this game's schema
-        commands.insert(entity, [Stranger, 1])
-        // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
-        commands.insert(entity, [Name, "n"])
-        const unchecked: any = 1
-        commands.insert(entity, [Hp, unchecked])
-        // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
-        commands.insert(entity, [Name, unchecked])
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          commands.insert(entity, [Position, { x: 0, y: 0 }], [Hp, 1])
+          // @ts-expect-error Entries/Position has no field zzz: pass only its own fields
+          commands.insert(entity, [Position, { x: 0, y: 0, zzz: 1 }])
+          // @ts-expect-error Type 'string' is not assignable to type 'number & ValueOf<"Entries/Hp">'
+          commands.insert(entity, [Hp, "full"])
+          // @ts-expect-error Entries/Stranger is not a component of this game's schema
+          commands.insert(entity, [Stranger, 1])
+          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
+          commands.insert(entity, [Name, "n"])
+          const unchecked: any = 1
+          commands.insert(entity, [Hp, unchecked])
+          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
+          commands.insert(entity, [Name, unchecked])
+        }
       }
     })
   })

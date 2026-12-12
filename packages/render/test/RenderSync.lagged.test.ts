@@ -35,8 +35,9 @@ describe("RenderSync after its removal stream dropped entries", () => {
       queries: { sprites: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Sprite] }) },
       commands: Game.System.commands(Game.System.despawns(Sprite))
     }, ({ queries, commands }) => {
-      const { data } = queries.sprites
-      for (const entity of queries.sprites.each()) if (data.position.get(entity).x < count) commands.despawn(entity)
+      for (const { count: n, entities, position } of queries.sprites.each()) {
+        for (let i = 0; i < n; i++) if (position[i]!.x < count) commands.despawn(entities[i]!)
+      }
     })
     runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule())

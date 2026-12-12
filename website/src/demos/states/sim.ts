@@ -79,32 +79,35 @@ const Act = Game.System(
   },
   ({ queries, events }) => {
     const jumped = events.jump.all().length > 0
-    const { data } = queries.bodies
-    for (const entity of queries.bodies.each()) {
-      if (jumped && data.contact.get(entity)._tag === "ground") {
-        data.contact.transition(entity, { from: "ground", to: "air", data: { vy: JUMP } })
-      }
-      // The guard's hop exists only in the air: on the ground there is no vy to set
-      if (events.guard.all().length > 0 && data.contact.get(entity)._tag === "air") {
-        data.contact.update(entity, { state: "air", data: (air) => ({ vy: Math.max(air.vy, GUARD_HOP) }) })
+    const guarded = events.guard.all().length > 0
+    for (const { count, contact } of queries.bodies.each()) {
+      for (let i = 0; i < count; i++) {
+        if (jumped && contact[i]!._tag === "ground") {
+          contact.transition(i, { from: "ground", to: "air", data: { vy: JUMP } })
+        }
+        // The guard's hop exists only in the air: on the ground there is no vy to set
+        if (guarded && contact[i]!._tag === "air") {
+          contact.update(i, { state: "air", data: (air) => ({ vy: Math.max(air.vy, GUARD_HOP) }) })
+        }
       }
     }
   }
 )
 
 const Fall = Game.System("States/Fall", { queries: { bodies: Bodies } }, ({ queries }) => {
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) {
-    const contact = data.contact.get(entity)
-    if (contact._tag !== "air") continue
-    const vy = contact.vy - GRAVITY
-    const y = data.height.get(entity) + vy
-    if (y <= 0) {
-      data.height.set(entity, 0)
-      data.contact.transition(entity, { from: "air", to: "ground", data: { platform: null } })
-    } else {
-      data.height.set(entity, y)
-      data.contact.update(entity, { state: "air", data: () => ({ vy }) })
+  for (const { count, height, contact } of queries.bodies.each()) {
+    for (let i = 0; i < count; i++) {
+      const current = contact[i]!
+      if (current._tag !== "air") continue
+      const vy = current.vy - GRAVITY
+      const y = height[i]! + vy
+      if (y <= 0) {
+        height[i] = 0
+        contact.transition(i, { from: "air", to: "ground", data: { platform: null } })
+      } else {
+        height[i] = y
+        contact.update(i, { state: "air", data: () => ({ vy }) })
+      }
     }
   }
 })
@@ -117,9 +120,9 @@ const Seen = Game.Query({
 })
 
 export const ReadBody = Game.Inspector("States/ReadBody", { queries: { bodies: Seen } }, ({ queries }) => {
-  const found = queries.bodies.each()[0]
+  const found = queries.bodies.rows()[0]
   if (found === undefined) return { y: 0, contact: { _tag: "ground" as const, platform: null } }
-  return { y: queries.bodies.data.height.get(found), contact: queries.bodies.data.contact.get(found) }
+  return { y: found.values.height, contact: found.values.contact }
 })
 
 export const makeFighter = () => {

@@ -6,7 +6,7 @@ import { Desync, Determinism, Format, Invariant, Session } from "@typeonce/ritmo
 const hostClock = HostClock.test()
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Labels/Position")
-const Health = Descriptor.TransientComponent<number>()("Labels/Health")
+const Health = Descriptor.TransientComponent(0)("Labels/Health")
 const Player = Descriptor.Tag("Labels/Player")
 const Slime = Descriptor.Tag("Labels/Slime")
 const Root = Schema.defineRoot("Labels")
@@ -20,21 +20,24 @@ const Spawn = Game.System("Labels/Spawn", { commands: Game.System.commands(Game.
 const Move = Game.System("Labels/Move", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.write(Position) } }) }
 }, ({ queries }) => {
-  const { data } = queries.movers
-  for (const entity of queries.movers.each()) data.position.update(entity, (position) => ({ x: position.x + 1 }))
+  for (const { count, position } of queries.movers.each()) {
+    for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 1 }
+  }
 })
 const Hurt = Game.System("Labels/Hurt", {
   queries: { healthy: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
 }, ({ queries }) => {
-  const { data } = queries.healthy
-  for (const entity of queries.healthy.each()) data.health.update(entity, (health) => health - 1)
+  for (const { count, health } of queries.healthy.each()) {
+    for (let i = 0; i < count; i++) health[i] = health[i]! - 1
+  }
 })
 const Squash = Game.System("Labels/Squash", {
   queries: { slimes: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Slime] }) },
   commands: Game.System.commands(Game.System.despawns(Slime))
 }, ({ queries, commands }) => {
-  const { data } = queries.slimes
-  for (const entity of queries.slimes.each()) if (data.position.get(entity).x >= 12) commands.despawn(entity)
+  for (const { count, entities, position } of queries.slimes.each()) {
+    for (let i = 0; i < count; i++) if (position[i]!.x >= 12) commands.despawn(entities[i]!)
+  }
 })
 
 /** The player is `player` while healthy and `player:hurt` below 2 health; slimes are `enemy:slime`. */
@@ -44,13 +47,13 @@ const Labels = Game.Inspector("labels", {
     slimes: Game.Query({ selection: { slime: Game.Query.read(Slime) } })
   }
 }, ({ queries }) => new Map([
-  ...queries.players.each().map((entity) => [entity.id, queries.players.data.health.get(entity) < 2 ? "player:hurt" : "player"] as const),
-  ...queries.slimes.each().map((entity) => [entity.id, "enemy:slime"] as const)
+  ...queries.players.rows().map((row) => [row.id, row.values.health < 2 ? "player:hurt" : "player"] as const),
+  ...queries.slimes.rows().map((row) => [row.id, "enemy:slime"] as const)
 ]))
 
 const PlayerAlive = Invariant.fromInspector(Game.Inspector("player alive", {
   queries: { players: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) }
-}, ({ queries }) => queries.players.each().map((entity) => queries.players.data.health.get(entity) <= 0 ? `e${entity.id} has ${queries.players.data.health.get(entity)} health` : undefined).find((message) => message !== undefined)))
+}, ({ queries }) => queries.players.rows().map((row) => row.values.health <= 0 ? `e${row.id} has ${row.values.health} health` : undefined).find((message) => message !== undefined)))
 
 const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(Move, Hurt, Squash, Game.Schedule.applyDeferred())
@@ -135,8 +138,9 @@ describe("Session labels", () => {
     const Broken = Game.System("Labels/Broken", {
       queries: { players: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Player] }) }
     }, ({ queries }) => {
-      const { data } = queries.players
-      for (const entity of queries.players.each()) data.position.set(entity, { x: Number.NaN })
+      for (const { count, position } of queries.players.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: Number.NaN }
+      }
     })
     const runtime = makeRuntime()
     const session = Session.make(runtime, { hostClock, schedules: { setup, broken: Game.Schedule(Broken) }, labels: Labels })
@@ -181,8 +185,9 @@ describe("labels in diffs", () => {
     const Drift = Game.System("Labels/Drift", {
       queries: { players: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Player] }) }
     }, ({ queries }) => {
-      const { data } = queries.players
-      for (const entity of queries.players.each()) data.position.set(entity, { x: ++counter })
+      for (const { count, position } of queries.players.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: ++counter }
+      }
     })
     const result = Determinism.check(({ hostClock }) => {
       const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value

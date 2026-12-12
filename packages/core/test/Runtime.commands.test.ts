@@ -72,7 +72,7 @@ describe("Runtime commands", () => {
         {
           const result = queries.moving.single()
           resources.count.set(result.ok ? 1 : 0)
-          resources.lastX.set(result.ok ? queries.moving.data.position.get(result.value).x : -1)
+          resources.lastX.set(result.ok ? result.value.data.position.get().x : -1)
         }
     )
 
@@ -103,7 +103,7 @@ describe("Runtime commands", () => {
         resources: { count: Game.System.writeResource(Count) }
       },
       ({ queries, resources }) => {
-        resources.count.set(queries.positions.each().length)
+        resources.count.set(queries.positions.count())
       }
     )
 
@@ -168,7 +168,7 @@ describe("Runtime commands", () => {
         {
           const result = queries.moving.single()
           resources.count.set(result.ok ? 1 : 0)
-          resources.lastX.set(result.ok ? queries.moving.data.position.get(result.value).x : -1)
+          resources.lastX.set(result.ok ? result.value.data.position.get().x : -1)
         }
     )
 

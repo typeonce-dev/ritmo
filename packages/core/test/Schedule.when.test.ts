@@ -76,7 +76,7 @@ describe("Schedule.when", () => {
     // The queued spawn is applied by the marker inside a group whose condition fails.
     const paused = Game.Schedule.when([Game.Condition.inState(Mode, "Paused")], Game.Schedule.applyDeferred())
     runtime.tick(paused)
-    const Count = Game.Inspector("ScheduleWhen/Count", { queries: { all: Game.Query({ selection: {} }) } }, ({ queries }) => queries.all.each().length)
+    const Count = Game.Inspector("ScheduleWhen/Count", { queries: { all: Game.Query({ selection: {} }) } }, ({ queries }) => queries.all.count())
     expect(runtime.inspect(Count)).toBe(1)
   })
 

@@ -18,7 +18,7 @@ const Redraw = Game.Query({
 const observer = () => {
   const runs: Array<Array<number>> = []
   const system = Game.System("AnyOf/Observer", { queries: { redraw: Redraw } }, ({ queries }) => {
-    runs.push(queries.redraw.each().map((entity) => queries.redraw.data.position.get(entity).x))
+    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
   })
   return { system, runs }
 }
@@ -37,11 +37,13 @@ const touch = (name: string, pick: (x: number) => boolean, slot: "position" | "s
       all: Game.Query({ selection: { position: Game.Query.write(Position), sprite: Game.Query.write(Sprite) } })
     }
   }, ({ queries }) => {
-    const { data } = queries.all
-    for (const entity of queries.all.each()) {
-      if (!pick(data.position.get(entity).x)) continue
-      if (slot === "position") data.position.update(entity, (position) => ({ x: position.x }))
-      else data.sprite.set(entity, "hit")
+    for (const { count, position, sprite } of queries.all.each()) {
+      for (let i = 0; i < count; i++) {
+        const pos = position[i]!
+        if (!pick(pos.x)) continue
+        if (slot === "position") position[i] = { x: pos.x }
+        else sprite[i] = "hit"
+      }
     }
   })
 
@@ -71,15 +73,16 @@ describe("Game.Query.anyOf", () => {
         })
       }
     }, ({ queries }) => {
-      seen.push(queries.tiles.each().map((entity) => queries.tiles.data.position.get(entity).x))
+      seen.push(queries.tiles.rows().map((row) => row.values.position.x))
     })
     const Pave = Game.System("AnyOf/Pave", {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
       commands: Game.System.commands(Game.System.inserts(Paved))
     }, ({ queries, commands }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        if (data.position.get(entity).x === 1) commands.insert(entity.id, [Paved, {}])
+      for (const { count, entities, position } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          if (position[i]!.x === 1) commands.insert(entities[i]!, [Paved, {}])
+        }
       }
     })
     const runtime = makeRuntime()
@@ -108,7 +111,7 @@ it("shares exact anyOf intervals without sharing reader progress or branch histo
   const fast = observer()
   const runs: number[][] = []
   const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
-    runs.push(queries.redraw.each().map((e) => queries.redraw.data.position.get(e).x))
+    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
   })
   const paused = { system: other, runs }
   const frame = Game.Schedule(fast.system, paused.system)

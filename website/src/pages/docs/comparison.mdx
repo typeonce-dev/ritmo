@@ -99,9 +99,11 @@ const Stun = Game.System("Arena/Stun", {
   queries: { calm: Calm },
   commands: Game.System.commands(Game.System.inserts(Stunned))
 }, ({ queries, commands }) => {
-  for (const entity of queries.calm.each()) {
-    commands.insert(entity, [Stunned, 30])
-    commands.insert(entity, [Velocity, { x: 0, y: 0 }])
+  for (const { count, entities } of queries.calm.each()) {
+    for (let i = 0; i < count; i++) {
+      commands.insert(entities[i]!, [Stunned, 30])
+      commands.insert(entities[i]!, [Velocity, { x: 0, y: 0 }])
+    }
   }
 })
 ```
@@ -172,7 +174,7 @@ const Follow = Game.System("Arena/Follow", {
     local.target = undefined
     return
   }
-  const { x, y } = queries.guards.data.position.get(target.value)
+  const { x, y } = target.value.data.position.get()
 })
 ```
 
@@ -455,7 +457,9 @@ const Stun = Game.System(
   },
   ({ queries, events, commands }) => {
     if (events.hits.all().length === 0) return
-    for (const entity of queries.calm.each()) commands.insert(entity, [Stunned, 30])
+    for (const { count, entities } of queries.calm.each()) {
+      for (let i = 0; i < count; i++) commands.insert(entities[i]!, [Stunned, 30])
+    }
   }
 )
 
@@ -468,11 +472,12 @@ const Recover = Game.System(
     commands: Game.System.commands(Game.System.removes(Stunned)) // [!code highlight]
   },
   ({ queries, commands }) => {
-    const { data } = queries.stunned
-    for (const entity of queries.stunned.each()) {
-      const frames = data.frames.get(entity) - 1
-      if (frames > 0) data.frames.set(entity, frames)
-      else commands.remove(entity, Stunned)
+    for (const { count, entities, frames } of queries.stunned.each()) {
+      for (let i = 0; i < count; i++) {
+        const next = frames[i]! - 1
+        if (next > 0) frames[i] = next
+        else commands.remove(entities[i]!, Stunned)
+      }
     }
   }
 )
@@ -492,14 +497,15 @@ const Move = Game.System(
     }
   },
   ({ queries }) => {
-    const { data } = queries.moving
-    for (const entity of queries.moving.each()) {
-      const position = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
-      data.position.set(entity, {
-        x: position.x + velocity.x,
-        y: position.y + velocity.y
-      })
+    for (const { count, position, velocity } of queries.moving.each()) {
+      for (let i = 0; i < count; i++) {
+        const p = position[i]!
+        const v = velocity[i]!
+        position[i] = {
+          x: p.x + v.x,
+          y: p.y + v.y
+        }
+      }
     }
   }
 )

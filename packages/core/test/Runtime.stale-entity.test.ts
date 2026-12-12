@@ -7,6 +7,7 @@ const Root = Schema.defineRoot("Stale")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Marker } }), Root)
 
 const Positions = Game.Query({ selection: { position: Game.Query.write(Position) } })
+const ReadPositions = Game.Query({ selection: { position: Game.Query.read(Position) } })
 
 const spawn = Game.System("Stale/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Marker)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 1 }], [Marker, {}]))
@@ -16,27 +17,29 @@ describe("an entity kept past its run", () => {
   it("throws a named error when its entity was despawned, instead of reading the internal marker", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))
-    const outcomes: Array<string> = []
-    const Keep = Game.System("Stale/KeepDespawned", {
+    const Despawn = Game.System("Stale/Despawn", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.despawns(Position)),
-      local: () => ({ held: undefined as undefined | (() => unknown) })
-    }, ({ queries, commands, local }) => {
-      if (local.held !== undefined) {
-        try {
-          local.held()
-          outcomes.push("read")
-        } catch (error) {
-          outcomes.push((error as Error).message)
-        }
-        return
+      commands: Game.System.commands(Game.System.despawns(Position))
+    }, ({ queries, commands }) => {
+      for (const batch of queries.positions.each()) {
+        for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
       }
-      const entity = queries.positions.each()[0]!
-      local.held = () => queries.positions.data.position.get(entity)
-      commands.despawn(entity)
     })
-    runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
-    runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
+    const outcomes: Array<string> = []
+    const Inspect = Game.Inspector("Stale/InspectDespawned", {
+      queries: { positions: ReadPositions }
+    }, ({ queries }) => {
+      const match = queries.positions.single()
+      if (!match.ok) return
+      runtime.tick(Game.Schedule(Despawn, Game.Schedule.applyDeferred()))
+      try {
+        match.value.data.position.get()
+        outcomes.push("read")
+      } catch (error) {
+        outcomes.push((error as Error).message)
+      }
+    })
+    runtime.inspect(Inspect)
     expect(outcomes).toEqual([
       "Stale/Position was used for an entity that was despawned: to follow an entity across runs, keep its id and resolve it again with queries.x.get(id), which is fallible"
     ])
@@ -60,14 +63,43 @@ describe("an entity kept past its run", () => {
         }
         return
       }
-      const entity = queries.positions.each()[0]!
-      local.held = () => queries.positions.data.position.set(entity, { x: 5 })
-      commands.remove(entity, Position)
+      const match = queries.positions.single()
+      if (!match.ok) return
+      local.held = () => match.value.data.position.set({ x: 5 })
+      commands.remove(match.value.id, Position)
     })
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
-    expect(outcomes).toEqual(["Stale/Position was used for an entity that lost it"])
-    const Count = Game.Inspector("Stale/Count", { queries: { positions: Game.Query({ selection: { position: Game.Query.read(Position) } }) } }, ({ queries }) => queries.positions.each().length)
+    expect(outcomes).toEqual(["The data of Stale/Position was used after the run that handed it out"])
+
+    // Also verify live inspector match detects component removal during a nested tick.
+    runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))
+    const Remove = Game.System("Stale/Remove", {
+      queries: { positions: Positions },
+      commands: Game.System.commands(Game.System.removes(Position))
+    }, ({ queries, commands }) => {
+      for (const batch of queries.positions.each()) {
+        for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Position)
+      }
+    })
+    const removedOutcomes: Array<string> = []
+    const InspectRemoved = Game.Inspector("Stale/InspectRemoved", {
+      queries: { positions: ReadPositions }
+    }, ({ queries }) => {
+      const match = queries.positions.single()
+      if (!match.ok) return
+      runtime.tick(Game.Schedule(Remove, Game.Schedule.applyDeferred()))
+      try {
+        match.value.data.position.get()
+        removedOutcomes.push("read")
+      } catch (error) {
+        removedOutcomes.push((error as Error).message.split(":")[0]!)
+      }
+    })
+    runtime.inspect(InspectRemoved)
+    expect(removedOutcomes).toEqual(["Stale/Position was used for an entity that lost it"])
+
+    const Count = Game.Inspector("Stale/Count", { queries: { positions: ReadPositions } }, ({ queries }) => queries.positions.count())
     expect(runtime.inspect(Count)).toBe(0)
   })
 })

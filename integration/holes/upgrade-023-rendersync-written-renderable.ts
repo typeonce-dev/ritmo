@@ -14,8 +14,10 @@ const Animate = Game.System(
   "Game/Animate",
   { queries: { actors: Game.Query({ selection: { look: Game.Query.write(Look) } }) } },
   ({ queries }) => {
-    for (const e of queries.actors.each()) {
-      queries.actors.data.look.update(e, (l) => ({ frame: l.frame + 1 }))
+    for (const { count, look } of queries.actors.each()) {
+      for (let i = 0; i < count; i++) {
+        look[i] = { frame: look[i]!.frame + 1 }
+      }
     }
   }
 )

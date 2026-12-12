@@ -58,7 +58,9 @@ describe("what a filtered query proves", () => {
       queries: { tagged: Tagged },
       commands: Game.System.commands(Game.System.despawns(Tag))
     }, ({ queries, commands }) => {
-      for (const entity of queries.tagged.each()) commands.despawn(entity)
+      for (const { count, entities } of queries.tagged.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
     })
   })
 })
@@ -69,9 +71,11 @@ describe("lookups through a filtered query", () => {
 
   it("iterates a filtered query and resolves through an unfiltered one", () => {
     Game.System("QueryShape/Follow", { queries: { moved: Moved, positions: Positions } }, ({ queries }) => {
-      for (const entity of queries.moved.each()) {
-        const again = queries.positions.get(entity.id)
-        expect(again.ok).type.toBe<boolean>()
+      for (const { count, entities } of queries.moved.each()) {
+        for (let i = 0; i < count; i++) {
+          const again = queries.positions.get(entities[i]!)
+          expect(again.ok).type.toBe<boolean>()
+        }
       }
       expect(queries.moved.singleOptional().ok).type.toBe<boolean>()
       expect(queries.positions.single().ok).type.toBe<boolean>()
@@ -80,10 +84,11 @@ describe("lookups through a filtered query", () => {
 
   it("rejects get, single, children, and descendants on a filtered query", () => {
     Game.System("QueryShape/Lookups", { queries: { moved: Moved, positions: Positions } }, ({ queries }) => {
-      const [first] = queries.positions.each()
-      if (first === undefined) return
+      const [batch] = queries.positions.each()
+      if (batch === undefined) return
+      const first = batch.entities[0]!
       // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
-      queries.moved.get(first.id)
+      queries.moved.get(first)
       // @ts-expect-error lookups need a query without added/changed filters
       queries.moved.get(Game.Entity.handle(first))
       // @ts-expect-error lookups need a query without added/changed filters

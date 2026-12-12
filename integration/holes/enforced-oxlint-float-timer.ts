@@ -14,9 +14,10 @@ export const Drift = Game.System(
   { queries: { timers: Game.Query({ selection: { timer: Game.Query.write(Timer) } }) } },
   ({ queries }) => {
     const dt = step.dt
-    for (const e of queries.timers.each()) {
-      const t = queries.timers.data.timer.get(e)
-      queries.timers.data.timer.set(e, { left: t.left - dt })
+    for (const { count, timer } of queries.timers.each()) {
+      for (let i = 0; i < count; i++) {
+        timer[i] = { left: timer[i]!.left - dt }
+      }
     }
   }
 )

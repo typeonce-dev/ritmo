@@ -11,7 +11,7 @@ const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): v
 // One small game that touches everything a checkpoint has to put back.
 const Root = Schema.defineRoot("CheckpointTest")
 const Pos = Descriptor.TransientComponent<{ readonly x: number }>()("Checkpoint/Pos")
-const Health = Descriptor.TransientComponent<number>()("Checkpoint/Health")
+const Health = Descriptor.TransientComponent(0)("Checkpoint/Health")
 const Shield = Descriptor.Tag("Checkpoint/Shield")
 const Owner = Descriptor.TransientComponent<{ readonly id: number }>()("Checkpoint/Owner")
 const Sprite = Descriptor.TransientComponent<{ readonly frame: number }>()("Checkpoint/Sprite")
@@ -55,11 +55,12 @@ const Spawner = Game.System("Checkpoint/Spawner", {
   if (input % 3 === 0) return
   const count = resources.counter.get() + 1
   resources.counter.set(count)
-  const root = queries.roots.each()[0]
+  const rootBatch = queries.roots.each()[0]
+  const root = rootBatch === undefined ? undefined : rootBatch.entities[0]
   const draft = Game.Command.spawn([Pos, { x: seed % 100 }], [Health, 1 + (seed % 4)], [Sprite, { frame: count }])
-  const owned = root === undefined ? draft : Game.Command.extend(draft, [Owner, { id: root.id }])
+  const owned = root === undefined ? draft : Game.Command.extend(draft, [Owner, { id: root }])
   const spawned = count % 5 === 3 ? commands.spawnIn(Wave, owned) : commands.spawn(owned)
-  if (root !== undefined) commands.relate(spawned, ChildOf, root.id)
+  if (root !== undefined) commands.relate(spawned, ChildOf, root)
 })
 
 const Mover = Game.System("Checkpoint/Mover", {
@@ -67,9 +68,11 @@ const Mover = Game.System("Checkpoint/Mover", {
   queries: { moving: Game.Query({ selection: { pos: Game.Query.write(Pos) }, with: [Owner] }) }
 }, ({ resources, queries }) => {
   const input = resources.input.get()
-  const { data } = queries.moving
-  for (const entity of queries.moving.each()) {
-    if (input % 2 === 0) data.pos.update(entity, (pos) => ({ x: pos.x + 1 }))
+  if (input % 2 !== 0) return
+  for (const { count, pos } of queries.moving.each()) {
+    for (let i = 0; i < count; i++) {
+      pos[i] = { x: pos[i]!.x + 1 }
+    }
   }
 })
 
@@ -80,18 +83,20 @@ const Damager = Game.System("Checkpoint/Damager", {
   commands: Game.System.commands(Game.System.despawns(Health), Game.System.inserts(Shield), Game.System.removes(Shield))
 }, ({ resources, queries, events, commands }) => {
   const input = resources.input.get()
-  const { data } = queries.hurt
-  for (const entity of queries.hurt.each()) {
-    if ((entity.id + input) % 4 === 0) {
-      if (data.shield.get(entity) !== undefined) commands.remove(entity, Shield)
-      else commands.insert(entity, [Shield, {}])
-      continue
+  for (const { count, entities, health, shield } of queries.hurt.each()) {
+    for (let i = 0; i < count; i++) {
+      const entity = entities[i]!
+      if ((entity + input) % 4 === 0) {
+        if (shield !== undefined) commands.remove(entity, Shield)
+        else commands.insert(entity, [Shield, {}])
+        continue
+      }
+      if (shield !== undefined) continue
+      const left = health[i]! - 1
+      health[i] = left
+      events.hit.emit({ id: entity, left })
+      if (left <= 0) commands.despawn(entity)
     }
-    if (data.shield.get(entity) !== undefined) continue
-    const left = data.health.get(entity) - 1
-    data.health.set(entity, left)
-    events.hit.emit({ id: entity.id, left })
-    if (left <= 0) commands.despawn(entity)
   }
 })
 
@@ -119,8 +124,8 @@ const Watcher = Game.System("Checkpoint/Watcher", {
   transitionEvents: { phase: Game.System.readTransitionEvent(Phase) }
 }, ({ queries, resources, events, removed, despawned, transitionEvents }) => {
   const parts = [
-    `added ${queries.added.each().map((entity) => entity.id).join(",")}`,
-    `changed ${queries.changed.each().map((entity) => `${entity.id}=${queries.changed.data.health.get(entity)}`).join(",")}`,
+    `added ${queries.added.rows().map((row) => row.id).join(",")}`,
+    `changed ${queries.changed.rows().map((row) => `${row.id}=${row.values.health}`).join(",")}`,
     `hits ${events.hit.all().map((hit) => `${hit.id}:${hit.left}`).join(",")}`,
     `unshielded ${removed.shield.all().join(",")}`,
     `despawned ${despawned.all.all().join(",")}`,
@@ -170,10 +175,12 @@ const Draw = Game.System("Checkpoint/Draw", {
   for (const id of removed.pos.all()) {
     if (mirror.nodes.delete(id)) mirror.destroyed += 1
   }
-  const { data } = queries.shown
-  for (const entity of queries.shown.each()) {
-    if (!mirror.nodes.has(entity.id)) mirror.created += 1
-    mirror.nodes.set(entity.id, data.pos.get(entity).x)
+  for (const { count, entities, pos } of queries.shown.each()) {
+    for (let i = 0; i < count; i++) {
+      const id = entities[i]!
+      if (!mirror.nodes.has(id)) mirror.created += 1
+      mirror.nodes.set(id, pos[i]!.x)
+    }
   }
 })
 const render = Game.Schedule(Draw)
@@ -182,12 +189,12 @@ const ReadWorld = Game.Inspector("Checkpoint/ReadWorld", {
   queries: {
     all: Game.Query({ selection: { pos: Game.Query.optional(Pos), health: Game.Query.optional(Health), shield: Game.Query.optional(Shield), children: Game.Query.optionalRelated(ChildOf) } })
   }
-}, ({ queries }) => queries.all.each().map((entity) => ({
-  id: entity.id,
-  pos: queries.all.data.pos.get(entity),
-  health: queries.all.data.health.get(entity),
-  shield: queries.all.data.shield.get(entity) !== undefined,
-  children: queries.all.data.children.get(entity)
+}, ({ queries }) => queries.all.rows().map((row) => ({
+  id: row.id,
+  pos: row.values.pos,
+  health: row.values.health,
+  shield: row.values.shield !== undefined,
+  children: row.values.children
 })))
 
 const makeGame = () => {
@@ -446,22 +453,23 @@ describe("Runtime checkpoints of mixed pages", () => {
         commands.spawn(Mixed.Command.spawn([Target, { x: 0 }]))
         return
       }
-      const { data } = queries.targets
-      for (const entity of queries.targets.each()) {
-        const n = turn * 10 + entity.id
-        // Within one run: a number then an object, an object then a number, or a number alone.
-        if (turn % 3 === 0) {
-          data.target.set(entity, n)
-          data.target.set(entity, { x: n })
-        } else if (turn % 3 === 1) {
-          data.target.set(entity, { x: n })
-          data.target.set(entity, n)
-        } else data.target.set(entity, n + 0.5)
+      for (const { count, entities, target } of queries.targets.each()) {
+        for (let i = 0; i < count; i++) {
+          const n = turn * 10 + entities[i]!
+          // Within one run: a number then an object, an object then a number, or a number alone.
+          if (turn % 3 === 0) {
+            target[i] = n
+            target[i] = { x: n }
+          } else if (turn % 3 === 1) {
+            target[i] = { x: n }
+            target[i] = n
+          } else target[i] = n + 0.5
+        }
       }
     })
     const ReadTargets = Mixed.Inspector("CheckpointSwap/Read", {
       queries: { targets: Mixed.Query({ selection: { target: Mixed.Query.read(Target) } }) }
-    }, ({ queries }) => queries.targets.each().map((entity) => [entity.id, queries.targets.data.target.get(entity)] as const))
+    }, ({ queries }) => queries.targets.rows().map((row) => [row.id, row.values.target] as const))
     const schedule = Mixed.Schedule(Swap, Mixed.Schedule.applyDeferred())
     const runtime = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Turn: 0 }, debug: { hostClock: HostClock.test() } }).value
 

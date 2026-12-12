@@ -1,7 +1,7 @@
 // The town's rules. Each system declares exactly what it reads and writes;
 // the schedule (schedules.ts) decides when each runs.
 import { Clock } from "@typeonce/ritmo"
-import type { EntityProving, WriteSlot } from "@typeonce/ritmo/Query"
+import type { WritableColumn } from "@typeonce/ritmo/Query"
 import * as Random from "@typeonce/ritmo/Random"
 
 import { cellInFront, cellPosition, directions, isOpenGround, opposite, playerStart, sameCell, signs, TILE_SIZE, villagers } from "./map.ts"
@@ -132,14 +132,18 @@ export const JoinPlayers = Game.System(
     const input = resources.input.get()
     for (const seat of Players.slots) {
       if (input[seat].event === "left") {
-        const { data } = queries.players
-        for (const entity of queries.players.each()) if (data.seat.get(entity) === seat) commands.despawn(entity)
+        for (const { count, entities, seat: seats } of queries.players.each()) {
+          for (let i = 0; i < count; i++) {
+            if (seats[i] === seat) commands.despawn(entities[i]!)
+          }
+        }
       }
       if (input[seat].event !== "joined") continue
+      const solids = queries.solids.rows()
       const free = (cell: Cell) => isOpenGround(cell) &&
-        !queries.solids.each().some((entity) => occupies({ tile: queries.solids.data.tile.get(entity), stride: queries.solids.data.stride.get(entity) }, cell))
-      const other = queries.players.each().find((entity) => queries.players.data.seat.get(entity) !== seat)
-      const near = other === undefined ? playerStart.cell : queries.players.data.tile.get(other)
+        !solids.some(({ values }) => occupies({ tile: values.tile, stride: values.stride }, cell))
+      const other = queries.players.rows().find(({ values }) => values.seat !== seat)?.values
+      const near = other === undefined ? playerStart.cell : other.tile
       const cell = [near, ...directions.map((direction) => cellInFront(near, direction))].find(free)
       if (cell === undefined) continue
       const tint = tints[seat]
@@ -148,7 +152,7 @@ export const JoinPlayers = Game.System(
         [Seat, seat],
         [Tile, cell],
         [Position, cellPosition(cell)],
-        [Facing, other === undefined ? playerStart.facing : queries.players.data.facing.get(other)],
+        [Facing, other === undefined ? playerStart.facing : other.facing],
         [Look, tint === undefined ? { character: playerStart.character } : { character: playerStart.character, tint }],
         [Stride, standing],
         [Solid, {}]
@@ -162,14 +166,11 @@ export const JoinPlayers = Game.System(
 
 /** The data every walking actor has: the player and the pacing villagers. */
 interface Mover {
-  readonly tile: WriteSlot<Cell, typeof Tile>
-  readonly position: WriteSlot<{ readonly x: number; readonly y: number }, typeof Position>
-  readonly facing: WriteSlot<Direction, typeof Facing>
-  readonly stride: WriteSlot<StrideValue, typeof Stride>
+  readonly tile: WritableColumn<Cell>
+  readonly position: WritableColumn<{ readonly x: number; readonly y: number }>
+  readonly facing: WritableColumn<Direction>
+  readonly stride: WritableColumn<StrideValue>
 }
-
-/** An entity whose query proves everything a {@link Mover} reaches. */
-type MoverEntity = EntityProving<typeof Tile | typeof Position | typeof Facing | typeof Stride>
 
 /** Whether a solid actor stands on `cell`, or is still leaving it mid-step. */
 const occupies = (blocker: { readonly tile: Cell; readonly stride: StrideValue | undefined }, cell: Cell): boolean =>
@@ -212,29 +213,29 @@ const walkPosition = (from: Cell, to: Cell, elapsed: number) => {
  * while one is under way (a begun step always finishes), false once the
  * actor stands on its tile and may decide what to do next.
  */
-const advanceStride = (mover: Mover, entity: MoverEntity): boolean => {
-  const stride = mover.stride.get(entity)
+const advanceStride = (mover: Mover, index: number): boolean => {
+  const stride = mover.stride[index]!
   if (stride.kind === "still") return false
   const elapsed = stride.elapsed + 1
   if (stride.kind === "walk") {
-    mover.position.set(entity, walkPosition(stride.from, mover.tile.get(entity), elapsed))
-    mover.stride.set(entity, elapsed >= WALK.steps ? { kind: "still", foot: otherFoot(stride.foot), rested: false } : { ...stride, elapsed })
+    mover.position[index] = walkPosition(stride.from, mover.tile[index]!, elapsed)
+    mover.stride[index] = elapsed >= WALK.steps ? { kind: "still", foot: otherFoot(stride.foot), rested: false } : { ...stride, elapsed }
     return true
   }
   const length = (stride.kind === "turn" ? TURN : BUMP).steps
-  mover.stride.set(entity, elapsed >= length
+  mover.stride[index] = elapsed >= length
     ? { kind: "still", foot: stride.kind === "bump" ? otherFoot(stride.foot) : stride.foot, rested: true }
-    : { ...stride, elapsed })
+    : { ...stride, elapsed }
   return true
 }
 
 /** Starts a step onto the tile in front, taking that tile at once so nothing else can claim it meanwhile. */
-const startWalk = (mover: Mover, entity: MoverEntity, foot: Foot) => {
-  const tile = mover.tile.get(entity)
-  const target = cellInFront(tile, mover.facing.get(entity))
-  mover.tile.set(entity, target)
-  mover.position.set(entity, walkPosition(tile, target, 1))
-  mover.stride.set(entity, { kind: "walk", foot, elapsed: 1, from: tile })
+const startWalk = (mover: Mover, index: number, foot: Foot) => {
+  const tile = mover.tile[index]!
+  const target = cellInFront(tile, mover.facing[index]!)
+  mover.tile[index] = target
+  mover.position[index] = walkPosition(tile, target, 1)
+  mover.stride[index] = { kind: "walk", foot, elapsed: 1, from: tile }
 }
 
 /**
@@ -268,38 +269,44 @@ export const WalkPlayer = Game.System(
   ({ queries, resources }) => {
     if (resources.time.get().dt === 0) return
     const input = resources.input.get()
-    const players = queries.players.each()
-    const { data } = queries.players
+    const playerBatches = queries.players.each()
+    const blockers = queries.blockers.rows()
+    const players: Array<{ batch: (typeof playerBatches)[number]; index: number; id: number }> = []
+    for (const batch of playerBatches) {
+      for (let index = 0; index < batch.count; index++) {
+        players.push({ batch, index, id: batch.entities[index]! })
+      }
+    }
     for (const player of players) {
-      const mover: Mover = data
-      if (advanceStride(mover, player)) continue
+      const { batch, index } = player
+      if (advanceStride(batch, index)) continue
 
-      const stride = mover.stride.get(player)
+      const stride = batch.stride[index]!
       if (stride.kind !== "still") continue
-      const direction = heldDirection(input[data.seat.get(player)], mover.facing.get(player))
+      const direction = heldDirection(input[batch.seat[index]!], batch.facing[index]!)
       if (direction === undefined) {
-        if (!stride.rested) mover.stride.set(player, { ...stride, rested: true })
+        if (!stride.rested) batch.stride[index] = { ...stride, rested: true }
         continue
       }
-      if (direction !== mover.facing.get(player)) {
-        mover.facing.set(player, direction)
+      if (direction !== batch.facing[index]!) {
+        batch.facing[index] = direction
         if (stride.rested) {
-          mover.stride.set(player, { kind: "turn", foot: stride.foot, elapsed: 1 })
+          batch.stride[index] = { kind: "turn", foot: stride.foot, elapsed: 1 }
           continue
         }
       }
 
-      const target = cellInFront(mover.tile.get(player), direction)
+      const target = cellInFront(batch.tile[index]!, direction)
       const others = players.filter((other) => other.id !== player.id)
-      const taken = queries.blockers.each().some((entity) => occupies({ tile: queries.blockers.data.tile.get(entity), stride: queries.blockers.data.stride.get(entity) }, target)) ||
-        others.some((other) => occupies({ tile: data.tile.get(other), stride: data.stride.get(other) }, target))
+      const taken = blockers.some(({ values }) => occupies({ tile: values.tile, stride: values.stride }, target)) ||
+        others.some((other) => occupies({ tile: other.batch.tile[other.index]!, stride: other.batch.stride[other.index]! }, target))
       const leashed = others.some((other) =>
-        Math.abs(data.tile.get(other).col - target.col) > LEASH.cols || Math.abs(data.tile.get(other).row - target.row) > LEASH.rows)
+        Math.abs(other.batch.tile[other.index]!.col - target.col) > LEASH.cols || Math.abs(other.batch.tile[other.index]!.row - target.row) > LEASH.rows)
       if (!isOpenGround(target) || taken || leashed) {
-        mover.stride.set(player, { kind: "bump", foot: stride.foot, elapsed: 1 })
+        batch.stride[index] = { kind: "bump", foot: stride.foot, elapsed: 1 }
         continue
       }
-      startWalk(mover, player, stride.foot)
+      startWalk(batch, index, stride.foot)
     }
   }
 )
@@ -338,30 +345,31 @@ export const PaceVillagers = Game.System(
     if (resources.time.get().dt === 0) return
     const random = Random.draw(resources.rng)
     const rest = PACE_REST.steps
-    const { data } = queries.walkers
-    for (const entity of queries.walkers.each()) {
-      const mover: Mover = data
-      if (advanceStride(mover, entity)) continue
-      const patrol = data.patrol.get(entity)
-      if (patrol.rest > 0) {
-        data.patrol.set(entity, { ...patrol, rest: patrol.rest - 1 })
-        continue
+    const blockers = queries.blockers.rows()
+    for (const batch of queries.walkers.each()) {
+      for (let i = 0; i < batch.count; i++) {
+        if (advanceStride(batch, i)) continue
+        const patrol = batch.patrol[i]!
+        if (patrol.rest > 0) {
+          batch.patrol[i] = { ...patrol, rest: patrol.rest - 1 }
+          continue
+        }
+        const tile = batch.tile[i]!
+        const end = patrol.ends[patrol.heading]
+        if (sameCell(tile, end)) {
+          batch.patrol[i] = { ends: patrol.ends, heading: patrol.heading === 0 ? 1 : 0, rest: random.integer(rest, rest * 2 + 1) }
+          continue
+        }
+        batch.facing[i] = towards(tile, end)
+        const target = cellInFront(tile, batch.facing[i]!)
+        const taken = blockers.some(({ values }) => occupies({ tile: values.tile, stride: values.stride }, target))
+        if (!isOpenGround(target) || taken) {
+          batch.patrol[i] = { ...patrol, rest: random.integer(rest / 2, rest) }
+          continue
+        }
+        const stride = batch.stride[i]!
+        startWalk(batch, i, stride.kind === "still" ? stride.foot : "left")
       }
-      const tile = mover.tile.get(entity)
-      const end = patrol.ends[patrol.heading]
-      if (sameCell(tile, end)) {
-        data.patrol.set(entity, { ends: patrol.ends, heading: patrol.heading === 0 ? 1 : 0, rest: random.integer(rest, rest * 2 + 1) })
-        continue
-      }
-      mover.facing.set(entity, towards(tile, end))
-      const target = cellInFront(tile, mover.facing.get(entity))
-      const taken = queries.blockers.each().some((blocker) => occupies({ tile: queries.blockers.data.tile.get(blocker), stride: queries.blockers.data.stride.get(blocker) }, target))
-      if (!isOpenGround(target) || taken) {
-        data.patrol.set(entity, { ...patrol, rest: random.integer(rest / 2, rest) })
-        continue
-      }
-      const stride = mover.stride.get(entity)
-      startWalk(mover, entity, stride.kind === "still" ? stride.foot : "left")
     }
   }
 )
@@ -381,11 +389,12 @@ export const LookAround = Game.System(
   ({ queries, resources }) => {
     if (!Clock.every(resources.time.get(), LOOK_AROUND)) return
     const random = Random.draw(resources.rng)
-    const { data } = queries.villagers
-    for (const entity of queries.villagers.each()) {
-      if (random.next() < 0.5) continue
-      const next = random.pick(directions)
-      if (next !== undefined) data.facing.set(entity, next)
+    for (const { count, facing } of queries.villagers.each()) {
+      for (let i = 0; i < count; i++) {
+        if (random.next() < 0.5) continue
+        const next = random.pick(directions)
+        if (next !== undefined) facing[i] = next
+      }
     }
   }
 )
@@ -418,34 +427,41 @@ export const StartTalk = Game.System(
   ({ queries, resources, nextMachines }) => {
     const input = resources.input.get()
     // Either player can start a talk; the first one in slot order who can, does.
-    const players = queries.players.each()
-    const { data } = queries.players
+    const playerBatches = queries.players.each()
+    const players: Array<{ batch: (typeof playerBatches)[number]; index: number; id: number }> = []
+    for (const batch of playerBatches) {
+      for (let index = 0; index < batch.count; index++) {
+        players.push({ batch, index, id: batch.entities[index]! })
+      }
+    }
+    const talkables = queries.talkables.rows()
     for (const player of players) {
-      const seat = data.seat.get(player)
-      if (!input[seat].actions.action.pressed || data.stride.get(player).kind !== "still") continue
-      const facing = data.facing.get(player)
-      const target = cellInFront(data.tile.get(player), facing)
-      const other = players.find((candidate) => candidate.id !== player.id && sameCell(data.tile.get(candidate), target))
+      const { batch, index } = player
+      const seat = batch.seat[index]!
+      if (!input[seat].actions.action.pressed || batch.stride[index]!.kind !== "still") continue
+      const facing = batch.facing[index]!
+      const target = cellInFront(batch.tile[index]!, facing)
+      const other = players.find((candidate) => candidate.id !== player.id && sameCell(candidate.batch.tile[candidate.index]!, target))
       if (other !== undefined) {
-        if (data.stride.get(other).kind !== "still") continue
+        if (other.batch.stride[other.index]!.kind !== "still") continue
         nextMachines.mode.set({
           _tag: "Talking",
           speaker: `Player ${playerNumber(seat)}`,
-          pages: [`Ah, it's player ${playerNumber(data.seat.get(other))}.`, "Ritmo supports multiplayer, of course!"],
+          pages: [`Ah, it's player ${playerNumber(other.batch.seat[other.index]!)}.`, "Ritmo supports multiplayer, of course!"],
           page: 0,
           typed: 0
         })
-        data.facing.set(other, opposite[facing])
+        other.batch.facing[other.index] = opposite[facing]
         return
       }
-      const found = queries.talkables.each().find((entity) => sameCell(queries.talkables.data.tile.get(entity), target))
+      const found = talkables.find(({ values }) => sameCell(values.tile, target))
       // Someone mid-step is not there yet: wait until they stand on the tile.
-      if (found === undefined || (queries.talkables.data.stride.get(found)?.kind ?? "still") !== "still") continue
+      if (found === undefined || (found.values.stride?.kind ?? "still") !== "still") continue
 
-      const { speaker, pages } = queries.talkables.data.talkable.get(found)
+      const { speaker, pages } = found.values.talkable
       nextMachines.mode.set({ _tag: "Talking", speaker, pages, page: 0, typed: 0 })
       const listener = queries.listeners.get(found.id)
-      if (listener.ok) queries.listeners.data.facing.set(listener.value, opposite[facing])
+      if (listener.ok) listener.value.data.facing.set(opposite[facing])
       return
     }
   }

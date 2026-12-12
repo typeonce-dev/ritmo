@@ -297,29 +297,41 @@ export const system = <
     resources[key] = Game.System.readResource(descriptor)
   }
 
+  // Reads one row's value from either a scalar/object column or a SoA struct column group.
+  const readBatchValue = (column: unknown, row: number): unknown => {
+    if (column === undefined) return undefined
+    if (Array.isArray(column) || ArrayBuffer.isView(column)) return (column as ArrayLike<unknown>)[row]
+    const out: Record<string, unknown> = {}
+    for (const [field, arr] of Object.entries(column as Record<string, ArrayLike<unknown>>)) {
+      out[field] = arr[row]
+    }
+    return out
+  }
+
   // The selected slots as read cells of one entity, for the callbacks: an optional slot is `undefined` while empty.
   const selectedSlots = Object.entries(options.select ?? {}).map(([slot, access]) => [slot, access.mode === "optional"] as const)
   const noCells = {}
-  const selectedCells = (entity: { readonly id: unknown }, data: Record<string, any>): object => {
+  const selectedCells = (batch: Record<string, any>, row: number): object => {
     if (selectedSlots.length === 0) return noCells
     const cells: Record<string, unknown> = {}
     for (const [slot, optional] of selectedSlots) {
-      const read = data[slot]
-      cells[slot] = optional && !read.has(entity) ? undefined : { get: () => read.get(entity) }
+      const col = batch[slot]
+      cells[slot] = optional && col === undefined ? undefined : { get: () => readBatchValue(col, row) }
     }
     return cells
   }
 
   const contextOf = (
-    entity: { readonly id: unknown },
-    data: Record<string, any>,
+    entityId: number,
+    batch: Record<string, any>,
+    row: number,
     provided: Record<string, unknown>,
     cells: Record<string, unknown>
   ): Context => ({
-    entity: entity.id,
-    renderable: data["__renderable"].get(entity),
-    transform: data["__transform"]?.get(entity),
-    data: selectedCells(entity, data),
+    entity: entityId,
+    renderable: readBatchValue(batch["__renderable"], row),
+    transform: readBatchValue(batch["__transform"], row),
+    data: selectedCells(batch, row),
     resources: cells,
     services: provided
   }) as unknown as Context
@@ -394,17 +406,18 @@ export const system = <
   const create = (
     registry: NodeRegistry<Node>,
     sources: Map<number, unknown>,
-    entity: { readonly id: number },
-    data: Record<string, any>,
+    entityId: number,
+    parentCol: ReadonlyArray<number | undefined> | undefined,
+    row: number,
     context: Context
   ): Node => {
     // A child met before its parent's node exists starts at the root; the
     // reattach pass moves it under the parent in this same run.
-    const parent: number | undefined = hierarchy === undefined ? undefined : data["__parent"]?.get(entity)
+    const parent: number | undefined = hierarchy === undefined || parentCol === undefined ? undefined : parentCol[row]
     creating = context
-    const node = registry.ensure(entity.id, createNode, parent)
+    const node = registry.ensure(entityId, createNode, parent)
     creating = undefined
-    sources.set(entity.id, context.renderable)
+    sources.set(entityId, context.renderable)
     return node
   }
 
@@ -416,18 +429,19 @@ export const system = <
     registry: NodeRegistry<Node>,
     sources: Map<number, unknown>,
     applies: { get(entity: number): { readonly ok: boolean } },
-    entity: { readonly id: number },
-    data: Record<string, any>,
+    entityId: number,
+    parentCol: ReadonlyArray<number | undefined> | undefined,
+    row: number,
     node: Node,
     context: Context
   ): void => {
-    if (!sources.has(entity.id)) return options.apply(node, context)
-    if (!sameValue(sources.get(entity.id), context.renderable)) {
-      registry.remove(entity.id)
-      return options.apply(create(registry, sources, entity, data, context), context)
+    if (!sources.has(entityId)) return options.apply(node, context)
+    if (!sameValue(sources.get(entityId), context.renderable)) {
+      registry.remove(entityId)
+      return options.apply(create(registry, sources, entityId, parentCol, row, context), context)
     }
-    sources.set(entity.id, context.renderable)
-    if (renderableTriggers || applies.get(entity.id).ok) options.apply(node, context)
+    sources.set(entityId, context.renderable)
+    if (renderableTriggers || applies.get(entityId).ok) options.apply(node, context)
   }
 
   // Creates, makes again, or applies the node of one entity the sync met.
@@ -435,15 +449,17 @@ export const system = <
     registry: NodeRegistry<Node>,
     sources: Map<number, unknown>,
     applies: { get(entity: number): { readonly ok: boolean } },
-    entity: { readonly id: number },
-    data: Record<string, any>,
+    entityId: number,
+    batch: Record<string, any>,
+    parentCol: ReadonlyArray<number | undefined> | undefined,
+    row: number,
     provided: Record<string, unknown>,
     cells: Record<string, unknown>
   ): void => {
-    const context = contextOf(entity, data, provided, cells)
-    const node = registry.get(entity.id)
-    if (node === undefined) options.apply(create(registry, sources, entity, data, context), context)
-    else if (sources.get(entity.id) !== context.renderable) follow(registry, sources, applies, entity, data, node, context)
+    const context = contextOf(entityId, batch, row, provided, cells)
+    const node = registry.get(entityId)
+    if (node === undefined) options.apply(create(registry, sources, entityId, parentCol, row, context), context)
+    else if (sources.get(entityId) !== context.renderable) follow(registry, sources, applies, entityId, parentCol, row, node, context)
     else options.apply(node, context)
   }
 
@@ -471,16 +487,27 @@ export const system = <
     // be another entity under the same id. The sync then makes those once.
     if (lagged) {
       const members = new Set<number>()
-      for (const entity of queries["members"].each()) members.add(entity.id)
+      for (const batch of queries["members"].each()) {
+        const { count, entities } = batch
+        for (let i = 0; i < count; i++) members.add(entities[i])
+      }
       for (const [entity] of [...registry.entries()]) {
         if (!members.has(entity)) destroy(registry, sources, entity)
       }
-      for (const entity of queries["added"].each()) destroy(registry, sources, entity.id)
+      for (const batch of queries["added"].each()) {
+        const { count, entities } = batch
+        for (let i = 0; i < count; i++) destroy(registry, sources, entities[i])
+      }
     }
 
-    const data = queries["sync"].data
     const applies = queries["applies"]
-    for (const entity of queries["sync"].each()) sync(registry, sources, applies, entity, data, services, resources)
+    for (const batch of queries["sync"].each()) {
+      const { count, entities } = batch
+      const parentCol = hierarchy === undefined ? undefined : (batch["__parent"] as ReadonlyArray<number | undefined> | undefined)
+      for (let i = 0; i < count; i++) {
+        sync(registry, sources, applies, entities[i], batch, parentCol, i, services, resources)
+      }
+    }
 
     if (hierarchy !== undefined) reattach(registry, queries["parented"], lookup, hierarchy)
   }) as Record<PropertyKey, unknown>
@@ -495,8 +522,7 @@ interface HierarchyLookup {
 }
 
 interface ParentedQuery {
-  each(): Iterable<{ readonly id: number }>
-  readonly data: { readonly __parent: { get(entity: unknown): number } }
+  each(): ReadonlyArray<{ readonly count: number; readonly entities: ArrayLike<number>; readonly __parent: ReadonlyArray<number> }>
 }
 
 // Moves every node whose parent changed since it was attached: the entity
@@ -514,15 +540,18 @@ const reattach = (
   let moves: Array<{ readonly entity: number; readonly parent: number | undefined; depth: number }> | undefined
   // Nested nodes whose entity still has a parent; any other nested node lost it.
   let stillParented = 0
-  const { data } = parented
-  for (const entity of parented.each()) {
-    const attached = registry.parents.get(entity.id)
-    if (attached !== undefined) stillParented++
-    const parent = data.__parent.get(entity)
-    if (attached === parent) continue
-    const wanted = registry.get(parent) === undefined ? undefined : parent
-    if (attached === wanted || registry.get(entity.id) === undefined) continue
-    ;(moves ??= []).push({ entity: entity.id, parent: wanted, depth: 0 })
+  for (const batch of parented.each()) {
+    const { count, entities, __parent } = batch
+    for (let i = 0; i < count; i++) {
+      const entity = entities[i]!
+      const attached = registry.parents.get(entity)
+      if (attached !== undefined) stillParented++
+      const parent = __parent[i]!
+      if (attached === parent) continue
+      const wanted = registry.get(parent) === undefined ? undefined : parent
+      if (attached === wanted || registry.get(entity) === undefined) continue
+      ;(moves ??= []).push({ entity, parent: wanted, depth: 0 })
+    }
   }
   if (stillParented < registry.parents.size) {
     const toRoot: Array<number> = []
@@ -747,33 +776,59 @@ export const interpolate = <
     },
     when: options.when ?? []
   }
+  const readValue = (column: unknown, row: number): unknown => {
+    if (Array.isArray(column) || ArrayBuffer.isView(column)) return (column as ArrayLike<unknown>)[row]
+    const out: Record<string, unknown> = {}
+    for (const [field, arr] of Object.entries(column as Record<string, ArrayLike<unknown>>)) {
+      out[field] = arr[row]
+    }
+    return out
+  }
   if (blend !== undefined) {
     return System(options.name, spec, ({ queries, services }) => {
       const registry = services.registry as NodeRegistry<Node>
       const alpha = (services.clock as { readonly alpha: number }).alpha
-      const { data } = queries.entities
-      const list = queries.entities.each()
-      for (let i = 0; i < list.length; i++) {
-        const entity = list[i]!
-        const node = registry.get(entity.id)
-        if (node === undefined) continue
-        place(node, blend(data.previous.get(entity), data.current.get(entity), alpha), entity.id)
+      for (const batch of queries.entities.each()) {
+        const { count, entities, previous, current } = batch
+        for (let i = 0; i < count; i++) {
+          const id = entities[i]!
+          const node = registry.get(id)
+          if (node === undefined) continue
+          place(node, blend(readValue(previous, i), readValue(current, i), alpha), id)
+        }
       }
     }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>
   }
   return System(options.name, spec, ({ queries, services }) => {
     const registry = services.registry as NodeRegistry<Node>
     const alpha = (services.clock as { readonly alpha: number }).alpha
-    const previous = queries.entities.data.previous
-    const current = queries.entities.data.current
-    const list = queries.entities.each()
-    for (let i = 0; i < list.length; i++) {
-      const entity = list[i]!
-      const node = registry.get(entity.id)
-      if (node === undefined) continue
-      const from = previous.get(entity) as Planar
-      const to = current.get(entity) as Planar
-      place(node, { x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha } as Placed<Result>, entity.id)
+    for (const batch of queries.entities.each()) {
+      const { count, entities, previous, current } = batch
+      if (!Array.isArray(previous) && !ArrayBuffer.isView(previous)) {
+        const px = (previous as { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }).x
+        const py = (previous as { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }).y
+        const cx = (current as { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }).x
+        const cy = (current as { readonly x: ArrayLike<number>; readonly y: ArrayLike<number> }).y
+        for (let i = 0; i < count; i++) {
+          const id = entities[i]!
+          const node = registry.get(id)
+          if (node === undefined) continue
+          const fx = px[i]!
+          const fy = py[i]!
+          place(node, { x: fx + (cx[i]! - fx) * alpha, y: fy + (cy[i]! - fy) * alpha } as Placed<Result>, id)
+        }
+      } else {
+        const prevCol = previous as ArrayLike<Planar>
+        const curCol = current as ArrayLike<Planar>
+        for (let i = 0; i < count; i++) {
+          const id = entities[i]!
+          const node = registry.get(id)
+          if (node === undefined) continue
+          const from = prevCol[i]!
+          const to = curCol[i]!
+          place(node, { x: from.x + (to.x - from.x) * alpha, y: from.y + (to.y - from.y) * alpha } as Placed<Result>, id)
+        }
+      }
     }
   }) as RenderSystem<S, Root, Registry | Clock | ConditionNeedsFromConditions<When>>
 }

@@ -15,8 +15,8 @@ const advance = mode === "advance"
 type Check = (id: number, a: number, b: number, selected: boolean) => void
 
 function ritmo() {
-  const A = Descriptor.TransientComponent<number>()("Exchange/A")
-  const B = Descriptor.TransientComponent<number>()("Exchange/B")
+  const A = Descriptor.TransientComponent(0)("Exchange/A")
+  const B = Descriptor.TransientComponent(0)("Exchange/B")
   const Selected = Descriptor.Tag("Exchange/Selected")
   const Other = Descriptor.Tag("Exchange/Other")
   const G = Schema.bind(Schema.fragment({ components: { A, B, Selected, Other } }), Schema.defineRoot("Exchange"))
@@ -37,12 +37,13 @@ function ritmo() {
   const Step = G.System("Exchange/Step", {
     queries: { selected: G.Query({ selection: { a: G.Query.write(A), b: G.Query.write(B), tag: G.Query.read(Selected) } }) }
   }, ({ queries: { selected } }) => {
-    const { a, b } = selected.data
-    for (const e of selected.each()) {
-      const x = a.get(e)
-      const y = b.get(e)
-      a.set(e, advance ? x + y : y)
-      if (!advance) b.set(e, x)
+    for (const { count, a, b } of selected.each()) {
+      for (let i = 0; i < count; i++) {
+        const x = a[i]!
+        const y = b[i]!
+        a[i] = advance ? x + y : y
+        if (!advance) b[i] = x
+      }
     }
   })
   const schedule = G.Schedule(Step)

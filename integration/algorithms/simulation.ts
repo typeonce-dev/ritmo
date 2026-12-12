@@ -53,9 +53,9 @@ const Chase = Game.System("Algorithms/Chase", {
   resources: { walls: Game.System.readResource(Walls) },
   services: { frame: Game.System.service(Frame) }
 }, ({ queries, resources, services, local }) => {
-  const hero = queries.player.each()[0]
-  if (hero === undefined) return
-  const player = queries.player.data.position.get(hero)
+  const playerBatch = queries.player.each()[0]
+  if (playerBatch === undefined || playerBatch.count === 0) return
+  const player = playerBatch.position[0]!
   const walls = resources.walls.get()
   const { paths, grid, bodies } = local
   // Both calls are free when the walls and the player's cell did not change.
@@ -63,28 +63,32 @@ const Chase = Game.System("Algorithms/Chase", {
   paths.setGoal(player)
   grid.clear()
   bodies.length = 0
-  const { data } = queries.chasers
-  for (const entity of queries.chasers.each()) {
-    const at = data.position.get(entity)
-    grid.insert(bodies.length, at.x, at.y, data.body.get(entity).radius)
-    bodies.push(at)
+  const chaserBatches = queries.chasers.each()
+  for (const { count, position, body } of chaserBatches) {
+    for (let i = 0; i < count; i++) {
+      const at = position[i]!
+      grid.insert(bodies.length, at.x, at.y, body[i]!.radius)
+      bodies.push(at)
+    }
   }
   let index = 0
-  for (const entity of queries.chasers.each()) {
-    const at = data.position.get(entity)
-    const { radius, speed } = data.body.get(entity)
-    // Toward the player around the walls, or straight at her where the field has no way.
-    let way = paths.way(at) ?? Vec2.normalizeOr(Vec2.subtract(player, at), Vec2.zero)
-    // Keep apart from chasers closer than two radii.
-    const self = index++
-    grid.forEachIn(at.x - radius * 2, at.y - radius * 2, at.x + radius * 2, at.y + radius * 2, (other) => {
-      if (other === self) return
-      const away = Vec2.subtract(at, bodies[other]!)
-      const distance = Vec2.length(away)
-      if (distance < radius * 2) way = Vec2.add(way, Vec2.scale(Vec2.normalizeOr(away, Vec2.zero), (radius * 2 - distance) / (radius * 2)))
-    })
-    const moved = Collide2.moveCircle(at, Vec2.scale(Vec2.clampLength(way, 1), speed * services.frame.dt), radius, { boxes: walls })
-    data.position.set(entity, moved.position)
+  for (const { count, position, body } of chaserBatches) {
+    for (let i = 0; i < count; i++) {
+      const at = position[i]!
+      const { radius, speed } = body[i]!
+      // Toward the player around the walls, or straight at her where the field has no way.
+      let way = paths.way(at) ?? Vec2.normalizeOr(Vec2.subtract(player, at), Vec2.zero)
+      // Keep apart from chasers closer than two radii.
+      const self = index++
+      grid.forEachIn(at.x - radius * 2, at.y - radius * 2, at.x + radius * 2, at.y + radius * 2, (other) => {
+        if (other === self) return
+        const away = Vec2.subtract(at, bodies[other]!)
+        const distance = Vec2.length(away)
+        if (distance < radius * 2) way = Vec2.add(way, Vec2.scale(Vec2.normalizeOr(away, Vec2.zero), (radius * 2 - distance) / (radius * 2)))
+      })
+      const moved = Collide2.moveCircle(at, Vec2.scale(Vec2.clampLength(way, 1), speed * services.frame.dt), radius, { boxes: walls })
+      position[i] = moved.position
+    }
   }
 })
 
@@ -98,27 +102,31 @@ const MoveShots = Game.System("Algorithms/MoveShots", {
   commands: Game.System.commands(Game.System.despawns(Shot))
 }, ({ queries, resources, services, commands }) => {
   const walls = resources.walls.get()
-  const { data } = queries.shots
-  for (const entity of queries.shots.each()) {
-    const at = data.position.get(entity)
-    const { velocity, radius } = data.shot.get(entity)
-    const delta = Vec2.scale(velocity, services.frame.dt)
-    // The earliest contact along the whole step wins.
-    let first: { kind: "wall" | "chaser"; time: number } | undefined
-    const wall = Collide2.sweepCircle(at, delta, radius, { boxes: walls })
-    if (wall !== undefined) first = { kind: "wall", time: wall.time }
-    const chasersData = queries.chasers.data
-    for (const target of queries.chasers.each()) {
-      const time = Collide2.sweepCircleCircle(at, delta, radius, chasersData.position.get(target), chasersData.body.get(target).radius)
-      if (time !== undefined && (first === undefined || time < first.time)) first = { kind: "chaser", time }
+  const chaserBatches = queries.chasers.each()
+  for (const { count, entities, position, shot } of queries.shots.each()) {
+    for (let i = 0; i < count; i++) {
+      const at = position[i]!
+      const { velocity, radius } = shot[i]!
+      const delta = Vec2.scale(velocity, services.frame.dt)
+      // The earliest contact along the whole step wins.
+      let first: { kind: "wall" | "chaser"; time: number } | undefined
+      const wall = Collide2.sweepCircle(at, delta, radius, { boxes: walls })
+      if (wall !== undefined) first = { kind: "wall", time: wall.time }
+      for (const { count: cCount, position: cPos, body: cBody } of chaserBatches) {
+        for (let j = 0; j < cCount; j++) {
+          const time = Collide2.sweepCircleCircle(at, delta, radius, cPos[j]!, cBody[j]!.radius)
+          if (time !== undefined && (first === undefined || time < first.time)) first = { kind: "chaser", time }
+        }
+      }
+      if (first === undefined) {
+        position[i] = Vec2.add(at, delta)
+        continue
+      }
+      const entity = entities[i]!
+      const hit = { shot: entity, ...first }
+      resources.hits.update((hits) => [...hits, hit])
+      commands.despawn(entity)
     }
-    if (first === undefined) {
-      data.position.set(entity, Vec2.add(at, delta))
-      continue
-    }
-    const hit = { shot: entity.id, ...first }
-    resources.hits.update((hits) => [...hits, hit])
-    commands.despawn(entity)
   }
 })
 
@@ -160,8 +168,8 @@ export const ReadWorld = Game.Inspector("Algorithms/ReadWorld", {
   },
   resources: { hits: Game.System.readResource(Hits), rng: Game.System.readResource(Rng) }
 }, ({ queries, resources }) => ({
-  chasers: queries.chasers.each().map((entity) => queries.chasers.data.position.get(entity)),
-  player: queries.player.data.position.get(queries.player.each()[0]!),
+  chasers: queries.chasers.rows().map((row) => row.values.position),
+  player: queries.player.rows()[0]!.values.position,
   hits: resources.hits.get(),
   rng: resources.rng.get()
 }))

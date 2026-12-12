@@ -4,7 +4,7 @@ import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 
 const hostClock = HostClock.test()
 
-const Position = Descriptor.TransientComponent<number>()("TickQuery/Position")
+const Position = Descriptor.TransientComponent(0)("TickQuery/Position")
 const Enemy = Descriptor.TransientComponent<{}>()("TickQuery/Enemy")
 const Root = Schema.defineRoot("TickQuery")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Enemy } }), Root)
@@ -18,7 +18,7 @@ const SpawnWave = Game.System("TickQuery/SpawnWave", {
 })
 const seen: Array<number> = []
 const Aim = Game.System("TickQuery/Aim", { queries: { enemies: Game.System.thisTick(Enemies) } }, ({ queries }) => {
-  seen.push(queries.enemies.each().length)
+  seen.push(queries.enemies.count())
 })
 
 /** Erases a schedule's type, as plugin boundaries and devtools do. */

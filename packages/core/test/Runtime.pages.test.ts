@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
-const Health = Descriptor.TransientComponent<number>()("Pages/Health")
+const Health = Descriptor.TransientComponent(0)("Pages/Health")
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Pages/Position")
 const Root = Schema.defineRoot("Pages")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Position } }), Root)
@@ -21,13 +21,25 @@ const spawner = (count: number, ids: Array<Id> = []) =>
 
 const AllHealth = Game.Inspector("Pages/AllHealth", {
   queries: { all: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
-}, ({ queries }) => queries.all.each().map((entity) => queries.all.data.health.get(entity)))
+}, ({ queries }) => {
+  const out: Array<number> = []
+  for (const batch of queries.all.each()) {
+    const { health } = batch
+    for (let i = 0; i < batch.count; i++) out.push(health[i]!)
+  }
+  return out
+})
 
 /** What a `changed(Health)` reader sees on each run. */
 const watcher = () => {
   const runs: Array<Array<number>> = []
   const system = Game.System("Pages/Watch", { queries: { changed: Changed } }, ({ queries }) => {
-    runs.push(queries.changed.each().map((entity) => queries.changed.data.health.get(entity)))
+    const out: Array<number> = []
+    for (const batch of queries.changed.each()) {
+      const { health } = batch
+      for (let i = 0; i < batch.count; i++) out.push(health[i]!)
+    }
+    runs.push(out)
   })
   return { system, runs }
 }
@@ -39,10 +51,12 @@ describe("component storage in pages", () => {
     runtime.tick(Game.Schedule(spawner(3), Game.Schedule.applyDeferred(), watch.system))
     // Writes 0 → 0 (equal), 1 → 10, 2 → NaN; then NaN → NaN, which is equal too.
     const Write = Game.System("Pages/Write", { queries: { all: Healths } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        const health = data.health.get(entity)
-        data.health.set(entity, health === 1 ? 10 : health === 2 || Number.isNaN(health) ? Number.NaN : health)
+      for (const batch of queries.all.each()) {
+        const { health } = batch
+        for (let i = 0; i < batch.count; i++) {
+          const current = health[i]!
+          health[i] = current === 1 ? 10 : current === 2 || Number.isNaN(current) ? Number.NaN : current
+        }
       }
     })
     runtime.tick(Game.Schedule(Write, watch.system))
@@ -67,28 +81,34 @@ describe("component storage in pages", () => {
       const RewriteSame = LocalGame.System("Pages/RewriteSame", {
         queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
       }, ({ queries }) => {
-        const { data } = queries.all
-        for (const entity of queries.all.each()) {
-          data.position.set(entity, data.position.get(entity))
-          data.label.set(entity, data.label.get(entity))
+        for (const batch of queries.all.each()) {
+          const { position, label } = batch
+          for (let i = 0; i < batch.count; i++) {
+            position[i] = position[i]!
+            label[i] = label[i]!
+          }
         }
       })
       const RewriteEqualObject = LocalGame.System("Pages/RewriteEqualObject", {
         queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position), label: LocalGame.Query.write(Label) } }) }
       }, ({ queries }) => {
-        const { data } = queries.all
-        for (const entity of queries.all.each()) {
-          // Writing back the value read is not a change; an equal new object is.
-          data.position.set(entity, { x: data.position.get(entity).x })
-          data.label.set(entity, { name: data.label.get(entity).name })
+        for (const batch of queries.all.each()) {
+          const { position, label } = batch
+          for (let i = 0; i < batch.count; i++) {
+            // Writing back the value read is not a change; an equal new object is.
+            position[i] = { x: position[i]!.x }
+            label[i] = { name: label[i]!.name }
+          }
         }
       })
       const MoveAll = LocalGame.System("Pages/MovePos", {
         queries: { all: LocalGame.Query({ selection: { position: LocalGame.Query.write(Position) } }) }
       }, ({ queries }) => {
-        const { data } = queries.all
-        for (const entity of queries.all.each()) {
-          data.position.set(entity, { x: data.position.get(entity).x + 1 })
+        for (const batch of queries.all.each()) {
+          const { position } = batch
+          for (let i = 0; i < batch.count; i++) {
+            position[i] = { x: position[i]!.x + 1 }
+          }
         }
       })
       const Watch = LocalGame.System("Pages/WatchPosition", {
@@ -97,8 +117,8 @@ describe("component storage in pages", () => {
           changedLabel: LocalGame.Query({ selection: { label: LocalGame.Query.read(Label) }, filters: [LocalGame.Query.changed(Label)] })
         }
       }, ({ queries }) => {
-        seenPos.push(queries.changedPos.each().length)
-        seenLabel.push(queries.changedLabel.each().length)
+        seenPos.push(queries.changedPos.count())
+        seenLabel.push(queries.changedLabel.count())
       })
       runtime.tick(LocalGame.Schedule(Spawn, LocalGame.Schedule.applyDeferred(), Watch))
       runtime.tick(LocalGame.Schedule(RewriteSame, Watch))
@@ -120,15 +140,19 @@ describe("component storage in pages", () => {
       queries: { all: Healths },
       commands: Game.System.commands(Game.System.despawns(Health))
     }, ({ queries, commands }) => {
-      for (const entity of queries.all.each()) commands.despawn(entity)
+      for (const batch of queries.all.each()) {
+        for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
+      }
     })
     runtime.tick(Game.Schedule(spawner(3, ids), Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred()))
     // The next ids land on the same page, which let go of its storage.
     runtime.tick(Game.Schedule(spawner(2, ids), Game.Schedule.applyDeferred()))
     const Double = Game.System("Pages/Double", { queries: { all: Healths } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.health.set(entity, data.health.get(entity) * 2 + 1)
+      for (const batch of queries.all.each()) {
+        const { health } = batch
+        for (let i = 0; i < batch.count; i++) health[i] = health[i]! * 2 + 1
+      }
     })
     runtime.tick(Game.Schedule(Double))
     expect(ids[3]! >> 8).toBe(ids[0]! >> 8)
@@ -141,13 +165,19 @@ describe("component storage in pages", () => {
       queries: { all: Healths },
       commands: Game.System.commands(Game.System.removes(Health), Game.System.inserts(Health))
     }, ({ queries, commands }) => {
-      const entities = queries.all.each()
+      const batches = queries.all.each()
       // Every holder loses Health, then gets it back, in one applyDeferred: the page empties in between.
-      for (const entity of entities) commands.remove(entity, Health)
-      for (const entity of entities) commands.insert(entity, [Health, queries.all.data.health.get(entity) + 10])
+      for (const batch of batches) {
+        const { entities, health } = batch
+        for (let i = 0; i < batch.count; i++) commands.remove(entities[i]!, Health)
+        for (let i = 0; i < batch.count; i++) commands.insert(entities[i]!, [Health, health[i]! + 10])
+      }
     })
     const Fail = Game.System("Pages/FailAfterSwap", { queries: { all: Healths } }, ({ queries }) => {
-      for (const entity of queries.all.each()) queries.all.data.health.set(entity, -1)
+      for (const batch of queries.all.each()) {
+        const { health } = batch
+        for (let i = 0; i < batch.count; i++) health[i] = -1
+      }
       return Result.failure("Rejected" as const)
     })
     const watch = watcher()
@@ -165,16 +195,18 @@ describe("data and entities from an earlier run", () => {
     runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
     const outcomes: Array<string> = []
     const Other = Game.Query({ selection: { position: Game.Query.read(Position) } })
-    let kept: { readonly get: (entity: never) => number } | undefined
+    let kept: { readonly get: () => number } | undefined
     const Aim = Game.System("Pages/Aim", {
       queries: { all: Healths, other: Other },
       local: () => ({ runs: 0 })
     }, ({ queries, local }) => {
       local.runs += 1
-      const entity = queries.all.each()[0]!
-      if (local.runs === 1) kept = queries.all.data.health as never
+      if (local.runs === 1) {
+        const single = queries.all.single()
+        if (single.ok) kept = single.value.data.health
+      }
       try {
-        outcomes.push(String(kept!.get(entity as never)))
+        outcomes.push(String(kept!.get()))
       } catch (error) {
         outcomes.push((error as Error).message)
       }
@@ -183,7 +215,7 @@ describe("data and entities from an earlier run", () => {
     runtime.tick(Game.Schedule(Aim))
     expect(outcomes).toEqual([
       "0",
-      "The data of Pages/Health was used after the run that handed it out: read queries.x.data again in each run, or keep plain values from queries.x.rows()"
+      "The data of Pages/Health was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()"
     ])
   })
 
@@ -199,8 +231,8 @@ describe("data and entities from an earlier run", () => {
       local.target ??= ids[0]
       const found = queries.all.get(local.target!)
       if (found.ok) {
-        values.push(queries.all.data.health.get(found.value))
-        queries.all.data.health.set(found.value, queries.all.data.health.get(found.value) + 1)
+        values.push(found.value.data.health.get())
+        found.value.data.health.set(found.value.data.health.get() + 1)
       }
     })
     runtime.tick(Game.Schedule(Follow))

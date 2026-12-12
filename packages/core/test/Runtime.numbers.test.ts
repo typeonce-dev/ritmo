@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
-const Health = Descriptor.TransientComponent<number>()("Numbers/Health")
+const Health = Descriptor.TransientComponent(0)("Numbers/Health")
 const Speed = Descriptor.ConstructedComponent(Codecs.number)("Numbers/Speed")
-const Shield = Descriptor.TransientComponent<number>()("Numbers/Shield")
+const Shield = Descriptor.TransientComponent(0)("Numbers/Shield")
 const Target = Descriptor.TransientComponent<number | { readonly x: number }>()("Numbers/Target")
 const Label = Descriptor.ConstructedComponent(Codecs.string)("Numbers/Label")
 const Root = Schema.defineRoot("Numbers")
@@ -28,7 +28,7 @@ const spawner = (count: number) =>
 
 const AllSpeeds = Game.Inspector("Numbers/AllSpeeds", {
   queries: { all: Game.Query({ selection: { speed: Game.Query.read(Speed) } }) }
-}, ({ queries }) => queries.all.each().map((entity) => queries.all.data.speed.get(entity)))
+}, ({ queries }) => queries.all.rows().map((row) => row.values.speed))
 
 describe("number values", () => {
   it("validate raw input through the component's codec", () => {
@@ -36,10 +36,13 @@ describe("number values", () => {
     runtime.tick(Game.Schedule(spawner(1), Game.Schedule.applyDeferred()))
     const results: Array<boolean> = []
     const Raw = Game.System("Numbers/Raw", { queries: { all: Speeds } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        results.push(data.speed.setRaw(entity, 4).ok, data.speed.setRaw(entity, Number.POSITIVE_INFINITY).ok)
-        results.push(data.speed.updateRaw(entity, (speed) => speed + 1).ok)
+      for (const { count, entities } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          results.push(queries.all.setRaw(entity, "speed", 4).ok, queries.all.setRaw(entity, "speed", Number.POSITIVE_INFINITY).ok)
+          const match = queries.all.get(entity)
+          results.push(match.ok && match.value.data.speed.updateRaw((speed) => speed + 1).ok)
+        }
       }
     })
     runtime.tick(Game.Schedule(Raw))
@@ -51,14 +54,15 @@ describe("number values", () => {
     const runtime = makeRuntime()
     const seen: Array<Array<number>> = []
     const Slow = Game.System("Numbers/Slow", { queries: { all: Speeds } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.speed.set(entity, data.speed.get(entity) + 100)
+      for (const { count, speed } of queries.all.each()) {
+        for (let i = 0; i < count; i++) speed[i] = speed[i]! + 100
+      }
     })
     const Fail = Game.System("Numbers/Fail", {}, () => Result.failure("busy"))
     const Watch = Game.System("Numbers/Watch", {
       queries: { changed: Game.Query({ selection: { speed: Game.Query.read(Speed) }, filters: [Game.Query.changed(Speed)] }) }
     }, ({ queries }) => {
-      seen.push(queries.changed.each().map((entity) => queries.changed.data.speed.get(entity)))
+      seen.push(queries.changed.rows().map((row) => row.values.speed))
     })
     const transitions = Game.Schedule.transitions(
       Game.Schedule.onExit(Flow, "Playing", [Slow]),
@@ -81,7 +85,9 @@ describe("number values", () => {
     const events: Array<Debug.TraceEvent> = []
     runtime.debug.observe((event) => events.push(event))
     const Scale = Game.System("Numbers/Scale", { queries: { all: Speeds } }, ({ queries }) => {
-      queries.all.transform("speed", "speed", { addScaledBy: 0.5 })
+      for (const { count, speed } of queries.all.each()) {
+        for (let i = 0; i < count; i++) speed[i] = speed[i]! + speed[i]! * 0.5
+      }
     })
     expect(runtime.tick(Game.Schedule(Scale)).ok).toBe(true)
     const run = events.find((event): event is Debug.SystemEvent => event.type === "system")!
@@ -106,8 +112,9 @@ describe("number values", () => {
     runtime.debug.observe((event) => events.push(event))
     // Entity 1 keeps its speed (an equal write is not a change); entity 2 doubles.
     const Double = Game.System("Numbers/Double", { queries: { all: Speeds } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.speed.set(entity, data.speed.get(entity) * 2)
+      for (const { count, speed } of queries.all.each()) {
+        for (let i = 0; i < count; i++) speed[i] = speed[i]! * 2
+      }
     })
     runtime.tick(Game.Schedule(Double))
     const run = events.find((event): event is Debug.SystemEvent => event.type === "system")!
@@ -119,12 +126,12 @@ describe("number values", () => {
     const Targets = Game.Query({ selection: { target: Game.Query.write(Target) } })
     const AllTargets = Game.Inspector("Numbers/AllTargets", {
       queries: { all: Game.Query({ selection: { target: Game.Query.read(Target) } }) }
-    }, ({ queries }) => queries.all.each().map((entity) => queries.all.data.target.get(entity)))
+    }, ({ queries }) => queries.all.rows().map((row) => row.values.target))
     const changed: Array<number> = []
     const Watch = Game.System("Numbers/WatchTargets", {
       queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Game.Query.changed(Target)] }) }
     }, ({ queries }) => {
-      changed.push(queries.changed.each().length)
+      changed.push(queries.changed.count())
     })
     const Spawn = Game.System("Numbers/SpawnTargets", { commands: Game.System.commands(Game.System.spawns(Target)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Target, 1]))
@@ -132,24 +139,27 @@ describe("number values", () => {
     })
     // Each value swaps kinds: the number becomes an object, the object a number.
     const Swap = Game.System("Numbers/Swap", { queries: { all: Targets } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        const current = data.target.get(entity)
-        data.target.set(entity, typeof current === "number" ? { x: current } : current.x)
+      for (const { count, target } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          const current = target[i]!
+          target[i] = typeof current === "number" ? { x: current } : current.x
+        }
       }
     })
     const SwapAndFail = Game.System("Numbers/SwapAndFail", { queries: { all: Targets } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        const current = data.target.get(entity)
-        data.target.set(entity, typeof current === "number" ? { x: current } : current.x)
+      for (const { count, target } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          const current = target[i]!
+          target[i] = typeof current === "number" ? { x: current } : current.x
+        }
       }
       return Result.failure("Rejected" as const)
     })
     // Writing the same number back is not a change.
     const Same = Game.System("Numbers/Same", { queries: { all: Targets } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.target.set(entity, data.target.get(entity))
+      for (const { count, target } of queries.all.each()) {
+        for (let i = 0; i < count; i++) target[i] = target[i]!
+      }
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Watch))
     expect(runtime.inspect(AllTargets)).toEqual([1, { x: 2 }])
@@ -177,26 +187,28 @@ describe("number values", () => {
     const Targets = Game.Query({ selection: { target: Game.Query.write(Target) } })
     const AllTargets = Game.Inspector("Numbers/RoundTripTargets", {
       queries: { all: Game.Query({ selection: { target: Game.Query.read(Target) } }) }
-    }, ({ queries }) => queries.all.each().map((entity) => queries.all.data.target.get(entity)))
+    }, ({ queries }) => queries.all.rows().map((row) => row.values.target))
     const changed: Array<number> = []
     const Watch = Game.System("Numbers/WatchRoundTrip", {
       queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Game.Query.changed(Target)] }) }
     }, ({ queries }) => {
-      changed.push(queries.changed.each().length)
+      changed.push(queries.changed.count())
     })
     const Spawn = Game.System("Numbers/SpawnRoundTrip", { commands: Game.System.commands(Game.System.spawns(Target)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Target, 1.5]))
     })
     const RoundTrip = Game.System("Numbers/RoundTrip", { queries: { all: Targets } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        data.target.set(entity, { x: 0 })
-        data.target.set(entity, 1.5)
+      for (const { count, target } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          target[i] = { x: 0 }
+          target[i] = 1.5
+        }
       }
     })
     const ReplaceAndFail = Game.System("Numbers/ReplaceAndFail", { queries: { all: Targets } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.target.set(entity, { x: 0 })
+      for (const { count, target } of queries.all.each()) {
+        for (let i = 0; i < count; i++) target[i] = { x: 0 }
+      }
       return Result.failure("Rejected" as const)
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Watch))

@@ -40,7 +40,7 @@ describe("Runtime storage", () => {
     })
     const counts: Array<number> = []
     const Count = Game.System("Storage/Count", { queries: { positions: Positions } }, ({ queries }) => {
-      counts.push(queries.positions.each().length)
+      counts.push(queries.positions.count())
     })
 
     const runtime = makeRuntime()
@@ -69,7 +69,10 @@ describe("Runtime storage", () => {
     })
     let seen: Array<number> = []
     const Observe = Game.System("Storage/ObserveOrder", { queries: { tagged: Tagged } }, ({ queries }) => {
-      seen = queries.tagged.each().map((entity) => queries.tagged.data.position.get(entity).x)
+      seen = []
+      for (const batch of queries.tagged.each()) {
+        for (let i = 0; i < batch.count; i++) seen.push(batch.position[i]!.x)
+      }
     })
 
     const runtime = makeRuntime()
@@ -84,14 +87,16 @@ describe("Runtime storage", () => {
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 0 }]))
     })
-    const matches: Array<unknown> = []
+    const batches: Array<unknown> = []
     const values: Array<number> = []
     const Step = Game.System("Storage/Step", { queries: { positions: Positions } }, ({ queries }) => {
-      const { data } = queries.positions
-      for (const entity of queries.positions.each()) {
-        matches.push(entity)
-        values.push(data.position.get(entity).x)
-        data.position.update(entity, (position) => ({ x: position.x + 1 }))
+      for (const batch of queries.positions.each()) {
+        batches.push(batch)
+        const { position } = batch
+        for (let i = 0; i < batch.count; i++) {
+          values.push(position[i]!.x)
+          position[i] = { x: position[i]!.x + 1 }
+        }
       }
     })
 
@@ -103,7 +108,7 @@ describe("Runtime storage", () => {
     runtime.tick(step)
 
     expect(values).toEqual([0, 1, 2])
-    expect(matches[0]).toBe(matches[2])
+    expect(batches[0]).toBe(batches[2])
   })
 
   it("ignores commands addressed to entities despawned earlier in the same flush", () => {
@@ -118,7 +123,7 @@ describe("Runtime storage", () => {
       commands: Game.System.commands(Game.System.despawns(Position), Game.System.inserts(Tag))
     }, ({ queries, commands }) => {
       const match = queries.positions.get(target!)
-      if (match.ok) commands.despawn(match.value)
+      if (match.ok) commands.despawn(match.value.id)
       commands.insert(target!, [Tag, {}])
     })
     let found = true

@@ -68,10 +68,11 @@ const StaysInRoom = Invariant.fromInspector(
     "player stays in the first room",
     { queries: { player: PlayerPositionQuery } },
     ({ queries }) => {
-      const { data } = queries.player
-      for (const entity of queries.player.each()) {
-        const { x } = data.position.get(entity)
-        if (x < 150) return `player at x ${x}`
+      for (const { count, position } of queries.player.each()) {
+        for (let i = 0; i < count; i++) {
+          const { x } = position[i]!
+          if (x < 150) return `player at x ${x}`
+        }
       }
       return undefined
     }

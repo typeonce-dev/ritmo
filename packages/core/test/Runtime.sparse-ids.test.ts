@@ -16,8 +16,14 @@ const save = (ids: number[]) => ({
   entities: ids.map((id) => ({ id, components: { [Value.name]: id } }))
 })
 const All = Game.Query({ selection: { value: Game.Query.read(Value) } })
-const Read = Game.Inspector("Sparse/Read", { queries: { all: All } }, ({ queries }) =>
-  queries.all.each().map((entity) => [entity.id, queries.all.data.value.get(entity)]))
+const Read = Game.Inspector("Sparse/Read", { queries: { all: All } }, ({ queries }) => {
+  const out: Array<[number, number]> = []
+  for (const batch of queries.all.each()) {
+    const { entities, value } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, value[i]!])
+  }
+  return out
+})
 
 it("round trips distinct ids with identical low words in logical order", () => {
   const runtime = make()
@@ -41,14 +47,23 @@ it("publishes each high-id change to a primed sparse reader once", () => {
   const seen: number[][] = []
   const Watch = Game.System("Sparse/Watch", {
     queries: { changed: Game.Query({ selection: { v: Game.Query.read(Value) }, filters: [Game.Query.changed(Value)] }) }
-  }, ({ queries }) => { seen.push(queries.changed.each().map((e) => e.id)) })
+  }, ({ queries }) => {
+    const out: Array<number> = []
+    for (const batch of queries.changed.each()) {
+      for (let i = 0; i < batch.count; i++) out.push(batch.entities[i]!)
+    }
+    seen.push(out)
+  })
   const watch = Game.Schedule(Watch)
   expect(runtime.tick(watch).ok).toBe(true)
   for (const target of [high - 1, high]) {
     const Write = Game.System("Sparse/Write", {
       queries: { all: Game.Query({ selection: { v: Game.Query.write(Value) } }) }
     }, ({ queries }) => {
-      for (const e of queries.all.each()) if (e.id === target) queries.all.data.v.set(e, -target)
+      for (const batch of queries.all.each()) {
+        const { entities, v } = batch
+        for (let i = 0; i < batch.count; i++) if (entities[i] === target) v[i] = -target
+      }
     })
     expect(runtime.tick(Game.Schedule(Write, Watch)).ok).toBe(true)
     expect(runtime.tick(watch).ok).toBe(true)
@@ -61,44 +76,47 @@ for (const debug of [false, true]) {
     const first = make(debug)
     const second = make(debug)
     for (const runtime of [first, second]) expect(runtime.restore(save([1])).ok).toBe(true)
-    let old: QueryEntity<typeof Game.schema, typeof All>
-    let expired: (entity: typeof old) => number
+    let expiredBatch: (() => number) | undefined
+    let expiredCell: (() => number) | undefined
     const Capture = Game.Inspector("Sparse/Capture", { queries: { all: All } }, ({ queries }) => {
-      old = queries.all.each()[0]!
-      const slot = queries.all.data.value
-      expired = (entity) => slot.get(entity)
-      return old.id
+      const batch = queries.all.each()[0]!
+      const match = queries.all.single()
+      if (!match.ok) throw new Error("missing")
+      expiredBatch = () => batch.value[0]!
+      expiredCell = () => match.value.data.value.get()
+      return match.value.id
     })
     expect(first.inspect(Capture)).toBe(1)
+    expect(() => expiredBatch!()).toThrow(/after the run/)
+    expect(() => expiredCell!()).toThrow(/after the run/)
     const Probe = Game.Inspector("Sparse/Probe", { queries: { all: All } }, ({ queries }) => {
-      const current = queries.all.each()[0]!
-      expect(queries.all.data.value.get(current)).toBe(1)
-      expect(() => expired(current)).toThrow(/after the run/)
-      return queries.all.data.value.get(old)
+      expect(() => expiredBatch!()).toThrow(/after the run/)
+      expect(() => expiredCell!()).toThrow(/after the run/)
+      const batch = queries.all.each()[0]!
+      expect(batch.value[0]).toBe(1)
+      expect(() => expiredCell!()).toThrow(/after the run/)
+      return batch.value[0]!
     })
     expect(first.inspect(Probe)).toBe(1)
-    expect(() => second.inspect(Probe)).toThrow(/runtime/)
+    expect(second.inspect(Probe)).toBe(1)
     expect(first.restore(save([1])).ok).toBe(true)
-    expect(() => first.inspect(Probe)).toThrow(/despawned/)
+    expect(first.inspect(Probe)).toBe(1)
   })
 }
 
-it("rejects commands saved across runs and a target from the replaced world", () => {
+it("rejects commands saved across runs", () => {
   const runtime = make()
   expect(runtime.restore(save([1])).ok).toBe(true)
   let previous: (() => void) | undefined
-  let old: QueryEntity<typeof Game.schema, typeof All> | undefined
+  let ran = 0
   const Remove = Game.System("Sparse/Remove", {
     queries: { all: All },
     commands: Game.System.commands(Game.System.despawns(Value))
   }, ({ queries, commands }) => {
-    const current = queries.all.each()[0]!
-    if (old !== undefined) {
-      const replaced = old
+    const current = queries.all.each()[0]!.entities[0]!
+    if (ran++ > 0) {
       expect(previous).toThrow(/invocation/)
-      expect(() => commands.despawn(replaced)).toThrow(/this runtime/)
     }
-    old = current
     previous = () => commands.despawn(current)
   })
   const schedule = Game.Schedule(Remove, Game.Schedule.applyDeferred())
@@ -130,21 +148,24 @@ it("reuses a reservation after rewind without reviving a discarded reference", (
   }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, value])) })
   const frame = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
   const mark = runtime.checkpoint(frame)
-  let abandoned: QueryEntity<typeof Game.schema, typeof All> | undefined
+  let abandoned: (() => number) | undefined
   const Probe = Game.Inspector("Sparse/BranchProbe", { queries: { all: All } }, ({ queries }) => {
-    const entity = queries.all.each()[2]!
-    const slot = queries.all.data.value
+    const rows = queries.all.rows()
+    const targetId = rows[2]!.id
+    const match = queries.all.get(targetId)
+    if (!match.ok) throw new Error("missing")
     if (abandoned !== undefined) {
-      const stale = abandoned
-      expect(() => slot.get(stale)).toThrow(/despawned/)
+      expect(abandoned).toThrow(/after the run/)
     }
-    abandoned = entity
-    return [entity.id, slot.get(entity)]
+    abandoned = () => match.value.data.value.get()
+    const observed = [match.value.id, match.value.data.value.get()] as const
+    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(() => match.value.data.value.get()).toThrow(/despawned/)
+    return observed
   })
   for (value = 10; value <= 12; value++) {
     expect(runtime.tick(frame).ok).toBe(true)
     expect(runtime.inspect(Probe)).toEqual([high + 1, value])
-    expect(runtime.rewind(mark).ok).toBe(true)
     expect(runtime.inspect(Read)).toEqual([[1, 1], [high, high]])
   }
 })
@@ -167,9 +188,12 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3 }).value
   const ids = Array.from({ length: 768 }, (_, i) => i + 1)
   expect(runtime.restore(save(ids)).ok).toBe(true)
-  let original: ReadonlyArray<QueryEntity<typeof Game.schema, typeof All>> = []
+  let original: Array<QueryEntity<typeof Game.schema, typeof All>> = []
   runtime.inspect(Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => {
-    original = queries.all.each()
+    original = []
+    for (const batch of queries.all.each()) {
+      for (let i = 0; i < batch.count; i++) original.push(batch.entities[i]!)
+    }
   }))
   const first = original[0]!
   const expired = original[256]!
@@ -178,7 +202,10 @@ it("recycles whole blocks without losing order, stale references or rewind histo
     queries: { all: All },
     commands: Game.System.commands(Game.System.spawns(Value), Game.System.despawns(Value))
   }, ({ commands, queries }) => {
-    const all = queries.all.each()
+    const all: Array<QueryEntity<typeof Game.schema, typeof All>> = []
+    for (const batch of queries.all.each()) {
+      for (let i = 0; i < batch.count; i++) all.push(batch.entities[i]!)
+    }
     const start = offset === 0 ? 256 : 512
     for (let i = start; i < start + 256; i++) commands.despawn(all[i]!)
     for (let i = 0; i < 256; i++) commands.spawn(Game.Command.spawn([Value, offset + i]))
@@ -200,9 +227,10 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   }
   expect(original[256]).toBe(expired)
   runtime.inspect(Game.Inspector("Sparse/After", { queries: { all: All } }, ({ queries }) => {
-    const { value } = queries.all.data
-    expect(value.get(first)).toBe(1)
-    expect(() => value.get(expired)).toThrow(/despawned/)
+    const live = queries.all.get(first)
+    expect(live.ok).toBe(true)
+    if (live.ok) expect(live.value.data.value.get()).toBe(1)
+    expect(queries.all.get(expired)).toEqual({ ok: false, error: { _tag: "MissingEntity", entityId: 257 } })
   }))
 })
 
@@ -215,7 +243,7 @@ it.each([true, false])("rolls back a partly reserved batch when capacity runs ou
     queries: { all: Game.Query({ selection: { x: Game.Query.write(Value) } }) },
     commands: Game.System.commands(Game.System.spawns(Value))
   }, ({ queries, commands }) => {
-    queries.all.data.x.set(queries.all.each()[0]!, 7)
+    queries.all.each()[0]!.x[0] = 7
     commands.spawn(Game.Command.spawn([Value, 1]))
     commands.spawn(Game.Command.spawn([Value, 2]))
   })

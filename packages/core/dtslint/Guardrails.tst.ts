@@ -94,22 +94,37 @@ describe("Cluster 4 compile-time guardrails", () => {
     })
   })
 
-  it("rejects returning live query entities or query data from Game.Inspector", () => {
+  it("rejects returning live query batches, matches, or cells from Game.Inspector", () => {
     const All = Game.Query({ selection: { pos: Game.Query.read(Pos) } })
     expect(Game.Inspector("GuardrailTypes/OkRows", { queries: { all: All } }, ({ queries }) => queries.all.rows())).type.not.toRaiseError()
-    expect(Game.Inspector("GuardrailTypes/OkIds", { queries: { all: All } }, ({ queries }) => queries.all.each().map((e) => e.id))).type.not.toRaiseError()
+    expect(Game.Inspector("GuardrailTypes/OkIds", { queries: { all: All } }, ({ queries }) => {
+      const ids: Array<number> = []
+      for (const { count, entities } of queries.all.each()) {
+        for (let i = 0; i < count; i++) ids.push(entities[i]!)
+      }
+      return ids
+    })).type.not.toRaiseError()
 
     Game.Inspector(
-      "GuardrailTypes/BadEntity",
+      "GuardrailTypes/BadBatchArray",
       { queries: { all: All } },
-      // @ts-expect-error return plain data (such as entity.id or queries.x.rows()) from Game.Inspector
+      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => queries.all.each()
     )
     Game.Inspector(
-      "GuardrailTypes/BadData",
+      "GuardrailTypes/BadMatch",
       { queries: { all: All } },
-      // @ts-expect-error return plain data (such as entity.id or queries.x.rows()) from Game.Inspector
-      ({ queries }) => ({ data: queries.all.data })
+      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      ({ queries }) => queries.all.single()
+    )
+    Game.Inspector(
+      "GuardrailTypes/BadCell",
+      { queries: { all: All } },
+      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      ({ queries }) => {
+        const one = queries.all.single()
+        return one.ok ? one.value.data.pos : undefined
+      }
     )
   })
 

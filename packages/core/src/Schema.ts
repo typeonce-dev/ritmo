@@ -794,7 +794,7 @@ export namespace Schema {
         const WithRelated extends ReadonlyArray<RelationDescriptor<S>> = [],
         const WithoutRelated extends ReadonlyArray<RelationDescriptor<S>> = []
       >(spec: {
-        readonly selection: Selection
+        readonly selection: Selection & QueryModule.CheckedSelection<Selection>
         readonly with?: With
         readonly without?: Without & QueryModule.ExclusionsPossible<Selection, With, Without, Filters>
         readonly filters?: Filters

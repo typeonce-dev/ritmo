@@ -3,12 +3,12 @@ import type { Library } from "./cases.ts"
 
 // Ritmo runs every case as a game would: declared systems in a schedule, one
 // `runtime.tick(...)` per operation, commands landing at `applyDeferred()`.
-const A = Descriptor.TransientComponent<number>()("Bench/A")
-const B = Descriptor.TransientComponent<number>()("Bench/B")
-const C = Descriptor.TransientComponent<number>()("Bench/C")
-const D = Descriptor.TransientComponent<number>()("Bench/D")
-const E = Descriptor.TransientComponent<number>()("Bench/E")
-const Data = Descriptor.TransientComponent<number>()("Bench/Data")
+const A = Descriptor.TransientComponent(0)("Bench/A")
+const B = Descriptor.TransientComponent(0)("Bench/B")
+const C = Descriptor.TransientComponent(0)("Bench/C")
+const D = Descriptor.TransientComponent(0)("Bench/D")
+const E = Descriptor.TransientComponent(0)("Bench/E")
+const Data = Descriptor.TransientComponent(0)("Bench/Data")
 
 // frag_iter's 26 shapes: one tag each, plus Data
 const Tags = {
@@ -40,8 +40,8 @@ const Tags = {
   TagZ: Descriptor.TransientComponent<{}>()("Bench/TagZ"),
 }
 
-const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Bench/Position")
-const Velocity = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Bench/Velocity")
+const Position = Descriptor.TransientComponent({ x: 0, y: 0 })("Bench/Position")
+const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Bench/Velocity")
 
 const Root = Schema.defineRoot("Bench")
 const Game = Schema.bind(Schema.fragment({ components: { A, B, C, D, E, Data, Position, Velocity, ...Tags } }), Root)
@@ -59,62 +59,77 @@ const ok = (ticked: { readonly ok: boolean }) => {
 const DoubleA = Game.System("Bench/DoubleA", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(A) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 const DoubleB = Game.System("Bench/DoubleB", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(B) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 const DoubleC = Game.System("Bench/DoubleC", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(C) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 const DoubleD = Game.System("Bench/DoubleD", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(D) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 const DoubleE = Game.System("Bench/DoubleE", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(E) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 const DoubleData = Game.System("Bench/DoubleData", {
   queries: { all: Game.Query({ selection: { value: Game.Query.write(Data) } }) }
 }, ({ queries }) => {
-  queries.all.transform("value", "value", { addScaledBy: 1 })
+  for (const { count, value } of queries.all.each()) {
+    for (let i = 0; i < count; i++) value[i]! *= 2
+  }
 })
 
 const SwapAB = Game.System("Bench/SwapAB", {
   queries: { all: Game.Query({ selection: { left: Game.Query.write(A), right: Game.Query.write(B) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) {
-    const value = data.left.get(entity)
-    data.left.set(entity, data.right.get(entity))
-    data.right.set(entity, value)
+  for (const { count, left, right } of queries.all.each()) {
+    for (let i = 0; i < count; i++) {
+      const value = left[i]!
+      left[i] = right[i]!
+      right[i] = value
+    }
   }
 })
 const SwapCD = Game.System("Bench/SwapCD", {
   queries: { all: Game.Query({ selection: { left: Game.Query.write(C), right: Game.Query.write(D) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) {
-    const value = data.left.get(entity)
-    data.left.set(entity, data.right.get(entity))
-    data.right.set(entity, value)
+  for (const { count, left, right } of queries.all.each()) {
+    for (let i = 0; i < count; i++) {
+      const value = left[i]!
+      left[i] = right[i]!
+      right[i] = value
+    }
   }
 })
 const SwapCE = Game.System("Bench/SwapCE", {
   queries: { all: Game.Query({ selection: { left: Game.Query.write(C), right: Game.Query.write(E) } }) }
 }, ({ queries }) => {
-  const { data } = queries.all
-  for (const entity of queries.all.each()) {
-    const value = data.left.get(entity)
-    data.left.set(entity, data.right.get(entity))
-    data.right.set(entity, value)
+  for (const { count, left, right } of queries.all.each()) {
+    for (let i = 0; i < count; i++) {
+      const value = left[i]!
+      left[i] = right[i]!
+      right[i] = value
+    }
   }
 })
 
@@ -189,13 +204,17 @@ export const ritmo: Library = {
       queries: { sources: Game.Query({ selection: { a: Game.Query.read(A) } }) },
       commands: Game.System.commands(Game.System.spawns(B))
     }, ({ queries, commands }) => {
-      for (const _ of queries.sources.each()) commands.spawn(Game.Command.spawn([B, 1]))
+      for (const { count } of queries.sources.each()) {
+        for (let i = 0; i < count; i++) commands.spawn(Game.Command.spawn([B, 1]))
+      }
     })
     const Despawn = Game.System("Bench/DespawnB", {
       queries: { spawned: Game.Query({ selection: { b: Game.Query.read(B) } }) },
       commands: Game.System.commands(Game.System.despawns(B))
     }, ({ queries, commands }) => {
-      for (const entity of queries.spawned.each()) commands.despawn(entity)
+      for (const { count, entities } of queries.spawned.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
     })
     const schedule = Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Despawn, Game.Schedule.applyDeferred())
     return { run: () => ok(world.tick(schedule)) }
@@ -207,13 +226,17 @@ export const ritmo: Library = {
       queries: { sources: Game.Query({ selection: { a: Game.Query.read(A) } }) },
       commands: Game.System.commands(Game.System.inserts(B))
     }, ({ queries, commands }) => {
-      for (const entity of queries.sources.each()) commands.insert(entity, [B, 1])
+      for (const { count, entities } of queries.sources.each()) {
+        for (let i = 0; i < count; i++) commands.insert(entities[i]!, [B, 1])
+      }
     })
     const Remove = Game.System("Bench/RemoveB", {
       queries: { withB: Game.Query({ selection: { b: Game.Query.read(B) } }) },
       commands: Game.System.commands(Game.System.removes(B))
     }, ({ queries, commands }) => {
-      for (const entity of queries.withB.each()) commands.remove(entity, B)
+      for (const { count, entities } of queries.withB.each()) {
+        for (let i = 0; i < count; i++) commands.remove(entities[i]!, B)
+      }
     })
     const schedule = Game.Schedule(Add, Game.Schedule.applyDeferred(), Remove, Game.Schedule.applyDeferred())
     return { run: () => ok(world.tick(schedule)) }
@@ -227,7 +250,14 @@ export const ritmo: Library = {
     const Move = Game.System("Bench/Move", {
       queries: { all: Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } }) }
     }, ({ queries }) => {
-      queries.all.transform("position", "velocity", (p, v) => ({ x: p.x + v.x, y: p.y + v.y }))
+      for (const { count, position, velocity } of queries.all.each()) {
+        const { x: px, y: py } = position
+        const { x: vx, y: vy } = velocity
+        for (let i = 0; i < count; i++) {
+          px[i]! += vx[i]!
+          py[i]! += vy[i]!
+        }
+      }
     })
     const schedule = Game.Schedule(Move)
     return { run: () => ok(world.tick(schedule)) }

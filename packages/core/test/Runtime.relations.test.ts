@@ -101,8 +101,8 @@ describe("Runtime relationships", () => {
           const ancestors = lookup.ancestors(childId, ChildOf)
 
           resources.summary.set([
-            rootChildren.ok ? queries.hasChildren.data.children.get(rootChildren.value).length : -1,
-            childParent.ok ? queries.parents.data.parent.get(childParent.value) : -1,
+            rootChildren.ok ? rootChildren.value.data.children.get().length : -1,
+            childParent.ok ? childParent.value.data.parent.get() : -1,
             descendants.ok ? descendants.value.length : -1,
             target.ok ? target.value : -1,
             ancestors.ok ? ancestors.value.length : -1
@@ -164,7 +164,7 @@ describe("Runtime relationships", () => {
           if (rootId) {
             const root = queries.named.get(rootId)
             if (root.ok) {
-              commands.despawn(root.value)
+              commands.despawn(root.value.id)
             }
           }
         }
@@ -254,15 +254,16 @@ describe("Runtime relationships", () => {
           const betaTarget = lookup.related(betaId, Targeting)
           const alphaSources = lookup.relatedSources(alphaId, Targeting)
 
-          const optionalSummary = queries.optionalTargets.each()
-            .map((entity) => {
-              const { data } = queries.optionalTargets
-              const target = data.target.get(entity)?.toString() ?? "none"
-              const sources = data.sources.get(entity)?.length.toString() ?? "none"
-              return `${data.name.get(entity).value}:${target}:${sources}`
-            })
-            .sort()
-            .join("|")
+          const entries: Array<string> = []
+          for (const batch of queries.optionalTargets.each()) {
+            const { name, target, sources } = batch
+            for (let i = 0; i < batch.count; i++) {
+              const targetText = target[i]?.toString() ?? "none"
+              const sourcesText = sources[i]?.length.toString() ?? "none"
+              entries.push(`${name[i]!.value}:${targetText}:${sourcesText}`)
+            }
+          }
+          const optionalSummary = entries.sort().join("|")
 
           resources.summary.set([
             betaTarget.ok ? betaTarget.value : -1,
@@ -359,7 +360,7 @@ describe("Runtime relationships", () => {
             [
               children.ok ? children.value.map((child) => String(child)).join(",") : children.error._tag,
               descendants.ok ? descendants.value.map((child) => String(child)).join(",") : descendants.error._tag,
-              fromQuery.ok ? queries.hasChildren.data.children.get(fromQuery.value).map((child) => String(child)).join(",") : fromQuery.error._tag
+              fromQuery.ok ? fromQuery.value.data.children.get().map((child) => String(child)).join(",") : fromQuery.error._tag
             ].join("/")
           )
         }
@@ -440,10 +441,10 @@ describe("Runtime relationships", () => {
 
           resources.summary.set([
             children.ok
-              ? children.value.map((entity) => queries.named.data.name.get(entity).value).join(",")
+              ? children.value.map((entity) => entity.data.name.get().value).join(",")
               : children.error._tag,
             descendants.ok
-              ? descendants.value.map((entity) => queries.named.data.name.get(entity).value).join(",")
+              ? descendants.value.map((entity) => entity.data.name.get().value).join(",")
               : descendants.error._tag,
             missing.ok ? "ok" : missing.error._tag
           ].join("/"))
@@ -876,7 +877,7 @@ describe("Runtime relationships", () => {
         if (step === "despawn") {
           for (const id of [parentId!, targetId!]) {
             const entity = queries.named.get(id)
-            if (entity.ok) commands.despawn(entity.value)
+            if (entity.ok) commands.despawn(entity.value.id)
           }
         }
       }
@@ -891,7 +892,7 @@ describe("Runtime relationships", () => {
         seen = {
           children: children.ok ? children.value.join(",") : children.error._tag,
           watchers: watchers.ok ? watchers.value.join(",") : watchers.error._tag,
-          alive: queries.named.each().length
+          alive: queries.named.count()
         }
       }
     )
@@ -945,14 +946,14 @@ describe("Runtime relationships", () => {
       { queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }, commands: Game.System.commands(Game.System.despawns(Name)) },
       ({ queries, commands }) => {
         const root = queries.named.get(rootId!)
-        if (root.ok) commands.despawn(root.value)
+        if (root.ok) commands.despawn(root.value.id)
       }
     )
     const remaining = Game.System(
       "WideHierarchy/Remaining",
       { queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) } },
       ({ queries }) => {
-        left = queries.named.each().length
+        left = queries.named.count()
       }
     )
     runtime.tick(Game.Schedule(despawn, Game.Schedule.applyDeferred(), remaining))

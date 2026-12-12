@@ -30,9 +30,11 @@ const Step = Game.System("OwnedHole/Step", {
   resources: { rng: Game.System.writeResource(Rng) }
 }, ({ queries, resources }) => {
   void Random.draw(resources.rng).next()
-  for (const entity of queries.heroes.each()) {
-    void queries.heroes.data.mode.get(entity)
-    void queries.heroes.data.label.get(entity)
+  for (const { count, mode, label } of queries.heroes.each()) {
+    for (let i = 0; i < count; i++) {
+      void mode[i]
+      void label[i]
+    }
   }
 })
 const update = Game.Schedule(Advance, Step)

@@ -1,6 +1,6 @@
 import { type Checkpoint, Descriptor, type Result, Schema } from "@typeonce/ritmo"
 
-const Actor = Descriptor.TransientComponent<{ x: number, v: number }>()("Game/Actor")
+const Actor = Descriptor.TransientComponent({ x: 0, v: 0 })("Game/Actor")
 const Round = Descriptor.TransientResource<{
   tick: number
   score: number
@@ -16,11 +16,15 @@ const Game = Schema.bind(Schema.fragment({
 const rows = Game.Inspector("Game/Rows", {
   queries: { actors: Game.Query({ selection: { body: Game.Query.read(Actor) } }) }
 }, ({ queries: { actors } }) => {
-  const { body } = actors.data
-  return actors.each().map(entity => {
-    const { x, v } = body.get(entity)
-    return [Number(entity.id), x, v]
-  })
+  const result: number[][] = []
+  for (const { count, entities, body } of actors.each()) {
+    const xs = body.x
+    const vs = body.v
+    for (let i = 0; i < count; i++) {
+      result.push([Number(entities[i]!), xs[i]!, vs[i]!])
+    }
+  }
+  return result
 })
 
 const score = Game.Inspector("Game/Score", {
@@ -49,28 +53,34 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     services: { input: Game.System.service(Input) },
     commands: Game.System.commands(Game.System.spawns(Actor), Game.System.despawns(Actor))
   }, ({ queries: { actors }, resources, services, commands }) => {
-    const { body } = actors.data
     const tick = resources.round.get().tick + 1
     let { score, nextId } = resources.round.get()
     const input = services.input.snapshot()
     const digest = kind === "arena" && tick % 30 === 0
     const offset = kind === "crowd" ? input : 0
     let removed = 0
-    for (const entity of actors.each()) {
-      const id = entity.id
-      let { x, v } = body.get(entity)
-      if (kind === "arena" && (id + input + tick) % 31 === 0) v = 8 - v
-      x = (x + v + offset) % 1024
-      if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
-        score++
-        v = 8 - v
-      }
-      body.set(entity, { x, v })
-      if (digest) score += id * x + v
-      if (kind === "crowd" && (id + tick) % 16 === 0) {
-        commands.despawn(entity)
-        removed++
-        score += x
+    for (const { count, entities, body } of actors.each()) {
+      const xs = body.x
+      const vs = body.v
+      for (let i = 0; i < count; i++) {
+        const entity = entities[i]!
+        const id = Number(entity)
+        let x = xs[i]!
+        let v = vs[i]!
+        if (kind === "arena" && (id + input + tick) % 31 === 0) v = 8 - v
+        x = (x + v + offset) % 1024
+        if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
+          score++
+          v = 8 - v
+        }
+        xs[i] = x
+        vs[i] = v
+        if (digest) score += id * x + v
+        if (kind === "crowd" && (id + tick) % 16 === 0) {
+          commands.despawn(entity)
+          removed++
+          score += x
+        }
       }
     }
     for (let i = 0; i < removed; i++) commands.spawn(actor(nextId++))

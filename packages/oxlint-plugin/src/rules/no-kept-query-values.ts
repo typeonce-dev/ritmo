@@ -3,13 +3,16 @@ import type { ESTree } from "@oxlint/plugins"
 
 import { calledMethod, docsUrl, globalPath, propertyKey, propertyName } from "../internal/ast.ts"
 
-type Kind = "entity" | "data"
+type Kind = "batches" | "batch" | "column"
+type ReportKind = "batch" | "column"
 
-/** Array methods whose callback's first parameter is one entity of the array they are called on. */
+/** Array methods whose callback's first parameter is one batch of the array they are called on. */
 const callbacks = new Set(["map", "forEach", "filter", "find", "findLast", "some", "every", "flatMap"])
-/** Array methods that return one entity, or entities, of the array they are called on. */
-const picks = new Set(["find", "findLast", "at", "filter", "slice", "toSorted", "toReversed"])
-/** Array methods that return what their callback returns, for each entity. */
+/** Array methods that return one batch of the array they are called on. */
+const pickOne = new Set(["find", "findLast", "at"])
+/** Array methods that return an array of batches from the array they are called on. */
+const pickMany = new Set(["filter", "slice", "toSorted", "toReversed"])
+/** Array methods that return what their callback returns, for each batch. */
 const maps = new Set(["map", "flatMap"])
 /** Collection methods that keep their argument. */
 const keeps = new Set(["push", "unshift", "add", "set"])
@@ -66,23 +69,24 @@ const returnedBy = (fn: ESTree.Node): ReadonlyArray<ESTree.Node> => {
 const inside = (node: ESTree.Node, outer: ESTree.Node): boolean => node.range[0] >= outer.range[0] && node.range[1] <= outer.range[1]
 
 /**
- * An entity from `queries.x.each()` or the system's `queries.x.data` lives for
- * one run. Kept in `local` state or in a variable outside the system, the data
- * throws in the next run, and the entity keeps reading after it left the
- * query: keep the id, or read the values into plain rows.
+ * A batch from `queries.x.each()` and its columns (`entities`, component
+ * columns, struct field columns) point into live chunk storage for one run.
+ * Kept in `local` state or in a variable outside the system, they go stale or
+ * throw in later runs: keep entity ids (`entities[i]`) or handles, individual
+ * values (`col[i]`), or detached plain values from `queries.x.rows()`.
  */
 export default defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: "Keep an entity's id or plain values past a run, not the entity from queries.x.each() or queries.x.data.",
+      description: "Keep entity ids or plain values past a run, not batches or columns from queries.x.each().",
       url: docsUrl("no-kept-query-values")
     },
     messages: {
-      entity:
-        "`{{name}}` is an entity from a query, kept past the run: in a later run it is not checked against the query again, so a runtime without `debug` reads it after it left (`without`, `with`), and a debug runtime throws. Keep {{id}} (or store a `Game.Entity.handle(...)`) and resolve it with `queries.x.get(...)` in each run, which is fallible.",
-      data:
-        "`{{name}}` is a query's `data`, kept past the run: it throws when used in a later run. Read `queries.x.data` again in each run, or keep plain values from `queries.x.rows()`."
+      batch:
+        "`{{name}}` is a batch from `queries.x.each()`, kept past the run: its columns point into live chunk storage that changes or throws in later runs. Keep entity ids (`entities[i]`) or handles (`Game.Entity.handle(...)`) and resolve with `queries.x.get(...)`, or keep plain values from `queries.x.rows()`.",
+      column:
+        "`{{name}}` is a column from `queries.x.each()`, kept past the run: it points into live chunk storage that changes or throws in later runs. Read `queries.x.each()` again in each run, keep individual values (`col[i]`), or keep plain values from `queries.x.rows()`."
     },
     schema: []
   },
@@ -171,33 +175,70 @@ export default defineRule({
       return fallback
     }
 
-    /** `queries.x.data`, however the context was destructured. */
-    const isData = (node: ESTree.Node): boolean => {
-      const path = contextPath(node)
-      return path?.length === 3 && path[0] === "queries" && path[2] === "data"
-    }
-
     /** Marks the variables `declaration` declares under `names` (a declarator, a function's parameters). */
-    const mark = (declaration: ESTree.Node, names: ReadonlyArray<string>, kind: Kind): void => {
+    const markNames = (declaration: ESTree.Node, names: ReadonlyArray<string>, kind: Kind): void => {
+      if (names.length === 0) return
       for (const variable of context.sourceCode.getDeclaredVariables(declaration)) {
         if (names.includes(variable.name)) kinds.set(variable, kind)
       }
     }
-    /** The names a binding declares for the value itself or its elements: `entity`, or `first` and `rest` in `[first, ...rest]`. */
-    const namesIn = (pattern: ESTree.Node): ReadonlyArray<string> => {
-      if (pattern.type === "Identifier") return [pattern.name]
-      if (pattern.type === "AssignmentPattern") return namesIn(pattern.left)
-      if (pattern.type === "RestElement") return namesIn(pattern.argument)
-      if (pattern.type === "ArrayPattern") return pattern.elements.flatMap((element) => (element === null ? [] : namesIn(element)))
-      return []
+
+    /** Marks every binding introduced by `pattern` according to the `kind` of value being bound to it. */
+    const markPattern = (declaration: ESTree.Node, pattern: ESTree.Node, kind: Kind): void => {
+      if (pattern.type === "Identifier") {
+        markNames(declaration, [pattern.name], kind)
+        return
+      }
+      if (pattern.type === "AssignmentPattern") {
+        markPattern(declaration, pattern.left, kind)
+        return
+      }
+      if (pattern.type === "RestElement") {
+        markPattern(declaration, pattern.argument, kind)
+        return
+      }
+      if (pattern.type === "ArrayPattern") {
+        if (kind !== "batches") return
+        for (const element of pattern.elements) {
+          if (element === null) continue
+          if (element.type === "RestElement") markPattern(declaration, element.argument, "batches")
+          else markPattern(declaration, element, "batch")
+        }
+        return
+      }
+      if (pattern.type === "ObjectPattern") {
+        if (kind === "batch") {
+          for (const property of pattern.properties) {
+            if (property.type === "RestElement") {
+              markPattern(declaration, property.argument, "batch")
+              continue
+            }
+            if (propertyKey(property) === "count") continue
+            markPattern(declaration, property.value, "column")
+          }
+          return
+        }
+        if (kind === "column") {
+          for (const property of pattern.properties) {
+            if (property.type === "RestElement") {
+              markPattern(declaration, property.argument, "column")
+              continue
+            }
+            if (propertyKey(property) === "length") continue
+            markPattern(declaration, property.value, "column")
+          }
+        }
+      }
     }
-    /** Marks the `index`th parameter of a callback over entities as an entity. */
-    const markCallback = (callback: ESTree.Node | undefined, index: number): void => {
+
+    /** Marks the `index`th parameter of a callback over batches. */
+    const markCallback = (callback: ESTree.Node | undefined, index: number, kind: Kind): void => {
       if (callback === undefined || !isFunction(callback)) return
       const param = callback.params[index]
-      if (param !== undefined) mark(callback, namesIn(param), "entity")
+      if (param !== undefined) markPattern(callback, param, kind)
     }
-    /** What a callback over entities returns: an entity, data, or neither (`(entity) => entity.id`). */
+
+    /** What a callback over batches returns: a batch, column, or plain value. */
     const returnKind = (callback: ESTree.Node | undefined): Kind | undefined => {
       if (callback === undefined) return undefined
       for (const returned of returnedBy(callback)) {
@@ -207,35 +248,47 @@ export default defineRule({
       return undefined
     }
 
-    /** What a value is, when it is plainly one of the run's entities or data. */
+    /** What a value is, when it is plainly one of the run's batches or columns. */
     const kindOf = (expression: ESTree.Node): Kind | undefined => {
       const node = unwrap(expression)
-      if (isData(node)) return "data"
-      if (isEach(node)) return "entity"
+      if (isEach(node)) return "batches"
       if (node.type === "Identifier") return kinds.get(variableOf(node))
-      // `queries.x.each()[0]`, `.find(...)`, `.at(...)`, `.filter(...)` of entities.
-      if (node.type === "MemberExpression" && node.computed) return kindOf(node.object) === "entity" ? "entity" : undefined
+      if (node.type === "MemberExpression") {
+        const objectKind = kindOf(node.object)
+        if (objectKind === undefined) return undefined
+        if (node.computed) {
+          if (objectKind === "batches") return "batch"
+          if (objectKind === "batch") return propertyName(node) === "count" ? undefined : "column"
+          // `entities[i]`, `position[i]`, `px[i]`: a single entity id or value.
+          return undefined
+        }
+        const prop = propertyName(node)
+        if (objectKind === "batches") return undefined
+        if (objectKind === "batch") return prop === "count" ? undefined : "column"
+        return prop === "length" ? undefined : "column"
+      }
       if (node.type === "CallExpression" && node.callee.type === "MemberExpression") {
         const method = calledMethod(node) ?? ""
         // `Array.from(queries.x.each())`, or what its map returns.
         if (globalPath(context, node.callee) === "Array.from") {
           const [source, map] = node.arguments
-          if (source === undefined || source.type === "SpreadElement" || kindOf(source) !== "entity") return undefined
-          if (map === undefined) return "entity"
-          markCallback(map, 0)
+          if (source === undefined || source.type === "SpreadElement" || kindOf(source) !== "batches") return undefined
+          if (map === undefined) return "batches"
+          markCallback(map, 0, "batch")
           return returnKind(map)
         }
-        if (kindOf(node.callee.object) !== "entity") return undefined
-        if (picks.has(method)) return "entity"
-        // `.map((entity) => entity)`: whatever the callback returns for each entity.
+        if (kindOf(node.callee.object) !== "batches") return undefined
+        if (pickOne.has(method)) return "batch"
+        if (pickMany.has(method)) return "batches"
+        // `.map((batch) => batch)`: whatever the callback returns for each batch.
         if (maps.has(method)) {
-          markCallback(node.arguments[0], 0)
+          markCallback(node.arguments[0], 0, "batch")
           return returnKind(node.arguments[0])
         }
-        // `.reduce((best, entity) => ...)`: what the callback returns, or the initial value.
+        // `.reduce((best, batch) => ...)`: what the callback returns, or the initial value.
         if (method === "reduce" || method === "reduceRight") {
           const [reducer, initial] = node.arguments
-          markCallback(reducer, 1)
+          markCallback(reducer, 1, "batch")
           return returnKind(reducer) ?? (initial === undefined || initial.type === "SpreadElement" ? undefined : kindOf(initial))
         }
         return undefined
@@ -245,7 +298,7 @@ export default defineRule({
       return undefined
     }
 
-    /** The entity or data a kept value holds: itself, a field or element of a literal, or what a closure captures. */
+    /** The batch or column a kept value holds: itself, a field or element of a literal, or what a closure captures. */
     const keptIn = (expression: ESTree.Node): { readonly node: ESTree.Node; readonly kind: Kind } | undefined => {
       const node = unwrap(expression)
       const kind = kindOf(node)
@@ -266,7 +319,7 @@ export default defineRule({
         for (const scope of context.sourceCode.scopeManager.scopes) {
           if (scope.block !== node) continue
           for (const reference of scope.through) {
-            const captured = kinds.get(reference.resolved) ?? (isData(reference.identifier) ? "data" : undefined)
+            const captured = kinds.get(reference.resolved)
             if (captured !== undefined) return { node: reference.identifier, kind: captured }
           }
         }
@@ -275,9 +328,8 @@ export default defineRule({
     }
 
     const report = (found: { readonly node: ESTree.Node; readonly kind: Kind }): void => {
-      const name = text(found.node)
-      const id = found.node.type === "Identifier" ? `\`${name}.id\`` : "its `id`"
-      context.report({ node: found.node, messageId: found.kind, data: found.kind === "entity" ? { name, id } : { name } })
+      const messageId: ReportKind = found.kind === "column" ? "column" : "batch"
+      context.report({ node: found.node, messageId, data: { name: text(found.node) } })
     }
 
     /** Whether an expression is the system's `local` state (`whole`), or a part of it (`local.x`, `targets` after `const { targets } = local`). */
@@ -304,17 +356,17 @@ export default defineRule({
     return {
       VariableDeclarator(node) {
         if (node.init === null || node.init === undefined) return
-        // `const [first] = queries.x.each()`
+        // `const [first] = queries.x.each()`, `const { position } = batch`, `const { x } = position`
         const kind = kindOf(node.init)
-        if (kind !== undefined) mark(node, namesIn(node.id), kind)
+        if (kind !== undefined) markPattern(node, node.id, kind)
       },
       ForOfStatement(node) {
-        if (kindOf(node.right) === "entity" && node.left.type === "VariableDeclaration") {
-          for (const declaration of node.left.declarations) mark(declaration, namesIn(declaration.id), "entity")
+        if (kindOf(node.right) === "batches" && node.left.type === "VariableDeclaration") {
+          for (const declaration of node.left.declarations) markPattern(declaration, declaration.id, "batch")
         }
       },
       CallExpression(node) {
-        // `Object.assign(local, { target: entity })`
+        // `Object.assign(local, { target: batch })`
         if (globalPath(context, node.callee) === "Object.assign") {
           const [target, ...sources] = node.arguments
           if (target === undefined || target.type === "SpreadElement" || !(isLocal(target, true) || outlivesRun(target, node))) return
@@ -326,16 +378,16 @@ export default defineRule({
         }
         const method = calledMethod(node)
         if (method === undefined || node.callee.type !== "MemberExpression") return
-        // `queries.x.each().map((entity) => ...)`
-        if (callbacks.has(method) && kindOf(node.callee.object) === "entity") {
-          markCallback(node.arguments[0], 0)
+        // `queries.x.each().map((batch) => ...)`
+        if (callbacks.has(method) && kindOf(node.callee.object) === "batches") {
+          markCallback(node.arguments[0], 0, "batch")
           return
         }
-        if ((method === "reduce" || method === "reduceRight") && kindOf(node.callee.object) === "entity") {
-          markCallback(node.arguments[0], 1)
+        if ((method === "reduce" || method === "reduceRight") && kindOf(node.callee.object) === "batches") {
+          markCallback(node.arguments[0], 1, "batch")
           return
         }
-        // `local.targets.push(entity)`, `local.byId.set(id, entity)`
+        // `local.targets.push(batch)`, `local.byId.set(id, position)`
         if (keeps.has(method) && outlivesRun(node.callee.object, node)) {
           for (const argument of node.arguments) {
             const found = argument.type === "SpreadElement" ? undefined : keptIn(argument)

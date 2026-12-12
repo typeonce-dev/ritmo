@@ -2,12 +2,12 @@ import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type { SpawnedId } from "@typeonce/ritmo/Command"
 import type { EntityId } from "@typeonce/ritmo/Entity"
-import type { OptionalSlot, Query } from "@typeonce/ritmo/Query"
+import type { Query, QueryMatch, ReadCell, ReadonlyColumn } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Cells/Position")
 const Tags = Descriptor.TransientComponent<{ readonly names: Array<string> }>()("Cells/Tags")
-const Health = Descriptor.TransientComponent<number>()("Cells/Health")
+const Health = Descriptor.TransientComponent(0)("Cells/Health")
 const Safe = Descriptor.ConstructedComponent(Codecs.safeVector)("Cells/Safe")
 const Label = Descriptor.ConstructedComponent(Codecs.string)("Cells/Label")
 const Frozen = Descriptor.Tag("Cells/Frozen")
@@ -18,60 +18,95 @@ const OtherRoot = Schema.defineRoot("Cells/Other")
 const Other = Schema.bind(Schema.fragment({ components: { Health } }), OtherRoot)
 
 describe("query slots", () => {
-  it("read slots return deeply readonly values and cannot write", () => {
+  it("read columns return deeply readonly values and cannot write", () => {
     Game.System("Cells/Read", {
       queries: { items: Game.Query({ selection: { position: Game.Query.read(Position), tags: Game.Query.read(Tags) } }) }
     }, ({ queries }) => {
-      const { data } = queries.items
-      for (const entity of queries.items.each()) {
-        expect(data.position.get(entity)).type.toBe<{ readonly x: number; readonly y: number }>()
-        expect(data.tags.get(entity)).type.toBe<{ readonly names: ReadonlyArray<string> }>()
-        expect(data.position).type.not.toHaveProperty("set")
-        // @ts-expect-error Cannot assign to 'x' because it is a read-only property
-        data.position.get(entity).x = 1
-        // @ts-expect-error Property 'push' does not exist on type 'readonly string[]'
-        data.tags.get(entity).names.push("a")
+      for (const { count, position, tags } of queries.items.each()) {
+        for (let i = 0; i < count; i++) {
+          expect(position[i]!).type.toBe<{ readonly x: number; readonly y: number }>()
+          expect(tags[i]!).type.toBe<{ readonly names: ReadonlyArray<string> }>()
+          // @ts-expect-error Index signature in type 'ReadonlyColumn<{ readonly x: number; readonly y: number; }>' only permits reading.
+          position[i] = { x: 1, y: 2 }
+          // @ts-expect-error Cannot assign to 'x' because it is a read-only property
+          position[i]!.x = 1
+          // @ts-expect-error Property 'push' does not exist on type 'readonly string[]'
+          tags[i]!.names.push("a")
+        }
+      }
+      const one = queries.items.single()
+      if (one.ok) {
+        expect(one.value.data.position).type.not.toHaveProperty("set")
       }
     })
   })
 
-  it("write slots take the component's value; constructed ones also validate raw input", () => {
+  it("write columns and cells take the component's value; constructed ones also validate raw input", () => {
     Game.System("Cells/Write", {
       queries: {
         items: Game.Query({ selection: { health: Game.Query.write(Health), safe: Game.Query.write(Safe), label: Game.Query.write(Label) } })
       }
     }, ({ queries }) => {
-      const { data } = queries.items
-      for (const entity of queries.items.each()) {
-        expect(data.health.set).type.toBeCallableWith(entity, 3)
-        expect(data.health.set).type.not.toBeCallableWith(entity, "3")
-        expect(data.health.update).type.toBeCallableWith(entity, (health: number) => health + 1)
+      for (const { count, entities, health, safe } of queries.items.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          health[i] = 3
+          // @ts-expect-error Type 'string' is not assignable to type 'number'
+          health[i] = "3"
+          expect(queries.items.setRaw(entity, "safe", { x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+          // A plain object is not a validated (branded) vector: go through setRaw.
+          // @ts-expect-error Property '__publicBrand' is missing
+          safe[i] = { x: 1, y: 2 }
+          expect(queries.items.setRaw(entity, "label", "name")).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+          // @ts-expect-error Argument of type 'number' is not assignable to parameter of type 'string'
+          queries.items.setRaw(entity, "label", 1)
+          // Non-constructed slot is rejected by setRaw.
+          // @ts-expect-error Argument of type '"health"' is not assignable to parameter of type 'ConstructedWriteSlotName<
+          queries.items.setRaw(entity, "health", 3)
+        }
+      }
+      const one = queries.items.single()
+      if (one.ok) {
+        const { data } = one.value
+        expect(data.health.set).type.toBeCallableWith(3)
+        expect(data.health.set).type.not.toBeCallableWith("3")
+        expect(data.health.update).type.toBeCallableWith((health: number) => health + 1)
         expect(data.health).type.not.toHaveProperty("setRaw")
-        expect(data.safe.setRaw(entity, { x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
-        // A plain object is not a validated (branded) vector: go through setRaw.
-        expect(data.safe.set).type.not.toBeCallableWith(entity, { x: 1, y: 2 })
-        expect(data.label.setRaw).type.toBeCallableWith(entity, "name")
-        expect(data.label.setRaw).type.not.toBeCallableWith(entity, 1)
+        expect(data.safe.setRaw({ x: 1, y: 2 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        expect(data.safe.set).type.not.toBeCallableWith({ x: 1, y: 2 })
+        expect(data.label.setRaw).type.toBeCallableWith("name")
+        expect(data.label.setRaw).type.not.toBeCallableWith(1)
       }
     })
   })
 
-  it("optional slots read a value or undefined, which must be narrowed", () => {
+  it("optional columns and cells may be undefined and must be narrowed", () => {
     Game.System("Cells/Optional", {
       queries: { items: Game.Query({ selection: { health: Game.Query.optional(Health) } }) }
     }, ({ queries }) => {
-      const { data } = queries.items
-      for (const entity of queries.items.each()) {
-        expect(data.health).type.toBe<OptionalSlot<number>>()
-        expect(data.health.get(entity)).type.toBe<number | undefined>()
-        // @ts-expect-error Object is possibly 'undefined'
-        data.health.get(entity).toFixed()
-        expect(data.health).type.not.toHaveProperty("set")
+      for (const { count, health } of queries.items.each()) {
+        expect(health).type.toBe<ReadonlyColumn<number> | undefined>()
+        // @ts-expect-error 'health' is possibly 'undefined'
+        health[0]
+        if (health !== undefined) {
+          for (let i = 0; i < count; i++) {
+            expect(health[i]!).type.toBe<number>()
+          }
+        }
+      }
+      const one = queries.items.single()
+      if (one.ok) {
+        expect(one.value.data.health).type.toBe<ReadCell<number> | undefined>()
+        // @ts-expect-error 'one.value.data.health' is possibly 'undefined'
+        one.value.data.health.get()
+        if (one.value.data.health !== undefined) {
+          expect(one.value.data.health).type.not.toHaveProperty("set")
+        }
       }
     })
   })
 
-  it("relation slots read ids; optional ones read undefined while the entity lacks the relation", () => {
+  it("relation columns read ids; optional ones read undefined while the entity lacks the relation", () => {
     const { relation: ChildOf } = Descriptor.Hierarchy("Cells/ChildOf", "Cells/Children")
     const Linked = Schema.bind(Schema.fragment({ components: { Health }, relations: { ChildOf } }), Root)
     Linked.System("Cells/OptionalRelation", {
@@ -80,33 +115,33 @@ describe("query slots", () => {
         parented: Linked.Query({ selection: { parent: Linked.Query.readRelation(ChildOf), health: Linked.Query.read(Health) } })
       }
     }, ({ queries }) => {
-      const { data } = queries.items
-      for (const entity of queries.items.each()) {
-        expect(data.parent).type.toBe<OptionalSlot<EntityId<typeof Linked.schema, typeof Root>>>()
-        expect(data.children).type.toBe<OptionalSlot<ReadonlyArray<EntityId<typeof Linked.schema, typeof Root>>>>()
-        expect(data.parent.get(entity)).type.toBe<EntityId<typeof Linked.schema, typeof Root> | undefined>()
-        // A required relation slot needs an entity whose query proves the relation.
-        expect(queries.parented.data.parent.get).type.not.toBeCallableWith(entity)
+      for (const { count, parent, children } of queries.items.each()) {
+        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Linked.schema, typeof Root> | undefined>>()
+        expect(children).type.toBe<ReadonlyColumn<ReadonlyArray<EntityId<typeof Linked.schema, typeof Root>> | undefined>>()
+        for (let i = 0; i < count; i++) {
+          expect(parent[i]).type.toBe<EntityId<typeof Linked.schema, typeof Root> | undefined>()
+        }
       }
-      for (const entity of queries.parented.each()) {
-        expect(queries.parented.data.parent.get(entity)).type.toBe<EntityId<typeof Linked.schema, typeof Root>>()
+      for (const { count, parent } of queries.parented.each()) {
+        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Linked.schema, typeof Root>>>()
+        for (let i = 0; i < count; i++) {
+          expect(parent[i]!).type.toBe<EntityId<typeof Linked.schema, typeof Root>>()
+        }
       }
     })
   })
 
   it("filters add no slots, and slots must be declared", () => {
+    const Items = Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Frozen], without: [Position] })
     Game.System("Cells/Filters", {
-      queries: {
-        items: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Frozen], without: [Position] })
-      }
+      queries: { items: Items }
     }, ({ queries }) => {
-      const { data } = queries.items
-      for (const entity of queries.items.each()) {
-        expect(data).type.not.toHaveProperty("frozen")
-        expect(data).type.not.toHaveProperty("position")
-        expect(entity.id).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+      for (const batch of queries.items.each()) {
+        expect(batch).type.not.toHaveProperty("frozen")
+        expect(batch).type.not.toHaveProperty("position")
+        expect(batch.entities[0]!).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
       }
-      expect(queries.items.single()).type.toBe<Result.Result<(typeof queries.items.each extends () => ReadonlyArray<infer M> ? M : never), Query.SingleError>>()
+      expect(queries.items.single()).type.toBe<Result.Result<QueryMatch<typeof Game.schema, typeof Items>, Query.SingleError>>()
     })
   })
 
@@ -139,7 +174,7 @@ describe("commands", () => {
 })
 
 describe("writes take what reads return", () => {
-  it("writes a value read from another cell back without a copy", () => {
+  it("writes a value read from another column or cell back without a copy", () => {
     const Bag = Descriptor.TransientComponent<{ items: Array<number> }>()("Cells/Bag")
     const Hit = Descriptor.Event<{ amount: number }>()("Cells/Hit")
     const Game = Schema.bind(Schema.fragment({ components: { Bag }, events: { Hit } }), Root)
@@ -149,18 +184,24 @@ describe("writes take what reads return", () => {
       events: { read: Game.System.readEvent(Hit), write: Game.System.writeEvent(Hit) },
       commands: Game.System.commands(Game.System.spawns(Bag))
     }, ({ queries, events, commands }) => {
-      const [first, second] = queries.bags.each()
-      if (first === undefined || second === undefined) return
-      const { data } = queries.bags
-      const read = data.bag.get(first)
-      expect(read).type.toBe<{ readonly items: ReadonlyArray<number> }>()
-      data.bag.set(second, read)
-      data.bag.update(second, (current) => current)
-      commands.spawn(Game.Command.spawn([Bag, read]))
-      commands.spawn(Game.Command.spawn([Bag, read]))
+      const [batch] = queries.bags.each()
+      if (batch !== undefined && batch.count >= 2) {
+        const read = batch.bag[0]!
+        expect(read).type.toBe<{ readonly items: ReadonlyArray<number> }>()
+        batch.bag[1] = read
+        commands.spawn(Game.Command.spawn([Bag, read]))
+        // @ts-expect-error Type 'string' is not assignable to type 'number'
+        batch.bag[1] = { items: ["a"] }
+      }
+      const single = queries.bags.single()
+      if (single.ok) {
+        const read = single.value.data.bag.get()
+        single.value.data.bag.set(read)
+        single.value.data.bag.update((current) => current)
+        // @ts-expect-error Type 'string' is not assignable to type 'number'
+        single.value.data.bag.set({ items: ["a"] })
+      }
       for (const hit of events.read.all()) events.write.emit(hit)
-      // @ts-expect-error Type 'string' is not assignable to type 'number'
-      data.bag.set(second, { items: ["a"] })
     })
   })
 })

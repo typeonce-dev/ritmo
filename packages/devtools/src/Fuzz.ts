@@ -39,7 +39,12 @@
  * declare const make: (playback: Replay.Playback) => Replay.Target<typeof Game.schema, typeof Root, { readonly setup: typeof setup; readonly update: typeof update }>
  * const InsideArena = Invariant.fromInspector(Game.Inspector("inside arena", {
  *   queries: { bodies: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
- * }, ({ queries }) => queries.bodies.each().some((entity) => queries.bodies.data.position.get(entity).x < 0) ? "left the arena" : undefined))
+ * }, ({ queries }) => {
+ *   for (const { count, position } of queries.bodies.each()) {
+ *     for (let i = 0; i < count; i++) if (position[i]!.x < 0) return "left the arena"
+ *   }
+ *   return undefined
+ * }))
  * declare const sink: Replay.Sink
  * // ---cut---
  * const Move = Fuzz.input(Input, {

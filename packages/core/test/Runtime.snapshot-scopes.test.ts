@@ -15,7 +15,13 @@ type Runtime = ReturnType<typeof makeRuntime>
 
 const Names = Game.Inspector("SnapshotScopes/Names", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }
-}, ({ queries }) => queries.named.each().map((entity) => queries.named.data.name.get(entity)).sort())
+}, ({ queries }) => {
+  const out: Array<string> = []
+  for (const batch of queries.named.each()) {
+    for (let i = 0; i < batch.count; i++) out.push(batch.name[i]!)
+  }
+  return out.sort()
+})
 
 const despawn = (runtime: Runtime, scope: typeof Level | typeof Menu) =>
   runtime.tick(Game.Schedule(Game.System("SnapshotScopes/Despawn", { commands: Game.System.commands(Game.System.despawnsScope(Level), Game.System.despawnsScope(Menu)) }, ({ commands }) => {

@@ -1,6 +1,6 @@
 import { type Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
 
-const Actor = Descriptor.TransientComponent<{ x: number, v: number }>()("Game/Actor")
+const Actor = Descriptor.TransientComponent({ x: 0, v: 0 })("Game/Actor")
 const Progress = Descriptor.TransientResource<{
   tick: number
   score: number
@@ -16,11 +16,14 @@ const Game = Schema.bind(Schema.fragment({
 const Rows = Game.Inspector("Game/Rows", {
   queries: { actors: Game.Query({ selection: { actor: Game.Query.read(Actor) } }) }
 }, ({ queries: { actors } }) => {
-  const { actor } = actors.data
-  return actors.each().map(entity => {
-    const { x, v } = actor.get(entity)
-    return [entity.id, x, v]
-  })
+  const out: number[][] = []
+  for (const { count, entities, actor } of actors.each()) {
+    const { x, v } = actor
+    for (let i = 0; i < count; i++) {
+      out.push([entities[i]!, x[i]!, v[i]!])
+    }
+  }
+  return out
 })
 
 const Score = Game.Inspector("Game/Score", {
@@ -48,25 +51,29 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     const input = services.input.snapshot()
     const drift = kind === "crowd" ? input : 0
     const digest = kind === "arena" && tick % 30 === 0
-    const { actor } = actors.data
     let removed = 0
-    for (const entity of actors.each()) {
-      const { id } = entity
-      let { x, v } = actor.get(entity)
-      if (kind === "arena" && (id + input + tick) % 31 === 0) v = 8 - v
-      x = (x + v + drift) % 1024
-      if (kind === "crowd" && (id + tick) % 16 === 0) {
-        score += x
-        commands.despawn(entity)
-        removed++
-        continue
+    for (const { count, entities, actor } of actors.each()) {
+      const { x: xs, v: vs } = actor
+      for (let i = 0; i < count; i++) {
+        const entity = entities[i]!
+        let x = xs[i]!
+        let v = vs[i]!
+        if (kind === "arena" && (entity + input + tick) % 31 === 0) v = 8 - v
+        x = (x + v + drift) % 1024
+        if (kind === "crowd" && (entity + tick) % 16 === 0) {
+          score += x
+          commands.despawn(entity)
+          removed++
+          continue
+        }
+        if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
+          score++
+          v = 8 - v
+        }
+        if (digest) score += entity * x + v
+        xs[i] = x
+        vs[i] = v
       }
-      if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
-        score++
-        v = 8 - v
-      }
-      if (digest) score += id * x + v
-      actor.set(entity, { x, v })
     }
     for (let i = 0; i < removed; i++) commands.spawn(draft(nextId++))
     resources.progress.set({ tick, score, nextId })

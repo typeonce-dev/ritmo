@@ -2,7 +2,7 @@ import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import * as Query from "@typeonce/ritmo/Query"
 import * as System from "@typeonce/ritmo/System"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryBatch } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
 // The unbound functions under test are internal: the public modules export their types only.
@@ -69,8 +69,8 @@ describe("System", () => {
       },
       ({ queries, resources, events, services }) =>
         {
-          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryEntity<typeof schema, typeof query>>>()
-          expect(queries.moving.data).type.toBe<QueryData<typeof query>>()
+          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof schema, typeof query>>>()
+          expect(queries.moving.count()).type.toBe<number>()
 
           expect(resources.time.get()).type.toBe<number>()
           expect(resources.phase.get()).type.toBe<"Running" | "Paused">()
@@ -137,8 +137,8 @@ describe("System", () => {
       },
       ({ queries, resources, services }) =>
         {
-          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryEntity<typeof schema, typeof query>>>()
-          expect(queries.moving.data).type.toBe<QueryData<typeof query>>()
+          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof schema, typeof query>>>()
+          expect(queries.moving.count()).type.toBe<number>()
 
           expect(resources.time.get()).type.toBe<number>()
           expect(resources.viewport.setRaw({ width: 320, height: 180 })).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()

@@ -21,8 +21,9 @@ const Kill = Game.System("Game/Kill", {
   queries: { named: Named },
   commands: Game.System.commands(Game.System.despawns(Name))
 }, ({ queries, commands }) => {
-  const { data } = queries.named
-  for (const entity of queries.named.each()) if (data.name.get(entity) === "target") commands.despawn(entity)
+  for (const { count, entities, name } of queries.named.each()) {
+    for (let i = 0; i < count; i++) if (name[i] === "target") commands.despawn(entities[i]!)
+  }
 })
 const DropTargets = Game.System("Game/DropTargets", {
   droppedRelations: { lost: Game.System.readDroppedRelations(Targeting) }

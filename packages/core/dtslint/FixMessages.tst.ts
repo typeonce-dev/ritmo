@@ -7,7 +7,7 @@ import { describe, expect, it } from "tstyche"
 // Each failing call sits next to the call that fixes it.
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Fix/Position")
-const Health = Descriptor.TransientComponent<number>()("Fix/Health")
+const Health = Descriptor.TransientComponent(0)("Fix/Health")
 const Score = Descriptor.TransientResource<number>()("Fix/Score")
 const Lives = Descriptor.TransientResource<number>()("Fix/Lives")
 const Audio = Descriptor.Service<{ readonly play: (sound: string) => void }>()("Fix/Audio")
@@ -94,15 +94,18 @@ describe("inspectors", () => {
   })
 })
 
-describe("query slots", () => {
-  it("name the component the entity's query does not prove", () => {
-    const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
-    const Healths = Game.Query({ selection: { health: Game.Query.read(Health) } })
-    Game.System("Fix/OtherQuery", { queries: { positions: Positions, healths: Healths } }, ({ queries }) => {
-      for (const entity of queries.healths.each()) {
-        queries.healths.data.health.get(entity)
-        // @ts-expect-error Property '"proves component Fix/Position"' is missing
-        queries.positions.data.position.get(entity)
+describe("query selections", () => {
+  it("reject reserved batch keys count and entities, naming the fix", () => {
+    Game.Query({
+      selection: {
+        // @ts-expect-error \"count\" is reserved on query batches: choose another selection slot name
+        count: Game.Query.read(Health)
+      }
+    })
+    Game.Query({
+      selection: {
+        // @ts-expect-error \"entities\" is reserved on query batches: choose another selection slot name
+        entities: Game.Query.read(Position)
       }
     })
   })
@@ -119,38 +122,47 @@ describe("schema fragments", () => {
 })
 
 describe("value descriptors", () => {
-  it("take the name in the second call", () => {
-    expect(Descriptor.TransientComponent<number>()("Fix/Name").name).type.toBe<"Fix/Name">()
+  it("take the name in the second call, and 0 for numeric transient components", () => {
+    expect(Descriptor.TransientComponent(0)("Fix/Name").name).type.toBe<"Fix/Name">()
+    expect(Descriptor.TransientComponent<string>()("Fix/Text").name).type.toBe<"Fix/Text">()
+    // @ts-expect-error pass 0 for a numeric transient component
+    Descriptor.TransientComponent<number>()("Fix/Numeric")
     // @ts-expect-error the name goes in the second call: Descriptor.TransientComponent<Value>()(name)
-    Descriptor.TransientComponent<number>("Fix/Name")
+    Descriptor.TransientComponent<string>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.TransientResource<Value>()(name)
     Descriptor.TransientResource<number>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.Event<Value>()(name)
     Descriptor.Event<number>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.Service<Value>()(name)
     Descriptor.Service<number>("Fix/Name")
-    // @ts-expect-error the name goes in the second call: Descriptor.TransientComponent<Value>()(name)
-    Descriptor.TransientComponent<number>("Fix/Name")
-    // @ts-expect-error the name goes in the second call: Descriptor.TransientResource<Value>()(name)
-    Descriptor.TransientResource<number>("Fix/Name")
   })
 })
 
 describe("ids", () => {
-  it("go where an id is wanted, not the entity", () => {
+  it("take batch entities directly, and reject QueryMatch objects where an id is wanted", () => {
     const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
     const relates = Game.System.commands(Game.System.relates(ChildOf.relation))
     Game.System("Fix/Ids", { queries: { positions: Positions }, commands: relates }, ({ queries, commands, lookup }) => {
-      for (const entity of queries.positions.each()) {
-        queries.positions.get(entity.id)
-        // @ts-expect-error this takes an entity id, not an entity: pass entity.id
-        queries.positions.get(entity)
-        lookup.related(entity.id, ChildOf.relation)
-        // @ts-expect-error this takes an entity id, not an entity: pass entity.id
-        lookup.related(entity, ChildOf.relation)
-        commands.relate(entity.id, ChildOf.relation, entity.id)
-        // @ts-expect-error this takes an entity id, not an entity: pass entity.id
-        commands.relate(entity, ChildOf.relation, entity.id)
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          queries.positions.get(entity)
+          lookup.related(entity, ChildOf.relation)
+          commands.relate(entity, ChildOf.relation, entity)
+        }
+      }
+      const one = queries.positions.single()
+      if (one.ok) {
+        const match = one.value
+        queries.positions.get(match.id)
+        // @ts-expect-error pass match.id
+        queries.positions.get(match)
+        lookup.related(match.id, ChildOf.relation)
+        // @ts-expect-error pass match.id
+        lookup.related(match, ChildOf.relation)
+        commands.relate(match.id, ChildOf.relation, match.id)
+        // @ts-expect-error pass match.id
+        commands.relate(match, ChildOf.relation, match.id)
       }
     })
   })

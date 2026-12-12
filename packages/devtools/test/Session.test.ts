@@ -6,7 +6,7 @@ import * as Codecs from "../../core/test/codecs.ts"
 const hostClock = HostClock.test()
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Dev/Position")
-const Health = Descriptor.TransientComponent<number>()("Dev/Health")
+const Health = Descriptor.TransientComponent(0)("Dev/Health")
 const Score = Descriptor.TransientResource<number>()("Dev/Score")
 const Hit = Descriptor.Event<number>()("Dev/Hit")
 const Root = Schema.defineRoot("Dev")
@@ -24,8 +24,9 @@ const Spawn = Game.System("Dev/Spawn", { commands: Game.System.commands(Game.Sys
   commands.spawn(Game.Command.spawn([Position, { x: 0 }], [Health, 3]))
 })
 const Move = Game.System("Dev/Move", { queries: { movers: Movers } }, ({ queries }) => {
-  const { data } = queries.movers
-  for (const entity of queries.movers.each()) data.position.update(entity, (position) => ({ x: position.x + 1 }))
+  for (const { count, position } of queries.movers.each()) {
+    for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 1 }
+  }
 })
 const Idle = Game.System("Dev/Idle", { resources: { score: Game.System.writeResource(Score) } }, ({ resources }) => {
   resources.score.set(resources.score.get())
@@ -34,10 +35,11 @@ const Damage = Game.System("Dev/Damage", {
   queries: { healthy: Healthy },
   events: { hit: Game.System.writeEvent(Hit) }
 }, ({ queries, events }) => {
-  const { data } = queries.healthy
-  for (const entity of queries.healthy.each()) {
-    data.health.update(entity, (health) => health - 1)
-    events.hit.emit(1)
+  for (const { count, health } of queries.healthy.each()) {
+    for (let i = 0; i < count; i++) {
+      health[i] = health[i]! - 1
+      events.hit.emit(1)
+    }
   }
 })
 const ReadHitsWhenPaused = Game.System("Dev/ReadHitsWhenPaused", {
@@ -52,7 +54,7 @@ const Play = Game.System("Dev/Play", { nextMachines: { flow: Game.System.nextSta
 const NearOrigin = Invariant.fromInspector(Game.Inspector("near origin", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
 }, ({ queries }) => {
-  const far = queries.movers.each().map((entity) => queries.movers.data.position.get(entity).x).find((x) => x > 2)
+  const far = queries.movers.rows().map((row) => row.values.position.x).find((x) => x > 2)
   return far === undefined ? undefined : `x=${far}`
 }))
 
@@ -148,8 +150,7 @@ describe("Session", () => {
     const FirstMover = Invariant.fromInspector(Game.Inspector("first mover", {
       queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
     }, ({ queries }): string | undefined => {
-      const first = queries.movers.each()[0]
-      if (first === undefined) throw new Error("no mover")
+      if (queries.movers.count() === 0) throw new Error("no mover")
       return undefined
     }))
     const session = Session.make(makeRuntime(), { hostClock, schedules: { setup, update }, invariants: [FirstMover] })
@@ -396,8 +397,9 @@ describe("Session risk checks", () => {
       resources: { total: RiskGame.System.writeResource(Total) },
       events: { blast: RiskGame.System.writeEvent(Blast) }
     }, ({ queries, resources, events }) => {
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) data.velocity.set(entity, { x: 0 / 0 })
+      for (const { count, velocity } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) velocity[i] = { x: 0 / 0 }
+      }
       resources.total.set({ sum: 1 / 0 })
       events.blast.emit({ force: Number.NaN })
     })
@@ -427,10 +429,11 @@ describe("Session risk checks", () => {
       queries: { healthy: RangeGame.Query({ selection: { health: RangeGame.Query.write(Health) } }) },
       resources: { tuning: RangeGame.System.writeResource(Tuning) }
     }, ({ queries, resources }) => {
-      const { data } = queries.healthy
-      for (const entity of queries.healthy.each()) {
-        const health = data.health.get(entity)
-        if (health.name === "hero") data.health.set(entity, { ...health, hp: health.hp + heal })
+      for (const { count, health } of queries.healthy.each()) {
+        for (let i = 0; i < count; i++) {
+          const current = health[i]!
+          if (current.name === "hero") health[i] = { ...current, hp: current.hp + heal }
+        }
       }
       resources.tuning.set({ speed: 200 + heal })
     })
@@ -472,11 +475,12 @@ describe("Session risk checks", () => {
       queries: { shots: RiskGame.Query({ selection: { shot: RiskGame.Query.write(Shot) } }) },
       commands: RiskGame.System.commands(RiskGame.System.despawns(Shot))
     }, ({ queries, commands }) => {
-      const { data } = queries.shots
-      for (const entity of queries.shots.each()) {
-        const speed = data.shot.get(entity).speed + 1
-        if (speed > 20) commands.despawn(entity)
-        else data.shot.set(entity, { speed })
+      for (const { count, entities, shot } of queries.shots.each()) {
+        for (let i = 0; i < count; i++) {
+          const speed = shot[i]!.speed + 1
+          if (speed > 20) commands.despawn(entities[i]!)
+          else shot[i] = { speed }
+        }
       }
     })
     const bounded = makeRiskSession(RiskGame.Schedule(Fire, Expire, RiskGame.Schedule.applyDeferred()))

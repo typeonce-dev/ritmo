@@ -90,10 +90,12 @@ export const Move = Game.System("Game/Move", {
   resources: { time: Game.System.readResource(Time) }
 }, ({ queries, resources }) => {
   const { dt } = resources.time.get()
-  const { data } = queries.moving
-  for (const entity of queries.moving.each()) {
-    const velocity = data.velocity.get(entity)
-    data.position.update(entity, (position) => ({ x: position.x + velocity.x * dt, y: position.y + velocity.y * dt }))
+  for (const { count, position, velocity } of queries.moving.each()) {
+    for (let i = 0; i < count; i++) {
+      const p = position[i]!
+      const v = velocity[i]!
+      position[i] = { x: p.x + v.x * dt, y: p.y + v.y * dt }
+    }
   }
 })
 

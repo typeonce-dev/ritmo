@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { number as finiteNumber, struct } from "./codecs.ts"
@@ -75,7 +74,7 @@ const Pads = {
   P24: Descriptor.Tag("Model/P24"), P25: Descriptor.Tag("Model/P25"), P26: Descriptor.Tag("Model/P26"), P27: Descriptor.Tag("Model/P27"),
   P28: Descriptor.Tag("Model/P28"), P29: Descriptor.Tag("Model/P29"), P30: Descriptor.Tag("Model/P30"), P31: Descriptor.Tag("Model/P31")
 }
-const High = Descriptor.TransientComponent<number>()("Model/High")
+const High = Descriptor.TransientComponent(0)("Model/High")
 const HighExcl = Descriptor.Tag("Model/HighExcl")
 const Root = Schema.defineRoot("Model")
 const Game = Schema.bind(
@@ -214,24 +213,87 @@ const access = {
   )
 }
 
-const LeftValues = Game.Inspector("Model/LeftValues", { queries: { q: ReadLeft } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.x.get(e)] as const))
-const RightValues = Game.Inspector("Model/RightValues", { queries: { q: ReadRight } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.x.get(e)] as const))
-const WideValues = Game.Inspector("Model/WideValues", { queries: { q: ReadWide } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
-const OptWideValues = Game.Inspector("Model/OptWideValues", { queries: { q: OptWide } }, ({ queries }) =>
-  queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.v.has(e), value: queries.q.data.v.get(e) })))
-const OptRecValues = Game.Inspector("Model/OptRecValues", { queries: { q: ReadOptRec } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
-const PlainCValues = Game.Inspector("Model/PlainCValues", { queries: { q: ReadPlainC } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.v.get(e)] as const))
-const HighValuesA = Game.Inspector("Model/HighValuesA", { queries: { q: ReadHigh } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.h.get(e)] as const))
-const HighValuesB = Game.Inspector("Model/HighValuesB", { queries: { q: ReadHighShared } }, ({ queries }) =>
-  queries.q.each().map((e) => [e.id, queries.q.data.h.get(e)] as const))
-const OptionalCell = Game.Inspector("Model/Optional", { queries: { q: Everyone } }, ({ queries }) =>
-  queries.q.each().map((e) => ({ id: e.id, has: queries.q.data.x.has(e), value: queries.q.data.x.get(e) })))
+const collectIds = (batches: ReadonlyArray<{ readonly count: number; readonly entities: { readonly [i: number]: Id } }>): Array<Id> => {
+  const out: Array<Id> = []
+  for (const batch of batches) {
+    const { entities } = batch
+    for (let i = 0; i < batch.count; i++) out.push(entities[i]!)
+  }
+  return out
+}
+
+const LeftValues = Game.Inspector("Model/LeftValues", { queries: { q: ReadLeft } }, ({ queries }) => {
+  const out: Array<readonly [Id, CellValue]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, x } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, x[i]!] as const)
+  }
+  return out
+})
+const RightValues = Game.Inspector("Model/RightValues", { queries: { q: ReadRight } }, ({ queries }) => {
+  const out: Array<readonly [Id, CellValue]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, x } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, x[i]!] as const)
+  }
+  return out
+})
+const WideValues = Game.Inspector("Model/WideValues", { queries: { q: ReadWide } }, ({ queries }) => {
+  const out: Array<readonly [Id, WideVecValue]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, v } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, v[i]!] as const)
+  }
+  return out
+})
+const OptWideValues = Game.Inspector("Model/OptWideValues", { queries: { q: OptWide } }, ({ queries }) => {
+  const out: Array<{ readonly id: Id; readonly has: boolean; readonly value: WideVecValue | undefined }> = []
+  for (const batch of queries.q.each()) {
+    const { entities, v } = batch
+    for (let i = 0; i < batch.count; i++) out.push({ id: entities[i]!, has: v !== undefined, value: v?.[i] })
+  }
+  return out
+})
+const OptRecValues = Game.Inspector("Model/OptRecValues", { queries: { q: ReadOptRec } }, ({ queries }) => {
+  const out: Array<readonly [Id, OptRecValue]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, v } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, v[i]!] as const)
+  }
+  return out
+})
+const PlainCValues = Game.Inspector("Model/PlainCValues", { queries: { q: ReadPlainC } }, ({ queries }) => {
+  const out: Array<readonly [Id, XYValue]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, v } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, v[i]!] as const)
+  }
+  return out
+})
+const HighValuesA = Game.Inspector("Model/HighValuesA", { queries: { q: ReadHigh } }, ({ queries }) => {
+  const out: Array<readonly [Id, number]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, h } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, h[i]!] as const)
+  }
+  return out
+})
+const HighValuesB = Game.Inspector("Model/HighValuesB", { queries: { q: ReadHighShared } }, ({ queries }) => {
+  const out: Array<readonly [Id, number]> = []
+  for (const batch of queries.q.each()) {
+    const { entities, h } = batch
+    for (let i = 0; i < batch.count; i++) out.push([entities[i]!, h[i]!] as const)
+  }
+  return out
+})
+const OptionalCell = Game.Inspector("Model/Optional", { queries: { q: Everyone } }, ({ queries }) => {
+  const out: Array<{ readonly id: Id; readonly has: boolean; readonly value: CellValue | undefined }> = []
+  for (const batch of queries.q.each()) {
+    const { entities, x } = batch
+    for (let i = 0; i < batch.count; i++) out.push({ id: entities[i]!, has: x !== undefined, value: x?.[i] })
+  }
+  return out
+})
 
 /** Exact change semantics (storage-agnostic, identical in debug and release). */
 const refDiffers = (a: unknown, b: unknown) => a !== b && (a === a || b === b)
@@ -397,54 +459,50 @@ const makeHarness = (debug: boolean) => {
   const worker = (name: string, nextPlan: () => Plan) =>
     Game.System(name, access, ({ commands, queries }) => {
       const plan = nextPlan()
-      const left = queries.writeLeft.data
-      const right = queries.writeRight.data
-      const writeWide = queries.writeWide.data
-      const writeOptRec = queries.writeOptRec.data
-      const writePlainC = queries.writePlainC.data
-      const writeHigh = queries.writeHigh.data
 
       for (const op of plan.ops) {
         if (op.kind === "read") {
           const fl = queries.readLeft.get(op.id)
-          if (fl.ok) void queries.readLeft.data.x.get(fl.value)
+          if (fl.ok) void fl.value.data.x.get()
           const fr = queries.readRight.get(op.id)
-          if (fr.ok) void queries.readRight.data.x.get(fr.value)
+          if (fr.ok) void fr.value.data.x.get()
           const fw = queries.readWide.get(op.id)
-          if (fw.ok) void queries.readWide.data.v.get(fw.value)
+          if (fw.ok) void fw.value.data.v.get()
           continue
         }
         if (op.kind === "cellWrite") {
           const found = op.via === "left" ? queries.writeLeft.get(op.id) : queries.writeRight.get(op.id)
           if (!found.ok) continue
-          const slot = op.via === "left" ? left.x : right.x
-          const cur = slot.get(found.value)
+          const cell = found.value.data.x
+          const cur = cell.get()
           const next = materializeCell(op.spec, cur)
-          if (op.mode === "set") slot.set(found.value, next)
-          else slot.update(found.value, () => next)
+          if (op.mode === "set") cell.set(next)
+          else cell.update(() => next)
           continue
         }
         if (op.kind === "wideWrite") {
           const found = queries.writeWide.get(op.id)
           if (!found.ok) continue
-          const cur = writeWide.v.get(found.value)
+          const cell = found.value.data.v
+          const cur = cell.get()
           const next = materializeWide(op.spec, cur)
-          if (op.mode === "set") writeWide.v.set(found.value, next)
-          else writeWide.v.update(found.value, () => next)
+          if (op.mode === "set") cell.set(next)
+          else cell.update(() => next)
           continue
         }
         if (op.kind === "optRecWrite") {
           const found = queries.writeOptRec.get(op.id)
           if (!found.ok) continue
-          const cur = writeOptRec.v.get(found.value)
+          const cell = found.value.data.v
+          const cur = cell.get()
           const next = materializeOptRec(op.spec, cur)
-          if (op.mode === "set") writeOptRec.v.set(found.value, next)
-          else if (op.mode === "update") writeOptRec.v.update(found.value, () => next)
+          if (op.mode === "set") cell.set(next)
+          else if (op.mode === "update") cell.update(() => next)
           else if (op.mode === "setRaw") {
-            const res = writeOptRec.v.setRaw(found.value, next)
+            const res = cell.setRaw(next)
             if (!res.ok) rawFailures++
           } else {
-            const res = writeOptRec.v.updateRaw(found.value, () => next)
+            const res = cell.updateRaw(() => next)
             if (!res.ok) rawFailures++
           }
           continue
@@ -452,19 +510,20 @@ const makeHarness = (debug: boolean) => {
         if (op.kind === "plainConstructedWrite") {
           const found = queries.writePlainC.get(op.id)
           if (!found.ok) continue
-          const cur = writePlainC.v.get(found.value)
+          const cell = found.value.data.v
+          const cur = cell.get()
           const next = materializeXY(op.spec, cur)
-          if (op.mode === "set") writePlainC.v.set(found.value, next)
-          else if (op.mode === "update") writePlainC.v.update(found.value, () => next)
+          if (op.mode === "set") cell.set(next)
+          else if (op.mode === "update") cell.update(() => next)
           else {
-            const res = writePlainC.v.setRaw(found.value, next)
+            const res = cell.setRaw(next)
             if (!res.ok) rawFailures++
           }
           continue
         }
         if (op.kind === "highSet") {
           const found = queries.writeHigh.get(op.id)
-          if (found.ok) writeHigh.h.set(found.value, op.value)
+          if (found.ok) found.value.data.h.set(op.value)
         }
       }
 
@@ -500,29 +559,29 @@ const makeHarness = (debug: boolean) => {
         }
         if (cmd.kind === "despawn") {
           const found = queries.holders.get(cmd.id)
-          if (found.ok) commands.despawn(found.value)
+          if (found.ok) commands.despawn(found.value.id)
           continue
         }
         const found = queries.everyone.get(cmd.id)
         if (!found.ok) continue
-        if (cmd.kind === "insertCell") commands.insert(found.value, [Cell, materializeCell(cmd.spec, undefined)])
-        else if (cmd.kind === "removeCell") commands.remove(found.value, Cell)
-        else if (cmd.kind === "insertWide") commands.insert(found.value, [WideVec, materializeWide(cmd.spec, undefined)])
-        else if (cmd.kind === "removeWide") commands.remove(found.value, WideVec)
+        if (cmd.kind === "insertCell") commands.insert(found.value.id, [Cell, materializeCell(cmd.spec, undefined)])
+        else if (cmd.kind === "removeCell") commands.remove(found.value.id, Cell)
+        else if (cmd.kind === "insertWide") commands.insert(found.value.id, [WideVec, materializeWide(cmd.spec, undefined)])
+        else if (cmd.kind === "removeWide") commands.remove(found.value.id, WideVec)
         else if (cmd.kind === "insertOptRec") {
           const val = cmd.value.vx !== undefined ? { x: cmd.value.x, y: cmd.value.y, vx: cmd.value.vx } : { x: cmd.value.x, y: cmd.value.y }
           if (cmd.raw) {
             const entry = Game.Command.entryRaw(OptRec, val)
-            if (entry.ok) commands.insert(found.value, entry.value)
+            if (entry.ok) commands.insert(found.value.id, entry.value)
           } else {
-            commands.insert(found.value, [OptRec, val])
+            commands.insert(found.value.id, [OptRec, val])
           }
-        } else if (cmd.kind === "removeOptRec") commands.remove(found.value, OptRec)
-        else if (cmd.kind === "insertHigh") commands.insert(found.value, [High, cmd.value])
-        else if (cmd.kind === "removeHigh") commands.remove(found.value, High)
+        } else if (cmd.kind === "removeOptRec") commands.remove(found.value.id, OptRec)
+        else if (cmd.kind === "insertHigh") commands.insert(found.value.id, [High, cmd.value])
+        else if (cmd.kind === "removeHigh") commands.remove(found.value.id, High)
         else if (cmd.kind === "toggleHighExcl") {
-          if (cmd.add) commands.insert(found.value, [HighExcl, {}])
-          else commands.remove(found.value, HighExcl)
+          if (cmd.add) commands.insert(found.value.id, [HighExcl, {}])
+          else commands.remove(found.value.id, HighExcl)
         }
       }
 
@@ -560,42 +619,51 @@ const makeHarness = (debug: boolean) => {
       }
     },
     ({ queries }) => {
-      seen.changedCell = queries.changedCell.each().map((e) => e.id)
-      seen.changedWide = queries.changedWide.each().map((e) => e.id)
-      seen.changedOptRec = queries.changedOptRec.each().map((e) => e.id)
-      seen.changedPlainC = queries.changedPlainC.each().map((e) => e.id)
-      seen.addedCell = queries.addedCell.each().map((e) => e.id)
+      seen.changedCell = collectIds(queries.changedCell.each())
+      seen.changedWide = collectIds(queries.changedWide.each())
+      seen.changedOptRec = collectIds(queries.changedOptRec.each())
+      seen.changedPlainC = collectIds(queries.changedPlainC.each())
+      seen.addedCell = collectIds(queries.addedCell.each())
     }
   )
   const PeerReader = Game.System(
     "Model/PeerReader",
     { queries: { changedCell: ChangedCellPeer, changedWide: ChangedWidePeer } },
     ({ queries }) => {
-      seen.changedCellPeer = queries.changedCell.each().map((e) => e.id)
-      seen.changedWidePeer = queries.changedWide.each().map((e) => e.id)
+      seen.changedCellPeer = collectIds(queries.changedCell.each())
+      seen.changedWidePeer = collectIds(queries.changedWide.each())
     }
   )
   const readers = Game.Schedule(Reader, PeerReader)
 
-  // Slots kept from an empty run must become stale after their run.
-  type LeftEntity = QueryEntity<typeof Game.schema, typeof WriteLeft>
-  let keptGet: ((entity: LeftEntity) => CellValue) | undefined
-  let keptSet: ((entity: LeftEntity, value: CellValue) => void) | undefined
-  let keptEntity: LeftEntity | undefined
+  // Match cells and batches kept from an earlier run must become stale after their run.
+  let keptGet: (() => CellValue) | undefined
+  let keptSet: ((value: CellValue) => void) | undefined
+  let keptBatchRead: (() => CellValue) | undefined
   const Keep = Game.System("Model/Keep", { queries: { left: WriteLeft } }, ({ queries }) => {
-    const { x } = queries.left.data
-    keptGet = (e) => x.get(e)
-    keptSet = (e, v) => x.set(e, v)
+    const batch = queries.left.each()[0]
+    if (batch !== undefined) {
+      keptBatchRead = () => batch.x[0]!
+      const match = queries.left.get(batch.entities[0]!)
+      if (match.ok) {
+        keptGet = () => match.value.data.x.get()
+        keptSet = (v) => match.value.data.x.set(v)
+      }
+    }
   })
   const UseKept = Game.System("Model/UseKept", { queries: { left: WriteLeft } }, ({ queries }) => {
-    const { x } = queries.left.data
-    keptEntity = queries.left.each()[0]
-    if (keptEntity === undefined) return
-    const entity = keptEntity
-    const cur = x.get(entity)
-    expect(() => keptGet!(entity)).toThrow(/was used after the run/)
-    expect(() => keptSet!(entity, cur)).toThrow(/was used after the run/)
-    x.set(entity, cur)
+    const batch = queries.left.each()[0]
+    if (batch === undefined) return
+    const cur = batch.x[0]!
+    if (keptGet !== undefined) expect(() => keptGet!()).toThrow(/was used after the run/)
+    if (keptSet !== undefined) expect(() => keptSet!(cur)).toThrow(/was used after the run/)
+    const match = queries.left.get(batch.entities[0]!)
+    if (match.ok) {
+      keptGet = () => match.value.data.x.get()
+      keptSet = (v) => match.value.data.x.set(v)
+    }
+    keptBatchRead = () => batch.x[0]!
+    batch.x[0] = cur
   })
 
   const observe = () => {
@@ -615,11 +683,11 @@ const makeHarness = (debug: boolean) => {
       rawFailures
     }
     runtime.tick(Game.Schedule(UseKept))
-    const e = keptEntity
-    if (e !== undefined) {
+    if (keptGet !== undefined) {
       let staleOk = true
-      try { keptGet!(e); staleOk = false } catch (err) { if (!/was used after the run/.test(String(err))) throw err }
-      try { keptSet!(e, 0); staleOk = false } catch (err) { if (!/was used after the run/.test(String(err))) throw err }
+      try { keptGet(); staleOk = false } catch (err) { if (!/was used after the run/.test(String(err))) throw err }
+      try { keptSet!(0); staleOk = false } catch (err) { if (!/was used after the run/.test(String(err))) throw err }
+      try { keptBatchRead!(); staleOk = false } catch (err) { if (!/was used after the run/.test(String(err))) throw err }
       if (!staleOk) throw new Error("a kept slot worked after its run")
     }
     return state
@@ -1292,17 +1360,20 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       for (let index = 0; index < 300; index++) commands.spawn(Game.Command.spawn([Cell, index], [Left, true]))
     })
     const Write = Game.System("Model/WriteAll", { queries: { all: WriteLeft } }, ({ queries }) => {
-      const { x } = queries.all.data
-      for (const entity of queries.all.each()) {
-        const current = x.get(entity)
-        if (entity.id % 10 === 0 && typeof current === "number") x.set(entity, current + 1)
-        else x.set(entity, entity.id % 10 === 1 ? Number.NaN : current)
+      for (const batch of queries.all.each()) {
+        const { entities, x } = batch
+        for (let i = 0; i < batch.count; i++) {
+          const id = entities[i]!
+          const current = x[i]
+          if (id % 10 === 0 && typeof current === "number") x[i] = current + 1
+          else x[i] = id % 10 === 1 ? Number.NaN : current
+        }
       }
     })
     let reading = false
     let seen: ReadonlyArray<number> = []
     const Reader = Game.System("Model/LateReader", { queries: { changed: ChangedCell } }, ({ queries }) => {
-      if (reading) seen = queries.changed.each().map((entity) => entity.id)
+      if (reading) seen = collectIds(queries.changed.each())
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Write))
@@ -1314,11 +1385,11 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
   })
 
   it("handles >32 components (heldMask + heldExtra) across queries, mutations, and rewinds", () => {
-    const C0 = Descriptor.TransientComponent<number>()("Over32/C0")
-    const C31 = Descriptor.TransientComponent<number>()("Over32/C31")
-    const C32 = Descriptor.TransientComponent<number>()("Over32/C32")
-    const C37 = Descriptor.TransientComponent<number>()("Over32/C37")
-    const C39 = Descriptor.TransientComponent<number>()("Over32/C39")
+    const C0 = Descriptor.TransientComponent(0)("Over32/C0")
+    const C31 = Descriptor.TransientComponent(0)("Over32/C31")
+    const C32 = Descriptor.TransientComponent(0)("Over32/C32")
+    const C37 = Descriptor.TransientComponent(0)("Over32/C37")
+    const C39 = Descriptor.TransientComponent(0)("Over32/C39")
     const extra = {
       C1: Descriptor.Tag("Over32/C1"), C2: Descriptor.Tag("Over32/C2"), C3: Descriptor.Tag("Over32/C3"), C4: Descriptor.Tag("Over32/C4"),
       C5: Descriptor.Tag("Over32/C5"), C6: Descriptor.Tag("Over32/C6"), C7: Descriptor.Tag("Over32/C7"), C8: Descriptor.Tag("Over32/C8"),
@@ -1350,8 +1421,10 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       commands.spawn(BigGame.Command.spawn([C0, 2], [C37, 74], [C39, 99]))
     })
     const Bump = BigGame.System("Over32/Bump", { queries: { q: QWriteHigh } }, ({ queries }) => {
-      const { data } = queries.q
-      for (const entity of queries.q.each()) data.hi.set(entity, data.hi.get(entity) + 10)
+      for (const batch of queries.q.each()) {
+        const { hi } = batch
+        for (let i = 0; i < batch.count; i++) hi[i] = hi[i]! + 10
+      }
     })
     const ReadHigh = BigGame.Inspector("Over32/Read", { queries: { q: QReadHigh } }, ({ queries }) =>
       queries.q.rows().map((row) => [row.id, row.values.lo, row.values.hi]))
@@ -1374,11 +1447,13 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       commands.spawn(Game.Command.spawn([Cell, 1], [Left, true]))
     })
     const Mutate = Game.System("Cow/Mutate", { queries: { left: WriteLeft } }, ({ queries }) => {
-      const { x } = queries.left.data
-      for (const e of queries.left.each()) x.set(e, ((x.get(e) as number) ?? 0) + 1)
+      for (const batch of queries.left.each()) {
+        const { x } = batch
+        for (let i = 0; i < batch.count; i++) x[i] = ((x[i] as number) ?? 0) + 1
+      }
     })
     const AddedReader = Game.Inspector("Cow/Added", { queries: { added: AddedCell } }, ({ queries }) =>
-      queries.added.each().map((e) => e.id))
+      collectIds(queries.added.each()))
 
     const mutSched = Game.Schedule(Mutate)
     runtime.tick(Game.Schedule(SpawnOne, Game.Schedule.applyDeferred()))
@@ -1405,17 +1480,21 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       for (let i = 0; i < 10; i++) commands.spawn(Game.Command.spawn([Cell, i], [Left, true]))
     })
     const WriteEven = Game.System("Cache/WriteEven", { queries: { left: WriteLeft } }, ({ queries }) => {
-      const { x } = queries.left.data
-      for (const e of queries.left.each()) if (e.id % 2 === 0) x.set(e, (x.get(e) as number) + 100)
+      for (const batch of queries.left.each()) {
+        const { entities, x } = batch
+        for (let i = 0; i < batch.count; i++) {
+          if (entities[i]! % 2 === 0) x[i] = (x[i] as number) + 100
+        }
+      }
     })
     let seenA: ReadonlyArray<number> = []
     let seenB: ReadonlyArray<number> = []
     const ReadA = Game.System("Cache/ReadA", {
       queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] }) }
-    }, ({ queries }) => { seenA = queries.q.each().map((e) => e.id) })
+    }, ({ queries }) => { seenA = collectIds(queries.q.each()) })
     const ReadB = Game.System("Cache/ReadB", {
       queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] }) }
-    }, ({ queries }) => { seenB = queries.q.each().map((e) => e.id) })
+    }, ({ queries }) => { seenB = collectIds(queries.q.each()) })
     const step = Game.Schedule(WriteEven, ReadA, ReadB)
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     runtime.tick(step)
@@ -1449,7 +1528,9 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       queries: { right: ReadRight },
       commands: Game.System.commands(Game.System.despawns(Right))
     }, ({ queries, commands }) => {
-      for (const e of queries.right.each()) commands.despawn(e)
+      for (const batch of queries.right.each()) {
+        for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
+      }
     })
     const wave = Game.Schedule(SpawnWave, Game.Schedule.applyDeferred(), DespawnWave, Game.Schedule.applyDeferred())
     runtime.tick(Game.Schedule(SeedLeft, Game.Schedule.applyDeferred()))

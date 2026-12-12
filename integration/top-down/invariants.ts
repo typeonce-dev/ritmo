@@ -12,11 +12,12 @@ import { PlayerPositionQuery } from "./queries.ts"
 import { CollectedCount, Game, TotalCollectables } from "./schema.ts"
 
 export const PlayerInsideWorld = Invariant.fromInspector(Game.Inspector("player inside world", { queries: { player: PlayerPositionQuery } }, ({ queries }) => {
-  const { data } = queries.player
-  for (const entity of queries.player.each()) {
-    const position = data.position.get(entity)
-    if (position.x < 0 || position.x > WORLD_WIDTH || position.y < 0 || position.y > WORLD_HEIGHT) {
-      return `player at (${position.x}, ${position.y})`
+  for (const { count, position } of queries.player.each()) {
+    for (let i = 0; i < count; i++) {
+      const current = position[i]!
+      if (current.x < 0 || current.x > WORLD_WIDTH || current.y < 0 || current.y > WORLD_HEIGHT) {
+        return `player at (${current.x}, ${current.y})`
+      }
     }
   }
   return undefined

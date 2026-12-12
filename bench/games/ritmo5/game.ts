@@ -1,6 +1,6 @@
 import { Descriptor, Schema, type Checkpoint } from "@typeonce/ritmo"
 
-const Actor = Descriptor.TransientComponent<{ x: number, v: number }>()("Game/Actor")
+const Actor = Descriptor.TransientComponent({ x: 0, v: 0 })("Game/Actor")
 const Round = Descriptor.TransientResource<{
   tick: number
   score: number
@@ -16,11 +16,15 @@ const Game = Schema.bind(Schema.fragment({
 const Rows = Game.Inspector("Game/Rows", {
   queries: { actors: Game.Query({ selection: { actor: Game.Query.read(Actor) } }) }
 }, ({ queries }) => {
-  const { actor } = queries.actors.data
-  return queries.actors.each().map(entity => {
-    const { x, v } = actor.get(entity)
-    return [entity.id, x, v]
-  })
+  const rows: number[][] = []
+  for (const { count, entities, actor } of queries.actors.each()) {
+    const xs = actor.x
+    const vs = actor.v
+    for (let i = 0; i < count; i++) {
+      rows.push([entities[i]!, xs[i]!, vs[i]!])
+    }
+  }
+  return rows
 })
 
 const Score = Game.Inspector("Game/Score", {
@@ -48,26 +52,31 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     let { tick, score, nextId } = resources.round.get()
     tick++
     const input = services.input.snapshot()
-    const { actor } = queries.actors.data
     let removed = 0
-    for (const entity of queries.actors.each()) {
-      const { id } = entity
-      let { x, v } = actor.get(entity)
-      if (kind === "arena" && (id + input + tick) % 31 === 0) v = 8 - v
-      x = (x + v + (kind === "crowd" ? input : 0)) % 1024
+    for (const { count, entities, actor } of queries.actors.each()) {
+      const xs = actor.x
+      const vs = actor.v
+      for (let i = 0; i < count; i++) {
+        const entity = entities[i]!
+        let x = xs[i]!
+        let v = vs[i]!
+        if (kind === "arena" && (entity + input + tick) % 31 === 0) v = 8 - v
+        x = (x + v + (kind === "crowd" ? input : 0)) % 1024
 
-      if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
-        score++
-        v = 8 - v
-      } else if (kind === "arena" && tick % 30 === 0) {
-        score += id * x + v
-      } else if (kind === "crowd" && (id + tick) % 16 === 0) {
-        score += x
-        commands.despawn(entity)
-        removed++
-        continue
+        if (kind === "catch" && Math.abs(x - 32 * input) <= 15) {
+          score++
+          v = 8 - v
+        } else if (kind === "arena" && tick % 30 === 0) {
+          score += entity * x + v
+        } else if (kind === "crowd" && (entity + tick) % 16 === 0) {
+          score += x
+          commands.despawn(entity)
+          removed++
+          continue
+        }
+        xs[i] = x
+        vs[i] = v
       }
-      actor.set(entity, { x, v })
     }
     for (let i = 0; i < removed; i++) commands.spawn(draft(nextId++))
     resources.round.set({ tick, score, nextId })

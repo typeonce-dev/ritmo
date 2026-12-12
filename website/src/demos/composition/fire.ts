@@ -65,9 +65,10 @@ const Ignite = Game.System(
   },
   ({ queries, events, commands }) => {
     for (const spark of events.sparks.all()) {
-      const { data } = queries.villagers
-      for (const entity of queries.villagers.each()) {
-        if (data.villager.get(entity).id === spark.id) commands.insert(entity, [Burning, {}])
+      for (const { count, entities, villager } of queries.villagers.each()) {
+        for (let i = 0; i < count; i++) {
+          if (villager[i]!.id === spark.id) commands.insert(entities[i]!, [Burning, {}])
+        }
       }
     }
   }
@@ -84,14 +85,15 @@ const Wander = Game.System(
     }
   },
   ({ queries }) => {
-    const { data } = queries.strolling
-    for (const entity of queries.strolling.each()) {
-      const { x, y } = data.position.get(entity)
-      let { x: vx, y: vy } = data.velocity.get(entity)
-      if (x + vx < 20 || x + vx > AREA.width - 20) vx = -vx
-      if (y + vy < 20 || y + vy > AREA.height - 20) vy = -vy
-      data.velocity.set(entity, { x: vx, y: vy })
-      data.position.set(entity, { x: x + vx, y: y + vy })
+    for (const { count, position, velocity } of queries.strolling.each()) {
+      for (let i = 0; i < count; i++) {
+        const { x, y } = position[i]!
+        let { x: vx, y: vy } = velocity[i]!
+        if (x + vx < 20 || x + vx > AREA.width - 20) vx = -vx
+        if (y + vy < 20 || y + vy > AREA.height - 20) vy = -vy
+        velocity[i] = { x: vx, y: vy }
+        position[i] = { x: x + vx, y: y + vy }
+      }
     }
   }
 )
@@ -107,14 +109,15 @@ const Spread = Game.System(
     commands: Game.System.commands(Game.System.inserts(Burning))
   },
   ({ queries, resources, commands }) => {
-    const fires = queries.burning.each().map((entity) => queries.burning.data.position.get(entity))
+    const fires = queries.burning.rows().map((row) => row.values.position)
     let caught = 0
-    const { data } = queries.dry
-    for (const entity of queries.dry.each()) {
-      const { x, y } = data.position.get(entity)
-      if (fires.some((fire) => (fire.x - x) ** 2 + (fire.y - y) ** 2 < REACH * REACH)) {
-        commands.insert(entity, [Burning, {}])
-        caught++
+    for (const { count, entities, position } of queries.dry.each()) {
+      for (let i = 0; i < count; i++) {
+        const { x, y } = position[i]!
+        if (fires.some((fire) => (fire.x - x) ** 2 + (fire.y - y) ** 2 < REACH * REACH)) {
+          commands.insert(entities[i]!, [Burning, {}])
+          caught++
+        }
       }
     }
     resources.fired.update((fired) => ({ ...fired, spread: caught }))
@@ -125,13 +128,14 @@ const Panic = Game.System(
   "Fire/Panic",
   { queries: { burning: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Burning] }) } },
   ({ queries }) => {
-    const { data } = queries.burning
-    for (const entity of queries.burning.each()) {
-      const { x, y } = data.position.get(entity)
-      const dx = FOUNTAIN.x - x
-      const dy = FOUNTAIN.y - y
-      const distance = Math.sqrt(dx * dx + dy * dy)
-      if (distance > 1) data.position.set(entity, { x: x + (dx / distance) * RUN, y: y + (dy / distance) * RUN })
+    for (const { count, position } of queries.burning.each()) {
+      for (let i = 0; i < count; i++) {
+        const { x, y } = position[i]!
+        const dx = FOUNTAIN.x - x
+        const dy = FOUNTAIN.y - y
+        const distance = Math.sqrt(dx * dx + dy * dy)
+        if (distance > 1) position[i] = { x: x + (dx / distance) * RUN, y: y + (dy / distance) * RUN }
+      }
     }
   }
 )
@@ -145,13 +149,14 @@ const Douse = Game.System(
   },
   ({ queries, resources, commands }) => {
     let doused = 0
-    const { data } = queries.burning
-    for (const entity of queries.burning.each()) {
-      const { x, y } = data.position.get(entity)
-      if ((FOUNTAIN.x - x) ** 2 + (FOUNTAIN.y - y) ** 2 < FOUNTAIN.radius ** 2) {
-        commands.remove(entity, Burning)
-        commands.insert(entity, [Wet, {}])
-        doused++
+    for (const { count, entities, position } of queries.burning.each()) {
+      for (let i = 0; i < count; i++) {
+        const { x, y } = position[i]!
+        if ((FOUNTAIN.x - x) ** 2 + (FOUNTAIN.y - y) ** 2 < FOUNTAIN.radius ** 2) {
+          commands.remove(entities[i]!, Burning)
+          commands.insert(entities[i]!, [Wet, {}])
+          doused++
+        }
       }
     }
     resources.fired.update((fired) => ({ ...fired, douse: doused }))
@@ -190,11 +195,11 @@ export const ReadVillage = Game.Inspector(
     resources: { fired: Game.System.readResource(Fired), heard: Game.System.readResource(Heard) }
   },
   ({ queries, resources }) => ({
-    villagers: queries.villagers.each().map((entity) => ({
-      id: queries.villagers.data.villager.get(entity).id,
-      ...queries.villagers.data.position.get(entity),
-      burning: queries.villagers.data.burning.get(entity) !== undefined,
-      wet: queries.villagers.data.wet.get(entity) !== undefined
+    villagers: queries.villagers.rows().map(({ values }) => ({
+      id: values.villager.id,
+      ...values.position,
+      burning: values.burning !== undefined,
+      wet: values.wet !== undefined
     })),
     fired: resources.fired.get(),
     heard: resources.heard.get().count

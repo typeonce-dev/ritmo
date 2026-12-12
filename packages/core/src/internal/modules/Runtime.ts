@@ -14,7 +14,7 @@ import type { Descriptor } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import type * as Inspector from "./Inspector.ts"
 import * as Cells from "../cells.ts"
-import { applyCommand, CommandBuffer, commandTag, commandView, makeFastCommands } from "../commands.ts"
+import { applyCommand, applyCommandBatchFast, CommandBuffer, commandTag, commandView, makeFastCommands } from "../commands.ts"
 import type { CommandSnapshot, FastCommandQueue } from "../commands.ts"
 import { sameValue } from "../equal.ts"
 import { construction, constructionOf } from "../schema.ts"
@@ -33,7 +33,7 @@ import { makeWorld } from "../world.ts"
 import type { WorldHooks, WorldMark, WorldRewind } from "../world.ts"
 import type * as Machine from "./Machine.ts"
 import * as Query from "./Query.ts"
-import type { QueryData, QueryEntity, QueryRow, ReadonlyValue } from "./Query.ts"
+import type { QueryBatch, QueryMatch, QueryRow, ReadonlyValue } from "./Query.ts"
 import * as Relation from "./Relation.ts"
 import * as RelationErrors from "../relations.ts"
 import type * as Requirement from "../../Requirement.ts"
@@ -1307,9 +1307,9 @@ const makeValidatedRuntime = <
     }
   }
   const holds = (id: number) => {
-    const record = world.recordAt(id)
+    const live = world.isLive(id)
     return (descriptor: Descriptor<"component", string, any>): boolean =>
-      record !== undefined && world.has(record, world.ordinalOf(descriptor))
+      live && world.has(id, world.ordinalOf(descriptor))
   }
   /** The first requirement `components` break, as `[requirer, missing]`. */
   const missingIn = (
@@ -1344,8 +1344,7 @@ const makeValidatedRuntime = <
     },
     destroyEntity(id) {
       if (debugEnabled) {
-        const record = world.recordAt(id)
-        if (record !== undefined) world.forEachHeld(record, (ordinal) => noteCommand("despawns", world.descriptorAt(ordinal).name))
+        if (world.isLive(id)) world.forEachHeld(id, (ordinal) => noteCommand("despawns", world.descriptorAt(ordinal).name))
       }
       world.destroyEntity(id)
     },
@@ -1357,7 +1356,7 @@ const makeValidatedRuntime = <
       world.destroyEntityScope(scope.key)
     },
     removeComponents(id, descriptors) {
-      if (!requirements.empty && world.hasRecord(id)) {
+      if (!requirements.empty && world.isLive(id)) {
         const held = holds(id)
         for (const descriptor of descriptors) {
           for (const requirer of requirements.requiredBy.get(descriptor.name) ?? []) {
@@ -1368,25 +1367,23 @@ const makeValidatedRuntime = <
           }
         }
       }
-      for (let i = 0; i < descriptors.length; i++) {
-        const descriptor = descriptors[i]!
-        if (debugEnabled) noteCommand("removes", descriptor.name)
-        world.removeComponent(id, descriptor)
+      if (debugEnabled) {
+        for (let i = 0; i < descriptors.length; i++) noteCommand("removes", descriptors[i]!.name)
       }
+      world.removeComponents(id, descriptors)
     },
     insertComponents(id, entries) {
-      if (!requirements.empty && world.hasRecord(id)) {
+      if (!requirements.empty && world.isLive(id)) {
         const missing = missingIn(entries, holds(id))
         if (missing !== undefined) {
           violateRequirement("insert", id, missing)
           return
         }
       }
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]!
-        if (debugEnabled) noteCommand("inserts", entry[0].name)
-        world.writeComponent(id, entry[0], entry[1])
+      if (debugEnabled) {
+        for (let i = 0; i < entries.length; i++) noteCommand("inserts", entries[i]![0].name)
       }
+      world.insertComponents(id, entries)
     },
     reportStaleTarget(command, id) {
       reportStaleTarget(command, id)
@@ -1458,9 +1455,6 @@ const makeValidatedRuntime = <
     readonly despawned: Set<number>
     readonly resources: Set<number>
   }
-
-  const resolve = <Q extends Query.Query.Any<Root>>(id: number, query: Q, reader: ReaderState) =>
-    queries.get(id, query, reader.since, reader.reverts) as unknown as Result.Result<QueryEntity<S, Q>, Query.Query.LookupError>
 
   const relatedTarget = (
     target: Entity.EntityId<S, Root>,
@@ -1550,101 +1544,73 @@ const makeValidatedRuntime = <
     return lookup
   }
 
-  const nobody = Object.freeze(Result.success(undefined))
-
   class QueryHandle<Q extends Query.Query.Any<Root>> {
     readonly query: Q
     readonly reader: ReaderState
     readonly lookup: LookupApi<S, Root>
-    readonly system: string
-    readonly systemQueries: ReadonlyArray<Query.Query.Any<Root>>
-    readonly bound: ReturnType<typeof queries.bindData>
-    guardedFor: Record<string, unknown> | undefined = undefined
-    guarded: Record<string, unknown> | undefined = undefined
+    readonly bound: ReturnType<typeof queries.bindQuery>
+    readonly queried: { accessed: boolean }
 
     constructor(
       query: Q,
       reader: ReaderState,
       lookup: LookupApi<S, Root>,
-      system: string,
-      systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+      queried: { accessed: boolean }
     ) {
       this.query = query
-      this.bound = queries.bindData(query)
+      this.bound = queries.bindQuery(query)
       this.reader = reader
       this.lookup = lookup
-      this.system = system
-      this.systemQueries = systemQueries
+      this.queried = queried
     }
 
-    each(): ReadonlyArray<QueryEntity<S, Q>> {
-      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryEntity<S, Q>>
+    each(): ReadonlyArray<QueryBatch<S, Q>> {
+      this.queried.accessed = true
+      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryBatch<S, Q>>
     }
 
-    transform(target: string, source: string, change: Parameters<typeof queries.transform>[5]): void {
-      if (world.invocation.system !== this.reader) throw new Error("transform requires the system that declared the query")
-      queries.transform(this.query, this.reader.since, this.reader.reverts, target, source, change)
+    count(): number {
+      return this.bound.count(this.reader.since, this.reader.reverts)
     }
 
-    get data(): QueryData<Q> {
-      const made = this.bound.data()
-      if (!debugEnabled) return made as QueryData<Q>
-      // A debug runtime checks each entity a slot is given (see `guardedData`), made again when the slots are.
-      if (made !== this.guardedFor) {
-        this.guardedFor = made
-        this.guarded = queries.guardedData(this.query, made, this.systemQueries, this.system)
-      }
-      return this.guarded as QueryData<Q>
+    setRaw(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, raw: unknown) {
+      return this.bound.setRaw(target, slot, raw)
     }
 
     get(target: Entity.EntityId<S, Query.Query.Root<Q>> | Entity.Handle<Root, any>) {
-      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryEntity<S, Q>, Query.Query.LookupError>
+      this.queried.accessed = true
+      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q>, Query.Query.LookupError>
     }
 
-    private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryEntity<S, Q>> {
-      const entities: Array<QueryEntity<S, Q>> = []
-      for (const id of ids) {
-        const resolved = resolve(id, this.query, this.reader)
-        if (resolved.ok) entities.push(resolved.value)
+    private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryMatch<S, Q>> {
+      const matches: Array<QueryMatch<S, Q>> = []
+      for (let i = 0; i < ids.length; i++) {
+        const resolved = this.bound.get(ids[i]!, this.reader.since, this.reader.reverts)
+        if (resolved.ok) matches.push(resolved.value as unknown as QueryMatch<S, Q>)
       }
-      return entities
+      return matches
     }
 
     children(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Any) {
+      this.queried.accessed = true
       if (!world.hasRecord(target)) return Result.failure(RelationErrors.missingEntityError(target))
       return Result.success(this.matching(world.relatedSourceIds(relation, target).map(entityId)))
     }
 
     descendants(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "depth" | "breadth" }) {
+      this.queried.accessed = true
       const ids = this.lookup.descendants(target, relation as never, options)
       return ids.ok ? Result.success(this.matching(ids.value)) : ids
     }
 
-    // Results are immutable. A membership edit or rewind may replace the
-    // record even when the serialized ID stays the same.
-    private one: Result.Success<QueryEntity<S, Q>> | undefined
-    private found(entity: QueryEntity<S, Q>) {
-      if (this.one?.value === entity) return this.one
-      return this.one = Object.freeze(Result.success(entity))
-    }
-
     single() {
-      const entities = this.each()
-      if (entities.length === 0) {
-        return Result.failure(Query.noEntitiesError())
-      }
-      if (entities.length > 1) {
-        return Result.failure(Query.multipleEntitiesError(entities.length))
-      }
-      return this.found(entities[0]!)
+      this.queried.accessed = true
+      return this.bound.single(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q>, Query.Query.SingleError>
     }
 
     singleOptional() {
-      const entities = this.each()
-      if (entities.length > 1) {
-        return Result.failure(Query.multipleEntitiesError(entities.length))
-      }
-      return entities.length === 0 ? nobody : this.found(entities[0]!)
+      this.queried.accessed = true
+      return this.bound.singleOptional(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q> | undefined, Query.Query.MultipleEntitiesError>
     }
 
     rows(): Array<QueryRow<S, Q>> {
@@ -1656,10 +1622,9 @@ const makeValidatedRuntime = <
     query: Q,
     reader: ReaderState,
     lookup: LookupApi<S, Root>,
-    system: string,
-    systemQueries: ReadonlyArray<Query.Query.Any<Root>>
+    queried: { accessed: boolean }
   ): QueryIteration<S, Q> & QueryLookups<S, Q> =>
-    new QueryHandle(query, reader, lookup, system, systemQueries) as unknown as QueryIteration<S, Q> & QueryLookups<S, Q>
+    new QueryHandle(query, reader, lookup, queried) as unknown as QueryIteration<S, Q> & QueryLookups<S, Q>
 
   /**
    * Journal for the running system's queued machine writes and emitted events.
@@ -1959,8 +1924,7 @@ const makeValidatedRuntime = <
         const ids = [...logged]
         const seen = new Set(logged)
         for (const id of [...reverted].sort((left, right) => left - right)) {
-          const record = world.recordAt(id)
-          if (seen.has(id) || (record !== undefined && world.has(record, ordinal))) continue
+          if (seen.has(id) || world.has(id, ordinal)) continue
           seen.add(id)
           ids.push(id)
         }
@@ -2251,7 +2215,12 @@ const makeValidatedRuntime = <
    * views the implementation is allowed to see. Views read live storage, so
    * one context is built per system and reused for every run.
    */
-  const makeContext = (system: SystemDefinition<any, any, any>, reader: ReaderState, queue: FastCommandQueue<S, Root>): SystemContext<any> => {
+  const makeContext = (
+    system: SystemDefinition<any, any, any>,
+    reader: ReaderState,
+    queue: FastCommandQueue<S, Root>,
+    queried: { accessed: boolean }
+  ): SystemContext<any> => {
     const spec = system.spec
     const lookup = makeLookup()
     const paused = (spec.pauseWhile as ReadonlyArray<unknown>).length > 0
@@ -2264,7 +2233,7 @@ const makeValidatedRuntime = <
       local: (spec.local as (() => unknown) | undefined)?.(),
       // A filtered query hands out the same object; its type hides the lookups.
       queries: mapRecord(spec.queries as Record<string, Query.Query.Any<Root>>, (query) =>
-        makeQueryHandle(query, reader, lookup, system.name, queryValues) as never),
+        makeQueryHandle(query, reader, lookup, queried) as never),
       lookup,
       resources: mapRecord(spec.resources as Record<string, any>, (access) =>
         access.mode === "read"
@@ -2288,18 +2257,17 @@ const makeValidatedRuntime = <
       services: liveServices(spec.services as Record<string, { readonly descriptor: Descriptor.Any }>),
       commands: undefined as unknown
     }
-    // An own getter changes the shape of every context that has it. Only
-    // command producers need a new queue view for each invocation.
     if (spec.commands !== undefined) {
-      let commandRun: ReturnType<typeof world.currentRun> | undefined
+      let commandSerial = 0
       let commands: ReturnType<typeof commandView<S, Root>>
       Object.defineProperty(context, "commands", {
         enumerable: true,
         get() {
-          const run = world.currentRun()
-          if (commandRun !== run) {
-            commandRun = run
-            commands = commandView(queue, run)
+          const serial = world.invocation.serial
+          if (serial === 0) throw new Error("Use commands only in the system invocation that supplied them")
+          if (commandSerial !== serial) {
+            commandSerial = serial
+            commands = commandView(queue, serial, world.invocation, world.isRunActive)
           }
           return commands
         }
@@ -2313,6 +2281,7 @@ const makeValidatedRuntime = <
     /** The system's command queue (its context's `commands`, unchecked). */
     readonly commands: FastCommandQueue<S, Root>
     readonly reader: ReaderState
+    readonly queried: { accessed: boolean }
   }
 
   const slots = new WeakMap<SystemDefinition<any, any, any>, SystemSlot>()
@@ -2492,8 +2461,28 @@ const makeValidatedRuntime = <
     let slot = slots.get(key)
     if (!slot) {
       const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined, rewindMark: 0 }
-      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), world.recordAt, debugEnabled ? deepFreeze : undefined)
-      slot = { context: makeContext(system, reader, commands), commands, reader }
+      const queried = { accessed: false }
+      const queryValues = Object.values(system.spec.queries as Record<string, Query.Query.Any<Root>>)
+      const isValidQueryTarget: (id: number) => boolean =
+        queryValues.length === 0
+          ? () => false
+          : queryValues.length === 1
+            ? (() => {
+                const match0 = queries.bindMatcher(queryValues[0]!)
+                return (id: number) => queried.accessed && match0(id)
+              })()
+            : (() => {
+                const matchers = queryValues.map((q) => queries.bindMatcher(q))
+                return (id: number) => {
+                  if (!queried.accessed) return false
+                  for (let i = 0; i < matchers.length; i++) {
+                    if (matchers[i]!(id)) return true
+                  }
+                  return false
+                }
+              })()
+      const commands = makeFastCommands<S, Root>(() => world.allocateEntity(), isValidQueryTarget, debugEnabled ? deepFreeze : undefined)
+      slot = { context: makeContext(system, reader, commands, queried), commands, reader, queried }
       slots.set(key, slot)
       allReaders.add(reader)
       if (holdsStreams) registerStreamReader(system, slot.reader)
@@ -2547,7 +2536,8 @@ const makeValidatedRuntime = <
         return succeeded
       }
     }
-    const { context, commands, reader } = slotOf(system, true)
+    const { context, commands, reader, queried } = slotOf(system, true)
+    queried.accessed = false
     if (debugEnabled) {
       ranSystems.add(system.name)
       runningSystem = system.name
@@ -2561,7 +2551,7 @@ const makeValidatedRuntime = <
     const started = tracing ? now() : 0
     beginSystemTransaction()
     let outcome: Result.Result<unknown, unknown>
-    world.beginRun(reader)
+    world.beginRun()
     try {
       outcome = system.run(context) ?? succeeded
       if (world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
@@ -2612,9 +2602,7 @@ const makeValidatedRuntime = <
     if (!tracing) {
       if (!debugEnabled) {
         try {
-          for (let index = 0; index < count; index++) {
-            applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
-          }
+          applyCommandBatchFast(commandWorld, world, batch, count, !requirements.empty)
         } finally {
           batch.clear()
         }
@@ -2976,6 +2964,7 @@ const makeValidatedRuntime = <
     readonly hasCommands: boolean
     readonly needsInvocation: boolean
     readonly hasStreams: boolean
+    readonly hasNonComponentWrites: boolean
     slot: SystemSlot | undefined
     slotEpoch: number
   }
@@ -2986,6 +2975,8 @@ const makeValidatedRuntime = <
     | { readonly kind: 2; readonly bundle: unknown }
 
   const compiledSchedules = new WeakMap<object, ReadonlyArray<CompiledStep>>()
+  let lastScheduleKey: object | undefined
+  let lastScheduleCompiled: ReadonlyArray<CompiledStep> | undefined
 
   const systemHasStreams = (system: SystemDefinition<any, any, any>): boolean => {
     const spec = system.spec
@@ -2998,9 +2989,29 @@ const makeValidatedRuntime = <
     return false
   }
 
+  const systemHasNonComponentWrites = (system: SystemDefinition<any, any, any>): boolean => {
+    const spec = system.spec
+    for (const access of Object.values(spec.resources as Record<string, { readonly mode: string }>)) {
+      if (access.mode === "write") return true
+    }
+    for (const access of Object.values(spec.machines as Record<string, { readonly mode: string }>)) {
+      if (access.mode === "update") return true
+    }
+    if (Object.keys(spec.nextMachines).length > 0) return true
+    for (const access of Object.values(spec.events as Record<string, { readonly mode: string }>)) {
+      if (access.mode === "write") return true
+    }
+    return false
+  }
+
   const compileSchedule = (schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): ReadonlyArray<CompiledStep> => {
+    if (schedule === lastScheduleKey) return lastScheduleCompiled!
     const existing = compiledSchedules.get(schedule)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      lastScheduleKey = schedule
+      lastScheduleCompiled = existing
+      return existing
+    }
     const steps = schedule.steps
     const compiled = new Array<CompiledStep>(steps.length)
     for (let i = 0; i < steps.length; i++) {
@@ -3035,6 +3046,7 @@ const makeValidatedRuntime = <
           hasCommands: system.spec.commands !== undefined,
           needsInvocation: system.spec.commands !== undefined || Object.keys(system.spec.queries).length > 0,
           hasStreams: systemHasStreams(system),
+          hasNonComponentWrites: systemHasNonComponentWrites(system),
           slot: undefined,
           slotEpoch: -1
         }
@@ -3045,6 +3057,8 @@ const makeValidatedRuntime = <
       }
     }
     compiledSchedules.set(schedule, compiled)
+    lastScheduleKey = schedule
+    lastScheduleCompiled = compiled
     return compiled
   }
 
@@ -3094,20 +3108,27 @@ const makeValidatedRuntime = <
   const runCompiledSystem = (step: CompiledSystemStep): Result.Result<void, SystemFailure> => {
     const slot = step.slot !== undefined && step.slotEpoch === slotEpoch ? step.slot : resolveCompiledSlot(step)
     const reader = slot.reader
+    if (step.hasCommands) slot.queried.accessed = false
     if (phase !== undefined) journalReader(reader)
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
     const thisRun = world.advanceTick()
-    beginSystemTransaction(step.needsInvocation)
+    const nonComp = step.hasNonComponentWrites
+    if (nonComp) {
+      beginSystemTransaction(step.needsInvocation)
+    } else if (step.needsInvocation) {
+      world.beginTransaction()
+    }
     let outcome: Result.Result<unknown, unknown>
-    if (step.needsInvocation) world.beginRun(reader)
+    if (step.needsInvocation) world.beginRun()
     try {
       outcome = step.system.run(slot.context) ?? succeeded
       if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
       if (!world.isExhaustion(defect)) {
         if (step.needsInvocation) world.endRun()
-        rollbackSystemTransaction(step.needsInvocation)
+        if (nonComp) rollbackSystemTransaction(step.needsInvocation)
+        else if (step.needsInvocation) world.rollbackTransaction()
         if (step.hasCommands) slot.commands.discard()
         throw defect
       }
@@ -3115,11 +3136,16 @@ const makeValidatedRuntime = <
     }
     if (step.needsInvocation) world.endRun()
     if (!outcome.ok) {
-      rollbackSystemTransaction(step.needsInvocation)
+      if (nonComp) rollbackSystemTransaction(step.needsInvocation)
+      else if (step.needsInvocation) world.rollbackTransaction()
       if (step.hasCommands) slot.commands.discard()
       return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
     }
-    commitSystemTransaction(step.needsInvocation)
+    if (nonComp) {
+      commitSystemTransaction(step.needsInvocation)
+    } else if (step.needsInvocation) {
+      world.commitTransaction()
+    }
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
     reader.reverts = undefined
@@ -3325,6 +3351,18 @@ const makeValidatedRuntime = <
   const tickUnsafe = (schedules: ReadonlyArray<ExecutableScheduleDefinition<S, any, any, any, any>>): Result.Result<void, SystemFailure> => {
     if (frameOpen) throw openFrameDefect("runtime.tick")
     if (ticking) throw new Error("runtime.tick cannot run inside another tick")
+    if (!debugEnabled && !tracing && hostListeners.size === 0 && schedules.length === 1) {
+      ticking = true
+      inTick = true
+      try {
+        advanceFrame()
+        if (changedMachines.size > 0) changedMachines.clear()
+        return runCompiled(schedules[0]!)
+      } finally {
+        ticking = false
+        inTick = false
+      }
+    }
     if (debugEnabled) reportUnread("next-tick")
     ticking = true
     inTick = true
@@ -3919,8 +3957,12 @@ const makeValidatedRuntime = <
       }
     }
   }
+  const emptyAnyArray: Array<unknown> = []
   const rewoundSystemsCache = new WeakMap<object, ReadonlyArray<SystemDefinition<any, any, any>>>()
+  let lastRewoundSchedule: object | undefined
+  let lastRewoundSystems: ReadonlyArray<SystemDefinition<any, any, any>> | undefined
   const rewoundSystemsOf = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): ReadonlyArray<SystemDefinition<any, any, any>> => {
+    if (schedule === lastRewoundSchedule) return lastRewoundSystems!
     let list = rewoundSystemsCache.get(schedule)
     if (list === undefined) {
       const set = new Set<SystemDefinition<any, any, any>>()
@@ -3928,6 +3970,8 @@ const makeValidatedRuntime = <
       list = [...set]
       rewoundSystemsCache.set(schedule, list)
     }
+    lastRewoundSchedule = schedule
+    lastRewoundSystems = list
     return list
   }
 
@@ -3968,9 +4012,9 @@ const makeValidatedRuntime = <
       owner: checkpointOwner,
       world: world.takeMark(),
       frame: frameCount,
-      resourceValues: resourceStore.values.slice(),
+      resourceValues: resourceStore.values.length === 0 ? emptyAnyArray : resourceStore.values.slice(),
       buffers,
-      currentMachines: machineCurrent.slice(),
+      currentMachines: machineCurrent.length === 0 ? emptyAnyArray : machineCurrent.slice(),
       pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
       previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
       pendingCommands: pendingCommands.snapshot(),
@@ -4219,20 +4263,25 @@ const makeValidatedRuntime = <
     const only = filter?.entities === undefined ? undefined : new Set(filter.entities)
     const limit = filter?.limit ?? Number.POSITIVE_INFINITY
     const entities: Array<Debug.EntityDump> = []
-    world.forEachRecord((record) => {
+    world.forEachLiveChunkRow((chunk, row, id) => {
       if (entities.length >= limit) return
-      if (only !== undefined && !only.has(record.id)) return
-      if (!required.every((ordinal) => world.has(record, ordinal))) return
+      if (only !== undefined && !only.has(id)) return
+      const arch = chunk.arch
+      for (let i = 0; i < required.length; i++) {
+        if (arch.ordToLocal[required[i]!] === -1) return
+      }
       const components: Record<string, unknown> = {}
-      world.forEachHeld(record, (ordinal) => {
-        components[world.descriptorAt(ordinal).name] = world.valueAt(record, ordinal)
-      })
+      const ords = arch.ordinals
+      for (let k = 0; k < ords.length; k++) {
+        const ord = ords[k]!
+        components[world.descriptorAt(ord).name] = world.readChunkValue(chunk, row, ord)
+      }
       const relations: Record<string, number> = {}
       for (const relation of world.relationDefinitions) {
-        const target = world.relationTarget(relation, record.id)
+        const target = world.relationTarget(relation, id)
         if (target !== undefined) relations[relation.name] = target
       }
-      entities.push({ id: record.id, components, relations })
+      entities.push({ id, components, relations })
     })
     const dumpedResources: Record<string, unknown> = {}
     for (let slot = 0; slot < resourceDescriptors.length; slot++) {

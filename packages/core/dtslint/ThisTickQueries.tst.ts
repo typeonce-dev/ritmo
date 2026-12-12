@@ -5,7 +5,7 @@ import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Tick/Position")
 const Enemy = Descriptor.TransientComponent<{}>()("Tick/Enemy")
-const Health = Descriptor.TransientComponent<number>()("Tick/Health")
+const Health = Descriptor.TransientComponent(0)("Tick/Health")
 const Stunned = Descriptor.TransientComponent<{ readonly seconds: number }>()("Tick/Stunned")
 const Frozen = Descriptor.TransientComponent<{}>()("Tick/Frozen")
 const Hit = Descriptor.Event<{ readonly amount: number }>()("Tick/Hit")
@@ -17,7 +17,7 @@ const Newest = Game.Query({ selection: { position: Game.Query.read(Position), he
 
 /** Reads this tick's enemies. */
 const Aim = Game.System("Tick/Aim", { queries: { enemies: Game.System.thisTick(Newest) } }, ({ queries }) => {
-  expect(queries.enemies.data.health.get(queries.enemies.each()[0]!)).type.toBe<number>()
+  expect(queries.enemies.each()[0]!.health[0]!).type.toBe<number>()
 })
 /** Spawns everything `Newest` requires. */
 const SpawnWave = Game.System("Tick/SpawnWave", {
@@ -46,7 +46,9 @@ const Cull = Game.System("Tick/Cull", {
   queries: { enemies: Newest },
   commands: Game.System.commands(Game.System.despawns(Enemy))
 }, ({ queries, commands }) => {
-  for (const entity of queries.enemies.each()) commands.despawn(entity)
+  for (const { count, entities } of queries.enemies.each()) {
+    for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+  }
 })
 const Strike = Game.System("Tick/Strike", { events: { hit: Game.System.writeEvent(Hit) } }, () => {})
 const Feel = Game.System("Tick/Feel", { events: { hit: Game.System.thisTick(Game.System.readEvent(Hit)) } }, () => {})

@@ -6,7 +6,7 @@ const Boss = Descriptor.TransientComponent<{}>()("StaleTarget/Boss")
 const Mark = Descriptor.TransientComponent<{}>()("StaleTarget/Mark")
 const Root = Schema.defineRoot("StaleTarget")
 const Game = Schema.bind(Schema.fragment({ components: { Boss, Mark } }), Root)
-const Bosses = Game.Inspector("StaleTarget/Bosses", { queries: { bosses: Game.Query({ selection: { boss: Game.Query.read(Boss) } }) } }, ({ queries }) => queries.bosses.each().length)
+const Bosses = Game.Inspector("StaleTarget/Bosses", { queries: { bosses: Game.Query({ selection: { boss: Game.Query.read(Boss) } }) } }, ({ queries }) => queries.bosses.count())
 
 describe("a spawned id used after its run", () => {
   it("is skipped by despawn and remove, traced, and linted", () => {

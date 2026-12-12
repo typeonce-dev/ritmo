@@ -19,16 +19,16 @@ const run = (debug: boolean, next: (current: V) => V) => {
     for (let i = 0; i < 4; i++) commands.spawn(Game.Command.spawn([Vec, { x: i, y: i }]))
   })
   const Set = Game.System("Repro/Set", { queries: { q: Write } }, ({ queries }) => {
-    const { v } = queries.q.data
-    for (const entity of queries.q.each()) v.set(entity, next(v.get(entity)))
+    for (const { count, v } of queries.q.each()) {
+      for (let i = 0; i < count; i++) v[i] = next(v[i]!)
+    }
   })
   const Watch = Game.System("Repro/Watch", { queries: { q: Changed } }, ({ queries }) => {
-    changed = queries.q.each().length
+    changed = queries.q.count()
   })
-  const Values = Game.Inspector("Repro/Values", { queries: { q: Read } }, ({ queries }) => {
-    const { v } = queries.q.data
-    return queries.q.each().map((entity) => ({ ...v.get(entity) }))
-  })
+  const Values = Game.Inspector("Repro/Values", { queries: { q: Read } }, ({ queries }) =>
+    queries.q.rows().map((row) => ({ ...row.values.v }))
+  )
   runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
   runtime.tick(Game.Schedule(Watch))
   runtime.tick(Game.Schedule(Set, Watch))
