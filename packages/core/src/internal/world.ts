@@ -955,7 +955,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       return
     }
     const recordsList = membershipRecords[ordinal]!
-    const limit = Math.min(512, (memberCounts[ordinal]! >>> 2) + 64)
+    const limit = Math.min(8192, (memberCounts[ordinal]! >>> 2) + 64)
     if (recordsList.length >= limit) {
       if (recordsList.length > 0) {
         recordsList.length = 0

@@ -592,14 +592,14 @@ export const makeQueryEngine = (world: World) => {
    * the cache was built, or `undefined` when an incremental update is not
    * possible or not worth it.
    */
-  const affectedRecords = (cache: StructuralCache): ReadonlyArray<EntityRecord> | undefined => {
+  const affectedRecords = (cache: StructuralCache): Array<EntityRecord> | undefined => {
     if (!cache.built || cache.required.length === 0) return undefined
     const rDeps = cache.relationDeps
     for (let index = 0; index < rDeps.length; index++) {
       if (cache.relationSeen[index] !== world.relationVersion(rDeps[index]!)) return undefined
     }
     const affected: Array<EntityRecord> = []
-    const limit = Math.min(512, cache.records.length >>> 2)
+    const limit = cache.records.length >>> 2
     const cDeps = cache.componentDeps
     for (let index = 0; index < cDeps.length; index++) {
       const changes = world.membershipChangesSince(cDeps[index]!, cache.componentSeen[index]!)
@@ -614,27 +614,44 @@ export const makeQueryEngine = (world: World) => {
    * Applies membership changes to the cached, id-ordered entity set. A new
    * array is built so arrays handed out earlier never change.
    */
-  const refreshIncrementally = (cache: StructuralCache, affected: ReadonlyArray<EntityRecord>): void => {
-    const records = cache.records.slice()
-    const visited = affected.length > 1 ? new Set<EntityRecord>() : undefined
-    for (let i = 0; i < affected.length; i++) {
-      const record = affected[i]!
-      if (visited !== undefined) {
-        if (visited.has(record)) continue
-        visited.add(record)
-      }
-      const index = indexOf(records, record.id)
-      const present = records[index] === record
+  const refreshIncrementally = (cache: StructuralCache, affected: Array<EntityRecord>): void => {
+    if (affected.length === 0) return
+    const old = cache.records
+    if (affected.length === 1) {
+      const record = affected[0]!
+      const index = indexOf(old, record.id)
+      const present = old[index] === record
       const belongs = record.alive && matchesStructure(cache, record)
-      if (belongs && !present) {
-        if (index === records.length) records.push(record)
-        else records.splice(index, 0, record)
-      } else if (!belongs && present) {
-        if (index === records.length - 1) records.pop()
-        else records.splice(index, 1)
-      }
+      if (present === belongs) return
+      const next = old.slice()
+      if (belongs) next.splice(index, 0, record)
+      else next.splice(index, 1)
+      cache.records = next
+      return
     }
-    cache.records = records
+
+    // Merge in logical order. Multiple components can report the same
+    // record. Resolve an ID once against its final occupant, including a
+    // replacement on a different checkpoint branch.
+    affected.sort(byId)
+    let from = indexOf(old, affected[0]!.id)
+    const next = new Array<EntityRecord>(old.length + affected.length)
+    let to = 0
+    while (to < from) {
+      next[to] = old[to]!
+      to++
+    }
+    for (let i = 0; i < affected.length;) {
+      const id = affected[i++]!.id
+      while (i < affected.length && affected[i]!.id === id) i++
+      while (from < old.length && old[from]!.id < id) next[to++] = old[from++]!
+      if (from < old.length && old[from]!.id === id) from++
+      const record = world.recordAt(id)
+      if (record !== undefined && matchesStructure(cache, record)) next[to++] = record
+    }
+    while (from < old.length) next[to++] = old[from++]!
+    next.length = to
+    cache.records = next
   }
 
   const refresh = (cache: StructuralCache): void => {

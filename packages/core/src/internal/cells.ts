@@ -100,12 +100,16 @@ export interface Stamp {
 
 // nameAt is a unique function per world. Check ownership even on page
 // hits where an unrelated record could otherwise read the same offset.
-const addressOf = (record: EntityRecord, stamp: Stamp, ordinal: number): number => {
+const invalidAccess = (record: EntityRecord, stamp: Stamp, ordinal: number): never => {
   if (!stamp.live) staleRun(stamp.owner(ordinal))
   if (!record.alive) staleEntity(stamp.owner(ordinal), record)
-  if (record.nameAt !== stamp.owner) throw new Error("An entity was used with data of a runtime it does not belong to")
-  return record.address
+  throw new Error("An entity was used with data of a runtime it does not belong to")
 }
+
+const addressOf = (record: EntityRecord, stamp: Stamp, ordinal: number): number =>
+  stamp.live && record.alive && record.nameAt === stamp.owner
+    ? record.address
+    : invalidAccess(record, stamp, ordinal)
 
 /** A slot used in a later run than the one that handed it out. */
 const staleRun = (name: string): never => {
@@ -463,31 +467,27 @@ const plainWrite = (world: World, ordinal: number, stamp: Stamp, numeric: boolea
  * Calls the Standard Schema validator directly to skip allocating a throwaway
  * `Result.success` wrapper per entity.
  */
-const withRawWrites = <A extends AnyWriteAccessor>(accessor: A, constructor: Construction) => {
-  const validateFn = constructor.codec["~standard"].validate
-  return Object.assign(accessor, {
-    setRaw(record: EntityRecord, raw: unknown): Result.Result<void, unknown> {
-      const outcome = validateFn(raw)
-      if (outcome instanceof Promise) {
-        outcome.catch(() => {})
-        return rawAsyncFailure
-      }
-      if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
-      accessor.set(record, outcome.value)
-      return moved
-    },
-    updateRaw(record: EntityRecord, f: (current: unknown) => unknown): Result.Result<void, unknown> {
-      const outcome = validateFn(f(accessor.get(record)))
-      if (outcome instanceof Promise) {
-        outcome.catch(() => {})
-        return rawAsyncFailure
-      }
-      if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
-      accessor.set(record, outcome.value)
-      return moved
-    }
-  })
+type RawWriter = AnyWriteAccessor & { validateFn: Construction["codec"]["~standard"]["validate"] }
+
+function setRaw(this: RawWriter, record: EntityRecord, raw: unknown): Result.Result<void, unknown> {
+  addressOf(record, this.stamp, this.ordinal)
+  const validate = this.validateFn
+  const outcome = validate(raw)
+  if (outcome instanceof Promise) {
+    outcome.catch(() => {})
+    return rawAsyncFailure
+  }
+  if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+  this.set(record, outcome.value)
+  return moved
 }
+
+function updateRaw(this: RawWriter, record: EntityRecord, f: (current: unknown) => unknown): Result.Result<void, unknown> {
+  return setRaw.call(this, record, f(this.get(record)))
+}
+
+const withRawWrites = <A extends AnyWriteAccessor>(accessor: A, constructor: Construction) =>
+  Object.assign(accessor, { validateFn: constructor.codec["~standard"].validate, setRaw, updateRaw })
 
 /**
  * The write accessor of an entity state component: extends `WriteAccessor`
