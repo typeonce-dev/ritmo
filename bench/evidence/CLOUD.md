@@ -65,6 +65,16 @@ Keep separate goals for budgets and peer wins (four of five per genre).
   TypeScript 6 and 7 consumers, plain Node, packed CLI and replay. The
   draft stays open. Next measure Node 22 against the CI main archive.
 
+* +41 min. On 7c9ceea0 both GitHub checks passed. In the slab experiment
+  **base is the experimental side**, candidate is 7c9ceea0. Six pairs,
+  180 steps at 1M. Grouping 32 pages cut scaled median/p95 from
+  8.479/10.363 to 5.865/7.805 ms. Max still 113 ms. Integrate with
+  a separate small-column path and prevent recycling subarrays across
+  columns. 12 focused tests passed. Node 22.24.0 first run failed five
+  CLI stderr checks due to NODE_USE_ENV_PROXY adding UNDICI-EHPA warnings.
+  Retry without the optional proxy after install. Next `pnpm run check`
+  followed by the longer comparison in .bench/delivery.
+
 ## Why these changes are safe
 
 The callback sites depend on the destination ordinal modulo four. They

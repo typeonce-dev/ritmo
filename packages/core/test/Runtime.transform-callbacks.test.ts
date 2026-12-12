@@ -156,6 +156,37 @@ describe("transform callback dispatch", () => {
     }
   })
 
+  it("isolates grouped numeric pages across swaps, failed writes and repeated rewind", () => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    const count = 49 * 256 + 3
+    const Populate = Game.System("Callbacks/Populate", {
+      commands: Game.System.commands(Game.System.spawns(X, Y, Mixed))
+    }, ({ commands }) => {
+      for (let i = 0; i < count; i++) commands.spawn(Game.Command.spawn([X, i], [Y, i + 1], [Mixed, i]))
+    })
+    expect(runtime.tick(Game.Schedule(Populate, Game.Schedule.applyDeferred())).ok).toBe(true)
+    let fail = true
+    const Move = Game.System("Callbacks/Move", { queries: { both: Both } }, ({ queries: { both } }) => {
+      both.transform("x", "y", { addScaledBy: 2 })
+      both.transform("y", "x", (y, x) => y - x)
+      return fail ? Result.failure("retry") : Result.success(undefined)
+    })
+    const schedule = Game.Schedule(Move)
+    const before = runtime.inspect(Read)
+    const mark = runtime.checkpoint(schedule)
+    const after = before.map(({ x, y, mixed }) => ({ x: x + 2 * y, y: -x - y, mixed }))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fail = true
+      expect(runtime.tick(schedule).ok).toBe(false)
+      expect(runtime.inspect(Read)).toEqual(before)
+      fail = false
+      expect(runtime.tick(schedule).ok).toBe(true)
+      expect(runtime.inspect(Read)).toEqual(after)
+      expect(runtime.rewind(mark).ok).toBe(true)
+      expect(runtime.inspect(Read)).toEqual(before)
+    }
+  })
+
   it.each([0, 256, 512])("unwinds writes through aliases at row %i and preserves the preceding system", (stop) => {
     const runtime = make()
     const Commit = Game.System("Callbacks/Commit", { queries: { h: Horizontal } }, ({ queries }) => {

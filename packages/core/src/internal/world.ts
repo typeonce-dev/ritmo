@@ -753,6 +753,23 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const lastLivePage: Array<number> = []
   const freeValues: Array<Array<unknown>> = []
   const freeNumbers: Array<Float64Array> = []
+  // Keep large columns contiguous without moving existing pages. Current
+  // and undo pages can swap views, but no slice is issued twice. Never
+  // recycle an individual slice into another column and pin the entire
+  // backing store. Small columns continue to use single-page allocations.
+  const slabs: Array<Float64Array | undefined> = []
+  const offsets: Array<number> = []
+  const allocateNumbers = (ordinal: number): Float64Array => {
+    if (memberCounts[ordinal]! < 16 * PAGE_SIZE) return new Float64Array(PAGE_SIZE)
+    let slab = slabs[ordinal]
+    let offset = offsets[ordinal] ?? 0
+    if (slab === undefined || offset === slab.length) {
+      slab = slabs[ordinal] = new Float64Array(32 * PAGE_SIZE)
+      offset = 0
+    }
+    offsets[ordinal] = offset + PAGE_SIZE
+    return slab.subarray(offset, offset + PAGE_SIZE)
+  }
   const freeTicks: Array<Float64Array> = []
   const componentVersions: Array<number> = []
   /**
@@ -953,7 +970,9 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const releasePage = (page: Page, recycle = true): void => {
     if (recycle) {
       if (page.values !== emptyValues && freeValues.length < 64) freeValues.push(page.values)
-      if (page.numbers !== emptyNumbers && freeNumbers.length < 64) freeNumbers.push(page.numbers)
+      if (page.numbers !== emptyNumbers && freeNumbers.length < 64 && page.numbers.buffer.byteLength === page.numbers.byteLength) {
+        freeNumbers.push(page.numbers)
+      }
       if (page.added !== emptyTicks && !page.addedShared && freeTicks.length < 64) freeTicks.push(page.added)
       if (page.changed !== emptyTicks && freeTicks.length < 64) freeTicks.push(page.changed)
     }
@@ -980,6 +999,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
         const first = firstLivePage[ord]!
         while (p >= first && pages[p] === undefined) p -= 1
         lastLivePage[ord] = p >= first ? p : -1
+        if (p < first) slabs[ord] = undefined
       }
     }
   }
@@ -1109,7 +1129,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const touchPage = (page: Page): void => {
     page.savedIn = transaction
-    if (page.numbers !== emptyNumbers) page.beforeNumbers ??= new Float64Array(PAGE_SIZE)
+    if (page.numbers !== emptyNumbers) page.beforeNumbers ??= allocateNumbers(page.ordinal)
     savedPages[savedCount++] = page
   }
 
@@ -1138,7 +1158,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const writeSlot = (page: Page, slot: number, value: unknown): void => {
     if (typeof value === "number") {
       const nums = page.numbers === emptyNumbers
-        ? (page.numbers = freeNumbers.length > 0 ? freeNumbers.pop()! : new Float64Array(PAGE_SIZE).fill(NaN))
+        ? (page.numbers = freeNumbers.length > 0 ? freeNumbers.pop()! : allocateNumbers(page.ordinal).fill(NaN))
         : page.numbers
       nums[slot] = value
       page.values[slot] = PRESENT
@@ -2275,6 +2295,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       pages.length = 0
       firstLivePage[ordinal] = Infinity
       lastLivePage[ordinal] = -1
+      slabs[ordinal] = undefined
       memberCounts[ordinal] = 0
       const version = componentVersions[ordinal]! + 1
       componentVersions[ordinal] = version
