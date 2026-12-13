@@ -971,6 +971,10 @@ const rollback: BenchCase = {
   name: "checkpoint/rollback-8-of-5k",
   description: "Tick 8 times with a checkpoint each, rewind to the first, and tick the 8 again: 5k movers among 5k statics",
   critical: true,
+  // A process settles on one of two speeds up to about 50% apart here, on identical code: the movers write a new
+  // `{ x, y }` per row, and V8 either pretenures that literal or does not. With `--no-allocation-site-pretenuring`
+  // every process runs at one speed (0.78 against 0.79 ms on the CI runner, for trees that read +27% and +39% without it).
+  timeTolerance: 0.6,
   setup: () => {
     const runtime = makeRuntime()
     populate(runtime, N / 2, N / 2)
