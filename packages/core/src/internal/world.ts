@@ -1369,9 +1369,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const stagedWrites: Array<StagedWrite> = []
   // The same columns by component ordinal, so a flush for one component walks no column of another.
   const stagedByOrdinal: Array<Array<StagedWrite> | undefined> = []
-  // How many times the columns were dropped. A query keeps the batches it staged to hand them out again in the
-  // same run (see `each` in queries.ts), which is right only while their columns are still registered here.
-  let stagedGeneration = 0
 
   const registerStagedWrite = (write: StagedWrite): void => {
     stagedWrites.push(write)
@@ -1384,7 +1381,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const dropStagedWrites = (): void => {
     for (let i = 0; i < stagedWrites.length; i++) stagedByOrdinal[stagedWrites[i]!.ordinal]!.length = 0
     stagedWrites.length = 0
-    stagedGeneration += 1
   }
 
   /** Writes every staged row that differs. For code about to read columns of any component. */
@@ -4601,8 +4597,6 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     hasStagedWrites: (): boolean => stagedWrites.length > 0,
     /** How many staged write columns are registered. For tests: a system's `queries.x.each()` calls must not grow it without bound, and it is 0 between runs. */
     stagedWriteCount: (): number => stagedWrites.length,
-    /** Changes whenever the registered columns are dropped (see `stagedGeneration`). */
-    stagedGeneration: (): number => stagedGeneration,
     registerStagedWrite,
     flushStagedWrites,
     flushStagedComponent,

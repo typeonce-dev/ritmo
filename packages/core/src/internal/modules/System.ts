@@ -978,6 +978,10 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * returns or with `queries.x.read(...)`. A read column of such a batch
    * does not follow `queries.x.write(...)` or `update(...)` either: after
    * one, call `each()` again or read the value with `queries.x.read(...)`.
+   * A column kept from before a later `each()` on the same query may still
+   * show the older values, whatever its slot: take the columns again from
+   * the batches that call returns. What is assigned to a write column kept
+   * from before is still saved.
    *
    * @example
    * ```ts

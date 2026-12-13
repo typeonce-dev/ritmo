@@ -8,12 +8,17 @@
  * again in a run adds nothing to it (or every flush of the run walks more
  * columns than the one before), and nothing stays in it after a run.
  *
+ * A query does that by returning its first call's batches at the later calls
+ * of a transaction, with no row compared. The second half checks each thing
+ * that decides whether those are still the rows the call matches.
+ *
  * These drive the world and the query engine as the runtime does for one
  * system run, to count the columns between the steps.
  */
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { makeQueryEngine } from "@typeonce/ritmo/internal/queries"
+import type { Reverts } from "@typeonce/ritmo/internal/queries"
 import { makeWorld } from "@typeonce/ritmo/internal/world"
 
 const Hp = Descriptor.TransientComponent(0)("StagedColumns/Hp")
@@ -31,6 +36,7 @@ const Poisoned = Game.Query({
 
 interface Batch {
   readonly count: number
+  readonly entities: ReadonlyArray<number>
   readonly hp: Float64Array
   readonly pos: { readonly x: Float64Array; readonly y: Float64Array }
 }
@@ -72,17 +78,23 @@ const makeDosed = () => {
    * One system run: a transaction and a run around `body`, ended the way `end` says. `each` is the system's
    * `queries.poisoned.each()`; given a tick, it matches what changed after that tick instead.
    */
-  const run = (body: (each: (from?: number) => ReadonlyArray<Batch>) => void, end: "commit" | "rollback" = "commit"): void => {
+  const run = (
+    body: (each: (from?: number, reverts?: Reverts) => ReadonlyArray<Batch>) => void,
+    end: "commit" | "rollback" | "no transaction" = "commit"
+  ): void => {
     world.advanceTick()
-    world.beginTransaction()
+    if (end !== "no transaction") world.beginTransaction()
     world.beginRun()
-    body((from = since) => poisoned.each(from, undefined) as unknown as ReadonlyArray<Batch>)
+    body((from = since, reverts = undefined) => poisoned.each(from, reverts) as unknown as ReadonlyArray<Batch>)
     world.endRun()
     if (end === "commit") world.commitTransaction()
-    else world.rollbackTransaction()
+    else if (end === "rollback") world.rollbackTransaction()
   }
   const hpOf = (unit: number): unknown => world.readChunkValue(world.chunkOf(ids[unit]!)!, world.rowOf(ids[unit]!), hp)
-  return { world, run, hpOf, sinceFirstDose }
+  /** The units a call matched, batch by batch. */
+  const unitsOf = (batches: ReadonlyArray<Batch>): Array<Array<number>> =>
+    batches.map((batch) => Array.from({ length: batch.count }, (_, row) => ids.indexOf(batch.entities[row]!)))
+  return { world, run, hpOf, unitsOf, dose, ids, poison, sinceFirstDose }
 }
 
 describe("the staged write columns a world holds", () => {
@@ -148,9 +160,9 @@ describe("the staged write columns a world holds", () => {
   })
 })
 
-// A run's `each()` calls match the same rows today, so a system never reaches the two cases below. The engine
-// still has to be right in them: handing a batch out again is only correct for the same rows, and only while
-// its columns are registered.
+// The later `each()` calls of a system's run are given the same `since` and `reverts` in the same transaction, so a
+// system reaches none of the cases below. The engine still has to be right in them: handing a batch out again is
+// only correct for the same rows, and only while its columns are registered.
 describe("a batch a query staged earlier in the run", () => {
   it("is not handed out to a call that matches other rows, which gets its own columns", () => {
     const { world, run, hpOf, sinceFirstDose } = makeDosed()
@@ -177,6 +189,49 @@ describe("a batch a query staged earlier in the run", () => {
     })
     expect([0, 3, 6, 9].map(hpOf)).toEqual([2, 2, 21, 21])
     expect(world.stagedWriteCount()).toBe(0)
+  })
+
+  it("is not handed out to a call given other reverts, which match another row", () => {
+    const { world, run, hpOf, unitsOf, ids, poison } = makeDosed()
+    // What a reader that did not rewind is told: unit 1 changed, though no tick says so.
+    const reverts: Reverts = { added: new Map(), changed: new Map([[poison, new Set([ids[1]!])]]), seen: new Map() }
+    run((each) => {
+      // The archetype of the odd units comes first.
+      const first = each()
+      expect(unitsOf(first)).toEqual([[3, 9], [0, 6]])
+      for (const batch of first) batch.hp[0] = 1
+      const more = each(undefined, reverts)
+      expect(unitsOf(more)).toEqual([[1, 3, 9], [0, 6]])
+      expect(more.map((batch) => Array.from(batch.hp))).toEqual([[100, 1, 100], [1, 100]])
+      for (const batch of more) batch.hp[0] = 2
+      // And the first call's rows again, with what both wrote.
+      const again = each()
+      expect(unitsOf(again)).toEqual([[3, 9], [0, 6]])
+      expect(again.map((batch) => Array.from(batch.hp))).toEqual([[1, 100], [2, 100]])
+      expect(world.stagedWriteCount()).toBe(6)
+    })
+    expect([0, 1, 3, 6, 9].map(hpOf)).toEqual([2, 2, 1, 100, 100])
+  })
+
+  // An inspector's run has no transaction, and it can tick a schedule between two calls: the tick despawns, and
+  // doses in transactions of its own. The count of a batch can stay the same while its rows change.
+  it("is not handed out in a run with no transaction, where an edit or another run's commit can come between two calls", () => {
+    const { world, run, unitsOf, dose, ids } = makeDosed()
+    run((each) => {
+      const first = each()
+      expect(unitsOf(first)).toEqual([[3, 9], [0, 6]])
+      const same = each()
+      expect(same[0]).not.toBe(first[0])
+      // An edit outside any transaction, as `applyDeferred` makes: the transaction counter does not move.
+      world.destroyEntity(ids[6]!)
+      const afterEdit = each()
+      expect(unitsOf(afterEdit)).toEqual([[3, 9], [0]])
+      // A run of another system: unit 2 joins the second batch, which holds two rows again.
+      dose([2])
+      const afterDose = each()
+      expect(unitsOf(afterDose)).toEqual([[3, 9], [0, 2]])
+      expect(afterDose.map((batch) => Array.from(batch.hp))).toEqual([[100, 100], [100, 100]])
+    }, "no transaction")
   })
 
   it("is not handed out after a transaction ended inside the run: its columns are no longer compared", () => {

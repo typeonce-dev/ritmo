@@ -523,7 +523,7 @@ const changedWriteRepeatEach: BenchCase = {
       }
     })
     // A solver that makes passes over the rows it has to handle, asking the query for them at every pass. The batch
-    // is staged (500 of a chunk's 4096 rows), so a pass must cost what the first one does, however many came before.
+    // is staged (500 of a chunk's 4096 rows), so a pass must cost no more than the first, however many came before.
     // It writes numbers only: a case that makes an object per row can settle on two speeds (see `v8Flags`).
     const Settle = Game.System("Bench/Settle", {
       queries: {
