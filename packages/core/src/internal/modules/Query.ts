@@ -9,6 +9,7 @@ import type * as Result from "../../Result.ts"
 import type * as Relation from "./Relation.ts"
 import type { Schema } from "../../Schema.ts"
 import type { ExtraFields } from "../exact.ts"
+import { isTag } from "../schema.ts"
 
 type ComponentDescriptor = Descriptor<"component", string, any>
 
@@ -156,11 +157,15 @@ export const read = <D extends ComponentDescriptor>(descriptor: D): ReadAccess<D
  * than appearing ad hoc in the loop body.
  *
  * Components declared `immutable: true` cannot be written: replace them with
- * `commands.insert(...)` instead.
+ * `commands.insert(...)` instead. A `Descriptor.Tag` cannot be written
+ * either, because it has no data: select it with `read`, or list it in `with`.
  */
 export const write = <D extends ComponentDescriptor>(descriptor: D & Writable<D>): WriteAccess<D> => {
   if (DescriptorModule.isImmutable(descriptor)) {
     throw new Error(immutableMessage(descriptor.name))
+  }
+  if (isTag(descriptor)) {
+    throw new Error(tagMessage(descriptor.name))
   }
   return { mode: "write", descriptor }
 }
@@ -168,15 +173,29 @@ export const write = <D extends ComponentDescriptor>(descriptor: D & Writable<D>
 const immutableMessage = (name: string) =>
   `${name} is immutable: replace it with commands.insert(entity, [${name}, value])`
 
+const tagMessage = (name: string) =>
+  `${name} is a tag, with no data to write: select it with Game.Query.read(${name}), or list it in \`with\` to only require it`
+
 type NameOf<D> = D extends { readonly name: infer Name extends string } ? Name : never
 
 /**
- * `unknown` for a component a query may write; for one declared
- * `immutable: true`, an argument error naming the fix.
+ * `unknown` for a component a query may write. For one declared
+ * `immutable: true`, and for a `Descriptor.Tag`, an argument error naming
+ * the fix.
  */
 export type Writable<D> = D extends DescriptorModule.Immutable
   ? { readonly __immutable__: `${NameOf<D>} is immutable: replace it with commands.insert(entity, [${NameOf<D>}, value])` }
+  : D extends DescriptorModule.ConstructedDescriptor<"component", string, infer Value, any, any>
+    ? IsTagValue<Value> extends true
+      ? { readonly __fixTag__: `${NameOf<D>} is a tag, with no data to write: select it with Game.Query.read(${NameOf<D>}), or list it in \`with\` to only require it` }
+      : unknown
   : unknown
+
+/**
+ * Whether a constructed component's value is `{}`, as a `Descriptor.Tag`'s
+ * is: `string` fits `{}`, and does not fit `object` or a type with a field.
+ */
+type IsTagValue<Value> = 0 extends 1 & Value ? false : [string] extends [Value] ? [Value] extends [object] ? true : false : false
 
 /**
  * Declares maybe-present read-only access to a component in a query
@@ -640,16 +659,82 @@ export type StateExactFields<States extends StateDefinitions, State extends Stat
   [Exclude<keyof Next, keyof StateValueOf<States, State>>] extends [never] ? unknown
     : { readonly data: `${State} has no field ${Exclude<keyof Next, keyof StateValueOf<States, State>> & string}: write only this state's fields, or move with ${Move}` }
 
-/** Contiguous read-only column of `count` values in one query batch. */
+/**
+ * What the compiler prints when a read-only batch column is passed where a
+ * {@link WritableColumn} is expected.
+ */
+export type ReadOnlyColumnFix = "this column is read-only: write a component through the column of a Game.Query.write(...) slot, and move an entity state with transition(...) or setRaw(...)"
+
+/**
+ * One read-only column of a query batch (`queries.x.each()`): the value of
+ * each of the batch's `count` entities, by index. What a
+ * `Game.Query.read(...)` or `optional(...)` slot, a field of a struct
+ * component, and `entities` expose.
+ *
+ * It has no `length` and is not iterable: the storage behind it is longer
+ * than the batch, so loop `for (let i = 0; i < count; i++)` and never past
+ * `count`. To keep values past the run, push them into an array in that loop,
+ * or call `queries.x.rows()`.
+ *
+ * A helper that only reads takes this type: it accepts read columns, write
+ * columns, and (in a unit test) a plain array. A helper that writes takes
+ * {@link WritableColumn}.
+ *
+ * @example
+ * ```ts
+ * const Health = Descriptor.TransientComponent(0)("Column/Health")
+ * const Game = Schema.bind(Schema.fragment({ components: { Health } }), Schema.defineRoot("Column"))
+ * // ---cut---
+ * const total = (column: Query.ReadonlyColumn<number>, count: number): number => {
+ *   let sum = 0
+ *   for (let i = 0; i < count; i++) sum += column[i]!
+ *   return sum
+ * }
+ *
+ * const Living = Game.Query({ selection: { health: Game.Query.read(Health) } })
+ * Game.System("Column/Total", { queries: { living: Living } }, ({ queries }) => {
+ *   for (const { count, health } of queries.living.each()) total(health, count)
+ * })
+ * ```
+ */
 export interface ReadonlyColumn<out T> {
-  readonly length: number
   readonly [index: number]: T
+  /** Type-level only: marks a batch column that must not be written. Never set at runtime. */
+  readonly __fixWrite__?: ReadOnlyColumnFix | undefined
 }
 
-/** Contiguous writable column of `count` values in one query batch. */
+/**
+ * One writable column of a query batch (`queries.x.each()`): what a
+ * `Game.Query.write(...)` slot, and each field of a struct component it
+ * selects, exposes. Writing `column[i]` is the tracked write of that entity's
+ * value.
+ *
+ * It has no `length` and is not iterable: loop
+ * `for (let i = 0; i < count; i++)`, as with {@link ReadonlyColumn}.
+ *
+ * A helper that writes takes this type: it accepts write columns and (in a
+ * unit test) a plain array, and rejects a read-only column with
+ * {@link ReadOnlyColumnFix}.
+ *
+ * @example
+ * ```ts
+ * const Health = Descriptor.TransientComponent(0)("Column/Health")
+ * const Game = Schema.bind(Schema.fragment({ components: { Health } }), Schema.defineRoot("Column"))
+ * // ---cut---
+ * const decay = (column: Query.WritableColumn<number>, count: number): void => {
+ *   for (let i = 0; i < count; i++) column[i] = column[i]! - 1
+ * }
+ *
+ * const Living = Game.Query({ selection: { health: Game.Query.write(Health) } })
+ * Game.System("Column/Decay", { queries: { living: Living } }, ({ queries }) => {
+ *   for (const { count, health } of queries.living.each()) decay(health, count)
+ * })
+ * ```
+ */
 export interface WritableColumn<T> {
-  readonly length: number
   [index: number]: T
+  /** Type-level only: a read-only column, which sets this mark, does not fit here. Never set at runtime. */
+  readonly __fixWrite__?: undefined
 }
 
 /** Read-only Structure-of-Arrays field columns of a struct component in a batch. */
@@ -673,11 +758,14 @@ export type UncheckedEntityStateBatchWrite<States extends StateDefinitions, Tran
 
 /**
  * Write column of an entity state component (`Descriptor.EntityState`) inside
- * a query batch (`query.each()`). Index with `0 <= index < count`.
+ * a query batch (`query.each()`). Index with `0 <= index < count`: like every
+ * column, it has no `length`. Reading is by index or `get(index)`; a write
+ * goes through `transition`, `update`, `set`, or `setRaw`, never `slot[i] =`.
  */
 export interface EntityStateBatchSlot<States extends StateDefinitions, Transitions> {
-  readonly length: number
   readonly [index: number]: ReadonlyValue<StateValueOf<States, StateName<States>>>
+  /** Type-level only: marks a batch column that must not be written by index. Never set at runtime. */
+  readonly __fixWrite__?: ReadOnlyColumnFix | undefined
   get(index: number): ReadonlyValue<StateValueOf<States, StateName<States>>>
   transition<const From extends keyof States & keyof Transitions & string, const To extends StateTargets<Transitions, From> & keyof States & string>(
     index: number,
@@ -722,7 +810,9 @@ export type BatchSlot<Access> =
  *
  * Iterate indices `0 <= i < count`. `entities[i]` is the entity's proven id
  * (in ascending entity id order), and each selection key exposes its contiguous
- * column(s). Valid only during the run that handed it out.
+ * column(s). `count` is the only length: a column has none, because the
+ * storage behind it is longer than the batch. Valid only during the run that
+ * handed it out.
  */
 export type QueryBatch<S extends Schema.Any, Q extends Query.Any> = {
   readonly count: number
@@ -742,10 +832,34 @@ declare const queryMatchBrand: unique symbol
  * `Game.Entity.handle(...)`) branded with `Q`, unlocking `queries.x.read(match, slot)`,
  * `write(...)`, `update(...)`, `transition(...)`, `setRaw(...)`, and `updateRaw(...)`.
  *
- * Valid only during the run that handed it out.
+ * Valid only during the run that handed it out, and only for the query that
+ * handed it out: to use the entity with another query, resolve it there with
+ * `queries.other.get(match)`.
  */
 export type QueryMatch<S extends Schema.Any, Q extends Query.Any> =
-  QueryEntity<S, Q> & { readonly [queryMatchBrand]: Q }
+  QueryEntity<S, Q> & { readonly [queryMatchBrand]: (query: Q) => Q }
+
+/**
+ * The `entity` argument of `queries.x.read(...)`, `write(...)`, `update(...)`,
+ * `transition(...)`, and `updateRaw(...)`: a {@link QueryMatch} this query
+ * handed out, as it is; otherwise the message naming the fix.
+ */
+export type MatchOf<S extends Schema.Any, Q extends Query.Any, Match> =
+  [Match] extends [{ readonly [queryMatchBrand]: unknown }]
+    ? [Match] extends [QueryMatch<S, Q>] ? Match
+      : "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
+    : [undefined] extends [Match]
+      ? "this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it"
+      : "pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead"
+
+/**
+ * The `entity` argument of `queries.x.setRaw(...)`: an entity this query
+ * proves (`batch.entities[i]`, or a {@link QueryMatch}), as it is; otherwise
+ * the message naming the fix.
+ */
+export type ProvenEntityOf<S extends Schema.Any, Q extends Query.Any, Entity> =
+  [Entity] extends [QueryEntity<S, Q>] ? Entity
+    : "this entity is not proven to match this query: pass entities[i] of this query's each(), or resolve the entity with queries.x.get(id) and pass the match that returns"
 
 /**
  * The proven entity identity type of a query (`batch.entities[i]`, and every

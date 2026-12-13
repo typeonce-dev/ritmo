@@ -97,12 +97,25 @@ export namespace Inspector {
   export type Needs<T extends Any> = T extends InspectorDefinition<any, any, any, any, infer Needs> ? Needs : never
 }
 
+/**
+ * Whether `T` is a column of a query batch (read, write, or an entity state
+ * slot), known by the type-level mark every one carries, `__fixWrite__`.
+ * Plain arrays and typed arrays do not have it. A plain record
+ * (`Record<string, V>`) has every string as a key, that one included, so it
+ * is ruled out first.
+ */
+type IsBatchColumn<T> = string extends keyof T ? false : "__fixWrite__" extends keyof T ? true : false
+
+/** Whether `T` is a live query value: a batch column, a batch (known by its `entities` column), a match's data, or a cell. */
 type IsLiveQueryValue<T> =
-  T extends { readonly count: number; readonly entities: Query.ReadonlyColumn<any> } ? true
-  : T extends { readonly id: any; readonly data: Record<string, { readonly get: () => any } | undefined> } ? true
-  : T extends { readonly get: () => any } ? true
-  : T extends { readonly transition: (index: number, move: any) => any } ? true
-  : false
+  T extends unknown
+    ? | IsBatchColumn<T>
+      | (T extends { readonly count: number; readonly entities: infer Entities } ? IsBatchColumn<Entities> : false)
+      | (T extends { readonly id: any; readonly data: Record<string, { readonly get: () => any } | undefined> } ? true
+        : T extends { readonly get: () => any } ? true
+        : T extends { readonly transition: (index: number, move: any) => any } ? true
+        : false)
+    : never
 
 type ContainsLiveQuery<T, Depth extends ReadonlyArray<0> = []> =
   0 extends 1 & T ? false

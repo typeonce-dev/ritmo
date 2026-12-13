@@ -17,6 +17,10 @@ with `Float64Array` backing for numeric fields, and scalar numeric transient com
 (`Descriptor.TransientComponent(0)`). The same loop participates in change tracking, rollback,
 checkpoints, and replay with zero per-entity allocation.
 
+`count` is a batch's only length: a column has no `length` and is not iterable, because the storage
+behind it is longer than the batch. A read slot's column is read-only, and does not fit a helper
+that takes a `Query.WritableColumn`; a helper that only reads takes a `Query.ReadonlyColumn`.
+
 <!-- example-check:
 const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Motion/Position")
 const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Motion/Velocity")

@@ -86,10 +86,18 @@ export type EntityStateMismatch = {
   readonly actual: string
 }
 
-/** A batch or match used in a later run than the one that handed it out. */
+/** A batch used in a later run than the one that handed it out. */
 export const staleRun = (name: string): never => {
   throw new Error(
     `The data of ${name} was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()`
+  )
+}
+
+/** A match used in a later run than the one that handed it out, or with a query that did not hand it out. */
+export const staleMatch = (name: string): never => {
+  throw new Error(
+    `The data of ${name} was used after the run that handed it out, or with a match of another query: `
+    + "resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
   )
 }
 
