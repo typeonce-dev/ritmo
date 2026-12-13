@@ -92,6 +92,23 @@ export interface TransactionState {
   active: boolean
 }
 
+/**
+ * One write column of a staged batch: a copy of one component's values for the rows the batch holds, which the
+ * world compares with the values it last wrote to find the rows a system assigned.
+ */
+export interface StagedWrite {
+  /** The component the column belongs to. */
+  readonly ordinal: number
+  /** Writes every row whose value differs from the one last written. */
+  flush(): void
+  /** Does the same if the column holds cells of physical column `colIdx` of `arch`. */
+  flushColumn(arch: Archetype, colIdx: number): void
+  /** Does the same for the row of entity `id`, if the batch holds it. */
+  flushRow(id: number): void
+  /** Copies the row of entity `id` from its chunk again, if the batch holds it: the cell was just written there. */
+  refreshRow(id: number): void
+}
+
 export interface Archetype {
   readonly id: number
   readonly key: string
@@ -1352,30 +1369,69 @@ export const makeWorld = <S extends Schema.Any>(
   const sparseOlds: Array<unknown> = []
   let sparseCount = 0
 
-  // Dirty staging flushers registered by overlapping/filtered query batches.
-  const dirtyFlushers: Array<() => void> = []
-  const dirtyDiscarders: Array<() => void> = []
+  // Write columns of staged batches. A filtered or relation query hands a system copies of the rows it matched, and
+  // the system writes into a copy with plain index assignment, which nothing observes. So every copy is compared
+  // with what it last wrote, before anything else reads or writes the same component and at commit. A system may
+  // keep a column for its whole run, so a column stays here until its transaction ends: dropping it after one
+  // flush would lose every later write to it.
+  const stagedWrites: Array<StagedWrite> = []
+  // The same columns by component ordinal, so a flush for one component walks no column of another.
+  const stagedByOrdinal: Array<Array<StagedWrite> | undefined> = []
 
-  const registerDirtyStaging = (flush: () => void, discard: () => void): void => {
-    dirtyFlushers.push(flush)
-    dirtyDiscarders.push(discard)
+  const registerStagedWrite = (write: StagedWrite): void => {
+    stagedWrites.push(write)
+    const ofOrdinal = stagedByOrdinal[write.ordinal]
+    if (ofOrdinal === undefined) stagedByOrdinal[write.ordinal] = [write]
+    else ofOrdinal.push(write)
   }
 
-  const flushDirtyStaging = (): void => {
-    if (dirtyFlushers.length === 0) return
-    while (dirtyFlushers.length > 0) {
-      const len = dirtyFlushers.length
-      const toRun = dirtyFlushers.splice(0, len)
-      dirtyDiscarders.length = 0
-      for (let i = 0; i < toRun.length; i++) toRun[i]!()
-    }
+  /** Forgets every staged column, written or not: the transaction ended. */
+  const dropStagedWrites = (): void => {
+    for (let i = 0; i < stagedWrites.length; i++) stagedByOrdinal[stagedWrites[i]!.ordinal]!.length = 0
+    stagedWrites.length = 0
   }
 
-  const discardDirtyStaging = (): void => {
-    if (dirtyDiscarders.length === 0) return
-    const toRun = dirtyDiscarders.splice(0, dirtyDiscarders.length)
-    dirtyFlushers.length = 0
-    for (let i = 0; i < toRun.length; i++) toRun[i]!()
+  /** Writes every staged row that differs. For code about to read columns of any component. */
+  const flushStagedWrites = (): void => {
+    for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.flush()
+  }
+
+  /** Writes the staged rows of one component that differ. For code about to read that component's columns. */
+  const flushStagedComponent = (ordinal: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flush()
+  }
+
+  /**
+   * Writes the staged rows of one physical column of one archetype that differ. For code about to copy that column's
+   * cells for a staged batch: the other columns of the component (the other fields of a struct, and every column of
+   * the other archetypes) hold none of those cells, and comparing them at every copy would make a batch of F
+   * fields, or a query over F archetypes, compare F times F columns.
+   */
+  const flushStagedColumn = (ordinal: number, arch: Archetype, colIdx: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flushColumn(arch, colIdx)
+  }
+
+  /** Writes the staged value of one component of one entity, if it differs. For code about to read or write that cell. */
+  const flushStagedRow = (ordinal: number, id: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flushRow(id)
+  }
+
+  /**
+   * Shows the staged copies of one component of one entity the value just written to that cell by other means
+   * (`queries.x.write`, `update`, `setRaw`, ...), after `flushStagedRow` and the write. Without it a held column
+   * would still read the older value, and assigning that older value again would not differ from the copy, so the
+   * assignment, the last write of the run, would be dropped.
+   */
+  const refreshStagedRow = (ordinal: number, id: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.refreshRow(id)
   }
 
   const replaySparseIntoBefore = (chunk: Chunk, colIdx: number, before: Float64Array | Array<unknown>): void => {
@@ -1823,7 +1879,10 @@ export const makeWorld = <S extends Schema.Any>(
   }
 
   const commitTransaction = (): void => {
-    if (dirtyFlushers.length > 0) flushDirtyStaging()
+    if (stagedWrites.length > 0) {
+      flushStagedWrites()
+      dropStagedWrites()
+    }
     inTransaction = false
     transactionState.active = false
     const hasMark = newestMark !== undefined
@@ -1938,7 +1997,8 @@ export const makeWorld = <S extends Schema.Any>(
   }
 
   const rollbackTransaction = (): void => {
-    discardDirtyStaging()
+    // The copies are dropped unwritten; what earlier flushes wrote is undone below with every other write.
+    if (stagedWrites.length > 0) dropStagedWrites()
     nextEntity = reservationStart
     exhausted = undefined
     inTransaction = false
@@ -1971,7 +2031,7 @@ export const makeWorld = <S extends Schema.Any>(
   }
 
   const forEachJournaled = (visit: (id: number, ordinal: number, before: unknown, after: unknown) => void): void => {
-    flushDirtyStaging()
+    flushStagedWrites()
     const tx = transaction
     // Track visited (chunk, ordinal) pairs for multi-column structs so we emit one entry per entity+component.
     const visitedStruct = new Set<string>()
@@ -4492,7 +4552,7 @@ export const makeWorld = <S extends Schema.Any>(
       endRun()
     }
     if (
-      dirtyFlushers.length === 0
+      stagedWrites.length === 0
       && sparseCount === 0
       && newestMark === undefined
       && !inPhase
@@ -4556,10 +4616,15 @@ export const makeWorld = <S extends Schema.Any>(
     saveF64Column,
     isColumnF64: (ordinal: number, fieldIdx = -1): boolean =>
       fieldIdx < 0 ? compProvenNumeric[ordinal] === true : compStructFieldNumeric[ordinal]?.[fieldIdx] === true,
-    hasDirtyStaging: (): boolean => dirtyFlushers.length > 0,
-    registerDirtyStaging,
-    flushDirtyStaging,
-    discardDirtyStaging,
+    hasStagedWrites: (): boolean => stagedWrites.length > 0,
+    /** How many staged write columns are registered. For tests: a system's `queries.x.each()` calls must not grow it without bound, and it is 0 between runs. */
+    stagedWriteCount: (): number => stagedWrites.length,
+    registerStagedWrite,
+    flushStagedWrites,
+    flushStagedComponent,
+    flushStagedColumn,
+    flushStagedRow,
+    refreshStagedRow,
     beginTransaction,
     commitTransaction,
     rollbackTransaction,

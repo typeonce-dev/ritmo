@@ -140,7 +140,6 @@ export const validateAndWriteRaw = (
   constructor: Construction,
   raw: unknown
 ): Result.Result<void, unknown> => {
-  if (world.hasDirtyStaging()) world.flushDirtyStaging()
   const chunk = world.chunkOf(id)
   if (chunk === undefined) return staleEntity(world.nameAt(ordinal), false)
   if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(world.nameAt(ordinal), true)
@@ -151,6 +150,7 @@ export const validateAndWriteRaw = (
   }
   if (outcome.issues !== undefined) return failedComponentWrite(world, ordinal, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
   world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, outcome.value)
+  if (world.hasStagedWrites()) world.refreshStagedRow(ordinal, id)
   return moved
 }
 
@@ -159,7 +159,6 @@ interface EntityStateMeta {
   readonly chunk: Chunk | undefined
   readonly colIdx: number
   serial: number
-  readonly markWritable: (() => void) | undefined
   readonly validateFn: Construction["codec"]["~standard"]["validate"]
   readonly plan: EntityStatePlan
 }
@@ -190,8 +189,6 @@ class EntityStateColumn extends Array<unknown> {
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
-    } else if (m.markWritable !== undefined) {
-      m.markWritable()
     }
     if (w.freezesValues) deepFreeze(value)
     this[index] = value
@@ -210,8 +207,6 @@ class EntityStateColumn extends Array<unknown> {
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
-    } else if (m.markWritable !== undefined) {
-      m.markWritable()
     }
     if (w.freezesValues) deepFreeze(outcome.value)
     this[index] = outcome.value
@@ -230,8 +225,6 @@ class EntityStateColumn extends Array<unknown> {
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
-    } else if (m.markWritable !== undefined) {
-      m.markWritable()
     }
     if (w.freezesValues) deepFreeze(next)
     this[index] = next
@@ -250,8 +243,6 @@ class EntityStateColumn extends Array<unknown> {
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
-    } else if (m.markWritable !== undefined) {
-      m.markWritable()
     }
     if (w.freezesValues) deepFreeze(next)
     this[index] = next
@@ -281,7 +272,6 @@ export const bindDirectEntityStateColumn = (
         chunk,
         colIdx,
         serial,
-        markWritable: undefined,
         validateFn: constructor.codec["~standard"].validate,
         plan
       },
@@ -296,12 +286,12 @@ export const bindDirectEntityStateColumn = (
 }
 
 /**
- * Binds `EntityStateColumn` onto a staged batch buffer (zero Proxy traps).
+ * Binds `EntityStateColumn` onto a staged batch buffer (zero Proxy traps). Its methods assign into the buffer like
+ * an index assignment does: the buffer is already registered as a staged write for the rest of the transaction.
  */
 export const bindStagedEntityStateColumn = (
   buf: Array<unknown>,
   world: World,
-  markWritable: () => void,
   serial: number,
   constructor: Construction,
   plan: EntityStatePlan
@@ -315,7 +305,6 @@ export const bindStagedEntityStateColumn = (
         chunk: undefined,
         colIdx: -1,
         serial,
-        markWritable,
         validateFn: constructor.codec["~standard"].validate,
         plan
       },
