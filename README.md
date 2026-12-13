@@ -17,6 +17,10 @@ changed.
 
 Ritmo works with your renderer and game loop. Drawing stays in your game.
 
+It is built on the fastest type-safe ECS runtime for TypeScript:
+[measured](https://ritmo.typeonce.dev/docs/comparison/#performance) against
+bitECS, Koota, and Miniplex.
+
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="./brand/assets/ritmo-motion-still.svg">
@@ -116,7 +120,7 @@ All packages are released together with the same version.
 
 | Package | Contents |
 |---|---|
-| `@typeonce/ritmo` | ECS runtime and fixed-step loop, seeded random, same-bits trig (`Ops`) |
+| `@typeonce/ritmo` | The fastest type-safe ECS runtime, and a fixed-step loop, seeded random, same-bits trig (`Ops`) |
 | `@typeonce/ritmo-math` | 2D helpers on plain data: vectors, angles, swept circle collision, flow field |
 | `@typeonce/ritmo-browser` | Animation-frame ticks; keyboard, gamepad, pointer, and touch actions, merged into one input or split across local players |
 | `@typeonce/ritmo-render` | Entity-to-node sync for any renderer |
