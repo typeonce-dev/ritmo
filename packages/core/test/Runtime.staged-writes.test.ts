@@ -1024,6 +1024,57 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     expect(hp).toEqual(ids.map((_, unit) => first.includes(unit) ? 108 : 100))
   })
 
+  it("are the same at every each() while the run queues spawns and relation edits, which its next run matches", () => {
+    const runtime = makeRuntime(runtimeKind)
+    const ids: Array<Id> = []
+    let owner: Id | undefined
+    const Seed = Game.System("Staged/SeedQueued", {
+      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Game.System.relates(Owner))
+    }, ({ commands }) => {
+      owner = commands.spawn(Game.Command.spawn([Config, 1]))
+      for (let unit = 0; unit < 6; unit++) ids.push(commands.spawn(unit < 4 ? Game.Command.relate(draft(), Owner, owner) : draft()))
+    })
+    const looks: Array<Array<string>> = []
+    const Apply = Game.System("Staged/ApplyQueued", {
+      queries: { owned: sources.withRelations, slotted: sources["relation slot"], added: sources.added },
+      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark), Game.System.relates(Owner))
+    }, ({ queries, commands }) => {
+      const seen: Array<string> = []
+      looks.push(seen)
+      const unitsOf = (batches: ReadonlyArray<{ readonly count: number; readonly entities: { readonly [row: number]: Id }; readonly hp: { [row: number]: number } }>): string => {
+        const units: Array<number> = []
+        for (const batch of batches) {
+          for (let row = 0; row < batch.count; row++) {
+            units.push(ids.indexOf(batch.entities[row]!))
+            batch.hp[row] = batch.hp[row]! + 1
+          }
+        }
+        return units.sort((a, b) => a - b).join()
+      }
+      const look = (): void => {
+        seen.push(`owned ${unitsOf(queries.owned.each())} (${queries.owned.count()}), slotted ${unitsOf(queries.slotted.each())}, added ${unitsOf(queries.added.each())} (${queries.added.count()})`)
+      }
+      look()
+      ids.push(commands.spawn(draft()))
+      look()
+      commands.unrelate(ids[0]!, Owner)
+      commands.relate(ids[5]!, Owner, owner!)
+      look()
+    })
+    const Read = Game.Inspector("Staged/ReadQueued", { queries: { units: Units } }, ({ queries }) => {
+      const rows = queries.units.rows()
+      return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
+    })
+    expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Apply, Game.Schedule.applyDeferred())).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(Apply, Game.Schedule.applyDeferred())).ok).toBe(true)
+    const first = "owned 0,1,2,3 (4), slotted 0,1,2,3, added 0,1,2,3,4,5 (6)"
+    const second = "owned 1,2,3,5 (4), slotted 1,2,3,5, added 6 (1)"
+    expect(looks).toEqual([[first, first, first], [second, second, second]])
+    // Each look raised a unit once per query that matched it.
+    const raises = [9, 9 + 6, 9 + 6, 9 + 6, 3, 3 + 6, 3, 0]
+    expect(runtime.inspect(Read)).toEqual(raises.map((by) => 100 + by))
+  })
+
   it("are those of each run: two systems with one query in a tick, and one system in ticks run back to back, match what changed since their own previous run", () => {
     const { runtime, ids, Dose, Read, setup } = makeDosed(runtimeKind, 60)
     const DoseMore = Game.System("Staged/DoseMore", { queries: { doses: Doses } }, ({ queries }) => {
