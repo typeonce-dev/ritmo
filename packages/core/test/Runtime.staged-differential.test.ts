@@ -607,5 +607,6 @@ describe.each(runtimes)("random programs on staged batches and on a twin without
     }
     // The programs did read through held columns: the comparison above was not empty.
     expect(stagedRows).toBeGreaterThan(SEEDS)
-  })
+    // About 1.5 s alone: the default 5 s was passed when the machine was busy with another build.
+  }, 60_000)
 })
