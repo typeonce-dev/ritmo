@@ -30,8 +30,15 @@ export interface BenchCase {
    */
   readonly critical?: true
   /**
+   * V8 flags for every process that measures this case, on both sides of a comparison.
+   * For a case V8 settles on several speeds from one process to the next, when a flag
+   * pins it to one: the case then keeps the gate's normal limit. Prefer this to `timeTolerance`.
+   */
+  readonly v8Flags?: ReadonlyArray<string>
+  /**
    * Replaces the gate's time limit for this case, as a fraction: 1 fails past +100%.
-   * Only for a case V8 settles on several speeds from one process to the next.
+   * Only for a case V8 settles on several speeds from one process to the next, and that
+   * no flag in `v8Flags` pins: a wider limit also lets a real slowdown of that size through.
    */
   readonly timeTolerance?: number
   readonly setup: () => BenchInstance
