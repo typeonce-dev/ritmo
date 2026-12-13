@@ -54,17 +54,19 @@ export const match = <Value, Error, SuccessReturn, FailureReturn>(
  * `all` answers for every Result it was given, so it reads `ok` of the ones
  * after the first failure too. A debug runtime lists a failed raw write until
  * its `ok` is read (`schema-failure-unread`): without this the later ones
- * would be listed, although the caller handled the answer.
+ * would be listed, although the caller handled the answer. Until one fails
+ * the loops are the plain ones, and an entry after the failure that is
+ * missing (a hole, an `undefined`) is passed over.
  */
 export const all = <const Input extends ResultCollection>(
   input: Input
 ): Result<AllSuccess<Input>, AllError<Input>> => {
   if (Array.isArray(input)) {
     const values: unknown[] = []
-    for (let index = 0; index < input.length; index++) {
-      const result = input[index] as Result<unknown, unknown>
+    for (const result of input) {
       if (!result.ok) {
-        for (let later = index + 1; later < input.length; later++) void (input[later] as Result<unknown, unknown>).ok
+        // `result` is the first that failed, so the first place the array holds it at is this one.
+        for (let later = input.indexOf(result) + 1; later < input.length; later++) void (input[later] as Result<unknown, unknown> | undefined)?.ok
         return failure(result.error as AllError<Input>)
       }
       values.push(result.value)
@@ -74,15 +76,14 @@ export const all = <const Input extends ResultCollection>(
 
   const recordInput = input as Readonly<Record<string, Result<any, any>>>
   const values: Record<string, unknown> = {}
-  const keys = Object.keys(recordInput)
-  for (let index = 0; index < keys.length; index++) {
-    const key = keys[index]!
+  for (const key of Object.keys(recordInput)) {
     const result = recordInput[key]
     if (result === undefined) {
       continue
     }
     if (!result.ok) {
-      for (let later = index + 1; later < keys.length; later++) void recordInput[keys[later]!]?.ok
+      const keys = Object.keys(recordInput)
+      for (let later = keys.indexOf(key) + 1; later < keys.length; later++) void recordInput[keys[later]!]?.ok
       return failure(result.error as AllError<Input>)
     }
     values[key] = result.value

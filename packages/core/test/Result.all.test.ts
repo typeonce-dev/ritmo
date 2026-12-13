@@ -28,6 +28,18 @@ describe("Result.all", () => {
     expect(Result.all(optional)).toEqual({ ok: true, value: { a: 1 } })
   })
 
+  it("answers with the first failure when an entry after it is missing", () => {
+    // The types do not allow these entries; a sparse array or an unchecked index makes them, and the reads after
+    // the first failure threw on them.
+    const failed = Result.failure("first")
+    const sparse: Array<Result.Result<number, string>> = [failed]
+    sparse[3] = Result.failure("last")
+    expect(Result.all(sparse)).toEqual({ ok: false, error: "first" })
+    expect(Result.all([failed, undefined as never])).toEqual({ ok: false, error: "first" })
+    expect(Result.all([failed, null as never])).toEqual({ ok: false, error: "first" })
+    expect(Result.all({ a: failed, b: undefined as never, c: null as never })).toEqual({ ok: false, error: "first" })
+  })
+
   it("reads ok of every Result it is given, once, also of those after the first failure", () => {
     for (const form of ["array", "record"] as const) {
       const reads: Array<string> = []

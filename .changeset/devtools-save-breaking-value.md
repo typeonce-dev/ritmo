@@ -8,7 +8,7 @@ The session now checks, at the end of each tick, the last value each system wrot
 
 The check runs the schema's own `validate` once for each value a system writes to a constructed component or resource, and again at the tick's end for each value the save rejected. Measured on Node 24 with zod schemas, a session frame of one system writing 5,000 entities: saved numbers (`z.number().min(0)`) take about 40% longer than before (0.37 against 0.27 ms); saved objects (`z.object({ x: z.number(), y: z.number() })`) take no longer (0.70 against 0.79 ms), because the session's check for NaN and infinite numbers allocates nothing for a number, an array of numbers, or an object of numbers (it allocated 152 to 512 bytes for each; an object used as a dictionary, with keys added and deleted, still costs 96 bytes); 5,000 writes the save rejects take 3.6 ms against 0.28.
 
-The report's lints also carry core's new code, `schema-failure-unread` (warning): a rejected `setRaw` or `updateRaw` whose `Result` nothing has read. `ritmo-devtools lint` and `Lint.run` fail on the warning, as on any other.
+The report's lints also carry core's new code, `schema-failure-unread` (warning): a rejected `setRaw` or `updateRaw` whose `Result` nothing has read. `ritmo-devtools lint` and `Lint.run` fail on the warning, as on any other, when the lint target runs the ticks that make it: neither ticks the game itself.
 
 **Breaking** for code that lists every `Session.Warning["code"]` (an exhaustive `switch`, or a `Record` keyed by the code): add the new code.
 

@@ -1059,6 +1059,10 @@ const makeValidatedRuntime = <
       if (counted.first?.settled === false) counted.older = counted.first
       else if (counted.last?.settled === false) counted.older = counted.last
       counted.first = undefined
+    } else if (counted.frame !== frameCount) {
+      // A run that failed and was rolled back completed nothing, so the next run has its index: it is still another
+      // run, in a later frame, and its failures are listed from that frame on.
+      counted.frame = frameCount
     }
     counted.count += 1
     counted.inRun += 1
@@ -4611,7 +4615,7 @@ const makeValidatedRuntime = <
     const from = world.currentTick()
     const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     const result = rewind(value)
-    // The ticks it undoes run again and count again, and a Result kept in a `local` it put back can no longer be read: none stays counted as unread.
+    // The ticks it undoes run again and count again: none of their failures stays counted as unread.
     if (result.ok) forgetUnreadWrites()
     if (tracing || hostListeners.size > 0) {
       const event: Debug.RewindEvent = { type: "rewind", frame: frameCount, tick: from, toTick: mark?.owner === checkpointOwner ? mark.world.tick : from, ok: result.ok }

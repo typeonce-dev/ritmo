@@ -169,6 +169,10 @@ const failedStateWrite = (world: World, meta: EntityStateMeta, failure: Result.F
   return watch === undefined ? failure : watch(meta.plan.component, failure)
 }
 
+/** The watched failure of an entity state `setRaw` the schema rejected, in a debug runtime. */
+const watchedStateIssues = (watch: WatchFailure, meta: EntityStateMeta, issues: unknown): Result.Failure<unknown> =>
+  watch(meta.plan.component, Result.failure({ _tag: "SchemaIssues", issues }))
+
 interface EntityStateArray extends Array<unknown> {
   _es: EntityStateMeta
 }
@@ -203,7 +207,14 @@ class EntityStateColumn extends Array<unknown> {
       outcome.catch(() => {})
       return failedStateWrite(w, m, rawAsyncFailure)
     }
-    if (outcome.issues !== undefined) return failedStateWrite(w, m, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
+    if (outcome.issues !== undefined) {
+      // A release runtime makes the failure here and nowhere else, as it did before there was a watcher: made
+      // first and then handed on, it was allocated even when the caller only tested `ok` (about 5 ns a call).
+      const watch = w.failedWrite
+      return watch === undefined
+        ? Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+        : watchedStateIssues(watch, m, outcome.issues)
+    }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)

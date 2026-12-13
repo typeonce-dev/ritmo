@@ -398,6 +398,43 @@ describe("a rejected raw write whose Result nobody read", () => {
       expect(times(runtime)).toEqual(["3 times"])
     })
 
+    it("made in the run after one that failed and was rolled back: not listed before the next tick has ended", () => {
+      // The failed run completed nothing, so the next run has its index: the count kept the failed run's frame, and
+      // the next run's Result was listed while that run was still going.
+      const runtime = makeDebug()
+      let fails = true
+      const kept: Array<Failed> = []
+      const inside: Array<number> = []
+      const Load = Game.System("Listed/AfterFailed", { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) {
+            const written = queries.doors.setRaw(entities[i]!, "score", -1)
+            if (fails) {
+              if (!written.ok) return written
+            } else {
+              kept.push(written)
+              inside.push(unreadLints(runtime).length)
+            }
+          }
+        }
+        return undefined
+      })
+      const load = Game.Schedule(Load)
+      expect(runtime.tick(load).ok).toBe(false)
+      runtime.tick(idle)
+      runtime.tick(idle)
+      expect(unreadLints(runtime)).toEqual([])
+      fails = false
+      expect(runtime.tick(load).ok).toBe(true)
+      expect(inside).toEqual([0, 0, 0])
+      expect(unreadLints(runtime)).toEqual([])
+      // The system has no local, so the three are listed once a later tick has ended, and a read takes them off.
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["3 times"])
+      expect(kept.map(reads)).toEqual([false, false, false])
+      expect(unreadLints(runtime)).toEqual([])
+    })
+
     it("dropped by a system with local that runs once: not listed, since it completes no later run", () => {
       const runtime = makeDebug()
       const once = Game.Schedule(localDropper("Listed/OnceLocal"))
