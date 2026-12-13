@@ -67,9 +67,13 @@ export const standard = <Value>(
   } as StandardSchema<Value, Value>["~standard"]
 })
 
-/** Whether a value is a Standard Schema (a state with data) rather than `{}` (a state without). */
+/**
+ * Whether a value is a Standard Schema (a component's single schema, a state
+ * with data) rather than a record of fields or `{}` (a state without). A
+ * schema may be a function: every ArkType type is one.
+ */
 export const isStandardSchema = (value: unknown): value is StandardSchema<unknown, unknown> =>
-  typeof value === "object" && value !== null && "~standard" in value
+  (typeof value === "object" || typeof value === "function") && value !== null && "~standard" in value
 
 /** The schema of every `Descriptor.Tag`: an empty object. */
 export const tagSchema = standard<{}>(
