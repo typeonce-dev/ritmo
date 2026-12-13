@@ -821,9 +821,8 @@ const queuedWithParents = (machine: Machine.StateMachine.Any, nextStates: Readon
 }
 
 /** The fix each lint names, by code. */
-/** A written value's kind as the message names it: `null`, `undefined`, or `a boolean`. */
-const withArticle = (kind: string): string =>
-  kind === "null" || kind === "undefined" ? kind : `${kind === "array" || kind === "object" ? "an" : "a"} ${kind}`
+/** A written value's kind as the message names it: `null`, `undefined`, `a boolean`, or `a string`. */
+const withArticle = (kind: string): string => kind === "null" || kind === "undefined" ? kind : `a ${kind}`
 
 const fixFor = (code: Debug.Lint["code"], subject: string): string => {
   switch (code) {

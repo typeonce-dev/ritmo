@@ -877,7 +877,7 @@ export interface WritePastCount {
  * as numbers: the `non-number-written` lint. A component whose schema takes
  * numbers and refuses `null`, `undefined`, `true`, and `false` is stored in
  * a `Float64Array`, which converts what it is given: `null` is stored as
- * `0`, `true` as `1`, `undefined` as `NaN`. The type allows the write when
+ * `0`, `true` as `1`, `undefined` as `NaN`, `"12"` as `12`. The type allows the write when
  * the schema's type names a value the schema itself refuses
  * (`z.number().nullable().refine(...)`), or through a cast.
  *
@@ -903,9 +903,12 @@ export interface WritePastCount {
  *   tick. Without a session, nothing reports these three.
  *
  * Not seen: an assignment to a batch column (`column[i] = null as never`),
- * which goes straight into the typed array. A value `setRaw` or `updateRaw`
- * is given goes through the schema, which refuses it. A bigint or a symbol
- * makes the write throw a `TypeError`, on a release runtime too.
+ * which goes straight into the typed array; and an object or an array, which
+ * a number column converts by calling its `valueOf` or `toString`, so what
+ * it stored is not known without running that code again. A value `setRaw`
+ * or `updateRaw` is given goes through the schema, which refuses it. A
+ * bigint or a symbol makes the write throw a `TypeError`, on a release
+ * runtime too.
  *
  * The fix is to write a number, and to type the schema as what it accepts:
  * a schema that does accept `null` gets a column that stores it.
@@ -916,8 +919,8 @@ export interface NonNumberWrite {
   readonly component: string
   /** The number field of a struct component the value was for; `undefined` for a component that is one number. */
   readonly field: string | undefined
-  /** What was written: `"null"`, `"undefined"`, `"boolean"`, `"string"`, `"array"`, `"object"`, or `"function"`. */
-  readonly written: string
+  /** What was written. */
+  readonly written: "null" | "undefined" | "boolean" | "string"
   /** The number stored for the first value counted. */
   readonly stored: number
   /** `"write"` for `queries.x.write` and `update`, `"command"` for a spawn or an insert. */

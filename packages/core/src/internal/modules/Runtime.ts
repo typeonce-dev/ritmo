@@ -1156,7 +1156,21 @@ const makeValidatedRuntime = <
       field < 0 ? undefined : world.structFieldsAt(ordinal)?.[field]
     /** What a number column stores for a value: a `Float64Array` converts it as `Number(value)` does. */
     const numberStore = new Float64Array(1)
-    /** The value a save holds for component `ordinal` once `whole` is stored: its number columns hold numbers. */
+    /**
+     * Whether what a number column stores for `value` is known without
+     * running the game's code: `null`, `undefined`, a boolean, and a string
+     * convert the same way every time. An object or an array converts through
+     * its own `valueOf` or `toString`, and a bigint or a symbol makes the
+     * write throw.
+     */
+    const converts = (value: unknown): boolean =>
+      value === null || value === undefined || typeof value === "boolean" || typeof value === "string"
+    /**
+     * The value a save holds for component `ordinal` once `whole` is stored
+     * (its number columns hold numbers), or `unknown` when a number field
+     * holds a value whose conversion is not known.
+     */
+    const unknown = Symbol("unknown")
     const storedWhole = (ordinal: number, field: number, whole: unknown): unknown => {
       if (field < 0) {
         numberStore[0] = whole as number
@@ -1166,7 +1180,10 @@ const makeValidatedRuntime = <
       const stored: Record<string, unknown> = { ...(whole as Record<string, unknown>) }
       for (let f = 0; f < fields.length; f++) {
         if (!world.isColumnF64(ordinal, f)) continue
-        numberStore[0] = stored[fields[f]!] as number
+        const given = stored[fields[f]!]
+        if (typeof given === "number") continue
+        if (!converts(given)) return unknown
+        numberStore[0] = given as number
         stored[fields[f]!] = numberStore[0]
       }
       return stored
@@ -1204,12 +1221,8 @@ const makeValidatedRuntime = <
       whole: unknown,
       by: CountedNonNumber["by"]
     ): void => {
-      try {
-        numberStore[0] = value as number
-      } catch {
-        // A bigint or a symbol: the write itself throws the same TypeError, and stores nothing.
-        return
-      }
+      if (!converts(value)) return
+      numberStore[0] = value as number
       const stored = numberStore[0]!
       const component = world.nameAt(ordinal)
       const fieldName = fieldNameAt(ordinal, field)
@@ -1218,18 +1231,13 @@ const makeValidatedRuntime = <
           const range = metaOf(world.descriptorAt(ordinal))[fieldName]?.range
           if (range !== undefined && (stored < range[0] || stored > range[1])) return
         }
-        let saved: unknown
-        try {
-          saved = storedWhole(ordinal, field, whole)
-        } catch {
-          // Another field holds a bigint or a symbol: the write throws.
-          return
-        }
+        const saved = storedWhole(ordinal, field, whole)
+        if (saved === unknown) return
         if (saveRefuses(component, saved) && (by === "write" || saveRefuses(component, whole))) return
       } else if (by === "write") {
         return
       }
-      const written = value === null ? "null" : Array.isArray(value) ? "array" : typeof value
+      const written = value === null ? "null" : value === undefined ? "undefined" : typeof value === "boolean" ? "boolean" : "string"
       const key = `${system}/${ordinal}/${field}/${written}/${by}`
       const counted = counts.get(key)
       if (counted !== undefined) {

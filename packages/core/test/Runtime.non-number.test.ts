@@ -124,8 +124,7 @@ describe("a value that is not a number, written to a component stored as numbers
       [false, "a boolean", "0"],
       ["12", "a string", "12"],
       ["", "a string", "0"],
-      [[], "an array", "0"],
-      [[7], "an array", "7"]
+      [" 3 ", "a string", "3"]
     ]
     cases.forEach(([value], at) => {
       expect(runtime.tick(Game.Schedule(writes(`NonNumber/Cast${at}`, value))).ok).toBe(true)
@@ -371,6 +370,30 @@ describe("what the lint leaves alone", () => {
     expect(runtime.tick(Game.Schedule(Assign)).ok).toBe(true)
     expect(runtime.inspect(Rows).map((values) => [values.maybe, values.gear.armor])).toEqual([[0, 1], [2, 1], [3, 3]])
     expect(messages(runtime)).toEqual([])
+  })
+
+  it("an object or an array, which a number column converts by running its valueOf or toString: once, as in a release runtime", () => {
+    for (const debug of [false, true]) {
+      const runtime = make(debug)
+      let calls = 0
+      const counter = { valueOf: () => (calls += 1) }
+      const Objects = Game.System("NonNumber/Objects", { queries: { units: Units }, commands: Game.System.commands(spawns) }, ({ queries, commands }) => {
+        for (const { entities } of queries.units.each()) {
+          const first = queries.units.get(entities[0]!)
+          const second = queries.units.get(entities[1]!)
+          if (first.ok) queries.units.write(first.value, "maybe", counter as never)
+          if (second.ok) queries.units.write(second.value, "maybe", [7] as never)
+          if (second.ok) queries.units.write(second.value, "gear", { armor: [] as never, name: "n" })
+        }
+        commands.spawn(Game.Command.spawn([Maybe, counter as never], [Gear, { armor: [8] as never, name: "n" }], [Nullable, 1]))
+      })
+      expect(runtime.tick(Game.Schedule(Objects, Game.Schedule.applyDeferred())).ok).toBe(true)
+      expect(maybes(runtime)).toEqual([1, 7, 3, 2])
+      expect(calls).toBe(2)
+      if ("debug" in runtime && runtime.debug !== undefined) {
+        expect(runtime.debug.describe().lints.filter((lint) => lint.code === "non-number-written")).toEqual([])
+      }
+    }
   })
 
   it("a bigint, which a number column refuses with a TypeError, in a release runtime as in a debug one", () => {

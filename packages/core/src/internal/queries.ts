@@ -986,10 +986,9 @@ export const makeQueryEngine = (world: World) => {
 
     reportPastCount(watch: ColumnWatch): void {
       const buf = this.buf
-      // A `Float64Array` copy is exactly as long as the batch and drops an index past its end: nothing is left to see.
-      if (buf instanceof Float64Array) return
       // An array copy is made with the batch's rows and no flush touches a row past them, so one that is longer
-      // was assigned there by the system. The copy lives for this transaction only, and is asked once.
+      // was assigned there by the system. The copy lives for this transaction only, and is asked once. A
+      // `Float64Array` copy is exactly as long as the batch and drops an index past its end: it is never longer.
       const rows = this.batch._ids.length
       const end = buf.length
       if (end <= rows) return

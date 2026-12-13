@@ -155,7 +155,7 @@ describe("A column write the types let through", () => {
       readonly system: string
       readonly component: string
       readonly field: string | undefined
-      readonly written: string
+      readonly written: "null" | "undefined" | "boolean" | "string"
       readonly stored: number
       readonly by: "write" | "command"
       readonly count: number
