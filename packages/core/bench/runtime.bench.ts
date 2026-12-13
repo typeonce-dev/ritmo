@@ -450,6 +450,54 @@ const changedFilter: BenchCase = {
   }
 }
 
+const changedWriteLookup: BenchCase = {
+  name: "query/changed-write-lookup-500-of-10k-x20",
+  description: "Write two held columns of a 500-row changed batch, reading another row through a second query per row, 20 runs",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Hurt = Game.System("Bench/Hurt", {
+      queries: { all: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      let left = 500
+      for (const { count, health } of queries.all.each()) {
+        const take = count < left ? count : left
+        for (let i = 0; i < take; i++) health[i] = health[i]! - 1
+        left -= take
+        if (left === 0) break
+      }
+    })
+    // The changed filter matches 500 of a chunk's 4096 rows, so the batch is staged: its columns are copies, written
+    // back when another call reads the same component and at commit. Both write columns are taken out once and kept.
+    const Recoil = Game.System("Bench/Recoil", {
+      queries: {
+        hurt: Game.Query({
+          selection: { health: Game.Query.read(Health), position: Game.Query.write(Position), velocity: Game.Query.write(Velocity) },
+          filters: [Game.Query.changed(Health)]
+        }),
+        movers: ReadMovers
+      }
+    }, ({ queries }) => {
+      for (const { count, entities, health, position, velocity } of queries.hurt.each()) {
+        for (let i = 0; i < count; i++) {
+          const found = queries.movers.get(entities[i === 0 ? count - 1 : i - 1]!)
+          if (!found.ok) continue
+          const near = queries.movers.read(found.value, "position")
+          const p = position[i]!
+          position[i] = { x: (p.x + near.x) / 2, y: p.y }
+          velocity[i] = { x: health[i]! > 0 ? 1 : 0, y: 1 }
+        }
+      }
+    })
+    const schedule = Game.Schedule(Hurt, Recoil)
+    return {
+      run: () => {
+        for (let index = 0; index < 20; index++) runtime.tick(schedule)
+      }
+    }
+  }
+}
+
 const churn: BenchCase = {
   name: "structural/insert-remove-1k",
   description: "Toggle a marker component on 1k of 10k entities per run",
@@ -1011,6 +1059,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   machineUpdates,
   sparseSingle,
   changedFilter,
+  changedWriteLookup,
   churn,
   rotateBlock,
   scheduleOverhead,

@@ -91,6 +91,19 @@ export interface TransactionState {
   active: boolean
 }
 
+/**
+ * One write column of a staged batch: a copy of one component's values for the rows the batch holds, which the
+ * world compares with the values it last wrote to find the rows a system assigned.
+ */
+export interface StagedWrite {
+  /** The component the column belongs to. */
+  readonly ordinal: number
+  /** Writes every row whose value differs from the one last written. */
+  flush(): void
+  /** Does the same for the row of entity `id`, if the batch holds it. */
+  flushRow(id: number): void
+}
+
 export interface Archetype {
   readonly id: number
   readonly key: string
@@ -1346,30 +1359,36 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const sparseOlds: Array<unknown> = []
   let sparseCount = 0
 
-  // Dirty staging flushers registered by overlapping/filtered query batches.
-  const dirtyFlushers: Array<() => void> = []
-  const dirtyDiscarders: Array<() => void> = []
+  // Write columns of staged batches. A filtered or relation query hands a system copies of the rows it matched, and
+  // the system writes into a copy with plain index assignment, which nothing observes. So every copy is compared
+  // with what it last wrote, before anything else reads or writes the same component and at commit. A system may
+  // keep a column for its whole run, so a column stays here until its transaction ends: dropping it after one
+  // flush would lose every later write to it.
+  const stagedWrites: Array<StagedWrite> = []
 
-  const registerDirtyStaging = (flush: () => void, discard: () => void): void => {
-    dirtyFlushers.push(flush)
-    dirtyDiscarders.push(discard)
+  const registerStagedWrite = (write: StagedWrite): void => {
+    stagedWrites.push(write)
   }
 
-  const flushDirtyStaging = (): void => {
-    if (dirtyFlushers.length === 0) return
-    while (dirtyFlushers.length > 0) {
-      const len = dirtyFlushers.length
-      const toRun = dirtyFlushers.splice(0, len)
-      dirtyDiscarders.length = 0
-      for (let i = 0; i < toRun.length; i++) toRun[i]!()
+  /** Writes every staged row that differs. For code about to read columns of any component. */
+  const flushStagedWrites = (): void => {
+    for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.flush()
+  }
+
+  /** Writes the staged rows of one component that differ. For code about to read that component's columns. */
+  const flushStagedComponent = (ordinal: number): void => {
+    for (let i = 0; i < stagedWrites.length; i++) {
+      const write = stagedWrites[i]!
+      if (write.ordinal === ordinal) write.flush()
     }
   }
 
-  const discardDirtyStaging = (): void => {
-    if (dirtyDiscarders.length === 0) return
-    const toRun = dirtyDiscarders.splice(0, dirtyDiscarders.length)
-    dirtyFlushers.length = 0
-    for (let i = 0; i < toRun.length; i++) toRun[i]!()
+  /** Writes the staged value of one component of one entity, if it differs. For code about to read or write that cell. */
+  const flushStagedRow = (ordinal: number, id: number): void => {
+    for (let i = 0; i < stagedWrites.length; i++) {
+      const write = stagedWrites[i]!
+      if (write.ordinal === ordinal) write.flushRow(id)
+    }
   }
 
   const replaySparseIntoBefore = (chunk: Chunk, colIdx: number, before: Float64Array | Array<unknown>): void => {
@@ -1817,7 +1836,10 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const commitTransaction = (): void => {
-    if (dirtyFlushers.length > 0) flushDirtyStaging()
+    if (stagedWrites.length > 0) {
+      flushStagedWrites()
+      stagedWrites.length = 0
+    }
     inTransaction = false
     transactionState.active = false
     const hasMark = newestMark !== undefined
@@ -1932,7 +1954,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const rollbackTransaction = (): void => {
-    discardDirtyStaging()
+    // The copies are dropped unwritten; what earlier flushes wrote is undone below with every other write.
+    stagedWrites.length = 0
     nextEntity = reservationStart
     exhausted = undefined
     inTransaction = false
@@ -1965,7 +1988,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   }
 
   const forEachJournaled = (visit: (id: number, ordinal: number, before: unknown, after: unknown) => void): void => {
-    flushDirtyStaging()
+    flushStagedWrites()
     const tx = transaction
     // Track visited (chunk, ordinal) pairs for multi-column structs so we emit one entry per entity+component.
     const visitedStruct = new Set<string>()
@@ -4486,7 +4509,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
       endRun()
     }
     if (
-      dirtyFlushers.length === 0
+      stagedWrites.length === 0
       && sparseCount === 0
       && newestMark === undefined
       && !inPhase
@@ -4548,10 +4571,11 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     saveF64Column,
     isColumnF64: (ordinal: number, fieldIdx = -1): boolean =>
       fieldIdx < 0 ? compProvenNumeric[ordinal] === true : compStructFieldNumeric[ordinal]?.[fieldIdx] === true,
-    hasDirtyStaging: (): boolean => dirtyFlushers.length > 0,
-    registerDirtyStaging,
-    flushDirtyStaging,
-    discardDirtyStaging,
+    hasStagedWrites: (): boolean => stagedWrites.length > 0,
+    registerStagedWrite,
+    flushStagedWrites,
+    flushStagedComponent,
+    flushStagedRow,
     beginTransaction,
     commitTransaction,
     rollbackTransaction,
