@@ -2,6 +2,7 @@ import { defineRule } from "@oxlint/plugins"
 import type { ESTree } from "@oxlint/plugins"
 
 import { calledMethod, docsUrl, globalPath, propertyKey, propertyName } from "../internal/ast.ts"
+import { batchesOf } from "../internal/batches.ts"
 
 type Kind = "batches" | "batch" | "column"
 type ReportKind = "batch" | "column"
@@ -16,10 +17,6 @@ const pickMany = new Set(["filter", "slice", "toSorted", "toReversed"])
 const maps = new Set(["map", "flatMap"])
 /** Collection methods that keep their argument. */
 const keeps = new Set(["push", "unshift", "add", "set"])
-
-/** `queries.x.each()` */
-const isEach = (node: ESTree.Node): boolean =>
-  node.type === "CallExpression" && calledMethod(node) === "each" && node.arguments.length === 0
 
 /** Unwraps what passes a value through unchanged: `x!`, `(x)`, `x as T`, `a?.b`. */
 const unwrap = (node: ESTree.Node): ESTree.Node => {
@@ -70,9 +67,11 @@ const inside = (node: ESTree.Node, outer: ESTree.Node): boolean => node.range[0]
 
 /**
  * A batch from `queries.x.each()` and its columns (`entities`, component
- * columns, struct field columns) point into live chunk storage for one run.
- * Kept in `local` state or in a variable outside the system, they go stale or
- * throw in later runs: keep entity ids (`entities[i]`) or handles, individual
+ * columns, struct field columns) are views of live chunk storage for one run.
+ * Kept in `local` state or in a variable outside the system, a batch throws
+ * when a later run reads a column from it, or gives the chunk as it is by
+ * then; a column throws nothing, and reads and writes whatever is stored in
+ * those rows by then. Keep entity ids (`entities[i]`) or handles, individual
  * values (`col[i]`), or detached plain values from `queries.x.rows()`.
  */
 export default defineRule({
@@ -84,14 +83,16 @@ export default defineRule({
     },
     messages: {
       batch:
-        "`{{name}}` is a batch from `queries.x.each()`, kept past the run: its columns point into live chunk storage that changes or throws in later runs. Keep entity ids (`entities[i]`) or handles (`Game.Entity.handle(...)`) and resolve with `queries.x.get(...)`, or keep plain values from `queries.x.rows()`.",
+        "`{{name}}` is a batch from `queries.x.each()`, kept past the run: it is a view of one storage chunk for that run, so a later run that reads a column from it gets an error (`used after the run that handed it out`) or the chunk as it is by then, holding other entities or none. Keep entity ids (`entities[i]`) or handles (`Game.Entity.handle(...)`) and resolve with `queries.x.get(...)`, or keep plain values from `queries.x.rows()`.",
       column:
-        "`{{name}}` is a column from `queries.x.each()`, kept past the run: it points into live chunk storage that changes or throws in later runs. Read `queries.x.each()` again in each run, keep individual values (`col[i]`), or keep plain values from `queries.x.rows()`."
+        "`{{name}}` is a column from `queries.x.each()`, kept past the run: it is the chunk's own storage, so a later run reads and writes through it whatever is stored in those rows by then (another entity's values, or a removed entity's old ones), and nothing throws. Read `queries.x.each()` again in each run, keep individual values (`col[i]`), or keep plain values from `queries.x.rows()`."
     },
     schema: []
   },
   create(context) {
     const kinds = new Map<unknown, Kind>()
+    /** `queries.x.each()` of a system's context, as every rule about batches reads it: `grid.each()` is the game's own. */
+    const { isEach } = batchesOf(context)
     const text = (node: ESTree.Node): string => context.sourceCode.getText(node)
 
     const variableOf = (node: ESTree.Node) =>

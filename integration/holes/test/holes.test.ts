@@ -49,6 +49,18 @@ const CASES: ReadonlyArray<CaseSpec> = [
     layer: "oxlint",
     fixPattern: /Clock\.deadline|no-float-timers/i
   },
+  {
+    file: "enforced-oxlint-batch-count.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /queries\.enemies\.count\(\)/
+  },
+  {
+    file: "enforced-oxlint-row-past-count.ts",
+    status: "enforced",
+    layer: "oxlint",
+    fixPattern: /test `i < count`/
+  },
 
   // ── Closed holes (now enforced at compile time!) ────────────────────────
   {

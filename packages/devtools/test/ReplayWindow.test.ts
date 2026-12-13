@@ -36,7 +36,7 @@ const CountBorn = Game.System("Window/CountBorn", {
   queries: { born: Game.Query({ selection: { thing: Game.Query.read(Thing) }, filters: [Game.Query.added(Thing)] }) },
   resources: { born: Game.System.writeResource(Born) }
 }, ({ queries, resources }) => {
-  const count = queries.born.each().length
+  const count = queries.born.count()
   if (count > 0) resources.born.update((born) => born + count)
 })
 const Emit = Game.System("Window/Emit", {
