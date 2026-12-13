@@ -50,6 +50,14 @@ export const match = <Value, Error, SuccessReturn, FailureReturn>(
 ): MatchReturn<Value, Error, SuccessReturn, FailureReturn> =>
   result.ok ? handlers.onSuccess(result.value) : handlers.onFailure(result.error)
 
+/**
+ * `all` answers for every Result it was given, so it reads `ok` of the ones
+ * after the first failure too. A debug runtime lists a failed raw write until
+ * its `ok` is read (`schema-failure-unread`): without this the later ones
+ * would be listed, although the caller handled the answer. Until one fails
+ * the loops are the plain ones, and an entry after the failure that is
+ * missing (a hole, an `undefined`) is passed over.
+ */
 export const all = <const Input extends ResultCollection>(
   input: Input
 ): Result<AllSuccess<Input>, AllError<Input>> => {
@@ -57,6 +65,8 @@ export const all = <const Input extends ResultCollection>(
     const values: unknown[] = []
     for (const result of input) {
       if (!result.ok) {
+        // `result` is the first that failed, so the first place the array holds it at is this one.
+        for (let later = input.indexOf(result) + 1; later < input.length; later++) void (input[later] as Result<unknown, unknown> | undefined)?.ok
         return failure(result.error as AllError<Input>)
       }
       values.push(result.value)
@@ -72,6 +82,8 @@ export const all = <const Input extends ResultCollection>(
       continue
     }
     if (!result.ok) {
+      const keys = Object.keys(recordInput)
+      for (let later = keys.indexOf(key) + 1; later < keys.length; later++) void recordInput[keys[later]!]?.ok
       return failure(result.error as AllError<Input>)
     }
     values[key] = result.value

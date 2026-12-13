@@ -1,4 +1,5 @@
 import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import type { EntityStateMismatchError } from "@typeonce/ritmo/Query"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -131,5 +132,77 @@ describe("debug.beginFrame", () => {
     const foreign = OtherGame.Schedule(OtherGame.System("DebugTypes/ForeignStep", {}, () => {}))
     expect(debugged.debug.beginFrame).type.not.toBeCallableWith(foreign)
     expect(debugged.debug.beginFrame).type.toBeCallableWith(Game.Schedule(Game.System("DebugTypes/OwnStep", {}, () => {})))
+  })
+})
+
+describe("A rejected raw write nobody read", () => {
+  it("is one lint code, with the count behind it", () => {
+    expect<Extract<Debug.Lint["code"], "schema-failure-unread">>().type.toBe<"schema-failure-unread">()
+    expect<Debug.UnreadSchemaFailure>().type.toBe<{
+      readonly system: string
+      readonly subject: string
+      readonly issue: string | undefined
+      readonly count: number
+    }>()
+    // A failed transition or update of an entity state has no lint: it is how "move it if it is in this state" is written.
+    // @ts-expect-error Type '"state-mismatch-unread"' is not assignable to type
+    const unknown: Debug.Lint["code"] = "state-mismatch-unread"
+    expect(unknown).type.toBe<Debug.Lint["code"]>()
+  })
+
+  it("leaves the Result of a write typed as on a release runtime", () => {
+    const Door = Descriptor.EntityState("DebugTypes/Door", { open: {}, closed: {} })
+    const Hp = Descriptor.ConstructedComponent(Codecs.number)("DebugTypes/Hp")
+    const Doors = Schema.bind(Schema.fragment({ components: { Door, Hp } }), Root)
+    Doors.System("DebugTypes/Close", { queries: { doors: Doors.Query({ selection: { door: Doors.Query.write(Door), hp: Doors.Query.write(Hp) } }) } }, ({ queries }) => {
+      for (const { count, door, entities } of queries.doors.each()) {
+        for (let i = 0; i < count; i++) {
+          expect(door.transition(i, { from: "open", to: "closed" })).type.toBe<Result.Result<void, EntityStateMismatchError<"open" | "closed">>>()
+          const written = queries.doors.setRaw(entities[i]!, "hp", 1)
+          expect(written).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+          // The error is reachable only once `ok` was read, which is what marks the Result read.
+          // @ts-expect-error Property 'error' does not exist on type
+          written.error
+          if (!written.ok) expect(written.error.issues).type.toBe<Descriptor.SchemaIssues["issues"]>()
+        }
+      }
+    })
+  })
+})
+
+describe("debug.saveRoundTrip", () => {
+  const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+
+  it("answers for a component or resource name with a typed result", () => {
+    const kept = debugged.debug.saveRoundTrip("component", "DebugTypes/Position", { x: 1 })
+    expect(kept).type.toBe<Result.Result<void, Debug.SaveRoundTripError>>()
+    expect(debugged.debug.saveRoundTrip("resource", "DebugTypes/Score", 1)).type.toBe<Result.Result<void, Debug.SaveRoundTripError>>()
+    if (!kept.ok) {
+      expect(kept.error._tag).type.toBe<"Invalid" | "Unencodable" | "NotSaved" | "AsyncSchema">()
+      expect(kept.error.kind).type.toBe<"component" | "resource">()
+      expect(kept.error.name).type.toBe<string>()
+      if (kept.error._tag === "Invalid" || kept.error._tag === "Unencodable") {
+        expect(kept.error.error).type.toBe<Descriptor.SchemaIssues>()
+      } else {
+        // Nothing was decided about the value, so there are no issues to read.
+        // @ts-expect-error Property 'error' does not exist on type
+        kept.error.error
+      }
+    }
+  })
+
+  it("takes a kind that a save holds, and a name", () => {
+    expect(debugged.debug.saveRoundTrip).type.toBeCallableWith("component", "DebugTypes/Position", 1)
+    // An event, a machine, and a relation are not checked by it.
+    expect(debugged.debug.saveRoundTrip).type.not.toBeCallableWith("event", "DebugTypes/Position", 1)
+    // Traces and dumps give names, so it takes a name, not a descriptor.
+    expect(debugged.debug.saveRoundTrip).type.not.toBeCallableWith("component", Position, 1)
+    expect(debugged.debug.saveRoundTrip).type.not.toBeCallableWith("component", "DebugTypes/Position")
+  })
+
+  it("is on the debug handle only", () => {
+    const plain = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    expect(plain).type.not.toHaveProperty("debug")
+    expect<Debug.Handle["saveRoundTrip"]>().type.toBe<(kind: "component" | "resource", name: string, value: unknown) => Result.Result<void, Debug.SaveRoundTripError>>()
   })
 })

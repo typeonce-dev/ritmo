@@ -135,6 +135,13 @@ const CASES: ReadonlyArray<CaseSpec> = [
     layer: "devtools",
     runDevtools: true,
     fixPattern: /render-writes-saved-world|render|saved|write|Random/i
+  },
+  {
+    file: "core-set-raw-result-dropped.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /schema-failure-unread Game\/LoadHealth: .*Game\/Health rejects.*Game\/Health was not written.*first issue: hp: .*fix: read ok of the Result/
   }
 ]
 

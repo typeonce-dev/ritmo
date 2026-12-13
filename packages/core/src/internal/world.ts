@@ -39,6 +39,7 @@ import * as Relation from "./modules/Relation.ts"
 import * as RelationErrors from "./relations.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
+import type { WatchFailure } from "./cells.ts"
 import { deepFreeze } from "./freeze.ts"
 import { isProvenNumeric, isTag, structFieldNumericOf, structFieldsOf } from "./schema.ts"
 
@@ -614,7 +615,12 @@ const copyIds = (src: Int32Array | Float64Array, wide: boolean, len: number, cap
 /**
  * Creates a new chunked ordered archetype world for `schema`.
  */
-export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: number, freezesValues = false) => {
+export const makeWorld = <S extends Schema.Any>(
+  schema: S,
+  lifecycleCapacity: number,
+  freezesValues = false,
+  failedWrite: WatchFailure | undefined = undefined
+) => {
   let nextEntity = 1
   let liveEntityCount = 0
 
@@ -4597,6 +4603,8 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
     // Run stack & transactions
     freezesValues,
+    /** A debug runtime's watcher of rejected raw writes; read only by a `setRaw` or `updateRaw` that failed. */
+    failedWrite,
     invocation,
     beginRun,
     endRun,
