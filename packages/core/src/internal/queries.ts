@@ -889,7 +889,7 @@ export const makeQueryEngine = (world: World) => {
     }
 
     flushRow(id: number): void {
-      // A batch holds rows of one archetype, whose ids ascend (see the layout note in world.ts).
+      // The ids of a batch strictly ascend, with no entity twice (see `collectFilteredByArch`).
       const ids = this.batch._ids
       let lo = 0
       let hi = ids.length - 1
@@ -1206,7 +1206,14 @@ export const makeQueryEngine = (world: World) => {
     return factory
   }
 
-  /** Collects matching rows from a single candidate view with zero `Set`/`Map` allocation when IDs are ascending and 1 archetype matches. */
+  /**
+   * Collects matching rows from a single candidate view with zero `Set`/`Map` allocation when IDs are ascending and 1 archetype matches.
+   *
+   * A candidate log holds an entity once per system run that changed it, in the order the runs wrote, so an id can
+   * repeat and ids need not ascend. Each id is taken once: while the ids ascend none can repeat, and from the first
+   * id that does not, `seen` holds every id visited so far, the ascending ones after it included. `countFiltered`
+   * walks a log the same way, so `count()` agrees with the rows of `each()`.
+   */
   const collectSingleViewCandidates = (
     state: QueryState,
     archs: ReadonlyArray<Archetype>,
@@ -1238,6 +1245,7 @@ export const makeQueryEngine = (world: World) => {
         const id = vIds[i]!
         if (id > prevId) {
           prevId = id
+          if (seen !== undefined) seen.add(id)
         } else {
           if (seen === undefined) {
             seen = new Set<number>()
@@ -1281,6 +1289,7 @@ export const makeQueryEngine = (world: World) => {
       const id = vIds[i]!
       if (id > prevId) {
         prevId = id
+        if (seen !== undefined) seen.add(id)
       } else {
         if (seen === undefined) {
           seen = new Set<number>()
@@ -1309,7 +1318,14 @@ export const makeQueryEngine = (world: World) => {
     return finalizeArchBuckets(archs, byArch)
   }
 
-  /** Collects matching rows grouped by archetype (preserving canonical archetype order and ascending id order). */
+  /**
+   * Collects matching rows grouped by archetype (preserving canonical archetype order and ascending id order).
+   *
+   * Every matching entity is in exactly one group, once, and the ids of a group strictly ascend, whichever path
+   * below finds them (a chunk scan visits each row once; the candidate-log paths drop repeats and sort). A staged
+   * batch is built from one group, and `StagedWriteColumn.flushRow` finds an entity's row by binary search over
+   * these ids: a repeated id would leave a second copy of the row that is written later, over newer values.
+   */
   const collectFilteredByArch = (
     state: QueryState,
     since: number,
@@ -1499,6 +1515,7 @@ export const makeQueryEngine = (world: World) => {
               const id = vIds[i]!
               if (id > prevId) {
                 prevId = id
+                if (seen !== undefined) seen.add(id)
               } else {
                 if (seen === undefined) {
                   seen = new Set<number>()
