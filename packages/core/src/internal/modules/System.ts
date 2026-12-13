@@ -975,7 +975,9 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * be a copy of its rows, so two batches that hold the same entity may not
    * share writes: in one run write a component of an entity through one
    * batch, and read what another batch wrote from a batch a later `each()`
-   * returns or with `queries.x.read(...)`.
+   * returns or with `queries.x.read(...)`. A read column of such a batch
+   * does not follow `queries.x.write(...)` or `update(...)` either: after
+   * one, call `each()` again or read the value with `queries.x.read(...)`.
    *
    * @example
    * ```ts

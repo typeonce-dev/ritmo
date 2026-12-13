@@ -120,7 +120,6 @@ export const validateAndWriteRaw = (
   constructor: Construction,
   raw: unknown
 ): Result.Result<void, unknown> => {
-  if (world.hasStagedWrites()) world.flushStagedRow(ordinal, id)
   const chunk = world.chunkOf(id)
   if (chunk === undefined) return staleEntity(world.nameAt(ordinal), false)
   if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(world.nameAt(ordinal), true)

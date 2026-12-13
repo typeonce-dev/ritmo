@@ -3,7 +3,9 @@
  *
  * Random small programs run on two runtimes. One writes through the columns
  * of a filtered query's batches, held for the whole run, mixed with every
- * other query call. The twin makes the same writes one entity at a time
+ * other query call. It calls `each()` on that query again at random points
+ * and holds the columns of every call, writing and reading through any of
+ * them. The twin makes the same writes one entity at a time
  * through an unfiltered query (`get` then `write`), which touches no staged
  * batch. Every value read during a run, the world after each tick, what each
  * `changed` reader saw, and the checksum must be the same on both.
@@ -103,11 +105,14 @@ type Field = typeof fields[number]
 
 /**
  * One step of a run. `pick` chooses the unit when the step runs, from the units the step may use (the matched
- * ones, the others, or all), since only the runtime knows which units a filter matched.
+ * ones, the others, or all), since only the runtime knows which units a filter matched. `call` chooses, among the
+ * `each()` calls the run has made on the staged query so far, the one whose columns the step uses.
  */
 type Step =
-  | { readonly op: "held write" | "batch write" | "write" | "update" | "direct write"; readonly pick: number; readonly field: Field; readonly value: number }
-  | { readonly op: "held read" | "read"; readonly pick: number; readonly field: Field }
+  | { readonly op: "held write" | "batch write"; readonly pick: number; readonly call: number; readonly field: Field; readonly value: number }
+  | { readonly op: "write" | "update" | "direct write"; readonly pick: number; readonly field: Field; readonly value: number }
+  | { readonly op: "held read"; readonly pick: number; readonly call: number; readonly field: Field }
+  | { readonly op: "read"; readonly pick: number; readonly field: Field }
   | { readonly op: "each on the same query" | "each on another query" | "rows"; readonly field: Field }
   | { readonly op: "get"; readonly pick: number }
   | { readonly op: "count" | "single" }
@@ -140,20 +145,25 @@ const programOf = (seed: number): Program => {
   const units = random.chance(0.5) ? 4 + random.below(12) : 40 + random.below(120)
   const field = (): Field => fields[random.below(fields.length)]!
   // A few values only, so a write of the value a cell already has, and a write back to an older value, are common.
-  const value = (): number => random.below(4)
+  // One of them is `NaN`, which equals nothing: over a number it is a write, over `NaN` it is not.
+  const value = (): number => {
+    const drawn = random.below(5)
+    return drawn === 4 ? Number.NaN : drawn
+  }
   const step = (): Step => {
     const roll = random.below(100)
     const pick = random.below(1 << 20)
-    if (roll < 22) return { op: "held write", pick, field: field(), value: value() }
-    if (roll < 30) return { op: "batch write", pick, field: field(), value: value() }
-    if (roll < 42) return { op: "held read", pick, field: field() }
+    const call = random.below(1 << 20)
+    if (roll < 22) return { op: "held write", pick, call, field: field(), value: value() }
+    if (roll < 30) return { op: "batch write", pick, call, field: field(), value: value() }
+    if (roll < 42) return { op: "held read", pick, call, field: field() }
     if (roll < 52) return { op: "write", pick, field: field(), value: value() }
     if (roll < 60) return { op: "update", pick, field: field(), value: 1 + random.below(2) }
     if (roll < 70) return { op: "read", pick, field: field() }
     if (roll < 74) return { op: "direct write", pick, field: field(), value: value() }
-    if (roll < 79) return { op: "each on the same query", field: field() }
-    if (roll < 84) return { op: "each on another query", field: field() }
-    if (roll < 87) return { op: "rows", field: field() }
+    if (roll < 81) return { op: "each on the same query", field: field() }
+    if (roll < 85) return { op: "each on another query", field: field() }
+    if (roll < 88) return { op: "rows", field: field() }
     if (roll < 93) return { op: "get", pick }
     if (roll < 97) return { op: "count" }
     return { op: "single" }
@@ -371,37 +381,43 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
     ? Game.System("Twin/Apply", {
       queries: { staged: stagedQueries[program.filter], all: All, configs: Configs }
     }, ({ queries }) => {
-      // Every write column is taken out once, here, and kept for the run.
-      const held = queries.staged.each().map((batch) => ({
-        batch,
-        count: batch.count,
-        entities: batch.entities,
-        hp: batch.hp,
-        armor: batch.armor,
-        note: batch.note,
-        x: batch.pos.x,
-        y: batch.pos.y
-      }))
-      const where = new Map<number, { readonly from: typeof held[number]; readonly row: number }>()
-      for (const from of held) {
-        for (let row = 0; row < from.count; row++) {
-          const unit = ids.indexOf(from.entities[row]!)
-          // The twin has no such line: an entity in two rows, or rows out of id order, fails the comparison.
-          if (where.has(unit) || (row > 0 && from.entities[row]! <= from.entities[row - 1]!)) seen.push(`tick ${tickIndex}: unit ${unit} is not one row, in id order`)
-          where.set(unit, { from, row })
+      /** One `each()` call on the staged query: every write column is taken out once and kept for the run. */
+      const call = () => {
+        const held = queries.staged.each().map((batch) => ({
+          batch,
+          count: batch.count,
+          entities: batch.entities,
+          hp: batch.hp,
+          armor: batch.armor,
+          note: batch.note,
+          x: batch.pos.x,
+          y: batch.pos.y
+        }))
+        const where = new Map<number, { readonly from: typeof held[number]; readonly row: number }>()
+        for (const from of held) {
+          for (let row = 0; row < from.count; row++) {
+            const unit = ids.indexOf(from.entities[row]!)
+            // The twin has no such line: an entity in two rows, or rows out of id order, fails the comparison.
+            if (where.has(unit) || (row > 0 && from.entities[row]! <= from.entities[row - 1]!)) seen.push(`tick ${tickIndex}: unit ${unit} is not one row, in id order`)
+            where.set(unit, { from, row })
+          }
         }
+        return where
       }
-      const matched = [...where.keys()].sort((a, b) => a - b)
+      // The columns of every call are kept, and a step writes or reads through those of any of them. One query's
+      // calls in a run hand out the same columns (see `each` in queries.ts), so an assignment through an older
+      // call's column and one through a newer call's land in the order they were made, as the twin's writes do.
+      // Limit: that holds for one query. Two staged copies of one cell from two queries, both assigned, are
+      // written in the order the copies were made, so the programs assign a cell through this query only.
+      const calls = [call()]
+      const matched = [...calls[0]!.keys()].sort((a, b) => a - b)
       const run = shared(queries, matched, queries.staged.count())
       current.steps.forEach((step, at) => {
         switch (step.op) {
           case "held write":
           case "batch write": {
             if (matched.length === 0) return
-            const { from, row } = where.get(matched[step.pick % matched.length]!)!
-            // Limit: two staged copies of one cell, both assigned, are written in the order the copies were made,
-            // not the order of the assignments. So a cell is assigned through these batches only; a batch a
-            // later `each()` makes is read at once and dropped.
+            const { from, row } = calls[step.call % calls.length]!.get(matched[step.pick % matched.length]!)!
             if (step.op === "held write") {
               if (step.field === "note") from.note[row] = { hits: step.value }
               else from[step.field][row] = step.value
@@ -412,17 +428,18 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
           }
           case "held read": {
             if (matched.length === 0) return
-            const { from, row } = where.get(matched[step.pick % matched.length]!)!
+            const { from, row } = calls[step.call % calls.length]!.get(matched[step.pick % matched.length]!)!
             observe(tickIndex, at, step, String(step.field === "note" ? from.note[row]!.hits : from[step.field][row]))
             return
           }
           case "each on the same query": {
+            // A run matches the same units at every call: the twin reads the units of its one call.
+            const where = call()
+            calls.push(where)
             const out: Array<string> = []
-            for (const batch of queries.staged.each()) {
-              for (let row = 0; row < batch.count; row++) {
-                const values = { hp: batch.hp[row]!, armor: batch.armor[row]!, note: batch.note[row]!, pos: { x: batch.pos.x[row]!, y: batch.pos.y[row]! } }
-                out.push(`${ids.indexOf(batch.entities[row]!)}:${numberOf(values, step.field)}`)
-              }
+            for (const [unit, { from, row }] of where) {
+              const values = { hp: from.hp[row]!, armor: from.armor[row]!, note: from.note[row]!, pos: { x: from.x[row]!, y: from.y[row]! } }
+              out.push(`${unit}:${numberOf(values, step.field)}`)
             }
             observe(tickIndex, at, step, out.sort().join(" "))
             return

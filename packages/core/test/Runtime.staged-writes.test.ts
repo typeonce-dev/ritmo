@@ -697,6 +697,526 @@ describe.each(cases)("a held staged column and a write of the same cell through 
   })
 })
 
+// --- `each()` called again on the query whose columns are held ---
+
+const slotKinds = ["numeric transient", "constructed number", "object", "struct fields", "entity state"] as const
+type SlotKind = typeof slotKinds[number]
+
+/** What `Read` gives for the slot of `kind` when its cell holds `value`, and every other slot as spawned. */
+const slotValues = (kind: SlotKind, value: number | undefined) => ({
+  hp: kind === "numeric transient" && value !== undefined ? value : 100,
+  armor: kind === "constructed number" && value !== undefined ? value : 50,
+  note: { hits: kind === "object" && value !== undefined ? value : 0 },
+  pos: { x: kind === "struct fields" && value !== undefined ? value : 0, y: 0 },
+  mode: kind === "entity state" && value !== undefined ? { _tag: "Charging", charge: value } : { _tag: "Idle" }
+})
+
+describe.each(cases)("each() called again on a staged query whose columns are held ($runtimeKind runtime, $units units)", ({ runtimeKind, units }) => {
+  /**
+   * Runs `body` in the second run of a system, on the dosed units, with `call`: one `each()` on the staged query,
+   * giving for every unit it holds the cell of `kind`, read and assigned through columns taken out of the batch
+   * once.
+   */
+  const withCalls = (
+    kind: SlotKind,
+    body: (
+      call: () => Map<number, { readonly get: () => number; readonly set: (value: number) => void }>,
+      stored: (unit: number) => number,
+      staged: ReadonlyArray<number>
+    ) => void
+  ) => {
+    const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, units)
+    let ran = 0
+    const Apply = Game.System("Staged/ApplyAgain", { queries: { poisoned: PoisonedAll, all: Everything } }, ({ queries }) => {
+      ran += 1
+      if (ran === 1) return
+      const call = () => {
+        const cells = new Map<number, { readonly get: () => number; readonly set: (value: number) => void }>()
+        for (const batch of queries.poisoned.each()) {
+          const { count, entities, hp, armor, note, mode } = batch
+          const { x } = batch.pos
+          for (let row = 0; row < count; row++) {
+            const unit = ids.indexOf(entities[row]!)
+            switch (kind) {
+              case "numeric transient":
+                cells.set(unit, { get: () => hp[row]!, set: (value) => { hp[row] = value } })
+                break
+              case "constructed number":
+                cells.set(unit, { get: () => armor[row]!, set: (value) => { armor[row] = value } })
+                break
+              case "object":
+                cells.set(unit, { get: () => note[row]!.hits, set: (value) => { note[row] = { hits: value } } })
+                break
+              case "struct fields":
+                cells.set(unit, { get: () => x[row]!, set: (value) => { x[row] = value } })
+                break
+              case "entity state":
+                cells.set(unit, {
+                  get: () => {
+                    const state = mode.get(row)
+                    return state._tag === "Charging" ? state.charge : -1
+                  },
+                  set: (value) => { mode.set(row, { _tag: "Charging", charge: value }) }
+                })
+                break
+            }
+          }
+        }
+        return cells
+      }
+      /** The cell as the world holds it now, read through another query. */
+      const stored = (unit: number): number => {
+        const found = queries.all.get(ids[unit]!)
+        if (!found.ok) return Number.NaN
+        switch (kind) {
+          case "numeric transient": return queries.all.read(found.value, "hp")
+          case "constructed number": return queries.all.read(found.value, "armor")
+          case "object": return queries.all.read(found.value, "note").hits
+          case "struct fields": return queries.all.read(found.value, "pos").x
+          case "entity state": {
+            const state = queries.all.read(found.value, "mode")
+            return state._tag === "Charging" ? state.charge : -1
+          }
+        }
+      }
+      body(call, stored, dosed())
+    })
+    expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
+    return { staged: dosed(), world: () => runtime.inspect(Read), ids }
+  }
+
+  describe.each(slotKinds)("%s column", (kind) => {
+    it("keeps a write through the first call's column made after the second call", () => {
+      const { staged, world, ids } = withCalls(kind, (call) => {
+        const first = call()
+        call()
+        for (const [unit, cell] of first) cell.set(1000 + unit)
+      })
+      expect(world()).toEqual(ids.map((_, unit) => slotValues(kind, staged.includes(unit) ? 1000 + unit : undefined)))
+    })
+
+    it("shows the second call's column what the first call's column was assigned, before and after the call", () => {
+      const wrong: Array<string> = []
+      const { staged, world, ids } = withCalls(kind, (call, stored) => {
+        const first = call()
+        for (const [unit, cell] of first) cell.set(200 + unit)
+        const second = call()
+        for (const [unit, cell] of second) {
+          if (cell.get() !== 200 + unit) wrong.push(`unit ${unit}: the second call read ${cell.get()} after the first assigned ${200 + unit}`)
+        }
+        // Assigned through the first call's column after the second call: a third call and a read show it.
+        for (const [unit, cell] of first) cell.set(300 + unit)
+        for (const [unit, cell] of call()) {
+          if (cell.get() !== 300 + unit) wrong.push(`unit ${unit}: the third call read ${cell.get()} after the first assigned ${300 + unit}`)
+          if (stored(unit) !== 300 + unit) wrong.push(`unit ${unit}: the world holds ${stored(unit)}, not ${300 + unit}`)
+        }
+      })
+      expect(wrong).toEqual([])
+      expect(world()).toEqual(ids.map((_, unit) => slotValues(kind, staged.includes(unit) ? 300 + unit : undefined)))
+    })
+
+    it("keeps the writes through the columns of both calls, each to its own units", () => {
+      const { staged, world, ids } = withCalls(kind, (call, stored, staged) => {
+        const first = call()
+        const second = call()
+        // A unit is assigned through one call's column only, several times, with a read between.
+        for (const cells of [first, second]) {
+          for (const [unit, cell] of cells) {
+            if ((staged.indexOf(unit) % 2 === 0) !== (cells === first)) continue
+            cell.set(1)
+            stored(unit)
+            cell.set(cell.get() + 400 + unit)
+          }
+        }
+      })
+      expect(world()).toEqual(ids.map((_, unit) => slotValues(kind, staged.includes(unit) ? 401 + unit : undefined)))
+    })
+
+    it("keeps the later of two assignments to one cell, whichever call's column made it", () => {
+      // Both calls hand out the same columns (see `each` in queries.ts), so the assignments land in their order.
+      const { staged, world, ids } = withCalls(kind, (call, _stored, staged) => {
+        const first = call()
+        const second = call()
+        for (const [unit, cell] of first) {
+          const [earlier, later] = staged.indexOf(unit) % 2 === 0 ? [cell, second.get(unit)!] : [second.get(unit)!, cell]
+          earlier.set(5)
+          later.set(600 + unit)
+        }
+      })
+      expect(world()).toEqual(ids.map((_, unit) => slotValues(kind, staged.includes(unit) ? 600 + unit : undefined)))
+    })
+
+    it("adds up fifty calls, each raising every cell through its own column and through the first call's", () => {
+      const { staged, world, ids } = withCalls(kind, (call) => {
+        const first = call()
+        for (const cell of first.values()) cell.set(0)
+        for (let calls = 0; calls < 50; calls++) {
+          for (const [unit, cell] of call()) {
+            cell.set(cell.get() + 1)
+            const held = first.get(unit)!
+            held.set(held.get() + 1)
+          }
+        }
+      })
+      expect(world()).toEqual(ids.map((_, unit) => slotValues(kind, staged.includes(unit) ? 100 : undefined)))
+    })
+  })
+})
+
+describe.each(cases)("each() called again on a staged query after other queries wrote ($runtimeKind runtime, $units units)", ({ runtimeKind, units }) => {
+  it("shows what they wrote, in a read slot and in a write slot, and keeps it", () => {
+    const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, units)
+    const wrong: Array<string> = []
+    let ran = 0
+    const Apply = Game.System("Staged/ApplyBetween", { queries: { poisoned: Poisoned, doses: Doses, units: UnitHp } }, ({ queries }) => {
+      ran += 1
+      if (ran === 1) return
+      const first = queries.poisoned.each().map((batch) => ({ count: batch.count, entities: batch.entities, poison: batch.poison, hp: batch.hp, x: batch.pos.x }))
+      for (const { count, entities, hp, x } of first) {
+        for (let row = 0; row < count; row++) {
+          hp[row] = 1
+          x[row] = 2
+          const found = queries.doses.get(entities[row]!)
+          if (found.ok) queries.doses.update(found.value, "poison", (poison) => poison + 5)
+        }
+      }
+      // A column of an unfiltered query's batch is the storage itself: nothing tells the staged copies of this.
+      for (const batch of queries.units.each()) {
+        for (let row = 0; row < batch.count; row++) batch.hp[row] = 321
+      }
+      const second = queries.poisoned.each()
+      second.forEach((batch, at) => {
+        for (let row = 0; row < batch.count; row++) {
+          if (batch.poison[row] !== 12) wrong.push(`batch ${at} row ${row}: poison ${batch.poison[row]}`)
+          if (batch.hp[row] !== 321) wrong.push(`batch ${at} row ${row}: hp ${batch.hp[row]}`)
+          if (batch.pos.x[row] !== 2) wrong.push(`batch ${at} row ${row}: x ${batch.pos.x[row]}`)
+          // The columns of the first call show the same.
+          if (first[at]!.hp[row] !== 321 || first[at]!.poison[row] !== 12) wrong.push(`batch ${at} row ${row}: first call ${first[at]!.hp[row]} ${first[at]!.poison[row]}`)
+          // Every other row is assigned the value the column held before the other query wrote: a write again.
+          if (row % 2 === 0) batch.hp[row] = 1
+        }
+      })
+    })
+    expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
+    expect(wrong).toEqual([])
+    const staged = dosed()
+    // Rows of a batch are in spawn order within their archetype: even units in one batch, odd units in the other.
+    const rowOf = new Map<number, number>()
+    for (const parity of [0, 1]) staged.filter((unit) => unit % 2 === parity).forEach((unit, row) => rowOf.set(unit, row))
+    expect(runtime.inspect(Read).map((values) => [values.hp, values.pos.x])).toEqual(
+      ids.map((_, unit) => staged.includes(unit) ? [rowOf.get(unit)! % 2 === 0 ? 1 : 321, 2] : [321, 0])
+    )
+  })
+})
+
+describe.each(runtimes)("each() called again on a query with a relation slot (%s runtime)", (runtimeKind) => {
+  it("gives the relation column and the write columns of every call, and keeps the writes of all of them", () => {
+    const runtime = makeRuntime(runtimeKind)
+    const ids: Array<Id> = []
+    let owner: Id | undefined
+    const Seed = Game.System("Staged/SeedOwned", {
+      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Game.System.relates(Owner))
+    }, ({ commands }) => {
+      owner = commands.spawn(Game.Command.spawn([Config, 1]))
+      for (let unit = 0; unit < 6; unit++) ids.push(commands.spawn(unit < 4 ? Game.Command.relate(draft(), Owner, owner) : draft()))
+    })
+    const owners: Array<string> = []
+    const Apply = Game.System("Staged/ApplyOwned", { queries: { owned: sources["relation slot"] } }, ({ queries }) => {
+      const first = queries.owned.each().map((batch) => ({ hp: batch.hp, owner: batch.owner }))
+      for (let calls = 0; calls < 4; calls++) {
+        queries.owned.each().forEach((batch, at) => {
+          const column = batch.owner
+          for (let row = 0; row < batch.count; row++) {
+            owners.push(column[row] === owner && first[at]!.owner[row] === owner ? "owner" : "other")
+            batch.hp[row] = batch.hp[row]! + 1
+            first[at]!.hp[row] = first[at]!.hp[row]! + 10
+          }
+        })
+      }
+    })
+    const Read = Game.Inspector("Staged/ReadOwned", { queries: { units: Units } }, ({ queries }) => {
+      const rows = queries.units.rows()
+      return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
+    })
+    expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Apply)).ok).toBe(true)
+    expect(owners).toEqual(Array.from({ length: 16 }, () => "owner"))
+    expect(runtime.inspect(Read)).toEqual([144, 144, 144, 144, 100, 100])
+  })
+})
+
+// --- The rows a run matches ---
+
+describe.each(runtimes)("the rows a staged query matches during one run (%s runtime)", (runtimeKind) => {
+  const ModeChanged = Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.changed(Mode)] })
+  const matchers = {
+    "changed": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.changed(Poison)] }),
+    "anyOf": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.anyOf(Game.Query.changed(Poison), Game.Query.changed(Venom))] }),
+    "changed entity state": ModeChanged
+  }
+  const matcherNames = Object.keys(matchers) as ReadonlyArray<keyof typeof matchers>
+
+  // A staged query's batches are handed out again by the next `each()` of the run when it matches the same rows.
+  // These show that it does: what a run writes reaches no filter before the run commits.
+  it.each(matcherNames)("are the same at every each() and count(), whatever the run writes to what a %s filter watches", (name) => {
+    const { runtime, ids, Dose, setup } = makeDosed(runtimeKind, 60)
+    const matches: Array<{ readonly each: Array<Array<number>>; readonly counts: Array<number> }> = []
+    let ran = 0
+    const Apply = Game.System("Staged/ApplyStable", { queries: { staged: matchers[name], doses: Doses, all: Everything } }, ({ queries }) => {
+      ran += 1
+      if (ran === 1) return
+      const each: Array<Array<number>> = []
+      const counts: Array<number> = []
+      matches.push({ each, counts })
+      const look = (): void => {
+        const units: Array<number> = []
+        for (const batch of queries.staged.each()) {
+          for (let row = 0; row < batch.count; row++) {
+            units.push(ids.indexOf(batch.entities[row]!))
+            batch.hp[row] = batch.hp[row]! + 1
+          }
+        }
+        each.push(units.sort((a, b) => a - b))
+        counts.push(queries.staged.count())
+      }
+      look()
+      // Changes to what the filter watches, on units it matched and on units it did not.
+      for (const unit of [0, 1, 2, 3, 4, 5]) {
+        const dose = queries.doses.get(ids[unit]!)
+        if (dose.ok) {
+          queries.doses.update(dose.value, "poison", (poison) => poison + 1)
+          queries.doses.write(dose.value, "venom", 9)
+        }
+        const found = queries.all.get(ids[unit]!)
+        if (found.ok) queries.all.transition(found.value, "mode", { from: "Idle", to: "Charging", data: { charge: 1 } })
+        look()
+      }
+      for (const batch of queries.doses.each()) {
+        for (let row = 0; row < batch.count; row++) batch.poison[row] = batch.poison[row]! + 1
+      }
+      look()
+    })
+    const Change = Game.System("Staged/ChangeMode", { queries: { all: Everything } }, ({ queries }) => {
+      for (const unit of [0, 3, 6, 9]) {
+        const found = queries.all.get(ids[unit]!)
+        if (found.ok) queries.all.write(found.value, "mode", { _tag: "Charging", charge: 0 })
+      }
+    })
+    const Undo = Game.System("Staged/UndoMode", { queries: { all: Everything } }, ({ queries }) => {
+      for (const unit of [0, 3, 6, 9]) {
+        const found = queries.all.get(ids[unit]!)
+        if (found.ok) queries.all.write(found.value, "mode", { _tag: "Idle" })
+      }
+    })
+    expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(name === "changed entity state" ? Game.Schedule(Change, Undo) : Dose, Apply)).ok).toBe(true)
+    const first = matches[0]!.each[0]!
+    expect(first.length).toBeGreaterThan(3)
+    expect(first.length).toBeLessThan(60)
+    expect(matches[0]!.each.every((units) => units.join() === first.join())).toBe(true)
+    expect(matches[0]!.counts.every((count) => count === first.length)).toBe(true)
+    // Each of the eight calls raised every matched unit once.
+    const hp = runtime.inspect(Game.Inspector("Staged/ReadStable", { queries: { all: Units } }, ({ queries }) => {
+      const rows = queries.all.rows()
+      return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
+    }))
+    expect(hp).toEqual(ids.map((_, unit) => first.includes(unit) ? 108 : 100))
+  })
+
+  it("are those of each run: two systems with one query in a tick, and one system in ticks run back to back, match what changed since their own previous run", () => {
+    const { runtime, ids, Dose, Read, setup } = makeDosed(runtimeKind, 60)
+    const DoseMore = Game.System("Staged/DoseMore", { queries: { doses: Doses } }, ({ queries }) => {
+      for (const unit of [1, 3, 5]) {
+        const found = queries.doses.get(ids[unit]!)
+        if (found.ok) queries.doses.update(found.value, "poison", (poison) => poison + 1)
+      }
+    })
+    const matched: Array<string> = []
+    /** Three `each()` calls on the one query both systems have, each raising every row it matched. */
+    const apply = (name: string) => Game.System(`Staged/${name}`, { queries: { poisoned: Poisoned } }, ({ queries }) => {
+      const units: Array<number> = []
+      for (let calls = 0; calls < 3; calls++) {
+        for (const batch of queries.poisoned.each()) {
+          const { count, entities, hp } = batch
+          for (let row = 0; row < count; row++) {
+            if (calls === 0) units.push(ids.indexOf(entities[row]!))
+            hp[row] = hp[row]! + 1
+          }
+        }
+      }
+      matched.push(`${name}: ${units.sort((a, b) => a - b).join()}`)
+    })
+    const First = apply("First")
+    const Second = apply("Second")
+    expect(runtime.tick(Game.Schedule(setup, First, Second)).ok).toBe(true)
+    const all = ids.map((_, unit) => unit).join()
+    const dosedFirst = ids.map((_, unit) => unit).filter((unit) => unit % 3 === 0)
+    // One tick: `Second` runs after more units were dosed, and matches them too.
+    expect(runtime.tick(Game.Schedule(Dose, First, DoseMore, Second)).ok).toBe(true)
+    // Three ticks back to back, as a host does to catch up: nothing was dosed before the second and the third.
+    expect(runtime.tick(Game.Schedule(DoseMore, First)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(First)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(First, Dose)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(First)).ok).toBe(true)
+    expect(matched).toEqual([
+      `First: ${all}`,
+      `Second: ${all}`,
+      `First: ${dosedFirst.join()}`,
+      `Second: ${[...new Set([...dosedFirst, 1, 5])].sort((a, b) => a - b).join()}`,
+      // What `DoseMore` wrote after `First` ran in the tick before, and in this tick.
+      "First: 1,3,5",
+      "First: ",
+      "First: ",
+      `First: ${dosedFirst.join()}`
+    ])
+    // Three calls a run, each raising the units the run matched.
+    const raises = (unit: number): number =>
+      3 + 3 + (dosedFirst.includes(unit) ? 3 + 3 + 3 : 0) + ([1, 5].includes(unit) ? 3 : 0) + ([1, 3, 5].includes(unit) ? 3 : 0)
+    expect(runtime.inspect(Read).map((values) => values.hp)).toEqual(ids.map((_, unit) => 100 + raises(unit)))
+  })
+})
+
+// --- A staged column kept after its run ---
+
+describe.each(runtimes)("a staged column kept after the run that handed it out (%s runtime)", (runtimeKind) => {
+  // A batch is valid only during its run. A staged column is a copy, so assigning into one kept from an earlier
+  // run reaches nothing: the world must not go on comparing the copies of a run that ended.
+  const ends = ["a run that committed", "a run that failed", "a run that threw"] as const
+
+  it.each(ends)("writes nothing when a later run assigns into it, after %s", (end) => {
+    const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, 60)
+    interface Kept {
+      readonly hp: { [row: number]: number }
+      readonly note: { [row: number]: { readonly hits: number } }
+      readonly x: { [row: number]: number }
+      readonly count: number
+    }
+    const kept: Array<Kept> = []
+    let ran = 0
+    const Apply = Game.System("Staged/ApplyKept", { queries: { poisoned: Poisoned } }, ({ queries }) => {
+      ran += 1
+      if (ran === 1) return
+      for (const batch of queries.poisoned.each()) {
+        kept.push({ hp: batch.hp, note: batch.note, x: batch.pos.x, count: batch.count })
+        for (let row = 0; row < batch.count; row++) batch.hp[row] = 7
+      }
+      if (end === "a run that threw") throw new Error("boom")
+      return end === "a run that failed" ? Result.failure("boom" as const) : undefined
+    })
+    // A later run, of another system or of the same one, that calls `each()` on nothing staged.
+    const Late = Game.System("Staged/Late", { queries: { units: UnitHp, marks: Marks } }, ({ queries }) => {
+      for (const column of kept) {
+        for (let row = 0; row < column.count; row++) {
+          column.hp[row] = 999
+          column.note[row] = { hits: 999 }
+          column.x[row] = 999
+        }
+      }
+      queries.units.get(ids[0]!)
+      for (const batch of queries.marks.each()) batch.mark[0] = batch.mark[0]! + 1
+      queries.units.each()
+    })
+    expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
+    if (end === "a run that threw") expect(() => runtime.tick(Game.Schedule(Dose, Apply, Late))).toThrow("boom")
+    else expect(runtime.tick(Game.Schedule(Dose, Apply, Late)).ok).toBe(end === "a run that committed")
+    expect(kept.length).toBeGreaterThan(0)
+    const staged = dosed()
+    const expected = ids.map((_, unit) => [end === "a run that committed" && staged.includes(unit) ? 7 : 100, 0, 0])
+    const read = () => runtime.inspect(Read).map((values) => [values.hp, values.note.hits, values.pos.x])
+    // In the same tick when the run committed (`Late` ran after it), and in the ticks after in every case.
+    expect(read()).toEqual(expected)
+    expect(runtime.tick(Game.Schedule(Late)).ok).toBe(true)
+    expect(read()).toEqual(expected)
+    expect(runtime.tick(Game.Schedule(Late)).ok).toBe(true)
+    expect(read()).toEqual(expected)
+  })
+})
+
+// --- NaN in a staged numeric column ---
+
+const nanKinds = ["numeric transient", "constructed number", "struct fields"] as const
+const nanCalls = ["no call", "read", "each on another query", "each on the same query"] as const
+
+describe.each(runtimes.flatMap((runtimeKind) => nanKinds.map((kind) => ({ runtimeKind, kind }))))("NaN assigned to a staged $kind column ($runtimeKind runtime)", ({ runtimeKind, kind }) => {
+  // `NaN` equals nothing, itself included, so the comparison that finds the rows a system assigned has to say it
+  // differs from a number and not from `NaN`.
+  it.each(nanCalls)("is a write over a number, a number is a write over it, and NaN over NaN is neither a write nor a change (%s after the assignment)", (call) => {
+    // 100 units, one in five dosed: 20 staged rows, more than a staged column writes one row at a time.
+    const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, 100, { every: 5, archetypes: 1 })
+    const changedOf = {
+      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Hp)] }),
+      "constructed number": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Armor)] }),
+      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Pos)] })
+    }
+    const numberOf = (values: { readonly hp: number; readonly armor: number; readonly pos: { readonly y: number } }): number =>
+      kind === "numeric transient" ? values.hp : kind === "constructed number" ? values.armor : values.pos.y
+    let assign = Number.NaN
+    const held: Array<number> = []
+    let ran = 0
+    const Apply = Game.System("Staged/ApplyNaN", { queries: { poisoned: PoisonedAll, all: Everything } }, ({ queries }) => {
+      ran += 1
+      if (ran === 1) return
+      for (const batch of queries.poisoned.each()) {
+        const { count, entities, hp, armor } = batch
+        const { y } = batch.pos
+        const column = kind === "numeric transient" ? hp : kind === "constructed number" ? armor : y
+        for (let row = 0; row < count; row++) {
+          column[row] = assign
+          if (call === "read") {
+            const found = queries.all.get(entities[row]!)
+            if (found.ok) held.push(numberOf({ hp: queries.all.read(found.value, "hp"), armor: queries.all.read(found.value, "armor"), pos: queries.all.read(found.value, "pos") }))
+          }
+        }
+        if (call === "each on another query") {
+          for (const other of queries.all.each()) held.push(numberOf({ hp: other.hp[0]!, armor: other.armor[0]!, pos: { y: other.pos.y[0]! } }))
+        } else if (call === "each on the same query") {
+          for (const again of queries.poisoned.each()) held.push(numberOf({ hp: again.hp[0]!, armor: again.armor[0]!, pos: { y: again.pos.y[0]! } }))
+        }
+        for (let row = 0; row < count; row++) held.push(column[row]!)
+      }
+    })
+    const seen: Array<Array<number>> = []
+    const Watch = Game.System("Staged/WatchNaN", { queries: { changed: changedOf[kind] } }, ({ queries }) => {
+      const units: Array<number> = []
+      for (const batch of queries.changed.each()) {
+        for (let row = 0; row < batch.count; row++) units.push(ids.indexOf(batch.entities[row]!))
+      }
+      seen.push(units.sort((a, b) => a - b))
+    })
+    const stored = () => runtime.inspect(Read).map(numberOf)
+    const start = kind === "numeric transient" ? 100 : kind === "constructed number" ? 50 : 0
+    expect(runtime.tick(Game.Schedule(setup, Apply, Watch)).ok).toBe(true)
+    const staged = dosed()
+
+    // NaN over a number: written, and a change.
+    expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
+    expect(stored()).toEqual(ids.map((_, unit) => staged.includes(unit) ? Number.NaN : start))
+    expect(seen[1]).toEqual(staged)
+
+    // NaN over NaN: nothing to write, and no change.
+    expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
+    expect(stored()).toEqual(ids.map((_, unit) => staged.includes(unit) ? Number.NaN : start))
+    expect(seen[2]).toEqual([])
+
+    // A number over NaN: written, and a change.
+    assign = 7
+    expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
+    expect(stored()).toEqual(ids.map((_, unit) => staged.includes(unit) ? 7 : start))
+    expect(seen[3]).toEqual(staged)
+
+    // And NaN over that number again.
+    assign = Number.NaN
+    expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
+    expect(stored()).toEqual(ids.map((_, unit) => staged.includes(unit) ? Number.NaN : start))
+    expect(seen[4]).toEqual(staged)
+
+    // Whatever the system read back during those runs was the value it had assigned.
+    expect(held.filter((value) => !Number.isNaN(value) && value !== 7)).toEqual([])
+    expect(held.filter((value) => value === 7).length).toBeGreaterThan(0)
+  })
+})
+
 // --- Values a debug runtime freezes ---
 
 const Notes = Game.Query({ selection: { note: Game.Query.read(Note) } })
