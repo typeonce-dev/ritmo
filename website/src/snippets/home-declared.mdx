@@ -5,7 +5,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position } }), Root)
 // ---cut---
@@ -22,7 +22,7 @@ const Move = Game.System(
       for (let i = 0; i < count; i++) {
         // ...so a read column cannot be written
 // @errors: 2542
-        position[i] = { x: 1, y: 1 }
+        position.x[i] = 1
       }
     }
   }

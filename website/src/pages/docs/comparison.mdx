@@ -1,7 +1,7 @@
 ---
 layout: ../../layouts/Docs.astro
 title: Ritmo and other ECS libraries
-description: Five mistakes made in bitECS, Koota, Miniplex, and Ritmo, what each library does with them, and what Ritmo trades for its checks.
+description: Five mistakes made in bitECS, Koota, Miniplex, and Ritmo, what each library does with them, and what Ritmo's checks cost in speed.
 ---
 
 import Claim from "../../components/Claim.astro"
@@ -86,7 +86,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Velocity = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Velocity")
+const Velocity = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Velocity")
 const Guard = Descriptor.Tag("Arena/Guard")
 const Stunned = Descriptor.ConstructedComponent(codec(S.Int))("Arena/Stunned")
 const Root = Schema.defineRoot("Arena")
@@ -154,7 +154,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Guard = Descriptor.Tag("Arena/Guard")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Guard } }), Root)
@@ -422,8 +422,8 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
-// Each value has a schema: saves keep it, and a load checks it
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+// Each field has a schema: saves keep it, and a load checks it
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
 const Velocity = Descriptor.ConstructedComponent(vec)("Arena/Velocity")
 const Guard = Descriptor.Tag("Arena/Guard")
@@ -499,12 +499,8 @@ const Move = Game.System(
   ({ queries }) => {
     for (const { count, position, velocity } of queries.moving.each()) {
       for (let i = 0; i < count; i++) {
-        const p = position[i]!
-        const v = velocity[i]!
-        position[i] = {
-          x: p.x + v.x,
-          y: p.y + v.y
-        }
+        position.x[i]! += velocity.x[i]!
+        position.y[i]! += velocity.y[i]!
       }
     }
   }
@@ -515,38 +511,45 @@ Ritmo's version is the longest. The extra lines are the declarations, and
 the cards above show what they buy.
 ## Performance
 
-Ritmo gives up speed for its guarantees, and this is how much. Each number is
-how many times slower than bitECS with typed arrays, the fastest in each loop:
+The checks cost little. Each number is how many times slower a library is
+than the fastest one in that loop:
 
-| Loop | Ritmo | Koota | Miniplex |
-|---|---|---|---|
-| Add and remove a component (`add_remove`) | level | 1.2x | 2.8x |
-| Spawn and despawn (`entity_cycle`) | level | 2.5x | 1.3x |
-| Double one number (`packed_5`) | 6x | 1.6x | 17x |
-| Double one number across shapes (`frag_iter`) | 11x | 2.6x | 21x |
-| Swap two numbers (`simple_iter`) | 14x | 1.9x | 26x |
-| Add velocity to position on 100,000 entities (`move`) | 18x | 3.1x | 5.8x |
+| Loop | Ritmo | bitECS | Koota | Miniplex |
+|---|---|---|---|---|
+| Add and remove a component (`add_remove`) | **fastest** | 5.6x | 6.4x | 14x |
+| Spawn and despawn (`entity_cycle`) | **fastest** | 6.6x | 16x | 7.8x |
+| Double one number (`packed_5`) | **fastest** | 1.7x | 3.1x | 33x |
+| Swap two numbers (`simple_iter`) | level | level | 2.0x | 26x |
+| Double one number across shapes (`frag_iter`) | 1.2x | **fastest** | 2.5x | 21x |
+| Add velocity to position on 100,000 entities (`move`) | 1.2x | **fastest** | 3.2x | 6.0x |
 
 The first five are the [community ECS benchmark](https://github.com/noctjs/ecs-benchmark),
-at a few thousand entities. `move` is the loop most games write. In time, it
-costs Ritmo about 25 ns per entity, so 100,000 entities take about 2.5 ms of a
-16.7 ms frame; with `{ x, y }` objects, that time moves between runs by up to
-three times. Measured on an Apple M1 with Node 24;
-`pnpm bench:compare` in the
+at a few thousand entities. `move` is the loop most games write, and the `Move`
+system above is that loop. In time, it costs Ritmo about 1.5 ns per entity, so
+100,000 entities take about 0.15 ms of a 16.7 ms frame. Each library is written
+in its own fast path, bitECS with typed arrays. Measured on an Apple M1 with
+Node 24; `pnpm bench:compare` in the
 [repository](https://github.com/typeonce-dev/ritmo/tree/main/bench/compare) runs
-them. The work the others skip:
+them.
+
+Ritmo's numbers are for components declared field by field, like `Position`
+above: each field is one packed array, and a system writes into it. A
+component declared as one object schema is stored as objects, and the same
+`move` loop then costs about ten times more, because every write makes a new
+object. Ritmo's times include work the others skip:
 
 - **Every write keeps the old value** until the system finishes, so a
   failing system can be rolled back.
 - **A change is a different value**: old and new are compared when the
   system commits, so `changed` never sees a write that changed nothing.
-- **Every access is checked**: a query's batches must come from this run, and
-  the entity must still hold the component.
+- **Every lookup is checked**: a batch or match belongs to one run, and
+  reading one kept from an earlier run throws instead of reading another
+  entity.
 - **Structural changes are queued** until `applyDeferred()`, so no system
   sees the world change shape mid-run.
-- **Values are immutable**: an object component is replaced, not edited in
-  place. A number component is stored unboxed, so its writes allocate
-  nothing.
+- **Object values are immutable**: an object component is replaced, not
+  edited in place. Numbers and fields live in typed arrays, so their writes
+  allocate nothing.
 - **Declared access costs lines, not time**: the compiler does those checks.
 
 Ritmo also runs every system on one thread. bitECS's typed arrays can sit on a

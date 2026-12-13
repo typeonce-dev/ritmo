@@ -1,8 +1,19 @@
-import type { make } from "./direct1/game.ts"
+// Three small deterministic games, each written three times: `ritmo/` on the
+// public Ritmo API, `direct/` in plain TypeScript, and `tuned/` on hand-written
+// typed arrays. `bench/present.mjs` builds them for production and plays each in
+// a real browser; this file is the model every port must agree with.
+//
+// Every actor has an id, an x, and a velocity v, in exact integer arithmetic.
+// - catch (12 actors): the input steers a catcher; an actor that lands near it
+//   scores and turns around.
+// - crowd (2,048 actors): one actor in sixteen is removed each step and scores,
+//   and a new one spawns in its place.
+// - arena (512 actors): some actors turn around each step, a digest of the
+//   world is scored every 30 steps, and the last step can be rewound.
+import type { make } from "./direct/game.ts"
 
 export type Kind = Parameters<typeof make>[0]
 export const sizes = { catch: 12, crowd: 2048, arena: 512 }
-export const kinds: Kind[] = ["catch", "crowd", "arena"]
 
 // Independent row model. No in-place update or reused outputs.
 export const reference = (kind: Kind, n: number, seed: number) => {

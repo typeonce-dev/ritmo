@@ -6,8 +6,8 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
 const Time = Clock.resource("Arena/Time", Clock.hz(60))
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
-const Velocity = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Velocity")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
+const Velocity = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Velocity")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 // ---cut---
@@ -32,10 +32,8 @@ export const Move = Game.System(
 
     for (const { count, position, velocity } of queries.moving.each()) {
       for (let i = 0; i < count; i++) {
-        const p = position[i]!
-        const v = velocity[i]!
-
-        position[i] = { x: p.x + v.x * dt, y: p.y + v.y * dt }
+        position.x[i]! += velocity.x[i]! * dt
+        position.y[i]! += velocity.y[i]! * dt
       }
     }
   }

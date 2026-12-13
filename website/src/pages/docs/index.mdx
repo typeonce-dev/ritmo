@@ -49,7 +49,8 @@ import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+// One schema per field: Ritmo stores each field in its own packed array
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 
 // 60 fixed steps per second, whatever the frame rate
 const step = Clock.hz(60)
@@ -82,7 +83,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
 const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
@@ -105,15 +106,11 @@ const Move = Game.System(
   },
   ({ queries, resources }) => {
     const { dt } = resources.time.get()
-    for (const { count, position: positions, velocity: velocities } of queries.moving.each()) {
+    // A batch holds one packed array per field, and `count` entities
+    for (const { count, position, velocity } of queries.moving.each()) {
       for (let i = 0; i < count; i++) {
-        const position = positions[i]!
-        const velocity = velocities[i]!
-        //    ^?
-        positions[i] = {
-          x: position.x + velocity.x * dt,
-          y: position.y + velocity.y * dt
-        }
+        position.x[i]! += velocity.x[i]! * dt
+        position.y[i]! += velocity.y[i]! * dt
       }
     }
   }
@@ -131,7 +128,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
 const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
@@ -169,7 +166,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
 const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
@@ -218,7 +215,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
 const Position = Descriptor.ConstructedComponent(vec)("Example/Position")

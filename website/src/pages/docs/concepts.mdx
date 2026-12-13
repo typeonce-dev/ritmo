@@ -54,6 +54,10 @@ writes, see [Validating and saving values](#validating-and-saving-values)).
 What the game rebuilds, like the frame a sprite shows, is transient: it has a
 type and no schema, and saves leave it out.
 
+A component with several fields takes one schema per field, like `Position`
+below. Ritmo stores each field in its own packed array and hands a system
+those arrays, so a loop over a hundred thousand entities allocates nothing.
+
 ```ts twoslash title="schema.ts"
 // @filename: codec.ts
 import { Schema as S } from "effect"
@@ -68,7 +72,7 @@ import { Schema as S } from "effect"
 import { codec } from "./codec"
 
 // Components: data on an entity, saved with its schema
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 // A tag: no data, only presence
@@ -106,7 +110,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Score = Descriptor.ConstructedResource(codec(S.Int))("Arena/Score")
@@ -159,7 +163,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
@@ -191,7 +195,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
@@ -231,7 +235,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
