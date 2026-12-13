@@ -68,16 +68,26 @@ const withConstructor = <T>(
   })
 }
 
-/** What an entity state write slot needs: its name, and the shared value of each data-less state. */
+/**
+ * A debug runtime's watcher of failed writes: handed each failed `Result` of
+ * `transition`, `update`, `setRaw`, and `updateRaw` with the component or
+ * resource it was for, it returns the value the caller gets (the same
+ * failure, noting when it is read). A release runtime has none, and hands
+ * out the failures as they are made.
+ */
+export type WatchFailure = (subject: string, failure: Result.Failure<unknown>) => Result.Failure<unknown>
+
+/**
+ * What an entity state write slot needs: its name, the shared value of each
+ * data-less state, and the prototype of its batch column (the watched one on
+ * a debug runtime).
+ */
 export interface EntityStatePlan {
   readonly component: string
   readonly empty: ReadonlyMap<string, { readonly _tag: string }>
+  readonly column: object
+  readonly watch: WatchFailure | undefined
 }
-
-export const entityStatePlan = (component: string, states: Parameters<typeof emptyStates>[0]): EntityStatePlan => ({
-  component,
-  empty: emptyStates(states)
-})
 
 export type EntityStateMismatch = {
   readonly _tag: "EntityStateMismatch"
@@ -234,6 +244,39 @@ class EntityStateColumn extends Array<unknown> {
 }
 
 /**
+ * `EntityStateColumn` on a debug runtime: each failed write goes through the
+ * runtime's watcher, for the `state-mismatch-unread` and
+ * `schema-failure-unread` lints. A release runtime never has this prototype.
+ */
+class WatchedEntityStateColumn extends EntityStateColumn {
+  override setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
+    const result = super.setRaw(index, raw)
+    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result)
+  }
+
+  override transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
+    const result = super.transition(index, move)
+    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result) as Result.Failure<EntityStateMismatch>
+  }
+
+  override update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
+    const result = super.update(index, change)
+    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result) as Result.Failure<EntityStateMismatch>
+  }
+}
+
+export const entityStatePlan = (
+  component: string,
+  states: Parameters<typeof emptyStates>[0],
+  watch: WatchFailure | undefined
+): EntityStatePlan => ({
+  component,
+  empty: emptyStates(states),
+  column: watch === undefined ? EntityStateColumn.prototype : WatchedEntityStateColumn.prototype,
+  watch
+})
+
+/**
  * Binds `EntityStateColumn` prototype and non-enumerable metadata onto a live chunk column array
  * (zero Proxy traps, native V8 FAST_ELEMENTS indexing + monomorphic methods).
  */
@@ -248,7 +291,7 @@ export const bindDirectEntityStateColumn = (
 ): unknown => {
   const es = col as EntityStateArray
   if (es._es === undefined) {
-    Object.setPrototypeOf(col, EntityStateColumn.prototype)
+    Object.setPrototypeOf(col, plan.column)
     Object.defineProperty(col, "_es", {
       value: {
         world,
@@ -282,7 +325,7 @@ export const bindStagedEntityStateColumn = (
 ): unknown => {
   const es = buf as EntityStateArray
   if (es._es === undefined) {
-    Object.setPrototypeOf(buf, EntityStateColumn.prototype)
+    Object.setPrototypeOf(buf, plan.column)
     Object.defineProperty(buf, "_es", {
       value: {
         world,
@@ -482,16 +525,45 @@ class FreezingConstructedSlotWriteCell extends ConstructedSlotWriteCell {
   }
 }
 
+/**
+ * The constructed resource cell of a debug runtime: it freezes what it
+ * stores, and each failed `setRaw` / `updateRaw` goes through the runtime's
+ * watcher, for the `schema-failure-unread` lint.
+ */
+class WatchedConstructedSlotWriteCell extends FreezingConstructedSlotWriteCell {
+  readonly subject: string
+  readonly watch: WatchFailure
+
+  constructor(store: SlotStore, slot: number, constructor: Construction, subject: string, watch: WatchFailure) {
+    super(store, slot, constructor)
+    this.subject = subject
+    this.watch = watch
+  }
+
+  override setRaw(raw: unknown): Result.Result<void, unknown> {
+    const result = super.setRaw(raw)
+    return result.ok ? result : this.watch(this.subject, result)
+  }
+
+  override updateRaw(f: (current: unknown) => unknown): Result.Result<void, unknown> {
+    const result = super.updateRaw(f)
+    return result.ok ? result : this.watch(this.subject, result)
+  }
+}
+
 export const slotRead = (store: SlotStore, slot: number): { get(): unknown } =>
   new SlotReadCell(store, slot)
 
+/** `watched` is a debug runtime's resource name and watcher of failed writes; a release runtime passes none. */
 export const slotWrite = (
   store: SlotStore,
   slot: number,
   freezes: boolean,
-  constructor: Construction | undefined
+  constructor: Construction | undefined,
+  watched?: { readonly subject: string; readonly watch: WatchFailure }
 ): WriteCellBase<unknown> => {
   if (constructor !== undefined) {
+    if (watched !== undefined) return new WatchedConstructedSlotWriteCell(store, slot, constructor, watched.subject, watched.watch)
     return freezes
       ? new FreezingConstructedSlotWriteCell(store, slot, constructor)
       : new ConstructedSlotWriteCell(store, slot, constructor)

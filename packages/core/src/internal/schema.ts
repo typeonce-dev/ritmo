@@ -11,6 +11,13 @@ const asyncIssues: SchemaIssues = {
   issues: [{ message: "Asynchronous validation is not supported: Ritmo validates synchronously, so use a schema without async checks" }]
 }
 
+/**
+ * Whether issues say the schema answered with a promise, at any depth (a
+ * field of a struct): nothing about the value was decided.
+ */
+export const isAsync = (issues: SchemaIssues): boolean =>
+  issues.issues.some((issue) => issue.message === asyncIssues.issues[0]!.message)
+
 /** Runs one Standard Schema synchronously; a schema that answers with a promise fails. */
 export const validate = <Output>(schema: StandardSchema<unknown, Output>, raw: unknown): Result.Result<Output, SchemaIssues> => {
   const outcome = schema["~standard"].validate(raw)
