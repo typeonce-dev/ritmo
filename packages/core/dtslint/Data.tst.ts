@@ -52,6 +52,19 @@ const Healths = Game.Query({
   }
 })
 
+// A number or a string in one enum, and schemas a library would hand over with these types.
+enum MixedEnum {
+  One = 1,
+  None = "none"
+}
+declare const numberOrText: Descriptor.StandardSchema<number | string, number | string>
+declare const numberOrBigint: Descriptor.StandardSchema<number, number | bigint> & { readonly "~encode": Descriptor.StandardSchema<number | bigint, number> }
+declare const numberOrEmptyObject: Descriptor.StandardSchema<number | {}, number | {}>
+declare const anySchema: Descriptor.StandardSchema<any, any>
+declare const anyCodec: Descriptor.StandardSchema<any, any> & { readonly "~encode": Descriptor.StandardSchema<any, any> }
+declare const annotatedAny: Descriptor.Codec<any, any>
+declare const emptyObject: Descriptor.StandardSchema<{}, {}>
+
 describe("numeric and SoA struct descriptors", () => {
   it("accepts TransientComponent(0) and rejects TransientComponent<number>() naming the fix", () => {
     expect(Health).type.toBe<Descriptor.TransientDescriptor<"component", "Data/Health", number>>()
@@ -126,6 +139,179 @@ describe("numeric and SoA struct descriptors", () => {
     expect(Descriptor.TransientComponent<{ readonly target: number | undefined }>()("Data/Object")).type.toBe<
       Descriptor.TransientDescriptor<"component", "Data/Object", { readonly target: number | undefined }>
     >()
+  })
+
+  it("rejects a schema that takes a number and a string, object, or array, naming the fix", () => {
+    // Nothing at runtime tells this schema from z.int(): it refuses "", {}, null, undefined, true, and false.
+    // In a Float64Array column, "ab" written to it reads back NaN.
+    // @ts-expect-error this schema takes a number and a string, object, or array, and it may get a Float64Array column, which holds only numbers: give it numbers alone (z.number().nullable() if it can be absent), or make it a field of one object schema: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent(z.union([z.int(), z.string().min(2)]))("Data/IdOrName")
+    // Rejected by its type alone: no probe can prove a schema of this type takes no refined string or object.
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.union([z.number(), z.string()]))
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.union([z.literal(1), z.literal(2), z.literal("none")]))
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.json())
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.union([z.number(), z.object({ hp: z.number() })]))
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.union([z.number(), z.array(z.number())]))
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.enum(MixedEnum))
+    // null beside the number does not excuse the string.
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(z.union([z.number(), z.string(), z.null()]))
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(numberOrText)
+    // Every other kind beside a number is the same: a bigint, and {}, which a string fits.
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(numberOrBigint)
+    // @ts-expect-error this schema takes a number and a string, object, or array
+    Descriptor.ConstructedComponent(numberOrEmptyObject)
+  })
+
+  it("rejects a field schema that takes a number and a string, object, or array, naming the fix", () => {
+    // @ts-expect-error hp takes a number and a string, object, or array, and it may get a Float64Array column, which holds only numbers: give it numbers alone (z.number().nullable() if it can be absent), or give the component one schema of the whole object: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent({ hp: z.union([z.int(), z.string().min(2)]), at: z.number() })("Data/FieldUnion")
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: z.union([z.number(), z.string()]) })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: z.union([z.literal(1), z.literal(2), z.literal("none")]) })
+    // @ts-expect-error data takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ data: z.json() })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: z.union([z.number(), z.object({ hp: z.number() })]) })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: z.union([z.number(), z.array(z.number())]) })
+    // @ts-expect-error kind takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ kind: z.enum(MixedEnum) })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: z.union([z.number(), z.string(), z.null()]) })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: numberOrText })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: numberOrBigint })
+    // @ts-expect-error hp takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ hp: numberOrEmptyObject })
+    // Each such field gets its own message, in one error.
+    // @ts-expect-error owner takes a number and a string, object, or array
+    Descriptor.ConstructedComponent({ owner: z.union([z.int(), z.string()]), at: z.number(), kind: z.any() })
+    // @ts-expect-error kind decodes to any
+    Descriptor.ConstructedComponent({ owner: z.union([z.int(), z.string()]), at: z.number(), kind: z.any() })
+    // A field its own schema check rejects keeps that message.
+    // @ts-expect-error this schema decodes to unknown
+    Descriptor.ConstructedComponent({ data: z.custom((value) => value !== 1) })
+  })
+
+  it("rejects a schema that decodes to any, naming the fix", () => {
+    // z.any() refined to an integer or a name is the same schema as the union above, with a type that says nothing.
+    // @ts-expect-error this schema decodes to any (z.any()), which may be a number or a string, and it may get a Float64Array column, which holds only numbers: give it a typed schema of the saved shape refined by its check, such as z.int().min(0).refine(check)
+    Descriptor.ConstructedComponent(z.any().refine((value) => Number.isInteger(value) || (typeof value === "string" && value.length >= 2)))("Data/Any")
+    // @ts-expect-error this schema decodes to any
+    Descriptor.ConstructedComponent(z.any())
+    // @ts-expect-error this schema decodes to any
+    Descriptor.ConstructedComponent(anySchema)
+    // @ts-expect-error hp decodes to any (z.any()), which may be a number or a string, and it may get a Float64Array column, which holds only numbers: give it a typed schema of the saved shape refined by its check, such as z.int().min(0).refine(check)
+    Descriptor.ConstructedComponent({ hp: z.any(), at: z.number() })("Data/AnyField")
+    // @ts-expect-error hp decodes to any
+    Descriptor.ConstructedComponent({ hp: anySchema })
+    // A schema with its "~encode", both typed any.
+    // @ts-expect-error this schema decodes to any
+    Descriptor.ConstructedComponent(anyCodec)
+    // @ts-expect-error hp decodes to any
+    Descriptor.ConstructedComponent({ hp: anyCodec })
+    // Codec<any, any> itself is what the compiler prints for an argument no overload takes, so it carries no message:
+    // a schema a game annotates with it compiles, like a cast.
+    expect(Descriptor.ConstructedComponent(annotatedAny)("Data/AnnotatedAny").name).type.toBe<"Data/AnnotatedAny">()
+    expect(Descriptor.ConstructedComponent({ hp: annotatedAny })("Data/AnnotatedAnyField").name).type.toBe<"Data/AnnotatedAnyField">()
+    // The fix: the typed schema, refined by the same check.
+    expect(Descriptor.ConstructedComponent(z.int().min(0).refine((value) => value % 2 === 0))("Data/Even").name).type.toBe<"Data/Even">()
+    // A resource and a state's data are not columns: they keep z.any().
+    expect(Descriptor.ConstructedResource(z.any())("Data/AnyResource").name).type.toBe<"Data/AnyResource">()
+  })
+
+  it("takes a number schema that also takes null, undefined, or a boolean", () => {
+    // Ritmo tries each of the four at runtime, so the schema itself says which column it gets.
+    const Nullable = Descriptor.ConstructedComponent(z.number().nullable())("Data/Nullable")
+    expect<Descriptor.Descriptor.Value<typeof Nullable>>().type.toBe<number | null>()
+    const Optional = Descriptor.ConstructedComponent(z.number().optional())("Data/Optional")
+    expect<Descriptor.Descriptor.Value<typeof Optional>>().type.toBe<number | undefined>()
+    const Nullish = Descriptor.ConstructedComponent(z.number().nullish())("Data/Nullish")
+    expect<Descriptor.Descriptor.Value<typeof Nullish>>().type.toBe<number | null | undefined>()
+    const OrUndefined = Descriptor.ConstructedComponent(z.union([z.number(), z.undefined()]))("Data/OrUndefined")
+    expect<Descriptor.Descriptor.Value<typeof OrUndefined>>().type.toBe<number | undefined>()
+    const OrBoolean = Descriptor.ConstructedComponent(z.union([z.number(), z.boolean()]))("Data/OrBoolean")
+    expect<Descriptor.Descriptor.Value<typeof OrBoolean>>().type.toBe<number | boolean>()
+    const OrTrue = Descriptor.ConstructedComponent(z.union([z.number(), z.literal(true)]))("Data/OrTrue")
+    expect<Descriptor.Descriptor.Value<typeof OrTrue>>().type.toBe<number | true>()
+    const OrFalse = Descriptor.ConstructedComponent(z.union([z.number(), z.literal(false)]))("Data/OrFalse")
+    expect<Descriptor.Descriptor.Value<typeof OrFalse>>().type.toBe<number | false>()
+    const Literals = Descriptor.ConstructedComponent(z.union([z.literal(1), z.literal(2), z.null()]))("Data/LiteralsOrNull")
+    expect<Descriptor.Descriptor.Value<typeof Literals>>().type.toBe<1 | 2 | null>()
+    const Custom = Descriptor.ConstructedComponent(z.custom<number | null>(() => true))("Data/CustomNullable")
+    expect<Descriptor.Descriptor.Value<typeof Custom>>().type.toBe<number | null>()
+    const Every = Descriptor.ConstructedComponent(z.union([z.number(), z.boolean(), z.null(), z.undefined()]))("Data/EveryOther")
+    expect<Descriptor.Descriptor.Value<typeof Every>>().type.toBe<number | boolean | null | undefined>()
+    // The same shapes as fields.
+    const Fields = Descriptor.ConstructedComponent({
+      nullable: z.number().nullable(),
+      optional: z.number().optional(),
+      nullish: z.number().nullish(),
+      orUndefined: z.union([z.number(), z.undefined()]),
+      orBoolean: z.union([z.number(), z.boolean()]),
+      orTrue: z.union([z.number(), z.literal(true)]),
+      orFalse: z.union([z.number(), z.literal(false)]),
+      literals: z.union([z.literal(1), z.literal(2), z.null()]),
+      custom: z.custom<number | null>(() => true),
+      every: z.union([z.number(), z.boolean(), z.null(), z.undefined()])
+    })("Data/NullableFields")
+    expect<Descriptor.Descriptor.Value<typeof Fields>>().type.toBe<{
+      readonly nullable: number | null
+      readonly optional: number | undefined
+      readonly nullish: number | null | undefined
+      readonly orUndefined: number | undefined
+      readonly orBoolean: number | boolean
+      readonly orTrue: number | true
+      readonly orFalse: number | false
+      readonly literals: 1 | 2 | null
+      readonly custom: number | null
+      readonly every: number | boolean | null | undefined
+    }>()
+    // What the lint rule `ritmo/no-infinity-in-simulation-data` tells a game to write: a field typed number | null.
+    const Dash = Descriptor.ConstructedComponent({ remaining: z.number(), since: z.number().nullable() })("Data/Dash")
+    expect<Descriptor.Descriptor.Value<typeof Dash>>().type.toBe<{ readonly remaining: number; readonly since: number | null }>()
+  })
+
+  it("keeps number schemas, schemas of other types, and one object schema that holds a number or something else", () => {
+    const Numbers = Descriptor.ConstructedComponent({ x: z.number(), kind: z.union([z.literal(1), z.literal(2)]), level: z.int().min(0) })("Data/SavedNumbers")
+    expect<Descriptor.Descriptor.Value<typeof Numbers>>().type.toBe<{ readonly x: number; readonly kind: 1 | 2; readonly level: number }>()
+    const Loose = Descriptor.ConstructedComponent({
+      name: z.string().optional(),
+      flag: z.boolean().nullable(),
+      tags: z.array(z.string()),
+      size: z.object({ width: z.number().optional() })
+    })("Data/SavedLoose")
+    expect<Descriptor.Descriptor.Value<typeof Loose>>().type.toBe<{
+      readonly name: string | undefined
+      readonly flag: boolean | null
+      readonly tags: Array<string>
+      readonly size: { width?: number | undefined }
+    }>()
+    // An object type that a number would also fit is not a number: an empty object (typed {} by Valibot and Effect), and one with only optional fields.
+    expect(Descriptor.ConstructedComponent(z.object({}))("Data/Empty").name).type.toBe<"Data/Empty">()
+    expect(Descriptor.ConstructedComponent(emptyObject)("Data/EmptyObject").name).type.toBe<"Data/EmptyObject">()
+    expect(Descriptor.ConstructedComponent({ marker: emptyObject })("Data/EmptyObjectField").name).type.toBe<"Data/EmptyObjectField">()
+    expect(Descriptor.ConstructedComponent(z.object({ vx: z.number().optional() }))("Data/AllOptional").name).type.toBe<"Data/AllOptional">()
+    expect(Descriptor.ConstructedComponent({ at: z.object({ vx: z.number().optional() }) })("Data/AllOptionalField").name).type.toBe<"Data/AllOptionalField">()
+    // The fix the messages name for a number or something else: one object schema.
+    const IdOrName = Descriptor.ConstructedComponent(z.object({ value: z.union([z.int(), z.string().min(2)]) }))("Data/IdOrNameObject")
+    expect<Descriptor.Descriptor.Value<typeof IdOrName>>().type.toBe<{ value: string | number }>()
+    const Kind = Descriptor.ConstructedComponent(z.object({ kind: z.union([z.literal(1), z.literal(2), z.literal("none")]), at: z.number() }))("Data/KindObject")
+    expect<Descriptor.Descriptor.Value<typeof Kind>>().type.toBe<{ kind: 1 | 2 | "none"; at: number }>()
+    // A resource and a state's data are not columns: they keep every schema.
+    expect(Descriptor.ConstructedResource(z.union([z.int(), z.string().min(2)]))("Data/MixedResource").name).type.toBe<"Data/MixedResource">()
+    expect(Descriptor.EntityState("Data/Hit", { idle: {}, hit: z.object({ by: z.union([z.int(), z.string().min(2)]) }) }).name).type.toBe<"Data/Hit">()
   })
 
   it("names the fix for a first argument that is neither 0 nor field defaults", () => {

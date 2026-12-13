@@ -2,6 +2,7 @@ import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type { RuntimeServices, ValidateScheduleArray } from "@typeonce/ritmo/Runtime"
 import type { SystemAccessSpec } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
+import { z } from "zod"
 
 // Realistic mistakes whose compiler message names the cause and the fix.
 // Each failing call sits next to the call that fixes it.
@@ -198,6 +199,32 @@ describe("value descriptors", () => {
     Descriptor.TransientComponent({ target: 0 as number | undefined })("Fix/Target")
     expect(Descriptor.TransientComponent({ target: -1 })("Fix/Target").name).type.toBe<"Fix/Target">()
     expect(Descriptor.TransientComponent<{ readonly target: number | undefined }>()("Fix/Target").name).type.toBe<"Fix/Target">()
+  })
+
+  it("give a number schema numbers, or one object schema for a number or something else", () => {
+    // @ts-expect-error this schema takes a number and a string, object, or array, and it may get a Float64Array column, which holds only numbers: give it numbers alone (z.number().nullable() if it can be absent), or make it a field of one object schema: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent(z.union([z.int(), z.string().min(2)]))("Fix/Owner")
+    expect(Descriptor.ConstructedComponent(z.int().nullable())("Fix/Owner").name).type.toBe<"Fix/Owner">()
+    expect(Descriptor.ConstructedComponent(z.object({ owner: z.union([z.int(), z.string().min(2)]) }))("Fix/Owner").name).type.toBe<"Fix/Owner">()
+    // @ts-expect-error kind takes a number and a string, object, or array, and it may get a Float64Array column, which holds only numbers: give it numbers alone (z.number().nullable() if it can be absent), or give the component one schema of the whole object: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent({ kind: z.union([z.literal(1), z.literal(2), z.literal("none")]), range: z.number() })("Fix/Aim")
+    expect(Descriptor.ConstructedComponent({ kind: z.union([z.literal(1), z.literal(2)]).nullable(), range: z.number() })("Fix/Aim").name).type.toBe<"Fix/Aim">()
+    expect(Descriptor.ConstructedComponent(z.object({ kind: z.union([z.literal(1), z.literal(2), z.literal("none")]), range: z.number() }))("Fix/Aim").name).type.toBe<"Fix/Aim">()
+    // @ts-expect-error this schema decodes to any (z.any()), which may be a number or a string, and it may get a Float64Array column, which holds only numbers: give it a typed schema of the saved shape refined by its check, such as z.int().min(0).refine(check)
+    Descriptor.ConstructedComponent(z.any().refine((value) => Number.isInteger(value)))("Fix/Level")
+    expect(Descriptor.ConstructedComponent(z.int().min(0).refine((value) => value < 100))("Fix/Level").name).type.toBe<"Fix/Level">()
+  })
+
+  it("name the fix for a schema argument on every TypeScript version", () => {
+    // TypeScript 7 prints only the last overload's error: these three printed a mismatch with a record of schemas.
+    // @ts-expect-error the name goes in the second call: Descriptor.ConstructedComponent(schema)(name), or Descriptor.ConstructedComponent({ x: schema, y: schema })(name)
+    Descriptor.ConstructedComponent("Fix/Name")
+    // @ts-expect-error this schema decodes to unknown
+    Descriptor.ConstructedComponent(z.custom((value) => value !== 1))
+    // @ts-expect-error this schema changes its value when it decodes
+    Descriptor.ConstructedComponent(z.number().transform(String))
+    // @ts-expect-error pass one schema for a single value, or an object of field schemas for a struct
+    Descriptor.ConstructedComponent(0)
   })
 })
 

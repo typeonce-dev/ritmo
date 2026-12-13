@@ -105,21 +105,67 @@ export const structFieldNumericKey: unique symbol = Symbol("ritmo/StructFieldNum
 export const structFieldNumericOf = (descriptor: object): ReadonlyArray<boolean> | undefined =>
   (descriptor as { readonly [structFieldNumericKey]?: ReadonlyArray<boolean> })[structFieldNumericKey]
 
-/** Probes a Standard Schema codec once to determine if it strictly accepts only numbers. */
-export const isProvenNumericCodec = (validate: (raw: unknown) => unknown): boolean => {
-  const probe = (v: unknown): boolean => {
-    try {
-      const r = validate(v) as { readonly issues?: unknown } | Promise<unknown>
-      if (r instanceof Promise) {
-        r.catch(() => {})
-        return false
-      }
-      return r !== null && typeof r === "object" && r.issues === undefined
-    } catch {
-      return false
+/**
+ * What a schema answers to one probed value: its result when it accepts,
+ * `"async"` for a promise (Ritmo validates synchronously, so the answer is
+ * not known), and `undefined` when it refuses or throws.
+ */
+const answerOf = (schema: StandardSchema<unknown, unknown>, value: unknown): { readonly value?: unknown } | "async" | undefined => {
+  try {
+    // Called as the runtime calls it, on its object: a `validate` may read `this`.
+    const answer = schema["~standard"].validate(value) as { readonly issues?: unknown; readonly value?: unknown } | Promise<unknown>
+    if (answer instanceof Promise) {
+      // Avoid an unhandled rejection from the discarded promise.
+      answer.catch(() => {})
+      return "async"
     }
+    return answer !== null && typeof answer === "object" && answer.issues === undefined ? answer : undefined
+  } catch {
+    return undefined
   }
-  return probe(0) && !probe("") && !probe({}) && !probe(null) && !probe(undefined) && !probe(true)
+}
+
+// Every value of the types a number schema may also take: `Descriptor.ConstructedComponent` rejects the rest.
+const besideNumber: ReadonlyArray<unknown> = [null, undefined, true, false]
+
+/**
+ * Whether a column of this schema's values is a `Float64Array`, which holds
+ * only numbers: it turns `null` and `false` into `0`, and `undefined` and a
+ * string that is not a number into `NaN`.
+ *
+ * It is one when the schema decodes `0` to a number, refuses `""` and `{}`,
+ * and refuses `null`, `undefined`, `true`, and `false` both as saved input
+ * and, when it has one, through its `"~encode"` (a codec can decode a saved
+ * `-1` to `null`, which only `"~encode"` takes). A promise counts as
+ * accepting, and a throw as refusing.
+ *
+ * What this proves: the schema accepts none of the four values that
+ * `Descriptor.ConstructedComponent` lets a number schema also take, which
+ * are all the values of their types. The decoded `0` is checked because a
+ * schema can take a number and decode it to a string or a `Date`.
+ *
+ * What it does not prove, and the type does instead: that the schema takes
+ * no string, object, or array. `""` and `{}` are two samples, and
+ * `number | string` with a minimum length refuses both, so
+ * `Descriptor.ConstructedComponent` does not compile for a schema whose
+ * value is a number and one of those.
+ *
+ * What neither proves: that the schema takes every value its type names. A
+ * schema typed `number | null` that refuses `null` (a refinement, a `validate`
+ * that throws on it) gets a `Float64Array`, and a system's typed write of
+ * `null` is stored as `0`.
+ */
+export const isProvenNumericCodec = (codec: Codec<unknown, unknown>): boolean => {
+  const zero = answerOf(codec, 0)
+  if (zero === undefined || zero === "async" || typeof zero.value !== "number") return false
+  if (answerOf(codec, "") !== undefined || answerOf(codec, {}) !== undefined) return false
+  const encode = codec["~encode"]
+  for (let i = 0; i < besideNumber.length; i++) {
+    const value = besideNumber[i]
+    if (answerOf(codec, value) !== undefined) return false
+    if (encode !== undefined && answerOf(encode, value) !== undefined) return false
+  }
+  return true
 }
 
 /**

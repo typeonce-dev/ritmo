@@ -533,9 +533,121 @@ export interface StructDescriptor {
 /** A record of field codecs accepted by {@link ConstructedComponent} for Structure-of-Arrays storage. */
 export type FieldCodecs = Readonly<Record<string, Codec<any, any>>>
 
+/**
+ * Why a schema that decodes `Value` cannot give a {@link ConstructedComponent}
+ * its column: `"mixed"`, `"any"`, or `never` when it can.
+ *
+ * Ritmo stores a schema of numbers in a `Float64Array` column, which holds
+ * only numbers, and picks the column by asking the schema at runtime
+ * (`isProvenNumericCodec`). It tries `null`, `undefined`, `true`, and `false`,
+ * which are all the values of their types, so a number beside any of those is
+ * decided there. It cannot find the string, the object, or the array a refined
+ * schema takes (`number | string` with a minimum length refuses every
+ * sample), so the type is the check for those: a value with a number part and
+ * a part of any other kind is `"mixed"` (`number | string`, `1 | 2 | "none"`,
+ * `number | bigint`, `number | { hp: number }`, `number | {}`), and `any` may
+ * be one.
+ *
+ * It asks which members of the union are numbers, so one type that a number
+ * fits without being named stays: `{}`. Valibot and Effect type an empty
+ * object as `{}`, and games declare components with one. A schema typed `{}`
+ * that takes numbers and names is stored like the `number | string` it is.
+ */
+type ColumnFault<Value> =
+  0 extends 1 & Value ? "any"
+  : [Value] extends [number | boolean | null | undefined] ? never
+  : [Extract<Value, number>] extends [never] ? never
+  : "mixed"
+
+/**
+ * The message for a {@link ColumnFault} of `Schema`, or `never` for a schema
+ * typed `Codec<any, any>` itself. `Subject` starts the message (`this schema`,
+ * or a field's name) and `Whole` names the object schema to move the value into.
+ *
+ * `Codec<any, any>` is the type the compiler puts in place of an argument no
+ * overload takes, and it prints the overload with it: a message here would be
+ * about a schema nobody passed. `Codec` alone has an optional `"~encode"`,
+ * which is how it is told from `z.any()` and from `StandardSchema<any, any>`.
+ * So a schema a game annotates `Codec<any, any>` compiles, like a cast.
+ */
+type ColumnRejection<Schema, Fault, Subject extends string, Whole extends string> =
+  Fault extends "mixed"
+    ? `${Subject} takes a number and a string, object, or array, and it may get a Float64Array column, which holds only numbers: give it numbers alone (z.number().nullable() if it can be absent), or ${Whole}: Descriptor.ConstructedComponent(objectSchema)(name)`
+  : Schema extends { readonly "~encode": unknown } ? AnyColumnRejection<Subject>
+  : "~encode" extends keyof Schema ? never
+  : AnyColumnRejection<Subject>
+
+type AnyColumnRejection<Subject extends string> =
+  `${Subject} decodes to any (z.any()), which may be a number or a string, and it may get a Float64Array column, which holds only numbers: give it a typed schema of the saved shape refined by its check, such as z.int().min(0).refine(check)`
+
+/**
+ * What is wrong with schema `S` as the schema of a column: `"codec"` when
+ * Ritmo cannot validate and save with it ({@link CodecRejection}), a
+ * {@link ColumnFault}, or `never`. It has no field name in it, so the
+ * compiler answers once for each schema type in a program.
+ */
+type ColumnSchemaFault<S> = [CodecRejection<S>] extends [never] ? ColumnFault<CodecType<S>> : "codec"
+
+/**
+ * For each field of {@link ConstructedComponent} field schemas, the message
+ * of its {@link ColumnFault}, which starts with the field's name, or `never`.
+ * A field its own schema check rejects is left to that message. Read it as
+ * `FieldColumnRejections<F>[keyof F]`: the compiler then prints the messages,
+ * and not this type's name.
+ */
+type FieldColumnRejections<F extends FieldCodecs> = {
+  readonly [K in keyof F]: [CodecRejection<F[K]>] extends [never]
+    ? [ColumnFault<CodecType<F[K]>>] extends [never] ? never
+      : ColumnRejection<F[K], ColumnFault<CodecType<F[K]>>, K & string, "give the component one schema of the whole object">
+    : never
+}
+
+/**
+ * Rejects an empty record of field schemas, a field schema Ritmo cannot
+ * validate and save with ({@link CheckedCodec}), and a field schema that
+ * cannot give the field its column ({@link ColumnFault}). Each such field
+ * gets its own message.
+ *
+ * The messages of the column check are one property of the whole argument,
+ * and not one per field: TypeScript 5.9 and 6.0 print the overload with the
+ * fewest errors, so two fields with an error each would print the error of
+ * the single-schema overload, which names no fix.
+ */
 type CheckedFieldCodecs<F extends FieldCodecs> = [keyof F] extends [never]
   ? { readonly __fixFields__: "a struct component needs at least one field" }
-  : { readonly [K in keyof F]: CheckedCodec<F[K]> }
+  : [{ readonly [K in keyof F]: ColumnSchemaFault<F[K]> }[keyof F]] extends [never] ? unknown
+  : [FieldColumnRejections<F>[keyof F]] extends [never] ? { readonly [K in keyof F]: CheckedCodec<F[K]> }
+  : { readonly __fixField__: FieldColumnRejections<F>[keyof F] }
+
+/**
+ * Rejects the single schema of a {@link ConstructedComponent} that Ritmo
+ * cannot validate and save with ({@link CheckedCodec}), or that cannot give
+ * the component its column ({@link ColumnFault}).
+ */
+type CheckedColumnSchema<S> = [CodecRejection<S>] extends [never]
+  ? [ColumnFault<CodecType<S>>] extends [never] ? unknown
+    : [ColumnRejection<S, ColumnFault<CodecType<S>>, "this schema", "make it a field of one object schema">] extends [never] ? unknown
+    : { readonly __fixCodec__: ColumnRejection<S, ColumnFault<CodecType<S>>, "this schema", "make it a field of one object schema"> }
+  : { readonly __fixCodec__: CodecRejection<S> }
+
+/**
+ * The message naming the fix for an argument no overload of
+ * {@link ConstructedComponent} takes: a name, a schema
+ * {@link CheckedColumnSchema} rejects, field schemas
+ * {@link CheckedFieldCodecs} rejects, or anything else. It is the parameter of
+ * the last overload, because that is the one whose error the compiler prints.
+ */
+type ConstructedArgumentFix<Argument> =
+  [Argument] extends [string]
+    ? { readonly __fixName__: "the name goes in the second call: Descriptor.ConstructedComponent(schema)(name), or Descriptor.ConstructedComponent({ x: schema, y: schema })(name)" }
+  : [Argument] extends [Codec<any, any>]
+    ? unknown extends CheckedColumnSchema<Argument> ? never : CheckedColumnSchema<Argument>
+  : [Argument] extends [FieldCodecs]
+    ? [keyof Argument] extends [never] ? CheckedFieldCodecs<Argument>
+    : [FieldColumnRejections<Argument>[keyof Argument]] extends [never]
+      ? [{ readonly [K in keyof Argument]: CodecRejection<Argument[K]> }[keyof Argument]] extends [never] ? never : CheckedFieldCodecs<Argument>
+    : CheckedFieldCodecs<Argument>
+  : { readonly __fixArgument__: "pass one schema for a single value, or an object of field schemas for a struct: Descriptor.ConstructedComponent(schema)(name), or Descriptor.ConstructedComponent({ x: schema, y: schema })(name)" }
 
 type StructCodecValue<F extends FieldCodecs> = { readonly [K in keyof F]: CodecType<F[K]> }
 type StructCodecRaw<F extends FieldCodecs> = { readonly [K in keyof F]: CodecEncoded<F[K]> }
@@ -590,6 +702,23 @@ type CheckedFieldDefaults<F extends Readonly<Record<string, unknown>>> = [keyof 
  * Pass a single schema (`z.number()`, `z.enum(...)`, a branded schema, or a
  * custom codec) for single values, unions, arrays, or branded objects.
  *
+ * A schema that takes a number may also take `null`, `undefined`, or a
+ * boolean (`z.number().nullable()`), and nothing else, as the single schema
+ * and as a field. Ritmo stores a schema of numbers alone in a `Float64Array`
+ * column, which holds only numbers, and asks the schema which it is: it can
+ * try `null`, `undefined`, `true`, and `false`, and cannot find the string
+ * or the object a refined schema takes. So `z.union([z.int(), z.string()])`,
+ * `z.json()`, and `z.any()` do not compile there. For a number or something
+ * else, pass one object schema
+ * (`z.object({ owner: z.union([z.int(), z.string()]) })`): its column holds
+ * the objects.
+ *
+ * One limit: a schema whose type names `null`, `undefined`, or a boolean that
+ * the schema itself refuses (`z.number().nullable().refine((value) => Number.isFinite(value))`)
+ * gets the `Float64Array` column, where a write of that value is stored as a
+ * number (`null` as `0`, `undefined` as `NaN`), so type the schema as what it
+ * takes.
+ *
  * Every component is either this or {@link TransientComponent}. Use this for
  * the game state a save must keep (positions, health, a unit's kind), and for
  * values that should never exist in the world in an unvalidated shape
@@ -604,10 +733,12 @@ type CheckedFieldDefaults<F extends Readonly<Record<string, unknown>>> = [keyof 
  * const EnemyKind = Descriptor.ConstructedComponent(z.enum(["grunt", "boss"]))("Game/EnemyKind", { immutable: true })
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
+ * // A number or something else: one object schema.
+ * const Owner = Descriptor.ConstructedComponent(z.object({ owner: z.union([z.int(), z.string()]) }))("Game/Owner")
  * ```
  */
 export function ConstructedComponent<const S extends Codec<any, any>>(
-  schema: S & CheckedCodec<S>
+  schema: S & CheckedColumnSchema<S>
 ): <const Name extends string, const Options extends ComponentOptions = {}>(
   name: Name,
   options?: Options & CheckedOptions<CodecType<S>, Options>
@@ -618,9 +749,13 @@ export function ConstructedComponent<const F extends FieldCodecs>(
   name: Name,
   options?: Options & CheckedOptions<StructCodecValue<F>, Options>
 ) => Named<Name, WithComponentOptions<StructDescriptor & ConstructedDescriptor<"component", Name, StructCodecValue<F>, StructCodecRaw<F>, SchemaIssues>, Options>>
+/** Never the signature to call: it only carries the compiler's message for an argument the two signatures above reject, so pass one schema, or an object of field schemas. */
+export function ConstructedComponent<const Argument, _NoTypeArgument extends never>(
+  argument: Argument & ConstructedArgumentFix<Argument>
+): never
 export function ConstructedComponent(schemaOrFields: Codec<any, any> | FieldCodecs) {
   if (isStandardSchema(schemaOrFields)) {
-    const numeric = isProvenNumericCodec(schemaOrFields["~standard"].validate)
+    const numeric = isProvenNumericCodec(schemaOrFields)
     return (name: string, options?: ComponentOptions) => {
       const descriptor = makeConstructedDescriptor("component", name, schemaOrFields)
       if (numeric) (descriptor as unknown as Record<symbol, unknown>)[provenNumericKey] = true
@@ -628,7 +763,7 @@ export function ConstructedComponent(schemaOrFields: Codec<any, any> | FieldCode
     }
   }
   const fields = Object.keys(schemaOrFields)
-  const fieldNumeric = fields.map((key) => isProvenNumericCodec(schemaOrFields[key]!["~standard"].validate))
+  const fieldNumeric = fields.map((key) => isProvenNumericCodec(schemaOrFields[key]!))
   const codec = structCodec(schemaOrFields)
   return (name: string, options?: ComponentOptions) => {
     const descriptor = makeConstructedDescriptor("component", name, codec)

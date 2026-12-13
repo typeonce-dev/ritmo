@@ -32,7 +32,7 @@ import { deepFreeze } from "./freeze.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { Archetype, Chunk, StagedWrite, World } from "./world.ts"
-import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, differs } from "./world.ts"
+import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -859,6 +859,18 @@ export const makeQueryEngine = (world: World) => {
   const STAGED_SPARSE_ROWS = 16
 
   /**
+   * Whether a staged row was assigned another value than it last held: `differs`, and also `-0` over `0` or `0`
+   * over `-0`, which `!==` takes for equal and which are two values to store. `queries.x.write` stores them, so a
+   * batch must too, whether or not it is a copy. The zero test runs only for rows that are equal, and asks for the
+   * type first: comparing a `null`, a string or an object row with `0` made the flush of a generic column up to
+   * half slower.
+   */
+  const assigned = (before: unknown, after: unknown): boolean =>
+    before !== after
+      ? (before === before || after === after)
+      : (typeof after === "number" && after === 0 && 1 / (before as number) !== 1 / after)
+
+  /**
    * One write column of a staged batch. `buf` is the copy the system assigns into, and `orig` is what each row
    * held when it was last copied from its chunk or written to it, so a row where the two differ was assigned
    * since. The world keeps the column until the transaction ends (see `stagedWrites` there).
@@ -912,16 +924,16 @@ export const makeQueryEngine = (world: World) => {
     flush(): void {
       const count = this.batch._ids.length
       if (this.buf instanceof Float64Array) {
-        // The same comparison as `differs`, on numbers only: a held column is compared again at every flush.
-        // Like `differs` it takes `0` and `-0` for equal, so one assigned over the other is not a write, while
-        // `queries.x.write` stores it. Telling them apart here (a second test on equal rows) made this loop
-        // about 5% slower, and no change tick would follow either: commit compares the same way.
+        // What `assigned` answers, for numbers, where `Object.is` is the faster zero test: a held column is
+        // compared again at every flush.
         const buf = this.buf
         const orig = this.orig as Float64Array
         for (let i = 0; i < count; i++) {
           const after = buf[i]!
           const before = orig[i]!
-          if (before !== after && (before === before || after === after)) this.writeRow(i, after)
+          if (before !== after ? (before === before || after === after) : (after === 0 && !Object.is(before, after))) {
+            this.writeRow(i, after)
+          }
         }
         return
       }
@@ -929,7 +941,7 @@ export const makeQueryEngine = (world: World) => {
       const orig = this.orig
       for (let i = 0; i < count; i++) {
         const after = buf[i]
-        if (differs(orig[i], after)) this.writeRow(i, after)
+        if (assigned(orig[i], after)) this.writeRow(i, after)
       }
     }
 
@@ -960,7 +972,7 @@ export const makeQueryEngine = (world: World) => {
       const i = this.rowOf(id)
       if (i < 0) return
       const after = this.buf[i]
-      if (differs(this.orig[i], after)) this.writeRow(i, after)
+      if (assigned(this.orig[i], after)) this.writeRow(i, after)
     }
 
     refreshRow(id: number): void {
