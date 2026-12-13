@@ -70,7 +70,7 @@ describe("an entity kept past its run", () => {
     })
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Keep, Game.Schedule.applyDeferred()))
-    expect(outcomes).toEqual(["The data of Stale/Position was used after the run that handed it out"])
+    expect(outcomes).toEqual(["The data of Stale/Position was used after the run that handed it out, or with a match of another query"])
 
     // Also verify live inspector match detects component removal during a nested tick.
     runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))

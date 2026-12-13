@@ -552,6 +552,32 @@ type StructDefaultsValue<F extends Readonly<Record<string, unknown>>> = {
 }
 
 /**
+ * The fields of {@link TransientComponent} defaults whose type takes a number
+ * and something else: `number | undefined`, `number | null`,
+ * `number | string`, `1 | 2 | undefined`, `unknown`.
+ */
+type MixedNumberField<F extends Readonly<Record<string, unknown>>> = {
+  readonly [K in keyof F]:
+    [F[K]] extends [number] ? never
+    : [number] extends [F[K]] ? K
+    : [Extract<F[K], number>] extends [never] ? never
+    : K
+}[keyof F]
+
+/**
+ * Rejects an empty record of field defaults, and a field whose type takes a
+ * number and something else. A field whose default is a number is stored in
+ * a `Float64Array` column, which holds only numbers: `undefined` written to
+ * it reads back `NaN`, and `null` reads back `0`. The type cannot tell which
+ * of a mixed field's values is the default, so it rejects the field. Each
+ * such field gets its own message.
+ */
+type CheckedFieldDefaults<F extends Readonly<Record<string, unknown>>> = [keyof F] extends [never]
+  ? { readonly __fixFields__: "a struct component needs at least one field" }
+  : [MixedNumberField<F>] extends [never] ? unknown
+  : { readonly __fixField__: `${MixedNumberField<F> & string} takes a number and something else, but a number field is stored in a Float64Array column, which holds only numbers: type it number, with a number that means absent (such as -1), or declare the component with Descriptor.TransientComponent<Value>()(name)` }
+
+/**
  * Defines a saved component: per-entity data validated by a schema the game
  * brings (any Standard Schema, see {@link Codec}). Raw input (`setRaw`,
  * `Game.Command.entryRaw`) and saved values are decoded by it, and snapshots
@@ -612,6 +638,20 @@ export function ConstructedComponent(schemaOrFields: Codec<any, any> | FieldCode
   }
 }
 
+/**
+ * The message naming the fix for an argument no overload of
+ * {@link TransientComponent} takes: a name, field defaults
+ * {@link CheckedFieldDefaults} rejects, or anything else. It is the parameter
+ * of the last overload, because that is the one whose error the compiler
+ * prints.
+ */
+type TransientArgumentFix<Argument> =
+  [Argument] extends [string]
+    ? { readonly __fixName__: "the name goes in the second call: Descriptor.TransientComponent(0)(name), Descriptor.TransientComponent({ x: 0, y: 0 })(name), or Descriptor.TransientComponent<Value>()(name)" }
+  : [Argument] extends [Readonly<Record<string, unknown>>]
+    ? unknown extends CheckedFieldDefaults<Argument> ? never : CheckedFieldDefaults<Argument>
+  : { readonly __fixArgument__: "pass 0 for a numeric column, an object of field defaults for a struct, or a type argument and no value: Descriptor.TransientComponent<Value>()(name)" }
+
 type TransientValueRejection<Value> = [ValueRejection<"component", Value>] extends [never]
   ? [Value] extends [number]
     ? [number] extends [Value]
@@ -633,6 +673,9 @@ type CheckedTransientValue<Value, Make> = [TransientValueRejection<Value>] exten
  * - Pass a plain object of field defaults (`TransientComponent({ x: 0, y: 0 })("Game/Velocity")`)
  *   for a multi-field Structure-of-Arrays component (zero per-entity object
  *   allocations in query loops; every numeric field gets a `Float64Array` column).
+ *   A numeric field is typed `number` alone, because that column holds only
+ *   numbers: for a number that can be absent, use a number that means absent
+ *   (such as `-1`), or declare the whole component with a type argument.
  * - Call with a type argument and no runtime argument
  *   (`TransientComponent<SpriteRef>()("Game/Sprite")`) for objects, unions, or
  *   host references.
@@ -654,7 +697,7 @@ export function TransientComponent(
   options?: Options & CheckedOptions<number, Options>
 ) => Named<Name, WithComponentOptions<TransientDescriptor<"component", Name, number>, Options>>
 export function TransientComponent<const F extends Readonly<Record<string, unknown>>>(
-  fields: F & ([keyof F] extends [never] ? { readonly __fixFields__: "a struct component needs at least one field" } : unknown)
+  fields: F & CheckedFieldDefaults<F>
 ): <const Name extends string, const Options extends ComponentOptions = {}>(
   name: Name,
   options?: Options & CheckedOptions<StructDefaultsValue<F>, Options>
@@ -665,6 +708,13 @@ export function TransientComponent<Value>(
   name: Name,
   options?: Options & CheckedOptions<Value, Options>
 ) => Named<Name, WithComponentOptions<TransientDescriptor<"component", Name, Value>, Options>>>
+/**
+ * Takes no argument a game passes: it names the fix for one the overloads
+ * above reject (see `TransientArgumentFix`).
+ */
+export function TransientComponent<const Argument, _NoTypeArgument extends never>(
+  argument: Argument & TransientArgumentFix<Argument>
+): never
 export function TransientComponent(sampleOrFields?: unknown) {
   if (typeof sampleOrFields === "number") {
     return (name: string, options?: ComponentOptions) => {

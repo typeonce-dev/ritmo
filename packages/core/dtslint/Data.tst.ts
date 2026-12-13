@@ -79,6 +79,66 @@ describe("numeric and SoA struct descriptors", () => {
     // @ts-expect-error a struct component needs at least one field
     Descriptor.ConstructedComponent({})("Data/EmptyConstructed")
   })
+
+  it("rejects a struct field default that takes a number and something else, naming the fix", () => {
+    // A number default is stored in a Float64Array column: undefined written to it reads back NaN, and null reads back 0.
+    // @ts-expect-error hp takes a number and something else, but a number field is stored in a Float64Array column, which holds only numbers: type it number, with a number that means absent (such as -1), or declare the component with Descriptor.TransientComponent<Value>()(name)
+    Descriptor.TransientComponent({ hp: 0 as number | undefined, ok: 0 })("Data/Undefined")
+    // @ts-expect-error n takes a number and something else
+    Descriptor.TransientComponent({ n: 0 as number | null })("Data/Null")
+    // Each such field gets its own message.
+    // @ts-expect-error takes a number and something else, but a number field is stored in a Float64Array column
+    Descriptor.TransientComponent({ hp: 0 as number | undefined, n: 0 as number | null })("Data/Both")
+    // @ts-expect-error mixed takes a number and something else
+    Descriptor.TransientComponent({ mixed: 0 as number | string })("Data/Mixed")
+    // @ts-expect-error kind takes a number and something else
+    Descriptor.TransientComponent({ kind: 1 as 1 | 2 | undefined })("Data/Literals")
+    // @ts-expect-error data takes a number and something else
+    Descriptor.TransientComponent({ data: 0 as unknown })("Data/Unknown")
+    const typed: { readonly target: number | undefined } = { target: 0 }
+    // @ts-expect-error target takes a number and something else
+    Descriptor.TransientComponent(typed)("Data/Typed")
+    // The type does not say which of a field's values is the default, so a default that is absent is rejected too.
+    // @ts-expect-error target takes a number and something else
+    Descriptor.TransientComponent({ target: undefined as number | undefined })("Data/Absent")
+  })
+
+  it("keeps number fields, and fields of other types that can be absent", () => {
+    const speed: number = 3
+    const Numbers = Descriptor.TransientComponent({ speed, kind: 1 as 1 | 2, x: 0, y: 1.5 })("Data/Numbers")
+    expect<Descriptor.Descriptor.Value<typeof Numbers>>().type.toBe<{ readonly speed: number; readonly kind: number; readonly x: number; readonly y: number }>()
+    const Loose = Descriptor.TransientComponent({
+      name: undefined as string | undefined,
+      sprite: null as { readonly id: string } | null,
+      tags: [] as ReadonlyArray<string>,
+      flag: false as boolean | undefined
+    })("Data/Loose")
+    expect<Descriptor.Descriptor.Value<typeof Loose>>().type.toBe<{
+      readonly name: string | undefined
+      readonly sprite: { readonly id: string } | null
+      readonly tags: ReadonlyArray<string>
+      readonly flag: boolean | undefined
+    }>()
+    // The two fixes the message names.
+    expect(Descriptor.TransientComponent({ target: -1 })("Data/Sentinel")).type.toBe<
+      Descriptor.StructDescriptor & Descriptor.TransientDescriptor<"component", "Data/Sentinel", { readonly target: number }>
+    >()
+    expect(Descriptor.TransientComponent<{ readonly target: number | undefined }>()("Data/Object")).type.toBe<
+      Descriptor.TransientDescriptor<"component", "Data/Object", { readonly target: number | undefined }>
+    >()
+  })
+
+  it("names the fix for a first argument that is neither 0 nor field defaults", () => {
+    // @ts-expect-error the name goes in the second call: Descriptor.TransientComponent(0)(name), Descriptor.TransientComponent({ x: 0, y: 0 })(name), or Descriptor.TransientComponent<Value>()(name)
+    Descriptor.TransientComponent("Data/NameFirst")
+    // @ts-expect-error pass 0 for a numeric column, an object of field defaults for a struct, or a type argument and no value: Descriptor.TransientComponent<Value>()(name)
+    Descriptor.TransientComponent(true)("Data/Boolean")
+    // @ts-expect-error pass 0 for a numeric column, an object of field defaults for a struct, or a type argument and no value
+    Descriptor.TransientComponent([0, 0])("Data/Tuple")
+    expect(Descriptor.TransientComponent).type.toBeCallableWith(0)
+    expect(Descriptor.TransientComponent).type.toBeCallableWith({ x: 0 })
+    expect(Descriptor.TransientComponent<string>()("Data/Text").name).type.toBe<"Data/Text">()
+  })
 })
 
 describe("query selections and CheckedSelection", () => {
@@ -93,6 +153,48 @@ describe("query selections and CheckedSelection", () => {
       selection: {
         // @ts-expect-error \"entities\" is reserved on query batches: choose another selection slot name
         entities: Game.Query.read(Health)
+      }
+    })
+  })
+
+  it("rejects a write slot on a Tag, naming the fix, and keeps reading and requiring one", () => {
+    const Marker = Descriptor.Tag("Data/Marker")
+    const Host = Descriptor.TransientComponent<object>()("Data/Host")
+    const Anything = Descriptor.TransientComponent<{}>()("Data/Anything")
+    const Bag = Descriptor.TransientComponent<Readonly<Record<string, number>>>()("Data/Bag")
+    const Empty = Descriptor.ConstructedComponent(z.object({}))("Data/Empty")
+    const Tagged = Schema.bind(Schema.fragment({ components: { Marker, Health, Host, Anything, Bag, Empty } }), Schema.defineRoot("DataTagged"))
+
+    // A tag has no data: every runtime shares one column of `{}` for all tags.
+    // @ts-expect-error Data/Marker is a tag, with no data to write: select it with Game.Query.read(Data/Marker), or list it in `with` to only require it
+    Tagged.Query.write(Marker)
+    // @ts-expect-error Data/Marker is a tag, with no data to write
+    Tagged.Query({ selection: { marker: Tagged.Query.write(Marker) } })
+
+    expect(Tagged.Query.read(Marker)).type.toBe<import("@typeonce/ritmo/Query").ReadAccess<typeof Marker>>()
+    expect(Tagged.Query({ selection: { health: Tagged.Query.write(Health) }, with: [Marker] })).type.not.toRaiseError()
+    expect(Tagged.Query({ selection: { marker: Tagged.Query.optional(Marker) } })).type.not.toRaiseError()
+    // Components with data stay writable, whatever their value: a host object, any value at all, a record, an empty object schema.
+    const Marked = Tagged.Query({
+      selection: {
+        marker: Tagged.Query.read(Marker),
+        health: Tagged.Query.write(Health),
+        host: Tagged.Query.write(Host),
+        anything: Tagged.Query.write(Anything),
+        bag: Tagged.Query.write(Bag),
+        empty: Tagged.Query.write(Empty)
+      }
+    })
+    Tagged.System("Data/Tagged", { queries: { marked: Marked } }, ({ queries }) => {
+      for (const { count, marker, host, anything, bag } of queries.marked.each()) {
+        expect(marker).type.toBe<ReadonlyColumn<{}>>()
+        for (let i = 0; i < count; i++) {
+          // @ts-expect-error Index signature in type 'ReadonlyColumn<{}>' only permits reading
+          marker[i] = {}
+          host[i] = {}
+          anything[i] = "text"
+          bag[i] = { a: 1 }
+        }
       }
     })
   })
@@ -187,10 +289,28 @@ describe("columnar query batches and SoA struct columns", () => {
           // @ts-expect-error Argument of type '"score"' is not assignable to parameter of type 'never'
           queries.healths.setRaw(healthEntity, "score", 1)
           // Entity from another query that does not prove Movers' components cannot be passed to movers.setRaw.
-          // @ts-expect-error Types of property '__proves' are incompatible
+          // @ts-expect-error this entity is not proven to match this query: pass entities[i] of this query's each(), or resolve the entity with queries.x.get(id) and pass the match that returns
           queries.movers.setRaw(healthEntity, "position", { x: 1, y: 2 })
+          // A plain id is not proven either.
+          const id: number = healthEntity
+          // @ts-expect-error this entity is not proven to match this query
+          queries.movers.setRaw(id, "position", { x: 1, y: 2 })
+          // The fix the message names.
+          const resolved = queries.movers.get(healthEntity)
+          if (resolved.ok) queries.movers.setRaw(resolved.value, "position", { x: 1, y: 2 })
         }
       }
+    })
+    // setRaw writes by id, so it takes any entity proven to hold what this query selects: one of a wider query too.
+    const Scores = Game.Query({ selection: { score: Game.Query.write(Score) } })
+    Game.System("Data/SetRawWider", { queries: { movers: Movers, scores: Scores } }, ({ queries }) => {
+      for (const { count, entities } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          expect(queries.scores.setRaw(entities[i]!, "score", 1)).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+        }
+      }
+      const mover = queries.movers.single()
+      if (mover.ok) queries.scores.setRaw(mover.value, "score", 1)
     })
   })
 
@@ -223,26 +343,26 @@ describe("columnar query batches and SoA struct columns", () => {
       for (const { count, entities } of queries.movers.each()) {
         for (let i = 0; i < count; i++) {
           const entity = entities[i]!
-          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
           queries.movers.read(entity, "position")
-          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
           queries.movers.write(entity, "box", { x: 1, y: 2 })
-          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
           queries.movers.update(entity, "box", (b) => b)
-          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
           queries.movers.transition(entity, "phase", { from: "idle", to: "moving", data: { speed: 5 } })
-          // @ts-expect-error is not assignable to parameter of type 'QueryMatch<
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
           queries.movers.updateRaw(entity, "position", (p) => ({ x: p.x, y: p.y }))
         }
       }
       // Passing a QueryMatch from query A to query B's read/write/update does not compile.
       const healthMatch = queries.healths.single()
       if (healthMatch.ok) {
-        // @ts-expect-error Types of property '__proves' are incompatible
+        // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
         queries.movers.read(healthMatch.value, "position")
-        // @ts-expect-error Types of property '__proves' are incompatible
+        // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
         queries.movers.write(healthMatch.value, "box", { x: 1, y: 2 })
-        // @ts-expect-error Types of property '__proves' are incompatible
+        // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
         queries.movers.update(healthMatch.value, "box", (b) => b)
       }
     })
@@ -252,16 +372,232 @@ describe("columnar query batches and SoA struct columns", () => {
     Game.System("Data/CrossQueryBrand", { queries: { a: ReadPosA, b: ReadPosB } }, ({ queries }) => {
       const a = queries.a.single()
       if (a.ok) {
-        // @ts-expect-error Types of property '[queryMatchBrand]' are incompatible
+        // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
         queries.b.read(a.value, "position")
       }
     })
   })
 
+  it("accepts a match only in the query that handed it out, wider and narrower queries included", () => {
+    const ChildOf = Descriptor.Hierarchy("Data/ChildOf", "Data/Children")
+    const Tree = Schema.bind(Schema.fragment({
+      components: { Velocity, Position, Phase },
+      relations: { ChildOf: ChildOf.relation }
+    }), Schema.defineRoot("DataTree"))
+    const Wide = Tree.Query({ selection: { position: Tree.Query.write(Position), velocity: Tree.Query.read(Velocity), phase: Tree.Query.write(Phase) } })
+    const Narrow = Tree.Query({ selection: { position: Tree.Query.write(Position) } })
+    const Same = Tree.Query({ selection: { position: Tree.Query.write(Position) } })
+    // A helper a game writes names the query whose matches it takes.
+    const nudge = (match: QueryMatch<typeof Tree.schema, typeof Narrow>): void => void match
+
+    Tree.System("Data/MatchSources", {
+      queries: { wide: Wide, narrow: Narrow },
+      commands: Tree.System.commands(Tree.System.despawns(Position), Tree.System.removes(Velocity))
+    }, ({ queries, commands, lookup }) => {
+      const single = queries.wide.single()
+      if (!single.ok) return
+      // Every source of a match: single, singleOptional, get, children, descendants.
+      queries.wide.write(single.value, "position", { x: 1, y: 2 })
+      const optional = queries.wide.singleOptional()
+      if (optional.ok && optional.value !== undefined) queries.wide.update(optional.value, "position", (p) => ({ x: p.x + 1, y: p.y }))
+      const children = queries.narrow.children(single.value, ChildOf.relation)
+      if (children.ok) for (const child of children.value) queries.narrow.write(child, "position", { x: 0, y: 0 })
+      const descendants = queries.narrow.descendants(single.value, ChildOf.relation)
+      if (descendants.ok) for (const child of descendants.value) queries.narrow.updateRaw(child, "position", (p) => p)
+      // The fix the message names: resolve the wide query's match through the narrow query.
+      const resolved = queries.narrow.get(single.value)
+      if (resolved.ok) {
+        expect(queries.narrow.read(resolved.value, "position")).type.toBe<{ readonly x: number; readonly y: number }>()
+        expect(nudge).type.toBeCallableWith(resolved.value)
+      }
+      // A match is still an entity: commands, lookup, and handles take it.
+      commands.remove(single.value, Velocity)
+      commands.despawn(single.value)
+      lookup.related(single.value, ChildOf.relation)
+      Tree.Entity.handle(single.value)
+      // One of two matches of one query.
+      const other = queries.wide.single()
+      if (other.ok) queries.wide.read(single.value === other.value ? single.value : other.value, "velocity")
+    })
+
+    Tree.System("Data/MatchOfAnotherQuery", { queries: { wide: Wide, narrow: Narrow, same: Same } }, ({ queries }) => {
+      const wide = queries.wide.single()
+      const narrow = queries.narrow.single()
+      if (!wide.ok || !narrow.ok) return
+      // The wide query proves everything the narrow one selects, and its match still fails at runtime in the narrow one.
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
+      queries.narrow.read(wide.value, "position")
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.narrow.write(wide.value, "position", { x: 9, y: 9 })
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.narrow.update(wide.value, "position", (p) => p)
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.narrow.updateRaw(wide.value, "position", (p) => p)
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.wide.read(narrow.value, "position")
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.wide.transition(narrow.value, "phase", { from: "idle", to: "moving", data: { speed: 5 } })
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match)
+      queries.wide.update(narrow.value, "phase", { state: "moving", data: (m: { readonly speed: number }) => m })
+      expect(nudge).type.not.toBeCallableWith(wide.value)
+      expect(nudge).type.toBeCallableWith(narrow.value)
+      // Not caught: two queries with the same spec are one type, so the compiler cannot tell their matches
+      // apart. The runtime does, and throws when the match is used.
+      queries.same.read(narrow.value, "position")
+    })
+
+    Tree.System("Data/MatchMaybeAbsent", { queries: { narrow: Narrow } }, ({ queries }) => {
+      const optional = queries.narrow.singleOptional()
+      if (!optional.ok) return
+      // @ts-expect-error this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it
+      queries.narrow.read(optional.value, "position")
+      // @ts-expect-error this match can be undefined: singleOptional() holds undefined when no entity matches
+      queries.narrow.write(optional.value, "position", { x: 0, y: 0 })
+      if (optional.value !== undefined) queries.narrow.read(optional.value, "position")
+      const id: number = 1
+      // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...))
+      queries.narrow.read(id, "position")
+    })
+  })
+
+  it("gives columns no length and no iteration: count is the only length", () => {
+    Game.System("Data/NoLength", { queries: { movers: Movers, healths: Healths } }, ({ queries }) => {
+      for (const { count, entities, position, velocity, box, phase } of queries.movers.each()) {
+        // A column is the chunk's storage, longer than the batch: its length would count dead rows.
+        expect(entities).type.not.toHaveProperty("length")
+        expect(position.x).type.not.toHaveProperty("length")
+        expect(velocity.x).type.not.toHaveProperty("length")
+        expect(box).type.not.toHaveProperty("length")
+        expect(phase).type.not.toHaveProperty("length")
+        // @ts-expect-error Property 'length' does not exist on type 'ReadonlyColumn<
+        entities.length
+        // @ts-expect-error Property 'length' does not exist on type 'WritableColumn<number>'
+        position.x.length
+        // @ts-expect-error Property 'length' does not exist on type 'ReadonlyColumn<number>'
+        velocity.x.length
+        // @ts-expect-error Property 'length' does not exist on type 'EntityStateBatchSlot<
+        phase.length
+        // @ts-expect-error Property 'length' is missing in type 'ReadonlyColumn<
+        Array.from(entities)
+        // @ts-expect-error Property 'length' is missing in type 'ReadonlyColumn<number>'
+        Array.from(velocity.x)
+        // @ts-expect-error must have a '[Symbol.iterator]()' method that returns an iterator
+        for (const id of entities) void id
+        // @ts-expect-error must have a '[Symbol.iterator]()' method that returns an iterator
+        void [...position.x]
+        // Copying out: a loop to count, or rows().
+        const ids: Array<number> = []
+        for (let i = 0; i < count; i++) ids.push(entities[i]!)
+        expect(queries.movers.rows()[0]!.id).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+      }
+      for (const { health } of queries.healths.each()) {
+        expect(health).type.not.toHaveProperty("length")
+      }
+    })
+  })
+
+  // Helpers a game writes and unit-tests: one that only reads, two that write.
+  const total = (column: ReadonlyColumn<number>, count: number): number => {
+    let sum = 0
+    for (let i = 0; i < count; i++) sum += column[i]!
+    return sum
+  }
+  const damp = (column: WritableColumn<number>, count: number): void => {
+    for (let i = 0; i < count; i++) column[i] = column[i]! * 0.5
+  }
+  const integrate = (
+    position: StructWriteColumns<{ x: number; y: number }>,
+    velocity: StructReadColumns<{ x: number; y: number }>,
+    count: number
+  ): void => {
+    const { x: px, y: py } = position
+    const { x: vx, y: vy } = velocity
+    for (let i = 0; i < count; i++) {
+      px[i]! += vx[i]!
+      py[i]! += vy[i]!
+    }
+  }
+
+  it("keeps the canonical loop, column aliases, and helpers over columns", () => {
+    Game.System("Data/Canonical", { queries: { movers: Movers, healths: Healths } }, ({ queries }) => {
+      for (const { count, position, velocity, box } of queries.movers.each()) {
+        const { x: px, y: py } = position
+        const vx = velocity.x
+        expect(px).type.toBe<WritableColumn<number>>()
+        expect(vx).type.toBe<ReadonlyColumn<number>>()
+        for (let i = 0; i < count; i++) {
+          px[i]! += vx[i]!
+          py[i] = py[i]! + velocity.y[i]!
+          position.x[i]! += 1
+          box[i] = { x: box[i]!.x + 1, y: 0 }
+        }
+        // A helper that only reads takes read columns and write columns.
+        expect(total).type.toBeCallableWith(vx, count)
+        expect(total).type.toBeCallableWith(px, count)
+        // A helper that writes takes write columns.
+        expect(damp).type.toBeCallableWith(px, count)
+        expect(integrate).type.toBeCallableWith(position, velocity, count)
+        expect(integrate).type.toBeCallableWith(position, position, count)
+        // A write column goes where a read column is expected.
+        const readX: ReadonlyColumn<number> = position.x
+        const readPosition: StructReadColumns<{ x: number; y: number }> = position
+        void [readX, readPosition]
+      }
+      for (const { count, health } of queries.healths.each()) {
+        expect(total).type.toBeCallableWith(health, count)
+      }
+    })
+  })
+
+  it("rejects a read-only column where a writable column is expected, naming the fix", () => {
+    Game.System("Data/ReadIsNotWrite", { queries: { movers: Movers, healths: Healths } }, ({ queries }) => {
+      for (const { count, entities, velocity, phase, freePhase } of queries.movers.each()) {
+        // The write would land with no change tracking and no rollback.
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot, and move an entity state with transition(...) or setRaw(...)
+        const alias: WritableColumn<number> = velocity.x
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot
+        damp(velocity.x, count)
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot
+        integrate(velocity, velocity, count)
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot
+        const ids: WritableColumn<number> = entities
+        // An entity state slot is written through its methods, which check the transition graph.
+        // @ts-expect-error move an entity state with transition(...) or setRaw(...)
+        const states: WritableColumn<{ readonly _tag: "idle" } | { readonly _tag: "moving"; readonly speed: number }> = phase
+        // @ts-expect-error move an entity state with transition(...) or setRaw(...)
+        const free: WritableColumn<{ readonly _tag: "a" } | { readonly _tag: "b"; readonly n: number }> = freePhase
+        void [alias, ids, states, free]
+        expect(damp).type.not.toBeCallableWith(velocity.x, count)
+        // @ts-expect-error Index signature in type 'EntityStateBatchSlot<
+        phase[0] = { _tag: "idle" }
+      }
+      for (const { count, health, position } of queries.healths.each()) {
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot
+        damp(health, count)
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot
+        integrate(position, position, count)
+      }
+      // Not caught: TypeScript ignores `readonly` when it compares index signatures, so a mutable index type
+      // written by hand takes a read column. Type a helper's columns with WritableColumn, which carries the mark.
+      for (const { velocity } of queries.movers.each()) {
+        const loose: { [index: number]: number } = velocity.x
+        void loose
+      }
+    })
+  })
+
+  it("takes plain arrays and typed arrays as columns, for a unit test of a helper", () => {
+    expect(total).type.toBeCallableWith([1, 2, 3], 3)
+    expect(total).type.toBeCallableWith(new Float64Array(3), 3)
+    expect(damp).type.toBeCallableWith([1, 2, 3], 3)
+    expect(damp).type.toBeCallableWith(new Float64Array(3), 3)
+    expect(integrate).type.toBeCallableWith({ x: [0], y: [0] }, { x: [1], y: [1] }, 1)
+    expect(integrate).type.toBeCallableWith({ x: new Float64Array(1), y: new Float64Array(1) }, { x: [1], y: [1] }, 1)
+  })
+
   it("exposes EntityStateBatchSlot methods with transition graph enforcement", () => {
     Game.System("Data/EntityStateBatch", { queries: { movers: Movers } }, ({ queries }) => {
       for (const { count, phase, freePhase } of queries.movers.each()) {
-        expect(phase.length).type.toBe<number>()
         for (let i = 0; i < count; i++) {
           expect(phase[i]!).type.toBe<{ readonly _tag: "idle" } | { readonly _tag: "moving"; readonly speed: number }>()
           expect(phase.get(i)).type.toBe<{ readonly _tag: "idle" } | { readonly _tag: "moving"; readonly speed: number }>()
@@ -335,6 +671,54 @@ describe("CheckedInspectorReturn", () => {
       // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
       ({ resources }) => resources.counter
     )
+
+    // A column, alone or inside plain data, is live: the host could read dead rows from it, or write the world.
+    const spec = { queries: { h: ReadHealths } }
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+    WithCounter.Inspector("Data/BadFieldColumn", spec, ({ queries }) => queries.h.each()[0]!.position.x)
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadStructColumns", spec, ({ queries }) => queries.h.each()[0]!.position)
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadEntities", spec, ({ queries }) => queries.h.each()[0]!.entities)
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadScalarColumn", spec, ({ queries }) => queries.h.each()[0]?.health)
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadMapped", spec, ({ queries }) => queries.h.each().map((batch) => ({ xs: batch.position.x })))
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadMappedEntities", spec, ({ queries }) => queries.h.each().map((batch) => ({ count: batch.count, ids: batch.entities })))
+    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    WithCounter.Inspector("Data/BadRecordOfColumns", spec, ({ queries }): Record<string, ReadonlyColumn<number> | undefined> => ({ xs: queries.h.each()[0]?.position.x }))
+    expect<CheckedInspectorReturn<ReadonlyColumn<number>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<WritableColumn<number>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<StructReadColumns<{ x: number }>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<ReadonlyArray<{ readonly xs: ReadonlyColumn<number> }>>>().type.toHaveProperty("__fixInspector__")
+
+    // Plain data stays plain, whatever its shape: arrays, typed arrays, records, maps, and data shaped like a batch.
+    expect(WithCounter.Inspector("Data/OkNumbers", spec, ({ queries }) => {
+      const xs: Array<number> = []
+      for (const { count, position } of queries.h.each()) for (let i = 0; i < count; i++) xs.push(position.x[i]!)
+      return xs
+    })).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkTyped", spec, ({ queries }) => new Float64Array(queries.h.count()))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkInts", spec, () => ({ ids: new Int32Array(4), grid: new Uint8Array(16) }))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkNested", spec, () => [[1, 2], [3, 4]])).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkTuple", spec, () => [1, "a"] as const)).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkStrings", spec, (): ReadonlyArray<string> => ["a"])).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkIndexed", spec, (): Record<number, string> => ({ 1: "a" }))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkRecord", spec, (): Record<string, "Up" | "Down"> => ({ a: "Up" }))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkFromEntries", spec, () => Object.fromEntries([["a", 1]]))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkRecordOfArrays", spec, (): { readonly [name: string]: ReadonlyArray<number> } => ({ a: [1] }))).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkMap", spec, () => new Map<number, ReadonlyArray<number>>())).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkBatchShaped", spec, ({ queries }) => {
+      const entities: Array<number> = []
+      for (const batch of queries.h.each()) for (let i = 0; i < batch.count; i++) entities.push(batch.entities[i]!)
+      return { count: entities.length, entities }
+    })).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkValue", spec, ({ queries }) => queries.h.each()[0]?.health[0])).type.not.toRaiseError()
+    expect<CheckedInspectorReturn<ReadonlyArray<number>>>().type.toBe<unknown>()
+    expect<CheckedInspectorReturn<Float64Array>>().type.toBe<unknown>()
+    expect<CheckedInspectorReturn<Record<string, number>>>().type.toBe<unknown>()
+    expect<CheckedInspectorReturn<{ readonly count: number; readonly entities: ReadonlyArray<number> }>>().type.toBe<unknown>()
 
     type StateBatchSlot = EntityStateBatchSlot<{ readonly a: {} }, { readonly a: readonly [] }>
     expect<CheckedInspectorReturn<StateBatchSlot>>().type.toHaveProperty("__fixInspector__")

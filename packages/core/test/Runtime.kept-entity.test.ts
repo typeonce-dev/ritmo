@@ -80,8 +80,10 @@ const kill = Game.Schedule(
   Game.Schedule.applyDeferred()
 )
 
-const stalePosition =
+const staleBatch =
   "The data of Kept/Position was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()"
+const staleMatch =
+  "The data of Kept/Position was used after the run that handed it out, or with a match of another query: resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
 
 describe("a kept id, batch, or match past its run", () => {
   it("reports QueryMismatch once a kept id leaves the query through without (debug and release)", () => {
@@ -109,7 +111,7 @@ describe("a kept id, batch, or match past its run", () => {
       runtime.tick(kill)
       runtime.tick(system)
 
-      expect(outcomes).toEqual([stalePosition, stalePosition])
+      expect(outcomes).toEqual([staleBatch, staleMatch])
     }
   })
 
@@ -245,7 +247,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
     expect(outcomes).toEqual([
       "5",
       "The data of Kept/Health was used after the run that handed it out",
-      "The data of Kept/Health was used after the run that handed it out"
+      "The data of Kept/Health was used after the run that handed it out, or with a match of another query"
     ])
     expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
   })
@@ -264,7 +266,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
     expect(outcomes).toEqual([
       "5",
       "The data of Kept/Health was used after the run that handed it out",
-      "The data of Kept/Health was used after the run that handed it out"
+      "The data of Kept/Health was used after the run that handed it out, or with a match of another query"
     ])
     expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
   })

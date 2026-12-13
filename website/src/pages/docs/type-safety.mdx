@@ -139,7 +139,7 @@ Game.System(
 <Claim title="A read cannot write">
 
 A query declared as a read hands the system no way to write. The column is
-read-only.
+read-only, and it does not fit a helper that takes a writable column.
 
 ```ts twoslash
 import { Descriptor, Schema } from "@typeonce/ritmo"
