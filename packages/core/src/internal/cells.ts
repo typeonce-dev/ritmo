@@ -165,8 +165,8 @@ interface EntityStateMeta {
 }
 
 /** {@link failedComponentWrite} for an entity state column: its component's name is read for a watcher only. */
-const failedStateWrite = (meta: EntityStateMeta, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
-  const watch = meta.world.failedWrite
+const failedStateWrite = (world: World, meta: EntityStateMeta, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
+  const watch = world.failedWrite
   return watch === undefined ? failure : watch(meta.plan.component, failure)
 }
 
@@ -204,9 +204,9 @@ class EntityStateColumn extends Array<unknown> {
     const outcome = m.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
-      return failedStateWrite(m, rawAsyncFailure)
+      return failedStateWrite(w, m, rawAsyncFailure)
     }
-    if (outcome.issues !== undefined) return failedStateWrite(m, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
+    if (outcome.issues !== undefined) return failedStateWrite(w, m, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)

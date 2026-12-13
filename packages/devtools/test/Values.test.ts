@@ -70,6 +70,13 @@ describe("nonFinitePath", () => {
     loop.self = loop
     loop.list.push(loop, { inner: loop })
     expect(nonFinitePath(loop)).toBeUndefined()
+    // A cycle back to the value itself is not walked again: the path is the short one.
+    const root: { child: { back?: unknown }; n: number } = { child: {}, n: Number.NaN }
+    root.child.back = root
+    expect(nonFinitePath(root)).toBe(".n")
+    const list: Array<unknown> = [[], Number.NaN]
+    ;(list[0] as Array<unknown>).push(list)
+    expect(nonFinitePath(list)).toBe("[1]")
     const shared = { n: Number.NaN }
     expect(nonFinitePath({ first: shared, second: shared })).toBe(".first.n")
     const sharedFinite = { n: 1 }

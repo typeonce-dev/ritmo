@@ -597,6 +597,58 @@ describe("a rejected raw write whose Result nobody read", () => {
       ])
     })
 
+    it("of the dropped one, between two that were handled as they were made", () => {
+      const runtime = makeDebug()
+      const Between = Game.System("Issue/Between", { resources: { best: Game.System.writeResource(Best) } }, ({ resources }) => {
+        if (!resources.best.setRaw(0.5).ok) { /* handled */ }
+        resources.best.setRaw(-1) // dropped
+        if (!resources.best.setRaw(1.5).ok) { /* handled */ }
+      })
+      runtime.tick(Game.Schedule(Between))
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(once\).*; its first issue: Too small: expected number to be >=0$/)
+      ])
+    })
+
+    it("of a run before whose first Result was dropped and whose last was handled", () => {
+      const runtime = makeDebug()
+      // It declares local state, so its last run's Results are not listed: the issue shown is of a run before.
+      const Each = Game.System("Issue/Each", { resources: { best: Game.System.writeResource(Best) }, local: () => ({}) }, ({ resources }) => {
+        resources.best.setRaw(0.5) // dropped
+        if (!resources.best.setRaw(-1).ok) { /* handled */ }
+      })
+      const each = Game.Schedule(Each)
+      for (let frame = 0; frame < 3; frame++) runtime.tick(each)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(2 times\).*; the first issue of one of them: Invalid input: expected int, received number$/)
+      ])
+    })
+
+    it("of the last run's dropped one, once the one remembered of the run before was read", () => {
+      const runtime = makeDebug()
+      const held: Array<Failed> = []
+      let run = 0
+      const Later = Game.System("Issue/Later", { resources: { best: Game.System.writeResource(Best) } }, ({ resources }) => {
+        run += 1
+        if (run === 1) {
+          held.push(resources.best.setRaw(-1)) // read by the test, after the second run
+          return
+        }
+        resources.best.setRaw(0.5) // dropped
+        if (!resources.best.setRaw(-2).ok) { /* handled */ }
+      })
+      const later = Game.Schedule(Later)
+      runtime.tick(later)
+      runtime.tick(later)
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["2 times"])
+      expect(held[0]!.ok).toBe(false)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(once\).*; its first issue: Invalid input: expected int, received number$/)
+      ])
+    })
+
     it("and leaves the issue out when the runtime remembers none of an unread Result", () => {
       const runtime = makeDebug()
       const kept: Array<Failed> = []
