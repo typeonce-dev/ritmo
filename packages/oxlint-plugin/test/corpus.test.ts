@@ -61,6 +61,7 @@ const allowed: ReadonlyArray<Allowed> = [
   { rule: "no-row-index-past-count", file: readme, line: "for (let i = count; i >= 0; i--) hp[i] = 0                // reported: starts past the batch", why: "The rule's example: a loop that starts at row `count`." },
   { rule: "no-row-index-past-count", file: readme, line: "for (let j = 0; j < b.count; j++) hit(a.box[i]!, b.box[i]!)   // reported: `b.box` at a row of `a`", why: "The rule's example: one batch's column at the row of another." },
   { rule: "no-kept-query-values", file: readme, line: "local.batch = queries.targets.each()[0]            // reported", why: "The rule's example: a batch stored in `local`." },
+  { rule: "no-infinity-in-simulation-data", file: readme, line: "for (let i = 0; i < count; i++) range[i] = Infinity            // reported", why: "The rule's example: Infinity written to a batch's column." },
 
   // The fixtures `integration/holes` runs to see a game's check fail on each rule.
   { rule: "no-batch-count-as-entity-count", file: "integration/holes/enforced-oxlint-batch-count.ts", line: "const alive = queries.enemies.each().length", why: "The fixture that proves a game's lint reports this rule." },

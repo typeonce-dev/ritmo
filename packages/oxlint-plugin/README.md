@@ -185,14 +185,20 @@ Options: `{ "packages": ["@my-game/canvas"] }` adds the game's own renderer or U
 ```ts
 dash: { remaining: 0, since: Infinity }                          // reported
 { remaining: Infinity, duration: Infinity, permanent: true }     // reported
+
+// instead
+dash: { remaining: 0, since: null }                              // since: number | null, with a nullable number schema
+{ timer: null }                                                  // timer: { remaining: number; duration: number } | null
+```
+
+<!-- example-check: skip oxlint before/after illustration -->
+```ts
 for (const { count, range } of queries.towers.each()) {
   for (let i = 0; i < count; i++) range[i] = Infinity            // reported
 }
 
 // instead
-dash: { remaining: 0, since: null }                              // since: number | null, with a nullable number schema
-{ timer: null }                                                  // timer: { remaining: number; duration: number } | null
-range[i] = null                                                  // range: number | null
+range[i] = null                                                  // range: number | null, with a nullable number schema
 ```
 
 Catches `Infinity`, `-Infinity`, `NaN`, `Number.POSITIVE_INFINITY` / `NEGATIVE_INFINITY` / `NaN`, `1 / 0`, and `Math.min()` / `Math.max()` of nothing, as a property value of an object literal or an element of an array literal in simulation files, including values built in helpers before they are spawned. In the same places it also catches a call given one of them (`{ dash: make(Infinity) }`; `Math.*` and `Number.*` calls give finite numbers back), a `const` declared as one (`{ max: LIMIT }`), and a search seed stored unchecked (`{ distance: best }` after `let best = Infinity`), which stays Infinity when the search finds nothing; comparing the seed with `Infinity` or passing it to `Number.isFinite` anywhere in the file counts as the check.
