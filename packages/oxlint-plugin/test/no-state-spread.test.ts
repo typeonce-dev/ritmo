@@ -1,10 +1,13 @@
 import plugin from "@typeonce/oxlint-plugin-ritmo"
+import { correctShapes } from "./correct-shapes.ts"
 import { tester } from "./tester.ts"
 
 const rule = plugin.rules["no-state-spread"]!
 
 tester.run("no-state-spread", rule, {
   valid: [
+    // Correct code written to break the rule after it was tightened.
+    ...correctShapes["no-state-spread"],
     // A move writes the new state's fields.
     "data.contact.transition({ from: \"ground\", to: \"air\", data: { vy: 2, coyote: 0 } })",
     "const next = { _tag: \"air\", vy: body.vy, coyote: 0 }",
@@ -26,9 +29,108 @@ tester.run("no-state-spread", rule, {
     "const tag = raw[\"_tag\"]\nconst { _tag, ...data } = raw\nreturn { _tag: tag, ...data }",
     // A slot read is a state's only when the same function moves that slot.
     "const contact = data.contact.get(entity)\nnext = { ...contact, _tag: \"air\" }",
-    "Game.System(\"Game/A\", spec, ({ data }) => { data.contact.transition(entity, { from: \"ground\", to: \"air\", data: { vy: 0, coyote: 0 } }) })\nGame.System(\"Game/B\", spec, ({ data }) => { next = { ...data.contact.get(entity), _tag: \"air\" } })"
+    "Game.System(\"Game/A\", spec, ({ data }) => { data.contact.transition(entity, { from: \"ground\", to: \"air\", data: { vy: 0, coyote: 0 } }) })\nGame.System(\"Game/B\", spec, ({ data }) => { next = { ...data.contact.get(entity), _tag: \"air\" } })",
+    // A slot's row by index is a state's only when the same function moves that slot.
+    "for (let i = 0; i < count; i++) next = { ...contact[i], _tag: \"air\" }",
+    "contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\nconst same = { ...contact[i], vy: 1 }\nconst kept = { ...contact[i]!, _tag: contact[i]._tag }\nconst seeded = { ...defaults[i], _tag: \"air\" }\nevents.landed.emit({ _tag: \"Landed\", ...contact[i] })",
+    // Another object's `transition` is not an entity state's move: that one writes `{ from, to }` out.
+    "anim.transition(\"fade\", 200)\nconst frame = { ...anim.get(0), _tag: \"frame\" }",
+    "anim.transition(\"fade\", 200)\nconst frame = { ...anim[0], _tag: \"frame\" }",
+    "anim.transition(0, options)\nconst frame = { ...anim[0], _tag: \"frame\" }",
+    // The tag the value is known to have, written again: fields of the same state.
+    "const current = contact[i]\nif (current._tag === \"air\") contact.set(i, { ...current, _tag: \"air\", vy: 2 })",
+    "const next = body._tag === \"air\" ? { ...body, _tag: \"air\", vy: 0 } : body",
+    "if (ready && \"air\" === body._tag) next = { ...body, _tag: \"air\", vy: 0 }",
+    "switch (state._tag) {\n  case \"idle\":\n    return { ...state, _tag: \"idle\", since: 0 }\n  case \"hurt\":\n    return { ...state, _tag: \"hurt\", stun: 20 }\n}",
+    // The case before it has a braced body that leaves.
+    "switch (body._tag) {\n  case \"ground\": {\n    next = { ...body, _tag: \"ground\", platform: null }\n    break\n  }\n  case \"air\": {\n    next = { ...body, _tag: \"air\", vy: body.vy - 1 }\n    break\n  }\n}",
+    "for (const body of bodies) switch (body._tag) {\n  case \"ground\": { if (body.platform === null) { moved.push(body); continue } else { continue } }\n  case \"air\": moved.push({ ...body, _tag: \"air\", vy: 0 })\n}",
+    "function step(body) { switch (body._tag) {\n  case \"ground\": { { return body } }\n  case \"air\": return { ...body, _tag: \"air\", vy: 0 }\n} }",
+    // A test that leaves first: what follows is in the tested state.
+    "function fall(current) {\n  if (current._tag !== \"air\") return current\n  return { ...current, _tag: \"air\", vy: current.vy - 1 }\n}",
+    "for (let i = 0; i < count; i++) {\n  const current = contact[i]\n  if (current._tag !== \"air\") continue\n  contact.set(i, { ...current, _tag: \"air\", vy: current.vy - 1 })\n}",
+    "function fall(current) {\n  if (!(current._tag === \"air\")) { throw new Error(\"not in the air\") }\n  for (const step of steps) out.push({ ...current, _tag: \"air\", vy: step })\n}",
+    "function fall(current) {\n  if (frozen || \"air\" != current._tag) return current\n  return { ...current, _tag: \"air\", vy: 0 }\n}",
+    "const next = body._tag !== \"air\" ? body : { ...body, _tag: \"air\", vy: 0 }",
+    "if (body._tag !== \"air\") skipped += 1\nelse next = { ...body, _tag: \"air\", vy: 0 }",
+    // The tag kept in a `const`, and a guard named for the state.
+    "const tag = body._tag\nif (tag === \"air\") next = { ...body, _tag: \"air\", vy: 0 }",
+    "const settle = (previous) => {\n  const { _tag } = previous\n  return _tag === \"air\" ? { _tag: \"ground\", ...previous, _tag: \"air\" } : previous\n}",
+    "function fall(body) {\n  log(body._tag)\n  if (!isAir(body)) return body\n  return { ...body, _tag: \"air\", vy: 0 }\n}",
+    "while (body._tag === \"air\" && body.vy > 0) body = { ...body, _tag: \"air\", vy: body.vy - 1 }",
+    // Other states ruled out, and the tag written is not one of them: only the type knows whether it is the one left.
+    "function fall(body) {\n  if (body._tag === \"ground\") return body\n  return { ...body, _tag: \"air\", vy: body.vy - 1 }\n}",
+    "function fall(body) {\n  if (body._tag === \"ground\" || body._tag === \"crouch\") return body\n  return { ...body, _tag: \"air\", vy: body.vy - 1 }\n}",
+    "const next = body._tag === \"ground\" ? body : { ...body, _tag: \"air\", vy: 0 }",
+    "if (body._tag !== \"ground\") next = { ...body, _tag: \"air\", vy: 0 }",
+    "switch (body._tag) {\n  case \"ground\":\n    return body\n  default:\n    return { ...body, _tag: \"air\", vy: 0 }\n}"
   ],
   invalid: [
+    {
+      // An entity state's batch slot, read by index next to its move.
+      code: "if (jump) contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\ncontact.set(i, { ...contact[i]!, _tag: \"air\" })",
+      errors: [{ messageId: "spread", data: { spread: "contact[i]!" } }]
+    },
+    {
+      code: "contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\nconst current = contact[i]!\ncontact.set(i, { ...current, _tag: \"air\", vy: 2 })",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
+    {
+      code: "mode.update(i, { state: \"idle\", data: (idle) => ({ ...idle }) })\nmode.set(i, Object.assign({}, mode[i], { _tag: \"run\" }))",
+      errors: [{ messageId: "spread", data: { spread: "mode[i]" } }]
+    },
+    {
+      // Tested for one state, tagged as another.
+      code: "if (body._tag !== \"air\") next = { ...body, _tag: \"air\" }",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      // A case reached from the one before it.
+      code: "switch (state._tag) {\n  case \"idle\":\n  case \"hurt\":\n    return { ...state, _tag: \"hurt\", stun: 20 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "state" } }]
+    },
+    {
+      // A braced case that runs on into the next.
+      code: "switch (state._tag) {\n  case \"idle\": {\n    ticks += 1\n  }\n  case \"hurt\":\n    return { ...state, _tag: \"hurt\", stun: 20 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "state" } }]
+    },
+    {
+      // A test that leaves for another state, or only sometimes, or that does not leave.
+      code: "function land(current) {\n  if (current._tag !== \"ground\") return current\n  return { ...current, _tag: \"air\", vy: 0 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
+    {
+      code: "function fall(current) {\n  if (frozen && current._tag !== \"air\") return current\n  return { ...current, _tag: \"air\", vy: 0 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
+    {
+      code: "function fall(current) {\n  if (current._tag !== \"air\") log(current)\n  return { ...current, _tag: \"air\", vy: 0 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
+    {
+      // The state ruled out is the one written, in a `default:` too.
+      code: "function fall(body) {\n  if (body._tag === \"air\") return body\n  return { ...body, _tag: \"air\", vy: 0 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      code: "switch (body._tag) {\n  case \"air\":\n    return body\n  default:\n    return { ...body, _tag: \"air\", vy: 0 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      // Ruled out of one state, then shown to be in another.
+      code: "function fall(body) {\n  if (body._tag === \"crouch\") return body\n  if (body._tag === \"ground\") return { ...body, _tag: \"air\", vy: 0 }\n  return body\n}",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      // A guard named for another state.
+      code: "function jump(body) {\n  log(body._tag)\n  if (!isGround(body)) return body\n  return { ...body, _tag: \"air\", vy: 2 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      // The test that leaves comes after the value is built.
+      code: "function fall(current) {\n  const next = { ...current, _tag: \"air\", vy: 0 }\n  if (current._tag !== \"air\") return current\n  return next\n}",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
     {
       // shape-brawl src/sim/fighter.ts: the breaker kept `grounded` while moving the body into the air.
       code: "if (body._tag === \"ground\") {\n  const popped = { ...body, _tag: \"air\", vy: 2 }\n}",
@@ -43,7 +145,7 @@ tester.run("no-state-spread", rule, {
       errors: [{ messageId: "spread", data: { spread: "current.action" } }]
     },
     {
-      code: "const settle = (previous) => {\n  const { _tag } = previous\n  return _tag === \"air\" ? { _tag: \"ground\", ...previous, _tag: \"air\" } : previous\n}",
+      code: "const settle = (previous) => {\n  const { _tag } = previous\n  return _tag === \"ground\" ? { _tag: \"ground\", ...previous, _tag: \"air\" } : previous\n}",
       errors: [{ messageId: "spread", data: { spread: "previous" } }]
     },
     {

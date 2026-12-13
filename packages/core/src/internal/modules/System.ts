@@ -407,7 +407,7 @@ export interface ThisTick {
  *   commands.spawn(Game.Command.spawn([Enemy, {}], [Health, 3]))
  * })
  * const AimAtNewest = Game.System("Game/AimAtNewest", { queries: { enemies: Game.System.thisTick(Enemies) } }, ({ queries }) => {
- *   console.log(queries.enemies.each().length)
+ *   console.log(queries.enemies.count())
  * })
  * runtime.tick(Game.Schedule(SpawnWave, Game.Schedule.applyDeferred(), AimAtNewest))
  * // @ts-expect-error Game/AimAtNewest needs this tick's commands for queries.enemies, but Game/SpawnWave queues them with no applyDeferred() in between
@@ -1760,7 +1760,7 @@ const collectSystemRequirements = (
  *     total: Game.System.writeResource(EnemyCount)
  *   }
  * }, ({ queries, resources }) => {
- *   resources.total.set(queries.enemies.each().length)
+ *   resources.total.set(queries.enemies.count())
  * })
  * ```
  */

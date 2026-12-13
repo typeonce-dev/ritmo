@@ -49,7 +49,7 @@ const SpawnBattlefield = Game.System("SubStates/SpawnBattlefield", { commands: G
 })
 const Names = Game.Inspector("SubStates/Names", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }
-}, ({ queries }) => queries.named.each().length)
+}, ({ queries }) => queries.named.count())
 
 const transitions = Game.Schedule.transitions(
   Game.Schedule.onEnter(Session, "Playing", [note("enter Session=Playing")]),

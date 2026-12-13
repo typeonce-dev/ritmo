@@ -142,9 +142,11 @@ Pure functions that build the next value can spread the old state and change
 error ritmo(no-state-spread): This sets `_tag` over a spread of `air`: every
 field of the previous state survives at runtime, though the type of the new
 state hides it, so it comes back when the value is saved, compared, or
-spread again. Move an entity state with `data.state.transition(entity, { from, to, data })`,
-which takes the new state's fields; anywhere else, write the new state's
-fields out: `{ _tag: "air", vy, coyote }`.
+spread again. Move an entity state with `state.transition(i, { from, to, data })`,
+which takes the new state's fields; queue a state machine's move with
+`nextMachines.mode.transition({ from, to, data })`, which takes them too;
+anywhere else, write the new state's fields out: `{ _tag: "air", vy, coyote }`.
+Spread the previous value only to change fields of the same state.
 ```
 
 </Claim>

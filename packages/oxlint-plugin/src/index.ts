@@ -6,9 +6,10 @@
  * clock, `Math.random`, engine-dependent math, or the page, plays sound, or
  * asks how a language orders, cases, or writes a value, timers counted in
  * floats, data that cannot be saved, casts that skip a brand's check, state
- * values that keep a previous state's fields, query entities and data kept
- * past their run, runtime results that are dropped, and host key listeners
- * that take keys from the page's controls.
+ * values that keep a previous state's fields, query batches and columns kept
+ * past their run, a number of batches read as a number of entities, rows read
+ * past a batch's count, runtime results that are dropped, and host key
+ * listeners that take keys from the page's controls.
  * Every report names the Ritmo API to use instead.
  *
  * Register the plugin in `.oxlintrc.json` with `"jsPlugins":
@@ -26,6 +27,7 @@ import { definePlugin } from "@oxlint/plugins"
 import checkStreamLagged from "./rules/check-stream-lagged.ts"
 import handleRuntimeResult from "./rules/handle-runtime-result.ts"
 import keepSimulationHeadless from "./rules/keep-simulation-headless.ts"
+import noBatchCountAsEntityCount from "./rules/no-batch-count-as-entity-count.ts"
 import noBrandCast from "./rules/no-brand-cast.ts"
 import noDuplicateName from "./rules/no-duplicate-name.ts"
 import noFloatTimers from "./rules/no-float-timers.ts"
@@ -35,6 +37,7 @@ import noLocaleInSimulation from "./rules/no-locale-in-simulation.ts"
 import noModuleStateInSimulation from "./rules/no-module-state-in-simulation.ts"
 import noMutateAfterWrite from "./rules/no-mutate-after-write.ts"
 import noObjectValuesOnInputSnapshot from "./rules/no-object-values-on-input-snapshot.ts"
+import noRowIndexPastCount from "./rules/no-row-index-past-count.ts"
 import noRowsInSystem from "./rules/no-rows-in-system.ts"
 import noRuntimeCallInSystem from "./rules/no-runtime-call-in-system.ts"
 import noStateSpread from "./rules/no-state-spread.ts"
@@ -62,6 +65,8 @@ const rules = {
   "no-duplicate-name": noDuplicateName,
   "no-state-spread": noStateSpread,
   "no-kept-query-values": noKeptQueryValues,
+  "no-batch-count-as-entity-count": noBatchCountAsEntityCount,
+  "no-row-index-past-count": noRowIndexPastCount,
   "no-runtime-call-in-system": noRuntimeCallInSystem,
   "no-object-values-on-input-snapshot": noObjectValuesOnInputSnapshot,
   "use-keyboard-for-game-keys": useKeyboardForGameKeys
@@ -94,6 +99,8 @@ export const ruleScopes: { readonly [Name in RuleName]: "simulation" | "everywhe
   "no-duplicate-name": "everywhere",
   "no-state-spread": "everywhere",
   "no-kept-query-values": "everywhere",
+  "no-batch-count-as-entity-count": "everywhere",
+  "no-row-index-past-count": "everywhere",
   "no-runtime-call-in-system": "everywhere",
   "no-object-values-on-input-snapshot": "everywhere",
   "use-keyboard-for-game-keys": "everywhere"

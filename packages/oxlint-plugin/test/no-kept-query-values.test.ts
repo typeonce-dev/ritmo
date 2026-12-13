@@ -30,8 +30,12 @@ tester.run("no-kept-query-values", rule, {
     system("const [first] = queries.targets.each()\nlocal.target = first?.entities[0]"),
     `Game.System("Game/S", { queries: { targets: Targets } }, ({ queries: q, local }) => { local.target = q.targets.each()[0]?.entities[0] })`,
     `Game.System("Game/S", { queries: { targets: Targets } }, ({ queries: { targets }, local }) => { local.at = targets.each()[0]?.position[0] })`,
-    // Copying a column's elements with Array.from detaches them from chunk storage.
-    system("for (const { entities } of queries.targets.each()) local.ids = Array.from(entities)"),
+    // Copying the ids of the batch's rows detaches them from chunk storage (a column is as long as its chunk, so copy `count` of them).
+    system("for (const { count, entities } of queries.targets.each()) { const ids = []; for (let i = 0; i < count; i++) ids.push(entities[i]!); local.ids = ids }"),
+    // `each()` of the game's own class is not a query's: its rows are plain arrays.
+    system("local.rows = grid.each()"),
+    system("for (const row of grid.each()) local.cells = row.cells"),
+    "const queries = db.open()\nGame.System(\"Game/S\", {}, ({ local }) => { local.users = queries.users.each() })",
     // A function not passed to a system is a helper.
     "const cache = new Map()\nconst run = ({ queries }) => { cache.set(1, queries.targets.each()[0]) }",
     // A service may keep what it is given: the rule cannot see what it does.
