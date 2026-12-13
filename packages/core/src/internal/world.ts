@@ -102,6 +102,8 @@ export interface StagedWrite {
   flush(): void
   /** Does the same for the row of entity `id`, if the batch holds it. */
   flushRow(id: number): void
+  /** Copies the row of entity `id` from its chunk again, if the batch holds it: the cell was just written there. */
+  refreshRow(id: number): void
 }
 
 export interface Archetype {
@@ -1365,9 +1367,20 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   // keep a column for its whole run, so a column stays here until its transaction ends: dropping it after one
   // flush would lose every later write to it.
   const stagedWrites: Array<StagedWrite> = []
+  // The same columns by component ordinal, so a flush for one component walks no column of another.
+  const stagedByOrdinal: Array<Array<StagedWrite> | undefined> = []
 
   const registerStagedWrite = (write: StagedWrite): void => {
     stagedWrites.push(write)
+    const ofOrdinal = stagedByOrdinal[write.ordinal]
+    if (ofOrdinal === undefined) stagedByOrdinal[write.ordinal] = [write]
+    else ofOrdinal.push(write)
+  }
+
+  /** Forgets every staged column, written or not: the transaction ended. */
+  const dropStagedWrites = (): void => {
+    for (let i = 0; i < stagedWrites.length; i++) stagedByOrdinal[stagedWrites[i]!.ordinal]!.length = 0
+    stagedWrites.length = 0
   }
 
   /** Writes every staged row that differs. For code about to read columns of any component. */
@@ -1377,18 +1390,28 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   /** Writes the staged rows of one component that differ. For code about to read that component's columns. */
   const flushStagedComponent = (ordinal: number): void => {
-    for (let i = 0; i < stagedWrites.length; i++) {
-      const write = stagedWrites[i]!
-      if (write.ordinal === ordinal) write.flush()
-    }
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flush()
   }
 
   /** Writes the staged value of one component of one entity, if it differs. For code about to read or write that cell. */
   const flushStagedRow = (ordinal: number, id: number): void => {
-    for (let i = 0; i < stagedWrites.length; i++) {
-      const write = stagedWrites[i]!
-      if (write.ordinal === ordinal) write.flushRow(id)
-    }
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flushRow(id)
+  }
+
+  /**
+   * Shows the staged copies of one component of one entity the value just written to that cell by other means
+   * (`queries.x.write`, `update`, `setRaw`, ...), after `flushStagedRow` and the write. Without it a held column
+   * would still read the older value, and assigning that older value again would not differ from the copy, so the
+   * assignment, the last write of the run, would be dropped.
+   */
+  const refreshStagedRow = (ordinal: number, id: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.refreshRow(id)
   }
 
   const replaySparseIntoBefore = (chunk: Chunk, colIdx: number, before: Float64Array | Array<unknown>): void => {
@@ -1838,7 +1861,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
   const commitTransaction = (): void => {
     if (stagedWrites.length > 0) {
       flushStagedWrites()
-      stagedWrites.length = 0
+      dropStagedWrites()
     }
     inTransaction = false
     transactionState.active = false
@@ -1955,7 +1978,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
 
   const rollbackTransaction = (): void => {
     // The copies are dropped unwritten; what earlier flushes wrote is undone below with every other write.
-    stagedWrites.length = 0
+    if (stagedWrites.length > 0) dropStagedWrites()
     nextEntity = reservationStart
     exhausted = undefined
     inTransaction = false
@@ -4576,6 +4599,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     flushStagedWrites,
     flushStagedComponent,
     flushStagedRow,
+    refreshStagedRow,
     beginTransaction,
     commitTransaction,
     rollbackTransaction,

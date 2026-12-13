@@ -131,6 +131,7 @@ export const validateAndWriteRaw = (
   }
   if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
   world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, outcome.value)
+  if (world.hasStagedWrites()) world.refreshStagedRow(ordinal, id)
   return moved
 }
 

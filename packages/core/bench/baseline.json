@@ -132,12 +132,6 @@
         "score": 0.0279,
         "bytesPerRun": 252316
       },
-      "query/changed-write-lookup-500-of-10k-x20": {
-        "minMs": 1.785,
-        "medianMs": 1.8786,
-        "score": 0.5948,
-        "bytesPerRun": 2572783
-      },
       "structural/insert-remove-1k": {
         "minMs": 0.1253,
         "medianMs": 0.1398,

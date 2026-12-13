@@ -971,6 +971,12 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * contiguous column (or Structure-of-Arrays field columns for struct
    * components). Valid only during the run that handed it out.
    *
+   * A batch of a query with an `added` / `changed` filter or a relation can
+   * be a copy of its rows, so two batches that hold the same entity may not
+   * share writes: in one run write a component of an entity through one
+   * batch, and read what another batch wrote from a batch a later `each()`
+   * returns or with `queries.x.read(...)`.
+   *
    * @example
    * ```ts
    * const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Move/Position")
