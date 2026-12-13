@@ -58,10 +58,13 @@ describe("failed writes nobody read, in devtools", () => {
     const update = Game.Schedule(LoadScores)
     const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
     session.run("setup")
+    // A Result of the last frame is not listed yet: the code that holds it can read it in the next one.
+    expect(session.run("update").text).not.toContain("schema-failure-unread")
     const run = session.run("update", { frames: 2 })
     expect(run.data.ok).toBe(true)
     expect(run.data.lintWarnings).toBe(2)
     expect(run.text).toContain("2 lint warnings (see describe() or report()): schema-failure-unread UnreadTools/LoadScores, save-schema-unpinned")
+    // Two entities in each of the first two frames.
     expect(session.report().text).toContain(
       "warning schema-failure-unread: UnreadTools/LoadScores passed setRaw or updateRaw a value that the schema of UnreadTools/Score rejects (4 times), so UnreadTools/Score was not written, and nothing has read the failed Result; first issue: Too small: expected number to be >=0"
     )
@@ -84,7 +87,8 @@ describe("failed writes nobody read, in devtools", () => {
     session.run("setup")
     session.run("update", { frames: 3 })
     const codes = () => session.report().data.lints.filter((lint) => lint.code === "schema-failure-unread").map((lint) => /\((\d+ times|once)\)/.exec(lint.message)?.[1])
-    expect(codes()).toEqual(["6 times"])
+    // The first two frames' Results: the third frame's are not listed yet.
+    expect(codes()).toEqual(["4 times"])
     // A test that collects Results over the run and asserts afterwards has read them.
     expect(kept.map((result) => result.ok)).toEqual(new Array(6).fill(false))
     expect(codes()).toEqual([])

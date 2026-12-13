@@ -734,7 +734,7 @@ export const make = <
    * frame ends, and `snapshot()` is legal only between ticks, so
    * `checkSavedAtFrameEnd` judges what the world holds then.
    */
-  const unsaved = new Map<string, {
+  const unsaved = new Map<number, {
     readonly kind: "component" | "resource"
     readonly system: string
     readonly subject: string
@@ -744,7 +744,20 @@ export const make = <
     readonly value: unknown
     readonly rejected: Rejected
   }>()
-  const unsavedKey = (subject: string, entity: number | undefined): string => entity === undefined ? subject : `${entity}:${subject}`
+  /** Each saved component and resource name gets a small index, so a write's key is one number (the entity's id and that index) and builds no string. */
+  const subjectIndexes = new Map<string, number>()
+  let keyedSubject: string | undefined
+  let keyedIndex = 0
+  const unsavedKey = (subject: string, entity: number | undefined): number => {
+    if (subject !== keyedSubject) {
+      let index = subjectIndexes.get(subject)
+      if (index === undefined) subjectIndexes.set(subject, index = subjectIndexes.size)
+      keyedSubject = subject
+      keyedIndex = index
+    }
+    // A resource has no entity: its keys are the negative numbers.
+    return entity === undefined ? -1 - keyedIndex : entity * 65536 + keyedIndex
+  }
   const saveRoundTrip = debug.saveRoundTrip
   type Rejected = Debug.SaveRoundTripError & { readonly _tag: "Invalid" | "Unencodable" }
   /** `undefined` when the schema threw or validated asynchronously: nothing was decided, so nothing is reported. */
@@ -777,6 +790,10 @@ export const make = <
       unsaved.set(unsavedKey(subject, entity), { kind, system, subject, entity, frame, value, rejected })
     }
   }
+  /** The warning key of the last value reported: values come in runs of one system and subject. */
+  let warnedSystem: string | undefined
+  let warnedSubject: string | undefined
+  let warnedKey = ""
   /** At a frame's end: warns for each write the world still holds, when a save of this world would not load back. */
   const checkSavedAtFrameEnd = () => {
     if (unsaved.size === 0) return
@@ -805,20 +822,23 @@ export const make = <
       }
       if (queued) continue
       unsaved.delete(key)
-      const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
-      const breaks = rejected._tag === "Invalid"
-        ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
-        : `runtime.snapshot() fails with ${error}`
-      // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
-      const fix = rejected._tag === "Invalid"
-        ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
-        : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
-      warn(
-        "save-breaking-value",
-        `save:${system}:${subject}`,
-        (labels) => `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${firstIssue(rejected)}): ${breaks} (first at f${frame}). ${fix}`,
-        frame
-      )
+      if (system !== warnedSystem || subject !== warnedSubject) {
+        warnedSystem = system
+        warnedSubject = subject
+        warnedKey = `save:${system}:${subject}`
+      }
+      // The text is built when the warning is printed, for the first value only.
+      warn("save-breaking-value", warnedKey, (labels) => {
+        const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
+        const breaks = rejected._tag === "Invalid"
+          ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
+          : `runtime.snapshot() fails with ${error}`
+        // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
+        const fix = rejected._tag === "Invalid"
+          ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
+          : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
+        return `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${firstIssue(rejected)}): ${breaks} (first at f${frame}). ${fix}`
+      }, frame)
     }
   }
   const checkComponent = (system: string, subject: string, value: unknown, frame: number, entity: number) => {

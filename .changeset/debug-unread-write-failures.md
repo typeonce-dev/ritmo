@@ -11,7 +11,7 @@
   if (!written.ok) return written // fails the system with the schema's issues
   ```
 
-  There is no deadline: `describe()` lists what is unread when it is called. A Result read later (kept in `local` and read in the next run, collected over several ticks and asserted by a test) is not listed, and one read after a `describe()` is absent from the next. A system run that failed or threw is rolled back and counts nothing, and so is a transition phase that was undone; `restore` and `rewind` forget the Results handed out before them. `Debug.UnreadSchemaFailure` says what the lint counts.
+  `describe()` lists what is unread when it is called, without the Results of the last tick: the code that holds one can still read it, so it is listed once a later tick has ended. A Result read at any time before that (kept in `local` and read in the next run, collected over several ticks and asserted by a test) is not listed, and one read after a `describe()` is absent from the next. A system run that failed or threw is rolled back and counts nothing, and so is a transition phase that was undone; `restore` and `rewind` forget the Results handed out before them. `Debug.UnreadSchemaFailure` says what the lint counts.
 
   The failure a debug runtime returns reads as the plain one: `toEqual`, `JSON.stringify`, a spread, `structuredClone`, `Object.entries`, and Node's `console.log` and `util.inspect` see `{ ok: false, error }` in debug and release, and each counts as a read. Only a read of `ok` or `error` counts: `"error" in result` and `Object.hasOwn(result, "error")` read neither, so a Result looked at only that way is listed.
 

@@ -452,7 +452,7 @@ export interface ScheduleDescription {
  *   from an earlier run (skipped).
  * - `schema-failure-unread`: a `setRaw` or `updateRaw` was given a value the
  *   schema rejects, so nothing was written, and nothing has read the
- *   `Result`; see {@link UnreadSchemaFailure}.
+ *   `Result` a tick later; see {@link UnreadSchemaFailure}.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
@@ -766,10 +766,12 @@ export interface StaleTarget {
  * called: one read at any time before that is not listed (an `if`, a
  * destructuring, `Result.match`, a test's `expect`, `JSON.stringify`, a
  * spread, `console.log` in Node, a Result kept and read in a later tick),
- * and one read after it is absent from the next `describe()`. Only a read of
- * `ok` or `error` counts: `"error" in result` and `Object.hasOwn(result,
- * "error")` do not read either, so a Result looked at only that way is
- * listed.
+ * and one read after it is absent from the next `describe()`. A Result of
+ * the last tick is not listed yet, since the code that holds it can still
+ * read it (a system that kept it in `local` reads it in its next run): it
+ * is listed once a later tick has ended. Only a read of `ok` or `error`
+ * counts: `"error" in result` and `Object.hasOwn(result, "error")` do not
+ * read either, so a Result looked at only that way is listed.
  *
  * The Results of a system run that failed or threw are not counted (its
  * writes were rolled back), nor those of a transition phase that was undone.
@@ -786,7 +788,7 @@ export interface UnreadSchemaFailure {
   readonly subject: string
   /** The first issue of the first failure counted since every earlier one was read: its path, when it has one, then its message. */
   readonly issue: string
-  /** How many Results are unread. */
+  /** How many Results are unread, without the last tick's. */
   readonly count: number
 }
 

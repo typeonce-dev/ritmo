@@ -147,13 +147,17 @@ describe("a rejected raw write whose Result nobody read", () => {
         }
       })
       const keep = Game.Schedule(Keep)
-      for (let frame = 0; frame < 4; frame++) runtime.tick(keep)
-      // The fourth run's three are still in local, and unread: that is what the lint lists.
+      for (let frame = 0; frame < 4; frame++) {
+        runtime.tick(keep)
+        // The run's three are in local, unread until the next run: a Result of the last tick is not listed yet.
+        expect(unreadLints(runtime)).toEqual([])
+      }
+      runtime.debug.checkIgnoredFailures()
+      expect(unreadLints(runtime)).toEqual([])
+      expect(seen).toEqual(new Array(9).fill(false))
+      // The system stops running with three still in local: a tick later, nothing has read them.
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
-      runtime.tick(keep)
-      runtime.tick(Game.Schedule(Game.System("Unread/KeepNoMore", {}, () => {})))
-      expect(times(runtime)).toEqual(["3 times"])
-      expect(seen).toEqual(new Array(12).fill(false))
     })
 
     it("collected over three ticks and read by the test afterwards", () => {
@@ -212,7 +216,11 @@ describe("a rejected raw write whose Result nobody read", () => {
     it("one warning per system and component or resource, with a count, what was not written, and the first issue", () => {
       const runtime = makeDebug()
       runtime.tick(Game.Schedule(rejecting("Unread/Raw", () => {})))
-      // Listed as soon as it is unread: there is no deadline to wait for.
+      // Not yet: the code that holds a Result of the last tick can still read it in the next one.
+      expect(unreadLints(runtime)).toEqual([])
+      runtime.debug.checkIgnoredFailures()
+      expect(unreadLints(runtime)).toEqual([])
+      runtime.tick(idle)
       const lints = unreadLints(runtime)
       expect(lints.map(({ severity, code, subject }) => ({ severity, code, subject }))).toEqual(
         new Array(4).fill({ severity: "warning", code: "schema-failure-unread", subject: "Unread/Raw" })
@@ -236,7 +244,9 @@ describe("a rejected raw write whose Result nobody read", () => {
       const runtime = makeDebug()
       const drops = Game.Schedule(rejecting("Unread/Always", () => {}))
       for (let frame = 0; frame < 500; frame++) runtime.tick(drops)
-      runtime.debug.checkIgnoredFailures()
+      // All but the last tick's.
+      expect(times(runtime)).toEqual(["1497 times", "2994 times", "2994 times", "998 times"])
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["1500 times", "3000 times", "3000 times", "1000 times"])
     })
 
@@ -251,6 +261,7 @@ describe("a rejected raw write whose Result nobody read", () => {
         }
       })
       runtime.tick(Game.Schedule(Raw))
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times", "3 times"])
     })
 
@@ -265,6 +276,7 @@ describe("a rejected raw write whose Result nobody read", () => {
         }
       })
       runtime.tick(Game.Schedule(Mixed))
+      runtime.tick(idle)
       expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
         expect.stringMatching(/rejects \(2 times\).*first issue: Too small: expected number to be >=0$/)
       ])
@@ -283,6 +295,7 @@ describe("a rejected raw write whose Result nobody read", () => {
         const runtime = makeDebug()
         const seen: Array<unknown> = []
         runtime.tick(Game.Schedule(rejecting("Unread/In", (result) => { seen.push(look(result)) })))
+        runtime.tick(idle)
         expect(seen.length).toBe(17)
         expect(times(runtime)).toEqual(["3 times", "6 times", "6 times", "2 times"])
       }
@@ -411,9 +424,8 @@ describe("a rejected raw write whose Result nobody read", () => {
         Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
       )
       expect(runtime.tick(Game.Schedule(Before, ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
-      // Unread/Leaving committed, then the phase undid it.
-      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/BeforePhase"])
       runtime.tick(idle)
+      // Unread/Leaving committed, then the phase undid it.
       expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/BeforePhase"])
     })
 
@@ -435,6 +447,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       const drops = Game.Schedule(Drops)
 
       runtime.tick(drops)
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
 
       // A restore replaces the world they were made in, and every local that could still hold one.
@@ -444,11 +457,13 @@ describe("a rejected raw write whose Result nobody read", () => {
       expect(runtime.restore(saved.value).ok).toBe(true)
       expect(unreadLints(runtime)).toEqual([])
       runtime.tick(drops)
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
 
-      // A rewind undoes the tick, and the one run in its place counts.
+      // A rewind undoes the ticks after the mark, and the ones run in their place count.
       const mark = runtime.checkpoint(drops)
       runtime.tick(drops)
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["6 times"])
       expect(runtime.rewind(mark).ok).toBe(true)
       expect(unreadLints(runtime)).toEqual([])
@@ -475,6 +490,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       if (!saved.ok) throw new Error("the world was not saved")
       expect(runtime.restore(saved.value).ok).toBe(true)
       runtime.tick(keeps)
+      runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
       for (const result of kept.slice(0, 3)) expect(result.ok).toBe(false)
       expect(times(runtime)).toEqual(["3 times"])

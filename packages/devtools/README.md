@@ -260,9 +260,10 @@ f181 update  Game/ApplyDamage  write e12 Game/Health 70 -> 40
 The report also starts with the static lints from `describe()`. One of them comes from
 what the session ran, not from the schedule: `schema-failure-unread`
 counts the rejected `setRaw` and `updateRaw` calls whose `Result` nothing
-has read when the report is made. Reading `ok` (or `error`) is what counts,
-at any time: `const written = queries.x.setRaw(...)` and
-`if (!written.ok) return written` stay silent.
+has read when the report is made (the last frame's are not listed yet).
+Reading `ok` (or `error`) is what counts, at any time:
+`const written = queries.x.setRaw(...)` and `if (!written.ok) return written`
+stay silent.
 
 ## Lint from the command line
 

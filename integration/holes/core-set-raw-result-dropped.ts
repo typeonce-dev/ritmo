@@ -25,8 +25,8 @@ export const lintTarget = () => {
   const made = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } })
   if (!made.ok) throw new Error(JSON.stringify(made.error))
   const runtime = made.value
-  // The lint is about what ran: the failed Result of the tick, which nothing read.
-  for (const schedule of [setup, update]) {
+  // The lint is about what ran: a failed Result is listed once a later tick has ended and nothing has read it.
+  for (const schedule of [setup, update, update]) {
     const ticked = runtime.tick(schedule)
     if (!ticked.ok) throw new Error(JSON.stringify(ticked.error))
   }

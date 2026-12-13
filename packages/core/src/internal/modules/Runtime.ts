@@ -903,11 +903,17 @@ interface UnreadFailures {
   /** The error of the first failure counted since the count was last zero. */
   first: unknown
   count: number
+  /** The last frame a failure was made in and how many of that frame's are unread, then the same for the frame with failures before it: `describe()` leaves out the ones too recent to list. */
+  frame: number
+  inFrame: number
+  earlierFrame: number
+  inEarlierFrame: number
 }
 
 /** One rejected raw write a debug runtime handed out: `settled` once it left its count (read, or its run rolled back). */
 interface WatchedWrite {
   settled: boolean
+  readonly frame: number
   readonly counted: UnreadFailures
 }
 
@@ -951,9 +957,10 @@ const makeValidatedRuntime = <
    * resource for the `schema-failure-unread` lint. `watchWrite` hands the
    * caller a copy of the failure whose `ok` and `error` getters take it out of
    * the count the first time either runs, so `describe()` lists what is unread
-   * when it is called, and a Result read late leaves the lint. One entry per
-   * system and subject, however long the session is. A release runtime has no
-   * watcher and hands out each failure as it is made.
+   * when it is called (and older than the last frame), and a Result read late
+   * leaves the lint. One entry per system and subject, however long the
+   * session is. A release runtime has no watcher and hands out each failure
+   * as it is made.
    */
   const unreadSchemaFailures = new Map<string, UnreadFailures>()
   /**
@@ -968,7 +975,10 @@ const makeValidatedRuntime = <
   const settleWrite = (write: WatchedWrite): void => {
     if (write.settled) return
     write.settled = true
-    write.counted.count -= 1
+    const counted = write.counted
+    counted.count -= 1
+    if (write.frame === counted.frame) counted.inFrame -= 1
+    else if (write.frame === counted.earlierFrame) counted.inEarlierFrame -= 1
   }
   const dropUndecidedWrites = (from: number): void => {
     for (let index = from; index < undecidedWrites.length; index++) settleWrite(undecidedWrites[index]!)
@@ -979,14 +989,21 @@ const makeValidatedRuntime = <
     const key = `${runningSystem}/${subject}`
     let counted = unreadSchemaFailures.get(key)
     if (counted === undefined) {
-      counted = { system: runningSystem, subject, first: error, count: 0 }
+      counted = { system: runningSystem, subject, first: error, count: 0, frame: frameCount, inFrame: 0, earlierFrame: -1, inEarlierFrame: 0 }
       unreadSchemaFailures.set(key, counted)
     } else if (counted.count === 0) {
       // Every earlier failure was read: this one is the first unread.
       counted.first = error
     }
+    if (counted.frame !== frameCount) {
+      counted.earlierFrame = counted.frame
+      counted.inEarlierFrame = counted.inFrame
+      counted.frame = frameCount
+      counted.inFrame = 0
+    }
     counted.count += 1
-    const write: WatchedWrite = { settled: false, counted }
+    counted.inFrame += 1
+    const write: WatchedWrite = { settled: false, frame: frameCount, counted }
     undecidedWrites.push(write)
     // Own enumerable `ok` and `error`, as the plain failure has: a spread, `JSON.stringify`, `structuredClone`, and `toEqual` see the same value, and each reads both.
     const watched = {
@@ -1008,11 +1025,17 @@ const makeValidatedRuntime = <
     undecidedWrites.length = 0
     unreadSchemaFailures.clear()
   }
+  /**
+   * The unread failures old enough to list: those made before the last frame
+   * that ended. A Result of the last frame can still be read by the code that
+   * holds it (a system that kept it in `local` reads it in its next run).
+   */
   const unreadSchemaFailuresNow = (): Array<Debug.UnreadSchemaFailure> => {
+    const ended = inTick || frameOpen ? frameCount - 1 : frameCount
     const unread: Array<Debug.UnreadSchemaFailure> = []
-    for (const { system, subject, first, count } of unreadSchemaFailures.values()) {
-      if (count === 0) continue
-      unread.push({ system, subject, issue: firstIssueLine(first), count })
+    for (const { system, subject, first, count, frame, inFrame, earlierFrame, inEarlierFrame } of unreadSchemaFailures.values()) {
+      const listed = count - (frame >= ended ? inFrame : 0) - (earlierFrame >= ended ? inEarlierFrame : 0)
+      if (listed > 0) unread.push({ system, subject, issue: firstIssueLine(first), count: listed })
     }
     return unread
   }
