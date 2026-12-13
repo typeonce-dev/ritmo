@@ -1519,10 +1519,8 @@ export const makeWorld = <S extends Schema.Any>(
   /** The length a generic column had when the transaction saved it, by its index in `dirtyCols`, and that transaction. */
   const savedLengths: Array<number> = []
   const savedLengthTx: Array<number> = []
-  /** The transaction a run began as, and the structure the world had then (see `watchTransaction`). */
-  let watchedTransaction = -1
+  /** The structure the world had when the running system's transaction began (see `watchTransaction`). */
   let watchedStructEpoch = -1
-  let watchedTimeline = -1
 
   /**
    * `saveChunkColumn`, for a generic (array) column a system is about to be handed: a debug runtime also notes how
@@ -1540,9 +1538,7 @@ export const makeWorld = <S extends Schema.Any>(
 
   /** Notes the world a system's run starts from, right after its transaction began (debug runtimes only). */
   const watchTransaction = (): void => {
-    watchedTransaction = transaction
     watchedStructEpoch = structEpoch
-    watchedTimeline = timeline
   }
 
   /**
@@ -1559,10 +1555,10 @@ export const makeWorld = <S extends Schema.Any>(
    *
    * Both rest on the chunk having the rows, and the column the storage, it had when the column was saved. A run
    * makes no structural change (commands apply between runs, and `restore` and `rewind` are refused during a
-   * tick), and this function still checks nothing when the world's structure moved since `watchTransaction`.
-   * Behind that, a column is skipped when its chunk is no longer live, when its copy is not as long as its
-   * storage, or when its array was shorter than its rows when it was saved: each would be a report about a row
-   * the system did not assign.
+   * tick), and this function still checks nothing when the world's structure moved since `watchTransaction`:
+   * a despawn or a move leaves a stale value past the rows, and a spawn makes a row of what was past them.
+   * An array column whose length this transaction did not note (`saveGenericColumn`) is not checked either:
+   * the length an older transaction left at its place says nothing about this run.
    *
    * Not seen: a row past `count` assigned the value it already held; an index at or past a `Float64Array`'s
    * capacity, or one that is not a whole number, which a typed array drops; and a negative or fractional index
@@ -1574,7 +1570,7 @@ export const makeWorld = <S extends Schema.Any>(
     // A staged copy answers for itself: writing it back touches the rows of its entities only.
     for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.reportPastCount(watch)
     if (dirtyColCount === 0) return
-    if (watchedTransaction !== transaction || watchedStructEpoch !== structEpoch || watchedTimeline !== timeline) return
+    if (watchedStructEpoch !== structEpoch) return
     const tx = transaction
     for (let d = 0; d < dirtyColCount; d++) {
       const chunk = dirtyChunks[d]!
@@ -1582,11 +1578,10 @@ export const makeWorld = <S extends Schema.Any>(
       const col = chunk.cols[c]!
       const rows = chunk.len
       const arch = chunk.arch
-      if (!chunk.live || chunk.colSavedIn[c] !== tx) continue
       if (arch.colRepr[c] === REPR_F64) {
-        const before = chunk.before[c]
+        // The copy `saveF64Column` made of the whole storage when this transaction first wrote the column.
+        const before = chunk.before[c] as Float64Array
         const end = col.length
-        if (!(before instanceof Float64Array) || before.length !== end) continue
         const after = col as Float64Array
         let written = 0
         let first = -1
@@ -1604,7 +1599,7 @@ export const makeWorld = <S extends Schema.Any>(
         if (savedLengthTx[d] !== tx) continue
         const from = savedLengths[d]!
         const end = col.length
-        if (end <= from || from < rows) continue
+        if (end <= from) continue
         let written = 0
         let first = -1
         for (let i = from; i < end; i++) {

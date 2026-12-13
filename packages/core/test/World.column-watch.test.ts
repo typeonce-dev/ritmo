@@ -148,6 +148,18 @@ describe("a world with a column watch", () => {
     expect(seen.map((entry) => [entry.index, entry.rows, entry.written])).toEqual([[6, 5, 1], [7, 5, 1]])
   })
 
+  it("does not check an array column a run saved without noting its length", () => {
+    // `saveChunkColumn` is the save a release runtime uses. A caller that used it in a debug runtime would leave the
+    // length an older transaction noted at the column's place, here the 5 rows of before the first run's stray write.
+    const { world, run, seen, ids } = make(true)
+    run((batches) => { for (const { count, note } of batches) note[count + 1] = { hits: 9 } })
+    expect(seen.map((entry) => [entry.component, entry.index])).toEqual([["ColumnWatch/Note", 6]])
+    const chunk = world.chunkOf(ids[0]!)!
+    const noteColumn = chunk.arch.compStartCol[world.ordinalOf(Note)]!
+    run(() => { world.saveChunkColumn(chunk, noteColumn) })
+    expect(seen).toHaveLength(1)
+  })
+
   describe("checks nothing when the structure of the world moved during the run", () => {
     const changes: ReadonlyArray<readonly [string, (made: ReturnType<typeof make>) => void]> = [
       ["a spawn into the chunk", ({ spawn }) => { spawn(50) }],
