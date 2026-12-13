@@ -26,6 +26,28 @@ const partsOf = (literal: ESTree.ObjectExpression): ReadonlyArray<Part> =>
     return isTag(property) ? [{ tag: property }] : []
   })
 
+const exits = new Set(["BreakStatement", "ReturnStatement", "ThrowStatement", "ContinueStatement"])
+
+/**
+ * Whether what follows `statement` never runs after it: it is a `break`,
+ * `return`, `throw`, or `continue`, a block that ends with one, or an `if`
+ * whose two branches both do.
+ */
+const leaves = (statement: ESTree.Node | null | undefined): boolean => {
+  if (statement === undefined || statement === null) return false
+  if (statement.type === "BlockStatement") return leaves(statement.body.at(-1))
+  if (statement.type === "IfStatement") return leaves(statement.consequent) && leaves(statement.alternate)
+  return exits.has(statement.type)
+}
+
+/** The statements `node` is one of, when it is in a list of them: a block, a `case`, the file. */
+const siblingsOf = (node: ESTree.Node): ReadonlyArray<ESTree.Node> | undefined => {
+  const parent = node.parent
+  if (parent === null) return undefined
+  if (parent.type === "BlockStatement" || parent.type === "Program") return parent.body
+  return parent.type === "SwitchCase" ? parent.consequent : undefined
+}
+
 /** The function (or the program) `node` is in. */
 const functionOf = (node: ESTree.Node): ESTree.Node | undefined => {
   let current = node.parent
@@ -131,35 +153,108 @@ export default defineRule({
       return init !== undefined && init !== null && (isMachineRead(unwrap(init)) || isStateSlotRead(unwrap(init)))
     }
 
+    /** The value a `const` was declared with, when `node` names one declared alone: `tag` in `const tag = body._tag`. */
+    const constInit = (node: ESTree.Node): ESTree.Node | undefined => {
+      const found = declaratorOf(node)
+      if (found === undefined || found.declarator.id !== found.name || found.declarator.parent.type !== "VariableDeclaration") return undefined
+      return found.declarator.parent.kind === "const" ? found.declarator.init ?? undefined : undefined
+    }
+
     /**
-     * Whether the code around `at` has tested that `value` is in state `tag`:
-     * `if (value._tag === "air")`, or `case "air":` of `switch (value._tag)`.
-     * Writing that tag again over a spread of it changes fields of one state.
+     * What the code around `at` shows of the state `value` is in, for a
+     * `_tag` written as `tag` over a spread of it:
+     *
+     * - `"same"`: it is in state `tag` (`if (value._tag === "air")`,
+     *   `case "air":`, after `if (value._tag !== "air") return`). Writing
+     *   that tag again changes fields of one state.
+     * - `"other"`: it is in another state, or may be (`if (value._tag === "ground")`,
+     *   `if (value._tag !== "air")`, a `case` reached from the one before
+     *   it), or nothing was tested at all.
+     * - `"unknown"`: the code ruled other states out and `tag` is not one of
+     *   them (`if (value._tag === "ground") return value`, then
+     *   `{ ...value, _tag: "air" }`). Whether `tag` is the only state left is
+     *   in the type, which the rule does not see.
      */
-    const isKnownAs = (value: ESTree.Node, tag: string, at: ESTree.Node): boolean => {
+    const stateOf = (value: ESTree.Node, tag: string, at: ESTree.Node): "same" | "other" | "unknown" => {
       const name = text(unwrap(value))
+      /** Whether `raw` reads the value's tag: `value._tag`, or a `const` taken from it (`const tag = value._tag`, `const { _tag } = value`). */
       const isItsTag = (raw: ESTree.Node): boolean => {
         const read = unwrap(raw)
-        return read.type === "MemberExpression" && propertyName(read) === "_tag" && text(unwrap(read.object)) === name
+        if (read.type === "MemberExpression") return propertyName(read) === "_tag" && text(unwrap(read.object)) === name
+        if (read.type !== "Identifier") return false
+        const init = constInit(read)
+        if (init !== undefined) return isItsTag(init)
+        const found = declaratorOf(read)
+        const property = found?.name.parent
+        return property?.type === "Property" && propertyKey(property) === "_tag" && property.parent.type === "ObjectPattern" &&
+          property.parent.parent.type === "VariableDeclarator" && property.parent.parent.init !== null && text(unwrap(property.parent.parent.init)) === name
       }
-      const says = (raw: ESTree.Node): boolean => {
+      /** The states a test leaves the value in: one of `oneOf` when it names them, and none of `not`. */
+      interface Known { readonly oneOf: ReadonlySet<string> | undefined; readonly not: ReadonlySet<string> }
+      const nothing: Known = { oneOf: undefined, not: new Set() }
+      const both = (a: Known, b: Known): Known => ({
+        oneOf: a.oneOf === undefined ? b.oneOf : b.oneOf === undefined ? a.oneOf : new Set([...a.oneOf].filter((state) => b.oneOf?.has(state))),
+        not: new Set([...a.not, ...b.not])
+      })
+      const either = (a: Known, b: Known): Known => ({
+        oneOf: a.oneOf === undefined || b.oneOf === undefined ? undefined : new Set([...a.oneOf, ...b.oneOf]),
+        not: new Set([...a.not].filter((state) => b.not.has(state)))
+      })
+      /** What a test says of the value when it is `true`, and when it is not. */
+      const read = (raw: ESTree.Node, truth: boolean): Known => {
         const test = unwrap(raw)
-        if (test.type === "LogicalExpression") return test.operator === "&&" && (says(test.left) || says(test.right))
-        if (test.type !== "BinaryExpression" || (test.operator !== "===" && test.operator !== "==")) return false
-        return (isItsTag(test.left) && stringValue(unwrap(test.right)) === tag) || (isItsTag(test.right) && stringValue(unwrap(test.left)) === tag)
+        if (test.type === "UnaryExpression" && test.operator === "!") return read(test.argument, !truth)
+        if (test.type === "LogicalExpression" && (test.operator === "&&" || test.operator === "||")) {
+          const join = (test.operator === "&&") === truth ? both : either
+          return join(read(test.left, truth), read(test.right, truth))
+        }
+        if (test.type === "BinaryExpression" && ["===", "==", "!==", "!="].includes(test.operator)) {
+          const state = isItsTag(test.left) ? stringValue(unwrap(test.right)) : isItsTag(test.right) ? stringValue(unwrap(test.left)) : undefined
+          if (state === undefined) return nothing
+          const equal = (test.operator === "===" || test.operator === "==") === truth
+          return equal ? { oneOf: new Set([state]), not: new Set() } : { oneOf: undefined, not: new Set([state]) }
+        }
+        // `isAir(value)`: a guard named for the state it tests.
+        if (test.type === "CallExpression" && test.arguments.some((argument) => text(unwrap(argument)) === name)) {
+          const callee = unwrap(test.callee)
+          const guard = callee.type === "Identifier" ? callee.name : callee.type === "MemberExpression" ? propertyName(callee) : undefined
+          if (guard?.toLowerCase().includes(tag.toLowerCase())) return truth ? { oneOf: new Set([tag]), not: new Set() } : { oneOf: undefined, not: new Set([tag]) }
+        }
+        return nothing
       }
+      let known = nothing
       for (let current = at, parent = at.parent; parent !== null; current = parent, parent = parent.parent) {
-        if ((parent.type === "IfStatement" || parent.type === "ConditionalExpression") && parent.consequent === current && says(parent.test)) return true
-        if (parent.type === "LogicalExpression" && parent.operator === "&&" && parent.right === current && says(parent.left)) return true
-        if (parent.type !== "SwitchCase" || parent.test === null || stringValue(unwrap(parent.test)) !== tag) continue
+        // `if (value._tag !== "air") return` before it, in the same block or one around it.
+        for (const statement of siblingsOf(current) ?? []) {
+          if (statement.range[1] <= current.range[0] && statement.type === "IfStatement" && leaves(statement.consequent)) known = both(known, read(statement.test, false))
+        }
+        if (parent.type === "IfStatement" || parent.type === "ConditionalExpression") {
+          if (parent.consequent === current) known = both(known, read(parent.test, true))
+          if (parent.alternate === current) known = both(known, read(parent.test, false))
+        }
+        if ((parent.type === "WhileStatement" || parent.type === "ForStatement") && parent.body === current && parent.test !== null) known = both(known, read(parent.test, true))
+        if (parent.type === "LogicalExpression" && parent.right === current && parent.operator !== "??") known = both(known, read(parent.left, parent.operator === "&&"))
+        if (parent.type !== "SwitchCase") continue
         const all = parent.parent
         if (all.type !== "SwitchStatement" || !isItsTag(all.discriminant)) continue
-        // The case before it must not run on into this one.
-        const before = all.cases[all.cases.indexOf(parent) - 1]
-        const last = before?.consequent.at(-1)?.type
-        if (before === undefined || last === "BreakStatement" || last === "ReturnStatement" || last === "ThrowStatement" || last === "ContinueStatement") return true
+        // The cases that run on into this one: the value is in the state of any of them.
+        const reached: Array<ESTree.SwitchCase> = [parent]
+        for (let index = all.cases.indexOf(parent) - 1; index >= 0; index--) {
+          const before = all.cases[index]
+          if (before === undefined || leaves(before.consequent.at(-1))) break
+          reached.unshift(before)
+        }
+        const states = reached.map((one) => (one.test === null ? undefined : stringValue(unwrap(one.test))))
+        if (reached.some((one) => one.test === null)) {
+          // `default:` is every state no `case` names.
+          const named = all.cases.flatMap((one) => (one.test === null ? [] : [stringValue(unwrap(one.test))]))
+          if (reached.length === 1 && named.every((state) => state !== undefined)) known = both(known, { oneOf: undefined, not: new Set(named.flatMap((state) => (state === undefined ? [] : [state]))) })
+        } else if (states.every((state) => state !== undefined)) {
+          known = both(known, { oneOf: new Set(states.flatMap((state) => (state === undefined ? [] : [state]))), not: new Set() })
+        }
       }
-      return false
+      if (known.oneOf !== undefined) return known.oneOf.size === 1 && known.oneOf.has(tag) ? "same" : "other"
+      return known.not.has(tag) || known.not.size === 0 ? "other" : "unknown"
     }
 
     const check = (parts: ReadonlyArray<Part>): void => {
@@ -174,9 +269,10 @@ export default defineRule({
         // `{ ...value, _tag: value._tag }` keeps the state it spreads.
         const tag = unwrap(part.tag.value)
         if (tag.type === "MemberExpression" && propertyName(tag) === "_tag" && text(unwrap(tag.object)) === text(unwrap(state.node))) continue
-        // `if (air._tag === "air") next = { ...air, _tag: "air", vy }` writes the tag it already has.
+        // `if (air._tag === "air") next = { ...air, _tag: "air", vy }` writes the tag it already has; after
+        // `if (body._tag === "ground") return`, `{ ...body, _tag: "air" }` may do the same, which only the type knows.
         const written = stringValue(tag)
-        if (written !== undefined && isKnownAs(state.node, written, part.tag)) continue
+        if (written !== undefined && stateOf(state.node, written, part.tag) !== "other") continue
         context.report({ node: part.tag, messageId: "spread", data: { spread: text(state.node) } })
       }
     }

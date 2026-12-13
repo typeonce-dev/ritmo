@@ -1,15 +1,15 @@
 import { defineRule } from "@oxlint/plugins"
 import type { ESTree, Variable } from "@oxlint/plugins"
 
-import { docsUrl, propertyName } from "../internal/ast.ts"
-import { batchesOf } from "../internal/batches.ts"
+import { docsUrl, globalPath, propertyName } from "../internal/ast.ts"
+import { batchesOf, numberOf } from "../internal/batches.ts"
 import type { Batch, IndexLoop } from "../internal/batches.ts"
-import { inside, unwrap } from "../internal/system.ts"
+import { inside, isFunction, unwrap } from "../internal/system.ts"
 
 /** Methods of a batch column that take a row first (an entity state's slot, and `at`). */
 const rowMethods = new Set(["get", "set", "setRaw", "transition", "update", "at"])
 const comparisons = new Set(["<", "<=", ">", ">=", "===", "!==", "==", "!="])
-const identities = new Set(["===", "!==", "==", "!="])
+const arithmetic = new Set(["+", "-", "*", "/", "%", "**", "|", "&", "^", "<<", ">>", ">>>"])
 
 /** A column read or written at a loop's index: `col[i]`, `slot.transition(i, ...)`. */
 interface Access {
@@ -96,8 +96,64 @@ export default defineRule({
     /** Loops whose index a batch's `count` bounds. */
     const loops: Array<IndexLoop & { readonly count: NonNullable<IndexLoop["count"]> }> = []
     const exits: Array<ESTree.Node> = []
-    /** Pairs of batches the code compares (`a === b`): they may be one batch. */
-    const compared: Array<readonly [ESTree.Node, ESTree.Node]> = []
+    /** Every comparison of the file, as its two sides: `a === b`, `ka < kb`, `Object.is(a, b)`. */
+    const compared: Array<{ readonly node: ESTree.Node; readonly left: ESTree.Node; readonly right: ESTree.Node }> = []
+
+    /** The parts of `raw` that arithmetic joins: `i` and `1` of `i + 1`. */
+    const terms = (raw: ESTree.Node, found: Array<ESTree.Node> = []): Array<ESTree.Node> => {
+      const node = unwrap(raw)
+      if (node.type === "BinaryExpression" && arithmetic.has(node.operator)) {
+        terms(node.left, found)
+        terms(node.right, found)
+      } else if (node.type === "UnaryExpression") terms(node.argument, found)
+      else found.push(node)
+      return found
+    }
+
+    /**
+     * The batches one side of a comparison speaks of, by `id`: the batch
+     * itself (`a`), a member of it (`a.count`, `a.entities`, `a.position.x`),
+     * or its place among the batches (`ka` of `[ka, a]`), alone or in
+     * arithmetic. A fixed row of a column (`a.entities[0]`) names its batch
+     * too; a value read from a row of a loop (`a.hp[i]`) is of an entity, not
+     * of the batch.
+     */
+    const batchesIn = (side: ESTree.Node): ReadonlyArray<ESTree.Node> =>
+      terms(side).flatMap((term) => {
+        // `a.entities[0]`: a fixed row names its batch, as `a.entities` does.
+        const fixed = term.type === "MemberExpression" && term.computed && numberOf(term.property) !== undefined
+        const role = resolve(fixed ? term.object : term)
+        if (role === undefined) return []
+        if (role.role === "batch") return [role.id]
+        if (role.role === "batchIndex") return [role.of]
+        return role.role === "count" || role.role === "column" || role.role === "columnLength" ? [role.batch.id] : []
+      })
+
+    /** The outermost function around `node`, or the file. */
+    const outermost = (node: ESTree.Node): ESTree.Node => {
+      let found = node
+      for (let current: ESTree.Node | null = node; current !== null; current = current.parent) {
+        if (isFunction(current) || current.type === "Program") found = current
+      }
+      return found
+    }
+
+    /**
+     * Whether the code around `at` compares the two batches, their members,
+     * or their places among the batches (`a === b`, `ka !== kb`,
+     * `a.entities !== b.entities`, `b.count > a.count`, `Object.is(a, b)`):
+     * it knows something of how they relate that the rule does not, such as
+     * that they are one batch, or that one has no more rows than the other.
+     */
+    const relates = (one: ESTree.Node, other: ESTree.Node, at: ESTree.Node): boolean => {
+      const scope = outermost(at)
+      return compared.some(({ node, left, right }) => {
+        if (!inside(node, scope)) return false
+        const a = batchesIn(left)
+        const b = batchesIn(right)
+        return (a.includes(one) && b.includes(other)) || (a.includes(other) && b.includes(one))
+      })
+    }
 
     /** The column access `identifier` is the row of: `col[i]`, `slot.transition(i, ...)`. */
     const accessOf = (identifier: ESTree.Node): Access | undefined => {
@@ -120,6 +176,16 @@ export default defineRule({
       if (node.type !== "BinaryExpression" || !comparisons.has(node.operator)) return false
       return [node.left, node.right].some((side) => variableOf(unwrap(side)) === index)
     }
+
+    /**
+     * Whether the loop's body compares the index with anything, anywhere
+     * (`i === count`, `i + 1 < count`, `i !== last`): a pass that treats one
+     * index apart, as a loop to `count` does for its sentinel pass. What the
+     * comparison guards is not followed.
+     */
+    const comparesIndex = (loop: IndexLoop): boolean =>
+      compared.some(({ node, left, right }) =>
+        inside(node, loop.statement.body) && [left, right].some((side) => terms(side).some((term) => variableOf(term) === loop.variable)))
 
     /** Whether the code checks the index before it gets to `node`: in a condition around it, or one that leaves the pass earlier. */
     const isGuarded = (node: ESTree.Node, loop: IndexLoop): boolean => {
@@ -155,10 +221,12 @@ export default defineRule({
         exits.push(node)
       },
       BinaryExpression(node) {
-        if (!identities.has(node.operator) || node.left.type !== "Identifier" || node.right.type !== "Identifier") return
-        const left = resolve(node.left)
-        const right = resolve(node.right)
-        if (left?.role === "batch" && right?.role === "batch") compared.push([left.id, right.id])
+        if (comparisons.has(node.operator)) compared.push({ node, left: node.left, right: node.right })
+      },
+      CallExpression(node) {
+        const [left, right] = node.arguments
+        if (left === undefined || right === undefined || node.arguments.length !== 2 || left.type === "SpreadElement" || right.type === "SpreadElement") return
+        if (node.callee.type === "MemberExpression" && propertyName(node.callee) === "is" && globalPath(context, node.callee) === "Object.is") compared.push({ node, left, right })
       },
       "Program:exit"() {
         for (const loop of loops) {
@@ -172,7 +240,7 @@ export default defineRule({
           })
 
           // The index gets to `count` itself: `i <= count`, or `i = count` counting down.
-          if (count.whole && (loop.direction === "down" || loop.operator === "<=")) {
+          if (count.whole && (loop.direction === "down" || loop.operator === "<=") && !comparesIndex(loop)) {
             const past = accesses.find((access) =>
               access.batch.id === count.batch.id && onEveryPass(access.node, body) &&
               !exits.some((exit) => inside(exit, body) && exit.range[0] < access.node.range[0]))
@@ -191,7 +259,7 @@ export default defineRule({
             // `batches[k]` is a batch of its own each time it is written: which one is not known.
             if (other.id === count.batch.id || other.picked || count.batch.picked) continue
             if (!loops.some((around) => around !== loop && around.count.batch.id === other.id && inside(access.node, around.statement.body))) continue
-            if (compared.some(([a, b]) => (a === other.id && b === count.batch.id) || (a === count.batch.id && b === other.id))) continue
+            if (relates(other.id, count.batch.id, access.node)) continue
             if (isGuarded(access.node, loop)) continue
             context.report({ node: access.node, messageId: "otherBatch", data: { access: text(access.node), index: loop.name, count: text(count.node) } })
           }

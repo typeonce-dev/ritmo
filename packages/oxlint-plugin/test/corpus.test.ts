@@ -10,6 +10,13 @@
  * The corpus is every tracked `.ts`, `.tsx`, and `.mts` file, the code fences
  * of every tracked `.md` and `.mdx` file, and the fences of JSDoc comments.
  * `oxlint` itself runs the plugin, as a game runs it.
+ *
+ * The repository alone reads the number of batches five times, so
+ * `corpus/correct` adds game systems that are right and that each rule once
+ * reported, or could: they compile against `@typeonce/ritmo` with the rest of
+ * the tests, the rules must report nothing in them, and the analysis must
+ * have seen what they hold. A correct shape a rule is found to report goes
+ * there with the fix.
  */
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -36,10 +43,11 @@ const rules = [
  * `no-infinity-in-simulation-data` also reads object and array literals,
  * which tests fill with `NaN` on purpose (about fifty times) to see a schema
  * reject it. That check is older than batches and is not what this file
- * guards: only its reports of a write to a column count here.
+ * guards: only its reports of a write to a column count here, a literal
+ * written to one included (`position[i] = { x: NaN }`).
  */
 const isCounted = (rule: string, message: string): boolean =>
-  rule !== "no-infinity-in-simulation-data" || /^`[^`]*\]\s*=[^=>]/.test(message)
+  rule !== "no-infinity-in-simulation-data" || message.includes("writes Infinity or NaN to a component")
 
 interface Allowed {
   readonly rule: (typeof rules)[number]
@@ -55,7 +63,7 @@ const readme = "packages/oxlint-plugin/README.md"
 const allowed: ReadonlyArray<Allowed> = [
   // The README's own examples of what each rule reports.
   { rule: "no-batch-count-as-entity-count", file: readme, line: "resources.alive.set(queries.enemies.each().length)          // reported", why: "The rule's example: a number of batches stored as a number of enemies." },
-  { rule: "no-batch-count-as-entity-count", file: readme, line: "if (queries.enemies.each().length >= 3) spawnBoss()         // reported", why: "The rule's example: a number of batches compared with a number of enemies." },
+  { rule: "no-batch-count-as-entity-count", file: readme, line: "if (queries.enemies.each().length >= limit) spawnBoss()     // reported", why: "The rule's example: a number of batches compared with a number of enemies." },
   { rule: "no-batch-count-as-entity-count", file: readme, line: "const perEnemy = budget / batches.length                    // reported", why: "The rule's example: a share per enemy divided by the number of batches." },
   { rule: "no-row-index-past-count", file: readme, line: "for (let i = 0; i <= count; i++) hp[i] = 0                // reported: `i === count` is past the batch", why: "The rule's example: a loop that reaches row `count`." },
   { rule: "no-row-index-past-count", file: readme, line: "for (let i = count; i >= 0; i--) hp[i] = 0                // reported: starts past the batch", why: "The rule's example: a loop that starts at row `count`." },
@@ -79,8 +87,10 @@ const allowed: ReadonlyArray<Allowed> = [
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.storage-model.test.ts", line: "keptBatchRead = () => batch.x[0]!", why: "The same closure, kept again by `UseKept` after each check." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.storage.test.ts", line: "batches.push(batch)", why: "Collects the batch of every run to check that the runtime hands the same object out again." },
 
-  // A test that corrupts a column to see the transaction restore it.
-  { rule: "no-infinity-in-simulation-data", file: "packages/core/test/Runtime.data.test.ts", line: "for (let i = 0; i < count; i++) health[i] = NaN", why: "Writes NaN to a column so that the update fails and its chunks are restored." }
+  // Tests that write NaN to a column on purpose: to see the transaction restore it, and to see devtools warn of it.
+  { rule: "no-infinity-in-simulation-data", file: "packages/core/test/Runtime.data.test.ts", line: "for (let i = 0; i < count; i++) health[i] = NaN", why: "Writes NaN to a column so that the update fails and its chunks are restored." },
+  { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Labels.test.ts", line: "for (let i = 0; i < count; i++) position[i] = { x: Number.NaN }", why: "Writes NaN to a component so that the session's `non-finite-value` warning names the entity." },
+  { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Session.test.ts", line: "for (let i = 0; i < count; i++) velocity[i] = { x: 0 / 0 }", why: "Writes NaN to a component to count the session's `non-finite-value` warnings." }
 ]
 
 interface Diagnostic {
@@ -166,7 +176,12 @@ const started = Date.now()
 const diagnostics = run()
 const elapsed = Date.now() - started
 
+/** The fixtures of correct code, written for the rules: `corpus/correct`. */
+const correct = "packages/oxlint-plugin/test/corpus/correct/"
+
 const seen: Record<string, number> = {}
+/** What the analysis recognised in the fixtures of correct code alone. */
+const seenInCorrect: Record<string, number> = {}
 const reports: Array<string> = []
 const unparsedFences = new Set<string>()
 const unparsedSources = new Set<string>()
@@ -184,6 +199,7 @@ for (const diagnostic of diagnostics) {
   }
   if (diagnostic.code === "corpus(seen)") {
     seen[diagnostic.message] = (seen[diagnostic.message] ?? 0) + 1
+    if (file.startsWith(correct)) seenInCorrect[diagnostic.message] = (seenInCorrect[diagnostic.message] ?? 0) + 1
     continue
   }
   const rule = /^ritmo\((.*)\)$/.exec(diagnostic.code)?.[1] ?? diagnostic.code
@@ -192,9 +208,51 @@ for (const diagnostic of diagnostics) {
   reports.push(show(rule, file, (linesOf(file)[line - 1] ?? "").replace(/^\s*\*\s?/, "").trim()))
 }
 
+/** What to do about a report set that is not the list, said where the failure is read. */
+const explain = (): string => {
+  const listed = allowed.map(({ rule, file, line }) => show(rule, file, line))
+  const left = [...listed]
+  const unlisted = reports.filter((report) => {
+    const at = left.indexOf(report)
+    if (at >= 0) left.splice(at, 1)
+    return at < 0
+  })
+  return [
+    "The rules about batches report something this file does not list, or no longer report something it lists.",
+    ...unlisted.map((report) => `  reported, not listed: ${report}`),
+    ...left.map((report) => `  listed, not reported: ${report}`),
+    "For each line reported and not listed, decide which of three it is:",
+    "  1. The code is wrong (a true bug): fix the code.",
+    "  2. The code is wrong on purpose (a test of the mistake, a rule's own example): add it to `allowed` with the reason.",
+    "  3. The code is right (a false positive): the rule is wrong. Tighten the rule, add the shape to its test's `valid` cases",
+    "     and to `test/corpus/correct`, and never add it to `allowed`.",
+    "For a line listed and not reported: the code changed (update or remove the entry), or the rule stopped catching it",
+    "(decide whether that miss is meant)."
+  ].join("\n")
+}
+
 describe("the rules about batches, over the repository's own code", () => {
   it("report exactly the listed lines", () => {
-    expect([...reports].sort()).toEqual(allowed.map(({ rule, file, line }) => show(rule, file, line)).sort())
+    expect([...reports].sort(), explain()).toEqual(allowed.map(({ rule, file, line }) => show(rule, file, line)).sort())
+  })
+
+  it("report nothing in the fixtures of correct code", () => {
+    // Every report is in `reports`, and none of `allowed` is in `corpus/correct`: this names the guarantee by itself.
+    expect(reports.filter((report) => report.includes(` | ${correct}`)), explain()).toEqual([])
+    expect(allowed.filter((entry) => entry.file.startsWith(correct))).toEqual([])
+  })
+
+  it("saw the fixtures of correct code: what each rule judges is there", () => {
+    // Floors under what `corpus/correct` holds today (printed below). `batches-length` is the read
+    // `no-batch-count-as-entity-count` judges; the repository's own code has about five.
+    console.log(`corpus/correct: seen ${JSON.stringify(seenInCorrect)}`)
+    expect(seenInCorrect["batches-length"]).toBeGreaterThanOrEqual(30)
+    expect(seenInCorrect["each"]).toBeGreaterThanOrEqual(40)
+    expect(seenInCorrect["count-loop"]).toBeGreaterThanOrEqual(15)
+    expect(seenInCorrect["loop-to-count"]).toBeGreaterThanOrEqual(1)
+    expect(seenInCorrect["column-write"]).toBeGreaterThanOrEqual(8)
+    expect(seenInCorrect["non-finite"]).toBeGreaterThanOrEqual(7)
+    expect(seenInCorrect["spread-tag"]).toBeGreaterThanOrEqual(5)
   })
 
   it("list every report with its reason", () => {

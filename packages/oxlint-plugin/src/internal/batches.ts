@@ -36,8 +36,11 @@ export type Role =
   /** `batches.entries()`, and one `[index, batch]` of it. */
   | { readonly role: "entries" }
   | { readonly role: "entry"; readonly id: ESTree.Node }
-  /** The index of a batch: a callback's second parameter, or the first of an `entries()` pair. */
-  | { readonly role: "batchIndex" }
+  /**
+   * The index of a batch: a callback's second parameter, or the first of an
+   * `entries()` pair. `of` is the `id` of the batch bound beside it.
+   */
+  | { readonly role: "batchIndex"; readonly of: ESTree.Node }
 
 /** `for (let i = start; i < bound; i++)`, or its twin counting down. */
 export interface IndexLoop {
@@ -63,6 +66,8 @@ export interface Batches {
   readonly variableOf: (node: ESTree.Node) => Variable | undefined
   /** Whether `node` is `queries.x.each()` of a system's context. */
   readonly isEach: (node: ESTree.Node) => boolean
+  /** The name of the query a method is called on: `enemies` for `queries.enemies.each()` and `queries.enemies.count()`, however `queries` was taken apart. */
+  readonly queryOf: (call: ESTree.CallExpression) => string | undefined
   /** What an expression is: the batches, one batch, its count, a column. */
   readonly resolve: (expression: ESTree.Node | null | undefined) => Role | undefined
   /** What a variable holds. Only a `const`, and a parameter nothing assigns, hold one thing. */
@@ -86,6 +91,7 @@ const inactive: Batches = {
   active: false,
   variableOf: () => undefined,
   isEach: () => false,
+  queryOf: () => undefined,
   resolve: () => undefined,
   roleOfVariable: () => undefined,
   loopOf: () => undefined
@@ -96,8 +102,12 @@ const analyses = new WeakMap<ESTree.Program, Batches>()
 /**
  * The file's batches, shared by every rule that asks: which expressions are
  * the batches of `queries.x.each()`, one batch, its `count`, or one of its
- * columns. Every rule about batches reads them from here, so no two of them
- * disagree on what a batch is.
+ * columns. Every rule about batches takes what an `each()` call is from here
+ * (`isEach`), so no two of them disagree on which calls are a query's.
+ * `no-kept-query-values` takes only that: it follows a batch through what
+ * this analysis does not (a `let`, `filter`, `slice`, a returned value), so
+ * it keeps its own tracking from the `each()` call on. The other rules read
+ * the batch, its count, and its columns from here too.
  *
  * A receiver is a query only as `queries.<name>` (or a query destructured
  * from `queries`), where `queries` is a function's parameter, a part of one,
@@ -152,6 +162,12 @@ const analyse = (context: Context): Batches => {
     if (definition.parent?.type !== "VariableDeclaration" || definition.parent.kind !== "const") return false
     const init = definition.node.init
     return init !== null && init !== undefined && fromContext(init, depth + 1)
+  }
+
+  const queryOf = (call: ESTree.CallExpression): string | undefined => {
+    if (call.callee.type !== "MemberExpression") return undefined
+    const path = contextPath(call.callee.object)
+    return path !== undefined && path.length === 2 && path[0] === "queries" && fromContext(call.callee.object) ? path[1] : undefined
   }
 
   const isEach = (raw: ESTree.Node): boolean => {
@@ -216,7 +232,7 @@ const analyse = (context: Context): Batches => {
       if (role.role === "batches") return descend({ role: "batch", id: element, picked: true }, element, binding)
       // `for (const [k, batch] of batches.entries())`
       if (role.role !== "entry") return undefined
-      const part: Role | undefined = index === 0 ? { role: "batchIndex" } : index === 1 ? { role: "batch", id: role.id, picked: false } : undefined
+      const part: Role | undefined = index === 0 ? { role: "batchIndex", of: role.id } : index === 1 ? { role: "batch", id: role.id, picked: false } : undefined
       return descend(part, element, binding)
     }
     return undefined
@@ -251,7 +267,7 @@ const analyse = (context: Context): Batches => {
     const param = fn.params[index]
     if (param === undefined || param.type === "RestElement") return undefined
     if (index === first) return descend({ role: "batch", id: fn, picked: false }, param, definition.name)
-    return index === first + 1 ? descend({ role: "batchIndex" }, param, definition.name) : undefined
+    return index === first + 1 ? descend({ role: "batchIndex", of: fn }, param, definition.name) : undefined
   }
 
   const roleOfVariable = (variable: Variable | null | undefined): Role | undefined => {
@@ -302,5 +318,5 @@ const analyse = (context: Context): Batches => {
     return { statement, variable, name, direction, start, operator: test.operator, bound: test.right, count: countOf(direction, start, test.right) }
   }
 
-  return { active: true, variableOf, isEach, resolve, roleOfVariable, loopOf }
+  return { active: true, variableOf, isEach, queryOf, resolve, roleOfVariable, loopOf }
 }

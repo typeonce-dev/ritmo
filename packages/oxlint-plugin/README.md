@@ -80,7 +80,7 @@ const started = performance.now()
 | [`use-random-for-randomness`](#ritmouse-random-for-randomness) | simulation | `Math.random()`, `crypto` randomness | `Random.draw(resources.rng)` |
 | [`use-ops-for-math`](#ritmouse-ops-for-math) | simulation | `Math.sin`, `Math.hypot`, `a ** b`, `const { sin } = Math`, ... | `Ops` |
 | [`keep-simulation-headless`](#ritmokeep-simulation-headless) | simulation | page globals, host I/O, audio, renderer imports | input and data from the host, drawing and sound in a render schedule |
-| [`no-infinity-in-simulation-data`](#ritmono-infinity-in-simulation-data) | simulation | `Infinity` / `NaN` in object and array literals, or written to a batch's column (`hp[i] = Infinity`) | `null` |
+| [`no-infinity-in-simulation-data`](#ritmono-infinity-in-simulation-data) | simulation | `Infinity` / `NaN` in object and array literals, or written to a batch's column (`hp[i] = Infinity`) | `null`, or a finite sentinel in a number column |
 | [`no-float-timers`](#ritmono-float-timers) | simulation | `timer -= dt`, `cooldown = cooldown - time.dt` | `Clock.deadline` / `Clock.reached` |
 | [`no-brand-cast`](#ritmono-brand-cast) | simulation | `raw as UserId`, `1 as Random.State` | the schema or constructor that brands it |
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
@@ -198,12 +198,15 @@ for (const { count, range } of queries.towers.each()) {
 }
 
 // instead
-range[i] = null                                                  // range: number | null, with a nullable number schema
+range[i] = -1                                                    // a finite sentinel for "no limit" in a number column
+target[i] = { id, distance: null }                               // or null in an object-valued component: distance: number | null
 ```
 
 Catches `Infinity`, `-Infinity`, `NaN`, `Number.POSITIVE_INFINITY` / `NEGATIVE_INFINITY` / `NaN`, `1 / 0`, and `Math.min()` / `Math.max()` of nothing, as a property value of an object literal or an element of an array literal in simulation files, including values built in helpers before they are spawned. In the same places it also catches a call given one of them (`{ dash: make(Infinity) }`; `Math.*` and `Number.*` calls give finite numbers back), a `const` declared as one (`{ max: LIMIT }`), and a search seed stored unchecked (`{ distance: best }` after `let best = Infinity`), which stays Infinity when the search finds nothing; comparing the seed with `Infinity` or passing it to `Number.isFinite` anywhere in the file counts as the check.
 
-The same values are caught when they are written to a row of a column of a query's batch (`hp[i] = Infinity`, `position.x[i] = NaN`, `range[i] = best` after `let best = Infinity`), which is how a system writes a component. Only a column the file shows to come from `queries.x.each()` counts: a write to any other array (`dist[i] = Infinity` in a search's own scratch array, `local.reach[i] = Infinity`) is not reported.
+A write to a row of a column of a query's batch (`hp[i] = value`, `position.x[i] = value`) is how a system writes a component. It is reported only when the value written is one of them every time it runs: written out (`range[i] = Infinity`, `position.x[i] = NaN`, `hp[i] = 1 / 0`), a `const` declared as one (`hp[i] = LIMIT` after `const LIMIT = Infinity`), a `?:` whose two branches both are, or a literal written to the column with one of these in it (`position[i] = { x: 0, y: NaN }`). The message there says what is true of every component, saved or not: adding to the number or multiplying it gives Infinity or NaN again, every comparison with NaN is false, the devtools session reports the write as `non-finite-value`, and a saved component holding it does not load back.
+
+Not reported in a write to a column, because the value is finite whenever the code is right: a `let` seed, whatever the code does with it before (`let best = Infinity`, a search, then `if (found !== -1) range[i] = best`; `let high = -Infinity`, then `high = Math.max(high, hp[j])` and `peak[i] = high`), and a call given one of them, to any function (`hp[i] = clamp(hp[i] + heal[i], 0, Infinity)`), also inside a literal written to the column. Only a column the file shows to come from `queries.x.each()` counts: a write to any other array (`dist[i] = Infinity` in a search's own scratch array, `local.reach[i] = Infinity`) is not reported.
 
 Local scratch is not reported: a search seed in a `let`, a literal one too (`let nearest = { distance: Infinity, id: -1 }`); a fallback in a function whose fields are only compared (`const hit = sweep ?? { time: Infinity }`, then `hit.time < limit`); and values a `for...of` tries one by one (`for (const size of [0, Infinity])`). A value passed straight to a write (`resources.best.set(best)`) is not checked.
 
@@ -483,7 +486,9 @@ const pop = (contact: Contact): Contact =>
 
 The compiler already rejects an `update` callback that changes `_tag` and `set` on a state declared with `transitions`, so the rule guards the rest: a value built in a pure function, or written with `set` to a state declared without `transitions`. It reports a `_tag` set over a spread when the file shows the spread value is a state: read from a state machine (`machines.x.get()`, `nextMachines.x.getPending()`) or from an entity state's slot the same function moves (`batch.contact.get(i)` or `batch.contact[i]` next to `batch.contact.transition(i, { from, to, data })` or `batch.contact.update(i, { state, data })`, with `from` and `to` or `state` written out in the call), directly or through the variable holding it, or a value whose `_tag` the same function reads (`if (body._tag === "ground")`, `switch (state._tag)`, `const { _tag } = previous`). It reads `Object.assign({}, ground, { _tag: "air" })` and `{ ...ground, ...{ _tag: "air" } }` the same way, and also reports a rest that took the tag out given a named one (`const { _tag, ...rest } = ground`, then `{ _tag: "air", ...rest }`).
 
-Not reported: a value nothing in the file shows to be a state, such as a plain value tagged for an event (`events.explosion.emit({ ...position, _tag: "Explosion" })`) or one read from an object with a `transition` method of its own (`anim.transition("fade", 200)`); spreading the previous value to change fields of the same state, with no tag (`{ ...air, vy: air.vy - 1 }`), with its own tag (`{ ...air, _tag: air._tag }`), or with the tag the code around it has just tested (`if (air._tag === "air") next = { ...air, _tag: "air", vy: 0 }`, or under `case "air":` of `switch (air._tag)`); and a `_tag` written before the spread (`{ _tag: to, ...data }`).
+Not reported: a value nothing in the file shows to be a state, such as a plain value tagged for an event (`events.explosion.emit({ ...position, _tag: "Explosion" })`) or one read from an object with a `transition` method of its own (`anim.transition("fade", 200)`); spreading the previous value to change fields of the same state, with no tag (`{ ...air, vy: air.vy - 1 }`), with its own tag (`{ ...air, _tag: air._tag }`), or with the tag the code has shown the value to have: inside a test for it (`if (air._tag === "air") next = { ...air, _tag: "air", vy: 0 }`, the same in `?:`, in `&&`, and in the condition of a `while`), in the `else` of a test against it, after a statement of the same block, or of one around it, that leaves when the tag is another (`if (air._tag !== "air") return`, also with `continue`, `break`, or `throw`), or under `case "air":` of `switch (air._tag)` when the case before it ends by leaving, in braces or not, so that nothing falls through into it; and a `_tag` written before the spread (`{ _tag: to, ...data }`). The tag may be read through a `const` (`const tag = air._tag`, `const { _tag } = air`), and a guard named for the state counts as the test (`if (isAir(body))` for `_tag: "air"`).
+
+Also not reported: a value the code has only ruled other states out of, when the tag written is not one of them (`if (body._tag === "ground") return body`, then `{ ...body, _tag: "air" }`; the `else` of `if (body._tag === "ground")`; the `default:` of a `switch` whose cases name other states). Whether `air` is the only state left is in the type, which the rule does not read. A body with a third state re-tagged this way is missed.
 
 ### `ritmo/no-kept-query-values`
 
@@ -510,20 +515,35 @@ Ids (`batch.entities[i]!`, resolved matches from `get(id)` / `single()`), values
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
 resources.alive.set(queries.enemies.each().length)          // reported
-if (queries.enemies.each().length >= 3) spawnBoss()         // reported
+if (queries.enemies.each().length >= limit) spawnBoss()     // reported
 const batches = queries.enemies.each()
 const perEnemy = budget / batches.length                    // reported
 
 // instead
 resources.alive.set(queries.enemies.count())
-if (queries.enemies.count() >= 3) spawnBoss()
+if (queries.enemies.count() >= limit) spawnBoss()
 let enemies = 0
 for (const { count } of queries.enemies.each()) enemies += count   // the same number, next to a loop that is there anyway
 ```
 
 Reports `.length` (or a destructured `length`) of `queries.x.each()`, taken from the call or from a `const` the code reads nothing else from. A `const` that is also looped over, indexed, or passed on is not judged: code that works with the batches may mean their number.
 
-Not reported, because the number of batches is what the code needs or the answer is the same for entities: a test for none or some (`if (batches.length)`, `=== 0`, `> 0`, `>= 1`); an index into the batches or a bound for one (`batches[batches.length - 1]`, `for (let k = 0; k < batches.length; k++)`); a value named for what it is, with `batch` or `chunk` in the name of the variable, property, or function it goes to, or in the text beside it (`const batchCount = queries.x.each().length`, `stats.chunks = ...`, `` `${n} batches` ``); a test's own claim (`expect(queries.x.each().length).toBe(2)`); and a comparison with a number in a function that then picks one batch of that query (`if (queries.x.each().length === 1) use(queries.x.each()[0]!)`).
+The rule reports correct code never and wrong code where it can, so it is silent wherever something says the number of batches is meant. What is left to report is that number stored, returned, emitted, logged, added up, or compared with something other than a number literal, where nothing names it as a number of batches.
+
+Not reported:
+
+- A test for none or some, which is the same for entities: `if (batches.length)`, `=== 0`, `> 0`, `>= 1`.
+- Index math on the batches: an index into them or a bound for one (`batches[batches.length - 1]`, `for (let k = 0; k < batches.length; k++)`), also through a call and through the variable that keeps it (`const mid = Math.floor(queries.x.each().length / 2)`, then `queries.x.each()[mid]`).
+- A statement with `batch` or `chunk` in any name, property, or string of it, the `each()` call and the query's own name apart: `const batchCount = queries.x.each().length`, `resources.batchCount.set(...)`, `stats.chunks = ...`, `local.batchHistory.push(n)`, `"batches: " + n`, `` `${n} batches` ``. A condition is read by itself, without the statement it guards: `if (n !== resources.lastBatchCount.get())`. A `length` destructured under such a name is one too: `const { length: batchCount } = queries.x.each()`.
+- A statement that also calls `count()` on the same query, which tells the two numbers apart: `queries.x.count() / (queries.x.each().length * 4096)`.
+- A statement that holds something the file indexes the batches with: `resources.progress.set((k + 1) / batches.length)` for the `k` of `batches[k]` or of a callback over the batches, and `local.cursor = (local.cursor + 1) % queries.x.each().length` when the file reads `queries.x.each()[local.cursor]`.
+- Anything in a function named with `batch` or `chunk`: by its own name (`function chunkStats()`), by a string in the call it is passed to (`Game.Inspector("Debug/Batches", spec, () => ...)`, `it("stores 5000 entities in two chunks", () => ...)`), or by the `const` that call is kept in.
+- An argument for a parameter with `batch` or `chunk` in its name, of a function declared in the same file: `makeScratch(queries.x.each().length)` for `const makeScratch = (batchCount: number) => ...`.
+- In a function that works with that query's batches (it loops over `queries.x.each()`, takes it apart, picks a batch from it, or passes it on, there, in a function inside it, or in one around it): a comparison with a number literal (`if (queries.x.each().length === 1) { const [only] = queries.x.each() }`) or with a length (`while (pool.length < queries.x.each().length)`, and `k < queries.x.each().length` after `let k = pool.length`), a `switch` on it, and the size of an array (`new Uint32Array(queries.x.each().length + 1)`, `Array(...)`, `Array.from({ length: ... })`, `pool.length = ...`).
+- An argument of a test's assertion, which fails by itself when the number is wrong: `expect(...)`, `assert(...)` and its methods, `strictEqual`, `deepStrictEqual`, and the other functions of `node:assert` by name, and any function the file imports from `node:assert` (`ok`, `equal`).
+- A variable that holds the number, or a number made from it, and is not assigned again, when every read of it is one of the above: `const n = queries.x.each().length`, then `if (n === 0) return`; `const perFrame = Math.ceil(queries.x.each().length / 4)`, then `k < start + perFrame` for a `k` that indexes the batches. A number made from it is not a test for none or some any more: `const more = queries.x.each().length - 1`, then `if (more > 0)`, is reported.
+
+The names are taken at their word. In a game whose entities are themselves chunks, `resources.chunkTotal.set(queries.chunks.each().length)` is not reported.
 
 ### `ritmo/no-row-index-past-count`
 
@@ -551,10 +571,16 @@ for (let j = 0; j < b.count; j++) hit(a.box[i]!, b.box[j]!)
 
 Reports two shapes, both in a `for` loop over one `let` index that steps by one and that the body does not assign:
 
-- A loop that reaches `count` itself (`i <= count`, or counting down from `count`), when its body reads or writes a column of that batch at the index on every pass, outside any branch and before any `break`, `continue`, or `return`.
+- A loop that reaches `count` itself (`i <= count`, or counting down from `count`), when its body reads or writes a column of that batch at the index on every pass, outside any branch and before any `break`, `continue`, `return`, or `throw`, and compares the index with nothing.
 - A column of one batch read or written at the index of a loop bounded by another batch's `count`, inside a loop bounded by the first batch's own `count`.
 
-Not reported: an index that is not a batch's row (`i <= limit`, a loop over the batches themselves); a loop to `count` whose body guards the row (`if (i === count) break`, `i < count ? hp[i] : 0`); a row of another batch when the code compares the two batches (`if (a === b)`), compares the index with anything first (`if (i < b.count)`), or picked either batch by position (`batches[k]`, `each()[0]`), since two such batches may be the same one; and a row read with one index outside a nested pair of loops, which the rule cannot tell from a deliberate lookup.
+Not reported:
+
+- An index that is not a batch's row: `i <= limit`, a loop over the batches themselves.
+- A loop to `count` whose body compares the index with anything, anywhere in it: `if (i === count) break`, `i < count ? hp[i] : 0`, and a pass that reads the row first and uses it only below `count` (`const here = team[i]`, then `if (i === count || here !== team[start])`). What the comparison guards is not followed, so such a loop is never reported.
+- A row of another batch when the function around it (the outermost one) compares the two batches, a member of each (`count`, a column, a column at a fixed row), or their places among the batches (the index of `entries()`, a callback's second parameter), alone or in arithmetic: `if (a === b)`, `if (ka !== kb) continue`, `if (a.entities !== b.entities) continue`, `a.entities[0] === b.entities[0]`, `Object.is(a, b)`, `if (b.count > a.count) continue`. The code then knows how the two relate: they may be one batch, or one may have no more rows than the other. Two values read from rows (`a.hp[i] < b.hp[j]`) compare two entities and do not count.
+- A row of another batch when the code compares the index with anything first (`if (j < a.count)`), or picked either batch by position (`batches[k]`, `each()[0]`), since two such batches may be the same one.
+- A row read with one index outside a nested pair of loops, which the rule cannot tell from a deliberate lookup.
 
 ### `ritmo/no-runtime-call-in-system`
 

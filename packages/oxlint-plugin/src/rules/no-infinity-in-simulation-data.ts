@@ -43,19 +43,27 @@ const finiteChecks = new Set(["isFinite", "isNaN", "Number.isFinite", "Number.is
 const isCompared = (node: ESTree.Node): boolean => node.parent?.type === "BinaryExpression" && comparisons.has(node.parent.operator)
 
 /**
- * Simulation data stays finite: Infinity and NaN cannot be saved, so a world
- * holding them no longer loads.
+ * Simulation data stays finite: Infinity and NaN cannot be saved, so a saved
+ * value holding one does not load back.
+ *
+ * A write to a column of a query's batch (`hp[i] = value`) is reported only
+ * when the value written is always one of them: the name itself, a `const`
+ * declared as one, or a `?:` of two of them. A seed a search may have
+ * replaced (`let best = Infinity`) and a call given one (`clamp(hp, 0, Infinity)`)
+ * are finite whenever the code is right, so they are not judged there.
  */
 export default defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: "No Infinity or NaN in simulation data, in a literal or written to a column: they cannot be saved and loaded.",
+      description: "No Infinity or NaN in simulation data, in a literal or written to a column: a saved value holding one does not load back.",
       url: docsUrl("no-infinity-in-simulation-data")
     },
     messages: {
       nonFinite:
         "`{{text}}` puts Infinity or NaN in data, which cannot be saved: JSON turns it into null and a number schema rejects it, so the save no longer loads (and devtools warns `non-finite-value`). Use `null` for \"never\" or \"no limit\": type the field `number | null` and give it a nullable number schema. For a value that only some entities have (a timer on a non-permanent pool), make that part optional: `timer: { remaining: number; duration: number } | null`.",
+      column:
+        "`{{text}}` writes Infinity or NaN to a component. Adding to it or multiplying it gives Infinity or NaN again, and every comparison with NaN is false; the devtools session reports the write as `non-finite-value`; and a saved component holding it does not load back (JSON turns it into null, which a number schema rejects). Write a finite sentinel such as `-1` for \"none\", or `null` in an object-valued component whose field is `number | null`.",
       seed:
         "`{{text}}` stores `{{name}}`, which starts as `{{value}}` and keeps it when nothing replaces it (a search that finds nothing). Infinity and NaN cannot be saved: JSON turns them into null and a number schema rejects it, so the save no longer loads (and devtools warns `non-finite-value`). Check it before storing it: `Number.isFinite({{name}}) ? {{name}} : null`, with a nullable number schema, or store what the search found instead."
     },
@@ -132,9 +140,43 @@ export default defineRule({
         return false
       }) ?? false
 
-    /** Reports a value stored in a literal or written to a column (`at` is the property, the element, or the write) that holds Infinity or NaN. */
-    const check = (value: ESTree.Node, at: ESTree.Node): void => {
+    /** Whether `raw` is Infinity or NaN whenever it runs: written out, a `const` declared as one, or a `?:` of two of them. */
+    const alwaysNonFinite = (raw: ESTree.Node): boolean => {
+      const node = unwrap(raw)
+      if (nonFinite(context, node)) return true
+      if (node.type === "ConditionalExpression") return alwaysNonFinite(node.consequent) && alwaysNonFinite(node.alternate)
+      return node.type === "Identifier" && declaredAs(node)?.kind === "const"
+    }
+
+    /** Whether `node` is a column of a query's batch at a row: `hp[i]`, `position.x[i]`. */
+    const isColumnRow = (node: ESTree.Node): boolean =>
+      node.type === "MemberExpression" && node.computed && batches.resolve(node.object)?.role === "column"
+
+    /** Whether a literal is the value a column write stores, or a part of it: `position[i] = { x: 0, y: NaN }`. */
+    const inColumnWrite = (literal: ESTree.Node): boolean => {
+      if (!batches.active) return false
+      let node = literal
+      for (let parent = node.parent; parent !== null; node = parent, parent = node.parent) {
+        if (parent.type === "AssignmentExpression") return parent.operator === "=" && parent.right === node && isColumnRow(parent.left)
+        const passes = parent.type === "TSAsExpression" || parent.type === "TSNonNullExpression" || parent.type === "TSSatisfiesExpression" ||
+          parent.type === "ParenthesizedExpression" || parent.type === "ArrayExpression" || parent.type === "ObjectExpression" ||
+          (parent.type === "Property" && parent.value === node)
+        if (!passes) return false
+      }
+      return false
+    }
+
+    /**
+     * Reports a value stored in a literal or written to a column (`at` is the
+     * property, the element, or the write) that holds Infinity or NaN. For a
+     * `column` write, only a value that is always one.
+     */
+    const check = (value: ESTree.Node, at: ESTree.Node, column = false): void => {
       const node = unwrap(value)
+      if (column) {
+        if (alwaysNonFinite(node)) context.report({ node: at, messageId: "column", data: { text: text(at) } })
+        return
+      }
       if (nonFinite(context, node)) {
         context.report({ node: at, messageId: "nonFinite", data: { text: text(at) } })
         return
@@ -158,18 +200,18 @@ export default defineRule({
     return {
       Property(node) {
         if (node.kind !== "init" || node.parent.type !== "ObjectExpression" || isScratch(node.parent)) return
-        check(node.value, node)
+        check(node.value, node, inColumnWrite(node.parent))
       },
       // `hp[i] = Infinity`, `position.x[i] = NaN`: a write to a column of a query's batch, and to nothing else
       // (`dist[i] = Infinity` seeds a search's own array).
       AssignmentExpression(node) {
-        if (node.operator !== "=" || node.left.type !== "MemberExpression" || !node.left.computed) return
-        if (batches.resolve(node.left.object)?.role === "column") check(node.right, node)
+        if (node.operator === "=" && isColumnRow(node.left)) check(node.right, node, true)
       },
       ArrayExpression(node) {
         if (isScratch(node)) return
+        const column = inColumnWrite(node)
         for (const element of node.elements) {
-          if (element !== null && element.type !== "SpreadElement") check(element, element)
+          if (element !== null && element.type !== "SpreadElement") check(element, element, column)
         }
       }
     }

@@ -1,4 +1,5 @@
 import plugin from "@typeonce/oxlint-plugin-ritmo"
+import { correctShapes } from "./correct-shapes.ts"
 import { tester } from "./tester.ts"
 
 const rule = plugin.rules["no-batch-count-as-entity-count"]!
@@ -12,6 +13,8 @@ const reported = (text: string, query = "queries.enemies") => [{ messageId: "bat
 
 tester.run("no-batch-count-as-entity-count", rule, {
   valid: [
+    // Correct code written to break the rule after it was tightened.
+    ...correctShapes["no-batch-count-as-entity-count"],
     // The number of entities.
     system("resources.total.set(queries.enemies.count())"),
     system("resources.total.set(queries.enemies.rows().length)"),
@@ -73,6 +76,48 @@ tester.run("no-batch-count-as-entity-count", rule, {
     `it("splits 5000 entities into two chunks", () => { Game.Inspector("Game/I", {}, ({ queries }) => { expect(queries.all.each().length).toBe(2) }) })`,
     system("assert.equal(queries.enemies.each().length, 2)"),
     system("expect(resources.total.get()).toBe(queries.enemies.each().length)"),
+    // Named anywhere in its statement: the receiver, the target, the other side, the text beside it.
+    system("resources.batchCount.set(queries.enemies.each().length)"),
+    system("resources.overlay.set(\"enemy batches: \" + queries.enemies.each().length)"),
+    system("local.overlay = \"Chunks: \" + queries.enemies.each().length", "{ queries, local }"),
+    system("const n = queries.enemies.each().length\nlocal.batchHistory.push(n)", "{ queries, local }"),
+    system("const n = queries.enemies.each().length\nlocal.batchesByQuery.set(\"enemies\", n)", "{ queries, local }"),
+    system("const n = queries.enemies.each().length\nlocal.chunkCounts[frame] = n", "{ queries, local }"),
+    system("const n = queries.enemies.each().length\nlocal.batches.enemies = n", "{ queries, local }"),
+    system("const n = queries.enemies.each().length\nif (n !== resources.lastBatchCount.get()) resources.lastBatchCount.set(n)"),
+    system("resources.stats.update((stats) => ({ ...stats, batches: stats.batches + queries.enemies.each().length }))"),
+    system("const { length: batchCount } = queries.enemies.each()\nlog(batchCount)"),
+    system("const { length: chunks } = queries.enemies.each()\nresources.total.set(chunks)"),
+    // A system, an inspector, a test, or a function named for it, whatever its body does with the number.
+    `Game.Inspector("Debug/Batches", spec, ({ queries }) => ({ enemies: queries.enemies.each().length }))`,
+    `Game.Inspector("Debug/Batches", spec, ({ queries }) => { return { enemies: queries.enemies.each().length, walls: queries.walls.each().length } })`,
+    `Game.System("Debug/ChunkStats", spec, ({ queries, resources }) => { resources.total.set(queries.enemies.each().length) })`,
+    `export const BatchStats = Game.Inspector("Debug/Stats", spec, ({ queries }) => queries.enemies.each().length)`,
+    `it("stores 5000 entities in two chunks", () => { const seen = []; Game.Inspector("Game/I", {}, ({ queries }) => { seen.push(queries.all.each().length) }) })`,
+    system("function loadChunks() { resources.total.set(queries.enemies.each().length) }"),
+    // A helper of this file whose parameter is named for it.
+    "const makeScratch = (batchCount: number) => new Float64Array(batchCount)\n" + system("resources.scratch.set(makeScratch(queries.enemies.each().length))"),
+    "function resize(pool, chunks = 1) { pool.length = chunks }\n" + system("resize(resources.pool.get(), queries.enemies.each().length + 1)"),
+    // A function that works with the batches themselves: a test for how many there are, and one slot for each.
+    system("if (queries.enemies.each().length === 1) { const [only] = queries.enemies.each(); resources.sum.set(only.count); return }\nresources.sum.set(queries.enemies.count())"),
+    system("const needsMerge = queries.enemies.each().length > 1\nlet total = 0\nfor (const { count } of queries.enemies.each()) total += needsMerge ? count : 0\nresources.sum.set(total)"),
+    system("switch (queries.enemies.each().length) {\n  case 0: return\n  case 1: resources.sum.set(queries.enemies.each()[0].count); break\n  default: for (const { count } of queries.enemies.each()) resources.sum.update((sum) => sum + count)\n}"),
+    system("const offsets = new Uint32Array(queries.enemies.each().length + 1)\nlet k = 0\nfor (const { count } of queries.enemies.each()) { offsets[k + 1] = offsets[k] + count; k++ }\nresources.offsets.set(offsets)"),
+    system("const sums = new Float64Array(queries.enemies.each().length)\nqueries.enemies.each().forEach((batch, k) => { sums[k] = batch.count })\nresources.sums.set(sums)"),
+    system("const starts = Array.from({ length: queries.enemies.each().length }, () => 0)\nfor (const [k, batch] of queries.enemies.each().entries()) starts[k] = batch.count\nresources.starts.set(starts)"),
+    system("const n = queries.enemies.each().length\nif (n === 2) merge(queries.enemies.each())"),
+    // Index math through a call, and through the variable that keeps it.
+    system("const mid = Math.floor(queries.enemies.each().length / 2)\nresources.sum.set(queries.enemies.each()[mid].count)"),
+    system("const last = Math.max(0, queries.enemies.each().length - 1)\nresources.sum.set(queries.enemies.each().at(last).count)"),
+    system("resources.sum.set(queries.enemies.each()[Math.min(resources.cursor.get(), queries.enemies.each().length - 1)].count)"),
+    system("const pick = resources.cursor.get() % queries.enemies.each().length\nresources.sum.set(queries.enemies.each()[pick].count)"),
+    // A test's own claim, by every name `node:assert` gives it.
+    "import { strictEqual } from \"node:assert\"\n" + system("strictEqual(queries.enemies.each().length, 2)"),
+    "import { ok, equal, notEqual } from \"node:assert/strict\"\n" + system("ok(queries.enemies.each().length >= 2)\nequal(queries.enemies.each().length, 2)\nnotEqual(queries.enemies.each().length, 3)"),
+    "import * as check from \"node:assert\"\n" + system("check.deepStrictEqual(queries.enemies.each().length, 2)\ncheck.ok(queries.enemies.each().length === 2)"),
+    "import assert from \"node:assert\"\n" + system("assert.strictEqual(queries.enemies.each().length, 2)\nassert(queries.enemies.each().length === 2)"),
+    system("deepStrictEqual(queries.enemies.each().length, 2)\nnotStrictEqual(queries.enemies.each().length, 0)\ndeepEqual([queries.enemies.each().length], [2])"),
+    system("t.assert.strictEqual(queries.enemies.each().length, 2)"),
     // Not a query: `each()` of something else.
     "const cells = grid.each().length",
     "const picked = $(\".enemy\").each().length",
@@ -105,7 +150,23 @@ tester.run("no-batch-count-as-entity-count", rule, {
     { code: system("const average = resources.sum.get() / queries.enemies.each().length\nresources.average.set(average)"), errors: reported("queries.enemies.each().length") },
     { code: system("const fallback = queries.enemies.each().length ?? 0\nresources.total.set(fallback)"), errors: reported("queries.enemies.each().length") },
     { code: system("const sums = new Float64Array(queries.enemies.each().length)\nresources.sums.set(sums)"), errors: reported("queries.enemies.each().length") },
-    { code: system("function loadChunks() { resources.total.set(queries.enemies.each().length) }"), errors: reported("queries.enemies.each().length") },
+    // The four shapes the rule is for: a destination that says nothing of batches.
+    { code: system("resources.enemyCount.set(queries.enemies.each().length)"), errors: reported("queries.enemies.each().length") },
+    { code: `Game.Inspector("Game/Enemies", {}, ({ queries }) => { return queries.enemies.each().length })`, errors: reported("queries.enemies.each().length") },
+    { code: system("local.alive = queries.enemies.each().length", "{ queries, local }"), errors: reported("queries.enemies.each().length") },
+    { code: system("let total = 0\ntotal += queries.enemies.each().length\nresources.total.set(total)"), errors: reported("queries.enemies.each().length") },
+    // Stored, emitted, or logged in a function that also loops over the batches: the loop does not make it their number.
+    { code: system("for (const { count } of queries.enemies.each()) resources.sum.set(count)\nresources.enemyCount.set(queries.enemies.each().length)"), errors: reported("queries.enemies.each().length") },
+    { code: system("for (const { count } of queries.enemies.each()) resources.sum.set(count)\nevents.wave.emit({ enemies: queries.enemies.each().length })"), errors: reported("queries.enemies.each().length") },
+    // A loop over another query's batches says nothing about this one.
+    { code: system("for (const { count } of queries.walls.each()) resources.sum.set(count)\nif (queries.enemies.each().length === 1) resources.lastOne.set(true)"), errors: reported("queries.enemies.each().length") },
+    // The query's own name is not a name for the number.
+    { code: system("resources.total.set(queries.chunks.each().length + queries.walls.count())"), errors: reported("queries.chunks.each().length", "queries.chunks") },
+    // A helper whose parameter is not named for batches, and a function of another file's name.
+    { code: "const spawnWave = (enemies: number) => enemies * 2\n" + system("resources.next.set(spawnWave(queries.enemies.each().length))"), errors: reported("queries.enemies.each().length") },
+    { code: "import { ok } from \"./result.ts\"\n" + system("return ok(queries.enemies.each().length)"), errors: reported("queries.enemies.each().length") },
+    // A number rounded and stored, not an index.
+    { code: system("const half = Math.floor(queries.enemies.each().length / 2)\nresources.half.set(half)"), errors: reported("queries.enemies.each().length") },
     // devtools' ReplayWindow test: a count kept in a variable and then added up.
     { code: system("const count = queries.enemies.each().length\nif (count > 0) resources.born.update((born) => born + count)"), errors: reported("queries.enemies.each().length") },
     { code: system("let count = queries.enemies.each().length\ncount += 1\nif (count === 0) return"), errors: reported("queries.enemies.each().length") },

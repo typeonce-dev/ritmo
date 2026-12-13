@@ -1,4 +1,5 @@
 import plugin from "@typeonce/oxlint-plugin-ritmo"
+import { correctShapes } from "./correct-shapes.ts"
 import { tester } from "./tester.ts"
 
 const rule = plugin.rules["no-row-index-past-count"]!
@@ -15,6 +16,8 @@ const pairs = (body: string, second = "batches") =>
 
 tester.run("no-row-index-past-count", rule, {
   valid: [
+    // Correct code written to break the rule after it was tightened.
+    ...correctShapes["no-row-index-past-count"],
     rows("for (let i = 0; i < count; i++) { hp[i] = hp[i] - 1; position.x[i] += 1; contact.transition(i, { from: \"a\", to: \"b\" }); resources.seen.set(entities[i]) }"),
     // The bound is below the count.
     rows("for (let i = 0; i <= count - 1; i++) hp[i] = 0"),
@@ -38,6 +41,10 @@ tester.run("no-row-index-past-count", rule, {
     rows("for (let i = 0; i <= count; i++) resources.sum.set(alive?.[i])"),
     rows("for (let i = 0; i <= count; i++) later.push(() => hp[i])"),
     rows("for (let i = 0; i <= count; i++) { for (let k = 0; k < i && i < count; k++) hp[i] += 1 }"),
+    // A sentinel pass that reads the row first and throws it away at the end: the body compares the index.
+    rows("let start = 0\nconst runs = []\nfor (let i = 1; i <= count; i++) {\n  const here = alive[i]\n  if (i === count || here !== alive[start]) { runs.push([start, i]); start = i }\n}"),
+    rows("let total = 0\nfor (let i = 0; i <= count; i++) { const value = hp[i]; total += i !== count ? value : 0 }\nresources.sum.set(total)"),
+    rows("for (let i = count; i >= 0; i--) { const below = hp[i]; if (i + 1 <= count - 1) hp[i + 1] = below }"),
     // The row is not the index itself.
     rows("for (let i = 0; i <= count; i++) hp[i % count] = 0"),
     rows("for (let i = 0; i <= count; i++) { const k = i % count; hp[k] = 0 }"),
@@ -83,6 +90,14 @@ tester.run("no-row-index-past-count", rule, {
     system("const batches = queries.x.each()\nfor (let k = 0; k < batches.length; k++) { const a = batches[k]; for (let m = k; m < batches.length; m++) { const b = batches[m]; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j]) } }"),
     // The code compares the two batches: they may be one.
     system("const batches = queries.x.each()\nfor (const a of batches) for (const b of batches) { if (a !== b) continue; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j]) }"),
+    // The code relates the two batches by something else: their places, a member of each, their sizes.
+    system("const batches = queries.x.each()\nfor (const [ka, a] of batches.entries()) for (const [kb, b] of batches.entries()) { if (ka !== kb) continue; for (let i = 0; i < a.count; i++) for (let j = i + 1; j < b.count; j++) resources.sum.set(a.x[j] - b.x[i]) }"),
+    system("const batches = queries.x.each()\nbatches.forEach((a, ka) => batches.forEach((b, kb) => { if (ka !== kb) return; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j]) }))"),
+    system("const batches = queries.x.each()\nfor (const a of batches) for (const b of batches) { if (a.entities !== b.entities) continue; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j]) }"),
+    system("const batches = queries.x.each()\nfor (const a of batches) for (const b of batches) { if (!Object.is(a, b)) continue; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j]) }"),
+    system("for (const a of queries.x.each()) for (const b of queries.other.each()) { if (b.count > a.count) continue; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) resources.sum.set(a.x[j] + b.x[j]) }"),
+    system("const batches = queries.x.each()\nfor (const [ka, a] of batches.entries()) for (const [kb, b] of batches.entries()) { const same = ka === kb; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) if (same) resources.sum.set(a.x[j]) }"),
+    system("const batches = queries.x.each()\nfor (const a of batches) for (const b of batches) { const same = a.entities[0] === b.entities[0]; for (let i = 0; i < a.count; i++) for (let j = 0; j < b.count; j++) if (same) resources.sum.set(a.x[j]) }"),
     // The other batch's row is tested before it is used.
     pairs("if (j < a.count) resources.sum.set(a.x[j])"),
     pairs("if (j >= a.count) continue\nresources.sum.set(a.x[j])"),
@@ -121,6 +136,16 @@ tester.run("no-row-index-past-count", rule, {
     },
     {
       code: rows("for (let i = 0; i <= count; ++i) { try { hp[i] = 0 } finally { done() } }"),
+      errors: [{ messageId: "inclusive", data: { index: "i", count: "count", access: "hp[i]" } }]
+    },
+    {
+      // A comparison of values, not of the index: nothing treats row `count` apart.
+      code: rows("for (let i = 0; i <= count; i++) { if (hp[i] > 0) alive[i] = true }"),
+      errors: [{ messageId: "inclusive", data: { index: "i", count: "count", access: "hp[i]" } }]
+    },
+    {
+      // The index of another loop compared, not this one's.
+      code: rows("for (let i = 0; i <= count; i++) { hp[i] = 0; for (let k = 0; k < 3; k++) if (k === 2) resources.sum.set(k) }"),
       errors: [{ messageId: "inclusive", data: { index: "i", count: "count", access: "hp[i]" } }]
     },
     // Counting down from the count.
@@ -173,6 +198,16 @@ tester.run("no-row-index-past-count", rule, {
     },
     {
       code: pairs("resources.sum.set(b.x[i] - b.x[j])"),
+      errors: [{ messageId: "otherBatch", data: { access: "b.x[i]", index: "i", count: "a.count" } }]
+    },
+    {
+      // Values of two rows compared: that relates two entities, not the two batches.
+      code: pairs("if (a.x[i] < b.x[j]) resources.sum.set(a.x[j])"),
+      errors: [{ messageId: "otherBatch", data: { access: "a.x[j]", index: "j", count: "b.count" } }]
+    },
+    {
+      // A comparison of other batches says nothing of these two.
+      code: system("const batches = queries.x.each()\nfor (const a of batches) for (let i = 0; i < a.count; i++) for (const b of batches) for (let j = 0; j < b.count; j++) for (const c of batches) { if (c === a) continue; resources.sum.set(b.x[i]) }"),
       errors: [{ messageId: "otherBatch", data: { access: "b.x[i]", index: "i", count: "a.count" } }]
     },
     {
