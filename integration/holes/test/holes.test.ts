@@ -142,6 +142,20 @@ const CASES: ReadonlyArray<CaseSpec> = [
     layer: "devtools",
     runDevtools: true,
     fixPattern: /schema-failure-unread Game\/LoadHealth: .*Game\/Health rejects.*Game\/Health was not written.*first issue: hp: .*fix: read ok of the Result/
+  },
+  {
+    file: "core-batch-row-past-count.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /write-past-count Game\/Heal: Game\/Heal assigned row 3 of a Game\/Health column in a batch of 3 rows .*fix: in Game\/Heal, loop `for \(let i = 0; i < count; i\+\+\)`/
+  },
+  {
+    file: "core-non-number-write.ts",
+    status: "enforced",
+    layer: "devtools",
+    runDevtools: true,
+    fixPattern: /non-number-written Game\/ClearCooldown: Game\/ClearCooldown wrote null to Game\/Cooldown .*so 0 was stored instead.*fix: write a number in Game\/ClearCooldown/
   }
 ]
 

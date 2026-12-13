@@ -154,11 +154,21 @@ export const validateAndWriteRaw = (
   return moved
 }
 
+/** An index passed to an entity state batch column that is none of the batch's rows. */
+export const outsideRows = (name: string, index: number, rows: number): never => {
+  throw new Error(
+    `Index ${String(index)} is not a row of the ${name} column of this batch, which has ${rows} ${rows === 1 ? "row" : "rows"} (0 to ${rows - 1}): `
+    + "loop `for (let i = 0; i < count; i++)` with the `count` of the batch that holds the column, and pass that i"
+  )
+}
+
 interface EntityStateMeta {
   readonly world: World
   readonly chunk: Chunk | undefined
   readonly colIdx: number
   serial: number
+  /** The rows of the batch the column was last handed out with: its `count`. The array can be longer (a direct column whose row past `count` was assigned by index). */
+  rows: number
   readonly validateFn: Construction["codec"]["~standard"]["validate"]
   readonly plan: EntityStatePlan
 }
@@ -183,6 +193,7 @@ class EntityStateColumn extends Array<unknown> {
   get(index: number): unknown {
     const m = this._es
     if (m.world.invocation.serial !== m.serial && !m.world.isRunActive(m.serial)) staleRun(m.plan.component)
+    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     return this[index]
   }
 
@@ -190,6 +201,7 @@ class EntityStateColumn extends Array<unknown> {
     const m = this._es
     const w = m.world
     if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
@@ -202,6 +214,7 @@ class EntityStateColumn extends Array<unknown> {
     const m = this._es
     const w = m.world
     if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const outcome = m.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
@@ -228,6 +241,7 @@ class EntityStateColumn extends Array<unknown> {
     const m = this._es
     const w = m.world
     if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const current = this[index] as { readonly _tag: string }
     if (current._tag !== move.from) {
       return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: move.from, actual: current._tag })
@@ -246,6 +260,7 @@ class EntityStateColumn extends Array<unknown> {
     const m = this._es
     const w = m.world
     if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const current = this[index] as { readonly _tag: string }
     if (current._tag !== change.state) {
       return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: change.state, actual: current._tag })
@@ -272,7 +287,8 @@ export const bindDirectEntityStateColumn = (
   colIdx: number,
   serial: number,
   constructor: Construction,
-  plan: EntityStatePlan
+  plan: EntityStatePlan,
+  rows: number
 ): unknown => {
   const es = col as EntityStateArray
   if (es._es === undefined) {
@@ -283,6 +299,7 @@ export const bindDirectEntityStateColumn = (
         chunk,
         colIdx,
         serial,
+        rows,
         validateFn: constructor.codec["~standard"].validate,
         plan
       },
@@ -292,6 +309,7 @@ export const bindDirectEntityStateColumn = (
     })
   } else {
     es._es.serial = serial
+    es._es.rows = rows
   }
   return col
 }
@@ -305,7 +323,8 @@ export const bindStagedEntityStateColumn = (
   world: World,
   serial: number,
   constructor: Construction,
-  plan: EntityStatePlan
+  plan: EntityStatePlan,
+  rows: number
 ): unknown => {
   const es = buf as EntityStateArray
   if (es._es === undefined) {
@@ -316,6 +335,7 @@ export const bindStagedEntityStateColumn = (
         chunk: undefined,
         colIdx: -1,
         serial,
+        rows,
         validateFn: constructor.codec["~standard"].validate,
         plan
       },
@@ -325,6 +345,7 @@ export const bindStagedEntityStateColumn = (
     })
   } else {
     es._es.serial = serial
+    es._es.rows = rows
   }
   return buf
 }

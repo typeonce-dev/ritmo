@@ -107,6 +107,29 @@ export interface StagedWrite {
   flushRow(id: number): void
   /** Copies the row of entity `id` from its chunk again, if the batch holds it: the cell was just written there. */
   refreshRow(id: number): void
+  /** Tells a debug runtime's `watch` the rows past the batch's `count` that the system assigned in the copy. Called once, as the transaction commits. */
+  reportPastCount(watch: ColumnWatch): void
+}
+
+/**
+ * What a debug runtime is told about column writes the types cannot rule out.
+ * A release runtime passes none, and then nothing here is called, noted, or
+ * allocated.
+ */
+export interface ColumnWatch {
+  /**
+   * The run that is committing assigned `written` rows at or past the `rows`
+   * rows of a batch, in a column of component `ordinal` (`field` is the
+   * struct field's index, or -1); `index` is the lowest of them.
+   */
+  pastCount(ordinal: number, field: number, index: number, rows: number, written: number): void
+  /**
+   * A value that is not a number is about to be stored in a number column of
+   * component `ordinal` (`field` as above), by `queries.x.write` or `update`
+   * when `inRun`, by a spawn or an insert otherwise. `whole` is the value
+   * given for the component: `value` itself, or the struct that holds it.
+   */
+  nonNumber(ordinal: number, field: number, value: unknown, whole: unknown, inRun: boolean): void
 }
 
 export interface Archetype {
@@ -619,7 +642,8 @@ export const makeWorld = <S extends Schema.Any>(
   schema: S,
   lifecycleCapacity: number,
   freezesValues = false,
-  failedWrite: WatchFailure | undefined = undefined
+  failedWrite: WatchFailure | undefined = undefined,
+  columnWatch: ColumnWatch | undefined = undefined
 ) => {
   let nextEntity = 1
   let liveEntityCount = 0
@@ -1486,6 +1510,136 @@ export const makeWorld = <S extends Schema.Any>(
     dirtyHasObj = true
   }
 
+  // --- Rows past a batch's count (debug runtimes only) ---
+  // A batch column is the chunk's own storage: a `Float64Array` as long as the chunk's capacity, or an array that
+  // grows when assigned past its end. `column[i] = v` with `i >= count` compiles, throws nothing, and is no entity's
+  // value. A debug runtime finds it when the run commits (`reportWritesPastCount`), from the copy a transaction
+  // already keeps of each column it writes. Nothing below runs, and no array below is filled, in a release runtime.
+
+  /** The length a generic column had when the transaction saved it, by its index in `dirtyCols`, and that transaction. */
+  const savedLengths: Array<number> = []
+  const savedLengthTx: Array<number> = []
+  /** The transaction a run began as, and the structure the world had then (see `watchTransaction`). */
+  let watchedTransaction = -1
+  let watchedStructEpoch = -1
+  let watchedTimeline = -1
+
+  /**
+   * `saveChunkColumn`, for a generic (array) column a system is about to be handed: a debug runtime also notes how
+   * long the array is. A row past `count` assigned in an earlier run, or through a column kept from one, left it
+   * longer than the chunk's rows, and that is not the doing of the run that saves it now.
+   */
+  const saveGenericColumn = columnWatch === undefined ? saveChunkColumn : (chunk: Chunk, colIdx: number): void => {
+    if (chunk.colSavedIn[colIdx] !== transaction && chunk.arch.colRepr[colIdx] !== REPR_F64) {
+      savedLengths[dirtyColCount] = chunk.cols[colIdx]!.length
+      savedLengthTx[dirtyColCount] = transaction
+    }
+    saveChunkColumn(chunk, colIdx)
+  }
+
+  /** Notes the world a system's run starts from, right after its transaction began (debug runtimes only). */
+  const watchTransaction = (): void => {
+    watchedTransaction = transaction
+    watchedStructEpoch = structEpoch
+    watchedTimeline = timeline
+  }
+
+  /**
+   * Tells `columnWatch` the rows past `count` that the run about to commit assigned, in the columns it was handed
+   * for writing. Called by a debug runtime before it commits a system's transaction, and by nothing else.
+   *
+   * A direct batch column is a chunk column the transaction saved (`dirtyCols`), so the copy made before the
+   * system's first write is at hand:
+   * - a `Float64Array` column is compared with its copy over the rows from the chunk's row count to its capacity.
+   *   A row there that holds another value was assigned by the system: nothing else writes those rows during a
+   *   run (a single-row write, a staged row, and `setRaw` address a row of an entity).
+   * - an array column is compared by length with the length noted when it was saved: one that grew was assigned
+   *   past its end.
+   *
+   * Both rest on the chunk having the rows, and the column the storage, it had when the column was saved. A run
+   * makes no structural change (commands apply between runs, and `restore` and `rewind` are refused during a
+   * tick), and this function still checks nothing when the world's structure moved since `watchTransaction`.
+   *
+   * Not seen: a row past `count` assigned the value it already held; an index at or past a `Float64Array`'s
+   * capacity, or one that is not a whole number, which a typed array drops; and a negative or fractional index
+   * into an array column, which becomes a property and leaves the length alone.
+   */
+  const reportWritesPastCount = (): void => {
+    const watch = columnWatch
+    if (watch === undefined || !inTransaction) return
+    if (stagedWrites.length > 0) {
+      // What the copies hold is written first: a staged row can save a chunk column, which is then checked below.
+      flushStagedWrites()
+      for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.reportPastCount(watch)
+    }
+    if (dirtyColCount === 0) return
+    if (watchedTransaction !== transaction || watchedStructEpoch !== structEpoch || watchedTimeline !== timeline) return
+    const tx = transaction
+    for (let d = 0; d < dirtyColCount; d++) {
+      const chunk = dirtyChunks[d]!
+      const c = dirtyCols[d]!
+      const col = chunk.cols[c]!
+      const rows = chunk.len
+      const arch = chunk.arch
+      if (!chunk.live || chunk.colSavedIn[c] !== tx) continue
+      if (arch.colRepr[c] === REPR_F64) {
+        const before = chunk.before[c]
+        const end = col.length
+        if (!(before instanceof Float64Array) || before.length !== end) continue
+        const after = col as Float64Array
+        let written = 0
+        let first = -1
+        for (let i = rows; i < end; i++) {
+          const a = before[i]!
+          const b = after[i]!
+          // Another value, or the other zero: `-0` over `0` is an assignment too.
+          if (a !== b ? (a === a || b === b) : (b === 0 && !Object.is(a, b))) {
+            if (written === 0) first = i
+            written += 1
+          }
+        }
+        if (written > 0) watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
+      } else {
+        if (savedLengthTx[d] !== tx) continue
+        const from = savedLengths[d]!
+        const end = col.length
+        if (end <= from || from < rows) continue
+        let written = 0
+        let first = -1
+        for (let i = from; i < end; i++) {
+          // A row the assignment skipped over is a hole, not a row the system wrote.
+          if (i in col) {
+            if (written === 0) first = i
+            written += 1
+          }
+        }
+        if (written > 0) watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
+      }
+    }
+  }
+
+  /**
+   * Tells `columnWatch` about a value that is not a number and is about to be stored in a number column of
+   * component `ordinal`: a `Float64Array` holds numbers only, so `null` is stored as 0, `true` as 1, and
+   * `undefined` as NaN. Called from the branches a debug runtime already takes to freeze the value.
+   */
+  const watchNumberWrite = (watch: ColumnWatch, ordinal: number, value: unknown, inRun: boolean): void => {
+    const kind = compKinds[ordinal]!
+    if (kind === COMP_SCALAR) {
+      if (compProvenNumeric[ordinal] === true && typeof value !== "number") watch.nonNumber(ordinal, -1, value, value, inRun)
+      return
+    }
+    if (kind !== COMP_STRUCT) return
+    const numeric = compStructFieldNumeric[ordinal]!
+    const fields = compStructFields[ordinal]!
+    // A struct value that is no object fails at the write itself, as it does in a release runtime.
+    if (typeof value !== "object" || value === null) return
+    const rec = value as Record<string, unknown>
+    for (let f = 0; f < fields.length; f++) {
+      if (numeric[f] === true && typeof rec[fields[f]!] !== "number") watch.nonNumber(ordinal, f, rec[fields[f]!], value, inRun)
+    }
+  }
+
   /** Single-row write to one physical column inside or outside a transaction. */
   const writePhysicalCell = (chunk: Chunk, colIdx: number, row: number, value: unknown): void => {
     const arch = chunk.arch
@@ -1522,7 +1676,10 @@ export const makeWorld = <S extends Schema.Any>(
   }
 
   const writeChunkValueInTx = (chunk: Chunk, row: number, ordinal: number, value: unknown): void => {
-    if (freezesValues) deepFreeze(value)
+    if (freezesValues) {
+      deepFreeze(value)
+      if (columnWatch !== undefined) watchNumberWrite(columnWatch, ordinal, value, true)
+    }
     const kind = compKinds[ordinal]!
     if (kind === COMP_TAG) return
     const startCol = chunk.arch.compStartCol[ordinal]!
@@ -4613,7 +4770,16 @@ export const makeWorld = <S extends Schema.Any>(
     exitStep,
     transactionState: transactionState as Readonly<TransactionState>,
     saveChunkColumn,
+    saveGenericColumn,
     saveF64Column,
+    /** How many generic columns have had their length noted for a column watch. For tests: a release runtime notes none. */
+    notedColumnLengths: (): number => savedLengths.length,
+    watchTransaction,
+    reportWritesPastCount,
+    /** For a debug runtime's command queue: a value a spawn or insert is about to store. Absent in a release runtime. */
+    watchSpawnedValue: columnWatch === undefined
+      ? undefined
+      : (ordinal: number, value: unknown): void => watchNumberWrite(columnWatch, ordinal, value, false),
     isColumnF64: (ordinal: number, fieldIdx = -1): boolean =>
       fieldIdx < 0 ? compProvenNumeric[ordinal] === true : compStructFieldNumeric[ordinal]?.[fieldIdx] === true,
     hasStagedWrites: (): boolean => stagedWrites.length > 0,

@@ -135,6 +135,51 @@ describe("debug.beginFrame", () => {
   })
 })
 
+describe("A column write the types let through", () => {
+  it("is one lint code for a row past count, with the count behind it", () => {
+    expect<Extract<Debug.Lint["code"], "write-past-count">>().type.toBe<"write-past-count">()
+    expect<Debug.WritePastCount>().type.toBe<{
+      readonly system: string
+      readonly component: string
+      readonly field: string | undefined
+      readonly index: number
+      readonly rows: number
+      readonly frame: number
+      readonly runs: number
+    }>()
+  })
+
+  it("is one lint code for a non-number, with the count behind it", () => {
+    expect<Extract<Debug.Lint["code"], "non-number-written">>().type.toBe<"non-number-written">()
+    expect<Debug.NonNumberWrite>().type.toBe<{
+      readonly system: string
+      readonly component: string
+      readonly field: string | undefined
+      readonly written: string
+      readonly stored: number
+      readonly by: "write" | "command"
+      readonly count: number
+    }>()
+    // @ts-expect-error Type '"batch"' is not assignable to type '"write" | "command"'
+    const by: Debug.NonNumberWrite["by"] = "batch"
+    expect(by).type.toBe<"write" | "command">()
+  })
+
+  it("compiles an assignment to a row past count: the row is a number, and a column has no length", () => {
+    const Hp = Descriptor.ConstructedComponent(Codecs.number)("DebugTypes/ColumnHp")
+    const Columns = Schema.bind(Schema.fragment({ components: { Hp } }), Root)
+    Columns.System("DebugTypes/Stray", { queries: { units: Columns.Query({ selection: { hp: Columns.Query.write(Hp) } }) } }, ({ queries }) => {
+      for (const { count, hp } of queries.units.each()) {
+        // The row is a number: nothing in the type knows `count`.
+        expect(hp[count] = 1).type.toBe<1>()
+        // A column has no `length` to loop over.
+        // @ts-expect-error Property 'length' does not exist on type
+        hp.length
+      }
+    })
+  })
+})
+
 describe("A rejected raw write nobody read", () => {
   it("is one lint code, with the count behind it", () => {
     expect<Extract<Debug.Lint["code"], "schema-failure-unread">>().type.toBe<"schema-failure-unread">()
@@ -147,6 +192,12 @@ describe("A rejected raw write nobody read", () => {
     // A failed transition or update of an entity state has no lint: it is how "move it if it is in this state" is written.
     // @ts-expect-error Type '"state-mismatch-unread"' is not assignable to type
     const unknown: Debug.Lint["code"] = "state-mismatch-unread"
+    expect(unknown).type.toBe<Debug.Lint["code"]>()
+  })
+
+  it("has no code for an index outside the rows of an entity state column, which is a thrown defect", () => {
+    // @ts-expect-error Type '"index-outside-rows"' is not assignable to type
+    const unknown: Debug.Lint["code"] = "index-outside-rows"
     expect(unknown).type.toBe<Debug.Lint["code"]>()
   })
 
