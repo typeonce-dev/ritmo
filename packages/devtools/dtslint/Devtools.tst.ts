@@ -317,6 +317,12 @@ describe("Format.fieldMeta", () => {
   it("prints the field metadata describe() lists", () => {
     expect(Format.fieldMeta("hp", { unit: "points", range: [0, 100] })).type.toBe<string>()
     expect<Session.Warning["code"]>().type.toBeAssignableFrom<"out-of-range">()
+    expect<Session.Warning["code"]>().type.toBeAssignableFrom<"save-breaking-value">()
+    expect<Extract<Session.Warning["code"], "save-breaking-value">>().type.toBe<"save-breaking-value">()
+    expect<Session.RunResult["warnings"]>().type.toBe<Readonly<Partial<Record<Session.Warning["code"], number>>>>()
+    // @ts-expect-error Type '"save-breaking"' is not assignable to type
+    const unknown: Session.Warning["code"] = "save-breaking"
+    expect(unknown).type.toBe<Session.Warning["code"]>()
     // @ts-expect-error Type 'string' is not assignable to type 'readonly [min: number, max: number]'
     Format.fieldMeta("hp", { range: "0..100" })
   })
