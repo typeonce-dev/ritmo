@@ -507,7 +507,7 @@ const changedWriteLookup: BenchCase = {
 
 const changedWriteRepeatEach: BenchCase = {
   name: "query/changed-write-repeat-each-500-of-10k-x100",
-  description: "Call each() 100 times in one run on a 500-row changed batch, reading one column and writing a row of another per call",
+  description: "Call each() 100 times in one run on a 500-row changed batch, reading its write column and assigning one row per call",
   setup: () => {
     const runtime = makeRuntime()
     populate(runtime, N, 0)
@@ -524,21 +524,19 @@ const changedWriteRepeatEach: BenchCase = {
     })
     // A solver that makes passes over the rows it has to handle, asking the query for them at every pass. The batch
     // is staged (500 of a chunk's 4096 rows), so a pass must cost what the first one does, however many came before.
+    // It writes numbers only: a case that makes an object per row can settle on two speeds (see `v8Flags`).
     const Settle = Game.System("Bench/Settle", {
       queries: {
-        hurt: Game.Query({
-          selection: { health: Game.Query.read(Health), velocity: Game.Query.write(Velocity) },
-          filters: [Game.Query.changed(Health)]
-        })
+        hurt: Game.Query({ selection: { health: Game.Query.write(Health) }, filters: [Game.Query.changed(Health)] })
       },
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
       let total = 0
       for (let pass = 0; pass < 100; pass++) {
-        for (const { count, health, velocity } of queries.hurt.each()) {
+        for (const { count, health } of queries.hurt.each()) {
           for (let i = 0; i < count; i++) total += health[i]!
           const at = pass % count
-          velocity[at] = { x: velocity[at]!.x + 1, y: pass }
+          health[at] = health[at]! + 1
         }
       }
       resources.sum.set(total)
