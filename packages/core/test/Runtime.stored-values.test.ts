@@ -5,9 +5,14 @@
  *
  * A numeric column is a `Float64Array`, which turns a string into `NaN`,
  * `undefined` into `NaN`, `null` and `false` into `0`, and `"12"` into `12`.
- * So a column is numeric only for a component whose type is a number alone,
- * and the tests here pin both halves: which columns are numeric, and that no
- * path changes a value in either kind of column.
+ * So a column is numeric only for a schema that takes numbers alone. Two
+ * checks decide it, and the tests here pin both, and that no path changes a
+ * value in either kind of column:
+ *   - the type: a schema whose value is a number and a string, an object, or
+ *     an array does not compile, because no probe finds the string it takes;
+ *   - the probe: a number schema that also takes `null`, `undefined`, `true`,
+ *     or `false` (each is tried, as saved input and through `"~encode"`) gets
+ *     an array column.
  *
  * Soak the random part without editing this file:
  *   RITMO_FUZZ_SEEDS=2000 pnpm exec vitest run packages/core/test/Runtime.stored-values.test.ts
@@ -20,7 +25,7 @@ import { type } from "arktype"
 import { Schema as S } from "effect"
 import * as v from "valibot"
 import { z } from "zod"
-import { number as finite, primitiveOf, string, struct } from "./codecs.ts"
+import { array, boolean, literal, nullable, number as finite, primitiveOf, string, struct } from "./codecs.ts"
 import { effectCodec } from "./libraries.ts"
 import { worldOf } from "./saved.ts"
 
@@ -48,6 +53,31 @@ const encodeTicket: StandardSchema<string, number> = {
 }
 const ticket = { "~standard": decodeTicket["~standard"], "~encode": encodeTicket }
 
+// A number that can also be `null`, `undefined`, `true`, or `false`: every value of those types, so Ritmo tries each.
+const numberOr = <const Others extends ReadonlyArray<null | undefined | boolean>>(...others: Others) =>
+  primitiveOf(`a number, or one of ${others.map(String).join(", ")}`, (raw): raw is number | Others[number] =>
+    typeof raw === "number" || others.includes(raw as Others[number]))
+const orNull = numberOr(null)
+const orUndefined = numberOr(undefined)
+const orNullish = numberOr(null, undefined)
+const orBoolean = numberOr(true, false)
+const orTrue = numberOr(true)
+const orFalse = numberOr(false)
+const orEvery = numberOr(null, undefined, true, false)
+
+const schemaOf = <Input, Output>(validate: StandardSchema<Input, Output>["~standard"]["validate"]): StandardSchema<Input, Output> =>
+  ({ "~standard": { version: 1, vendor: "ritmo-test", validate } })
+const refuse = (expected: string) => ({ issues: [{ message: `Expected ${expected}` }] })
+
+// A number saved with -1 for "none". The value is `null`, which only "~encode" takes: the schema refuses a saved `null`.
+const decodeSentinel = schemaOf<number, number | null>((raw) => typeof raw === "number" ? { value: raw === -1 ? null : raw } : refuse("a number"))
+const encodeSentinel = schemaOf<number | null, number>((value) => value === null ? { value: -1 } : typeof value === "number" ? { value } : refuse("a number or null"))
+const sentinel = { "~standard": decodeSentinel["~standard"], "~encode": encodeSentinel }
+// A number saved as "none" when absent: the value is `undefined`, which only "~encode" takes.
+const decodeAbsent = schemaOf<number | "none", number | undefined>((raw) => raw === "none" ? { value: undefined } : typeof raw === "number" ? { value: raw } : refuse("a number or none"))
+const encodeAbsent = schemaOf<number | undefined, number | "none">((value) => value === undefined ? { value: "none" } : typeof value === "number" ? { value } : refuse("a number or undefined"))
+const absent = { "~standard": decodeAbsent["~standard"], "~encode": encodeAbsent }
+
 type LooseValue = number | string | bigint | boolean | null | undefined | { readonly hp: number | undefined }
 
 const Num = Descriptor.ConstructedComponent(anyNumber)("Stored/Num")
@@ -56,12 +86,43 @@ const Vec = Descriptor.ConstructedComponent({ x: anyNumber, y: anyNumber, label:
 const Wrapped = Descriptor.ConstructedComponent(struct({ value: idOrName }))("Stored/Wrapped")
 const Text = Descriptor.ConstructedComponent(string)("Stored/Text")
 const Ticket = Descriptor.ConstructedComponent(ticket)("Stored/Ticket")
+// A number schema that also takes null, undefined, or a boolean: an array column, picked by asking the schema.
+const OrNull = Descriptor.ConstructedComponent(orNull)("Stored/OrNull")
+const OrUndefined = Descriptor.ConstructedComponent(orUndefined)("Stored/OrUndefined")
+const OrNullish = Descriptor.ConstructedComponent(orNullish)("Stored/OrNullish")
+const OrBoolean = Descriptor.ConstructedComponent(orBoolean)("Stored/OrBoolean")
+const OrTrue = Descriptor.ConstructedComponent(orTrue)("Stored/OrTrue")
+const OrFalse = Descriptor.ConstructedComponent(orFalse)("Stored/OrFalse")
+const OrEvery = Descriptor.ConstructedComponent(orEvery)("Stored/OrEvery")
+const Sentinel = Descriptor.ConstructedComponent(sentinel)("Stored/Sentinel")
+const Absent = Descriptor.ConstructedComponent(absent)("Stored/Absent")
+// The same shapes as fields, beside a field of numbers alone.
+const Sparse = Descriptor.ConstructedComponent({
+  at: anyNumber, since: orNull, target: orUndefined, both: orNullish, flag: orBoolean, on: orTrue, off: orFalse, every: orEvery, rest: sentinel, gap: absent
+})("Stored/Sparse")
+// What the lint rule `ritmo/no-infinity-in-simulation-data` tells a game to write for "never":
+// a field typed `number | null`, with a nullable number schema.
+const Dash = Descriptor.ConstructedComponent({ remaining: z.number(), since: z.number().nullable() })("Stored/Dash")
+const Target = Descriptor.ConstructedComponent(z.int().optional())("Stored/Target")
+// The other kinds of value a schema can hold, as the single schema and as fields: none is a number alone.
+const Flag = Descriptor.ConstructedComponent(boolean)("Stored/Flag")
+const Name = Descriptor.ConstructedComponent(nullable(string))("Stored/Name")
+// Numbers alone, in a column that is an array: the schema refuses the 0 Ritmo asks it about.
+const Level = Descriptor.ConstructedComponent(literal(1, 2))("Stored/Level")
+const List = Descriptor.ConstructedComponent(array(anyNumber))("Stored/List")
+const Parts = Descriptor.ConstructedComponent({ at: anyNumber, on: boolean, name: nullable(string), level: literal(1, 2), list: array(anyNumber) })("Stored/Parts")
 const Speed = Descriptor.TransientComponent(0)("Stored/Speed")
 const Drift = Descriptor.TransientComponent({ x: 0, label: "" })("Stored/Drift")
 const Loose = Descriptor.TransientComponent<LooseValue>()("Stored/Loose")
 
 const Root = Schema.defineRoot("Stored")
-const Game = Schema.bind(Schema.fragment({ components: { Num, Vec, Wrapped, Text, Ticket, Speed, Drift, Loose } }), Root)
+const Game = Schema.bind(Schema.fragment({
+  components: {
+    Num, Vec, Wrapped, Text, Ticket, Speed, Drift, Loose,
+    OrNull, OrUndefined, OrNullish, OrBoolean, OrTrue, OrFalse, OrEvery, Sentinel, Absent, Sparse, Dash, Target,
+    Flag, Name, Level, List, Parts
+  }
+}), Root)
 
 // --- What a kind of component is driven with -------------------------------------------------
 
@@ -107,6 +168,21 @@ interface Kind {
 }
 
 const same = (value: unknown): unknown => value
+/** A number, or one of `others` one time in three. */
+const numberOrOne = (others: ReadonlyArray<unknown>) => (rng: Rng): unknown => rng.below(3) === 0 ? pick(rng, others) : numberOf(rng)
+/** A kind whose single schema takes a number or one of `others`: an array column. */
+const beside = (name: string, descriptor: Descriptor.Descriptor.Any, slot: string, others: ReadonlyArray<unknown>): Kind =>
+  ({ name, descriptor, slot, fields: undefined, constructed: true, raw: same, numeric: false, values: [...others, ...numbers], value: numberOrOne(others) })
+// -1 is the saved form of `null` in `sentinel`, so it is not one of its values.
+const notMinusOne = numbers.filter((value) => value !== -1)
+const sentinelRaw = (value: unknown): unknown => value === null ? -1 : value
+const absentRaw = (value: unknown): unknown => value === undefined ? "none" : value
+type SparseValue = Readonly<Record<"at" | "since" | "target" | "both" | "flag" | "on" | "off" | "every" | "rest" | "gap", unknown>>
+const sparse = (at: number, since: unknown, target: unknown, both: unknown, flag: unknown, on: unknown, off: unknown, every: unknown, rest: unknown, gap: unknown): SparseValue =>
+  ({ at, since, target, both, flag, on, off, every, rest, gap })
+const finites: ReadonlyArray<number> = [0, -0, 1, -1.5, 2 ** 53 + 2, 5e-324]
+const lists: ReadonlyArray<ReadonlyArray<number>> = [[], [0], [-0, NaN], [2 ** 53 + 2, -Infinity, 1]]
+const listOf = (rng: Rng): ReadonlyArray<number> => Array.from({ length: rng.below(4) }, () => numberOf(rng))
 const kinds: ReadonlyArray<Kind> = [
   { name: "a number schema", descriptor: Num, slot: "num", fields: undefined, constructed: true, raw: same, numeric: true,
     values: numbers, value: numberOf },
@@ -132,7 +208,52 @@ const kinds: ReadonlyArray<Kind> = [
       const roll = rng.below(8)
       return roll === 0 ? pick(rng, strings) : roll === 1 ? undefined : roll === 2 ? null : roll === 3 ? BigInt(rng.below(9))
         : roll === 4 ? rng.below(2) === 0 : roll === 5 ? { hp: rng.below(2) === 0 ? undefined : numberOf(rng) } : numberOf(rng)
-    } }
+    } },
+  beside("a number or null", OrNull, "orNull", [null]),
+  beside("a number or undefined", OrUndefined, "orUndefined", [undefined]),
+  beside("a number, null, or undefined", OrNullish, "orNullish", [null, undefined]),
+  beside("a number or a boolean", OrBoolean, "orBoolean", [true, false]),
+  beside("a number or true", OrTrue, "orTrue", [true]),
+  beside("a number or false", OrFalse, "orFalse", [false]),
+  beside("a number, null, undefined, or a boolean", OrEvery, "orEvery", [null, undefined, true, false]),
+  { name: "a schema that decodes -1 to null", descriptor: Sentinel, slot: "sentinel", fields: undefined, constructed: true, raw: sentinelRaw, numeric: false,
+    values: [null, ...notMinusOne], value: (rng) => rng.below(3) === 0 ? null : pick(rng, notMinusOne) },
+  { name: "a schema that decodes \"none\" to undefined", descriptor: Absent, slot: "absent", fields: undefined, constructed: true, raw: absentRaw, numeric: false,
+    values: [undefined, ...numbers], value: numberOrOne([undefined]) },
+  { name: "field schemas of a number, null, undefined, or a boolean", descriptor: Sparse, slot: "sparse", constructed: true, numeric: ["at"],
+    fields: ["at", "since", "target", "both", "flag", "on", "off", "every", "rest", "gap"],
+    raw: (value) => ({ ...(value as SparseValue), rest: sentinelRaw((value as SparseValue).rest), gap: absentRaw((value as SparseValue).gap) }),
+    values: [
+      sparse(0, null, undefined, null, false, true, false, null, null, undefined),
+      sparse(-0, 0, 0, undefined, true, 1, 0, undefined, 0, 0),
+      sparse(NaN, -0, NaN, 0, 0, 0, -0, true, -0, NaN),
+      sparse(1, NaN, -0, -0, 1, NaN, 1, false, NaN, -0),
+      sparse(2 ** 53 + 2, 1, 1, NaN, NaN, -0, NaN, 0, 5e-324, 1)
+    ],
+    value: (rng) => sparse(numberOf(rng), numberOrOne([null])(rng), numberOrOne([undefined])(rng), numberOrOne([null, undefined])(rng),
+      numberOrOne([true, false])(rng), numberOrOne([true])(rng), numberOrOne([false])(rng), numberOrOne([null, undefined, true, false])(rng),
+      rng.below(3) === 0 ? null : pick(rng, notMinusOne), numberOrOne([undefined])(rng)) },
+  { name: "a number or null field of a Zod schema", descriptor: Dash, slot: "dash", fields: ["remaining", "since"], constructed: true, raw: same, numeric: ["remaining"],
+    values: [{ remaining: 0, since: null }, { remaining: -0, since: 0 }, { remaining: 1.5, since: -0 }, { remaining: 0, since: 3 }, { remaining: 2, since: null }],
+    value: (rng) => ({ remaining: pick(rng, finites), since: rng.below(2) === 0 ? null : pick(rng, finites) }) },
+  { name: "an optional integer of a Zod schema", descriptor: Target, slot: "target", fields: undefined, constructed: true, raw: same, numeric: false,
+    values: [undefined, ...integers], value: (rng) => rng.below(3) === 0 ? undefined : pick(rng, integers) },
+  { name: "a boolean schema", descriptor: Flag, slot: "flagOnly", fields: undefined, constructed: true, raw: same, numeric: false,
+    values: [true, false], value: (rng) => rng.below(2) === 0 },
+  { name: "a string or null", descriptor: Name, slot: "name", fields: undefined, constructed: true, raw: same, numeric: false,
+    values: [null, ...strings], value: (rng) => rng.below(3) === 0 ? null : pick(rng, strings) },
+  { name: "number literals that leave out 0", descriptor: Level, slot: "level", fields: undefined, constructed: true, raw: same, numeric: false,
+    values: [1, 2], value: (rng) => 1 + rng.below(2) },
+  { name: "an array of numbers", descriptor: List, slot: "list", fields: undefined, constructed: true, raw: same, numeric: false,
+    values: lists, value: listOf },
+  { name: "field schemas of every other kind", descriptor: Parts, slot: "parts", fields: ["at", "on", "name", "level", "list"], constructed: true, raw: same, numeric: ["at"],
+    values: [
+      { at: 0, on: false, name: null, level: 1, list: [] },
+      { at: -0, on: true, name: "", level: 2, list: [0] },
+      { at: NaN, on: false, name: "12", level: 2, list: [-0, NaN] },
+      { at: 5e-324, on: true, name: "0", level: 1, list: [2 ** 53 + 2, -Infinity, 1] }
+    ],
+    value: (rng) => ({ at: numberOf(rng), on: rng.below(2) === 0, name: rng.below(3) === 0 ? null : pick(rng, strings), level: 1 + rng.below(2), list: listOf(rng) }) }
 ]
 
 /** Equal with `Object.is` at every leaf, and with the same keys: `{ hp: undefined }` is not `{}`. */
@@ -177,7 +298,7 @@ interface Plan {
 }
 
 // The harness reaches every component through one loosely typed view: the components above are declared with their real types.
-// oxlint-disable-next-line typescript/no-explicit-any -- one harness for eight component types
+// oxlint-disable-next-line typescript/no-explicit-any -- one harness for every component type
 type Untyped = any
 const game: Untyped = Game
 const all = kinds.map((kind) => kind.descriptor)
@@ -409,32 +530,195 @@ describe("which columns are numeric", () => {
       effect: effectCodec(S.Finite)
     }
     for (const [library, schema] of Object.entries(numeric)) {
-      expect(isProvenNumericCodec(schema["~standard"].validate), library).toBe(true)
+      expect(isProvenNumericCodec(schema), library).toBe(true)
     }
   })
 
-  it("takes no schema that decodes a number to something else, or that also takes a boolean", () => {
+  it("takes no schema that decodes a number to something else", () => {
     // A string from a number: the value is not a number, though the schema takes one.
-    expect(isProvenNumericCodec(ticket["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.number().transform(String)["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.union([z.number(), z.literal(false)])["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.union([z.number(), z.literal(true)])["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.number().optional()["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.number().nullable()["~standard"].validate)).toBe(false)
-    expect(isProvenNumericCodec(z.string()["~standard"].validate)).toBe(false)
+    expect(isProvenNumericCodec(ticket)).toBe(false)
+    expect(isProvenNumericCodec(z.number().transform(String))).toBe(false)
+    expect(isProvenNumericCodec(z.string())).toBe(false)
+  })
+
+  it("takes no number schema that also takes null, undefined, true, or false", () => {
+    // Each of the four is tried: these all compile, and their column is an array.
+    const beside = {
+      "hand-written, null": orNull,
+      "hand-written, undefined": orUndefined,
+      "hand-written, true": orTrue,
+      "hand-written, false": orFalse,
+      "zod nullable": z.number().nullable(),
+      "zod optional": z.number().optional(),
+      "zod nullish": z.number().nullish(),
+      "zod number | undefined": z.union([z.number(), z.undefined()]),
+      "zod number | boolean": z.union([z.number(), z.boolean()]),
+      "zod number | true": z.union([z.number(), z.literal(true)]),
+      "zod number | false": z.union([z.number(), z.literal(false)]),
+      "zod nullable with a default": z.number().nullable().default(null),
+      "zod nullable with a catch": z.number().nullable().catch(null),
+      "zod lazy nullable": z.lazy(() => z.number().nullable()),
+      "zod preprocess": z.preprocess((raw) => raw === null ? undefined : raw, z.number().optional()),
+      "zod nan or null": z.nan().nullable(),
+      "zod custom": z.custom<number | null>((raw) => raw === null || typeof raw === "number"),
+      "valibot nullable": v.nullable(v.number()),
+      "valibot optional": v.optional(v.number()),
+      "valibot number | boolean": v.union([v.number(), v.boolean()]),
+      "arktype nullable": type("number | null"),
+      "arktype optional": type("number | undefined"),
+      "arktype number | boolean": type("number | boolean"),
+      "effect nullable": effectCodec(S.NullOr(S.Finite)),
+      "effect optional": effectCodec(S.UndefinedOr(S.Finite)),
+      "effect number | boolean": effectCodec(S.Union([S.Finite, S.Boolean]))
+    }
+    for (const [name, schema] of Object.entries(beside)) {
+      expect(isProvenNumericCodec(schema), name).toBe(false)
+      // And it compiles, as the single schema and as a field. (An ArkType schema is a function, which
+      // the single-schema form reads as a record of fields at runtime: it is declared as a field only.)
+      if (typeof schema === "object") expect(Descriptor.ConstructedComponent(schema)("Stored/Beside").name, name).toBe("Stored/Beside")
+      expect(Descriptor.ConstructedComponent({ value: schema })("Stored/BesideField").name, name).toBe("Stored/BesideField")
+    }
+  })
+
+  it("asks \"~encode\" too: a schema can refuse a saved null and decode a number to null", () => {
+    // Only "~encode" takes the `null` and the `undefined` these two hold.
+    expect(decodeSentinel["~standard"].validate(null)).toHaveProperty("issues")
+    expect(decodeAbsent["~standard"].validate(undefined)).toHaveProperty("issues")
+    expect(isProvenNumericCodec(sentinel)).toBe(false)
+    expect(isProvenNumericCodec(absent)).toBe(false)
+    // Without their "~encode" they are number schemas to every probe.
+    expect(isProvenNumericCodec({ "~standard": decodeSentinel["~standard"] })).toBe(true)
+    expect(isProvenNumericCodec({ "~standard": decodeAbsent["~standard"] })).toBe(true)
+    // One "~encode" for each of the four values.
+    for (const other of [null, undefined, true, false]) {
+      const encode = schemaOf<unknown, number>((value) => value === other ? { value: -1 } : typeof value === "number" ? { value } : refuse("a number"))
+      expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": encode }), String(other)).toBe(false)
+    }
+    // A number schema with a "~encode" of numbers alone keeps its Float64Array.
+    expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": anyNumber })).toBe(true)
+  })
+
+  it("counts a promise as accepting: Ritmo cannot wait for the answer", () => {
+    const number = (raw: unknown) => typeof raw === "number" ? { value: raw } : refuse("a number")
+    for (const other of [null, undefined, true, false, "", {}]) {
+      const matches = (raw: unknown): boolean => typeof other === "object" && other !== null ? typeof raw === "object" && raw !== null : raw === other
+      const decode = schemaOf<unknown, unknown>((raw) => matches(raw) ? Promise.resolve({ value: raw }) : number(raw))
+      expect(isProvenNumericCodec(decode), `validate of ${print(other)}`).toBe(false)
+      // The same schema answering at once, and refusing, is a number schema.
+      expect(isProvenNumericCodec(schemaOf<unknown, unknown>((raw) => matches(raw) ? refuse("a number") : number(raw))), `refusing ${print(other)}`).toBe(true)
+    }
+    for (const other of [null, undefined, true, false]) {
+      const encode = schemaOf<unknown, unknown>((value) => value === other ? Promise.resolve({ value: -1 }) : number(value))
+      expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": encode }), `"~encode" of ${print(other)}`).toBe(false)
+    }
+    // A promise that rejects is not an unhandled rejection, and still counts.
+    expect(isProvenNumericCodec(schemaOf<unknown, unknown>((raw) => raw === null ? Promise.reject(new Error("later")) : number(raw)))).toBe(false)
+    // A schema that answers a number with a promise is no number schema either: it cannot be validated at all.
+    expect(isProvenNumericCodec(schemaOf<unknown, unknown>((raw) => Promise.resolve(number(raw))))).toBe(false)
+  })
+
+  it("counts a throw as refusing", () => {
+    const throwing = schemaOf<number, number>((raw) => {
+      if (typeof raw !== "number") throw new TypeError("not a number")
+      return { value: raw }
+    })
+    expect(isProvenNumericCodec(throwing)).toBe(true)
+    expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": throwing })).toBe(true)
   })
 
   it("cannot tell a number or a name from a number, which is why the type rejects that schema", () => {
     // The schema of the report: no sample finds the string it takes, so nothing at runtime can
     // keep it out of a Float64Array. `Descriptor.ConstructedComponent(idOrName)` does not compile.
-    expect(isProvenNumericCodec(idOrName["~standard"].validate)).toBe(true)
-    expect(isProvenNumericCodec(z.union([z.number().int(), z.string().min(2)])["~standard"].validate)).toBe(true)
-    // @ts-expect-error this schema takes a number and something else
+    expect(isProvenNumericCodec(idOrName)).toBe(true)
+    expect(isProvenNumericCodec(z.union([z.number().int(), z.string().min(2)]))).toBe(true)
+    // The same schema with a type that says nothing: z.any() does not compile either.
+    expect(isProvenNumericCodec(z.any().refine((value) => Number.isInteger(value) || (typeof value === "string" && value.length >= 2)))).toBe(true)
+    // @ts-expect-error this schema takes a number and a string, object, or array
     Descriptor.ConstructedComponent(idOrName)
-    // @ts-expect-error hp takes a number and something else
+    // @ts-expect-error hp takes a number and a string, object, or array
     Descriptor.ConstructedComponent({ hp: idOrName, at: anyNumber })
+    // @ts-expect-error this schema decodes to any
+    Descriptor.ConstructedComponent(z.any())
+    // @ts-expect-error hp decodes to any
+    Descriptor.ConstructedComponent({ hp: z.any() })
     // One object schema is how a component holds both: its column is an array of objects.
-    expect(isProvenNumericCodec(struct({ value: idOrName })["~standard"].validate)).toBe(false)
+    expect(isProvenNumericCodec(struct({ value: idOrName }))).toBe(false)
+  })
+})
+
+// The limit of both checks: the type names a value, and the schema refuses it. Nothing asks the type at
+// runtime, and the probe finds a schema of numbers. These tests pin what happens, so a change is deliberate.
+describe("a schema that refuses a value its type names", () => {
+  const refusesNull = {
+    // Not `(value) => value !== null`: TypeScript reads that as a type guard, and Zod then types the schema `number`.
+    "a refinement": z.number().nullable().refine((value) => Number.isFinite(value)),
+    "a custom schema with a guard of numbers": z.custom<number | null>((raw) => typeof raw === "number"),
+    "a validate that throws on null": schemaOf<number | null, number | null>((raw) => {
+      if (raw === null) throw new TypeError("null is not saved")
+      return typeof raw === "number" ? { value: raw } : refuse("a number")
+    }),
+    "a \"~encode\" that refuses the null it is typed to take": {
+      "~standard": schemaOf<number, number | null>((raw) => typeof raw === "number" ? { value: raw } : refuse("a number"))["~standard"],
+      "~encode": schemaOf<number | null, number>((value) => typeof value === "number" ? { value } : refuse("a number"))
+    }
+  }
+
+  it("gets a Float64Array column", () => {
+    for (const [name, schema] of Object.entries(refusesNull)) {
+      expect(isProvenNumericCodec(schema), name).toBe(true)
+      expect(Descriptor.ConstructedComponent(schema)("Stored/Refuses").name, name).toBe("Stored/Refuses")
+    }
+    expect(isProvenNumericCodec(z.number().optional().refine((value) => Number.isFinite(value)))).toBe(true)
+    expect(isProvenNumericCodec(z.union([z.number(), z.boolean()]).refine((value) => Number.isFinite(value)))).toBe(true)
+    // A type a number fits without naming it has the same limit: {} is what Valibot and Effect type an
+    // empty object as, so it compiles, and this schema of it takes numbers and names.
+    const loose = schemaOf<{}, {}>((raw) => Number.isInteger(raw) || (typeof raw === "string" && raw.length >= 2) ? { value: raw as {} } : refuse("an integer or a name"))
+    expect(isProvenNumericCodec(loose)).toBe(true)
+    expect(Descriptor.ConstructedComponent(loose)("Stored/LooseObject").name).toBe("Stored/LooseObject")
+    // The empty object those libraries mean is no number schema.
+    expect(isProvenNumericCodec(v.object({}))).toBe(false)
+    expect(isProvenNumericCodec(effectCodec(S.Struct({})))).toBe(false)
+  })
+
+  it("stores a typed write of that value as a number, and loads no save that holds it", () => {
+    const Limit = Descriptor.ConstructedComponent(refusesNull["a refinement"])("Limit/Since")
+    const Gap = Descriptor.ConstructedComponent({
+      target: z.number().optional().refine((value) => Number.isFinite(value)),
+      on: z.union([z.number(), z.boolean()]).refine((value) => Number.isFinite(value))
+    })("Limit/Gap")
+    const Limits = Schema.bind(Schema.fragment({ components: { Limit, Gap } }), Schema.defineRoot("StoredLimit"))
+    const All = Limits.Query({ selection: { since: Limits.Query.write(Limit), gap: Limits.Query.write(Gap) } })
+    let numeric: ReadonlyArray<boolean> = []
+    const Spawn = Limits.System("Limit/Spawn", { commands: Limits.System.commands(Limits.System.spawns(Limit, Gap)) }, ({ commands }) => {
+      // The type takes each of these: the schema would refuse them, and a typed write does not ask it.
+      commands.spawn(Limits.Command.spawn([Limit, null], [Gap, { target: undefined, on: true }]))
+      commands.spawn(Limits.Command.spawn([Limit, 7], [Gap, { target: 7, on: 7 }]))
+    })
+    const Write = Limits.System("Limit/Write", { queries: { all: All } }, ({ queries }) => {
+      for (const { count, since, gap } of queries.all.each()) {
+        numeric = [since instanceof Float64Array, gap.target instanceof Float64Array, gap.on instanceof Float64Array]
+        for (let row = 0; row < count; row++) {
+          if (since[row] !== 7) continue
+          since[row] = null
+          gap.target[row] = undefined
+          gap.on[row] = false
+        }
+      }
+    })
+    const Values = Limits.Inspector("Limit/Values", { queries: { all: Limits.Query({ selection: { since: Limits.Query.read(Limit), gap: Limits.Query.read(Gap) } }) } }, ({ queries }) =>
+      queries.all.rows().map((row) => ({ since: row.values.since, ...row.values.gap })))
+    for (const debug of [false, true]) {
+      const runtime = Limits.Runtime.make({ services: Limits.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+      expectOk("spawn", runtime.tick(Limits.Schedule(Spawn, Limits.Schedule.applyDeferred(), Write)))
+      expect(numeric).toEqual([true, true, true])
+      // null is stored as 0, undefined as NaN, true as 1, and false as 0.
+      expect(runtime.inspect(Values)).toEqual([{ since: 0, target: NaN, on: 1 }, { since: 0, target: NaN, on: 0 }])
+      // A save that holds the value does not load: the schema refuses it.
+      const saved = worldOf(runtime.snapshot())
+      const withNull = { ...saved, entities: saved.entities.map((entity) => ({ ...entity, components: { ...entity.components, "Limit/Since": null } })) }
+      const fresh = Limits.Runtime.make({ services: Limits.Runtime.services() }).value
+      expect(fresh.restore(withNull as typeof saved).ok).toBe(false)
+    }
   })
 })
 
