@@ -73,3 +73,19 @@ describe("a system body's failure type", () => {
     })
   })
 })
+
+it("carries entity exhaustion through spawning systems and nested schedules alone", () => {
+  const Mark = Descriptor.Tag("Failures/Mark")
+  const Bound = Schema.bind(Schema.fragment({ components: { Mark } }), Schema.defineRoot("Failures/Reservation"))
+  const Spawn = Bound.System("Failures/Spawn", {
+    commands: Bound.System.commands(Bound.System.spawns(Mark))
+  }, ({ commands }) => { commands.spawn(Bound.Command.spawn([Mark, {}])) })
+  const Remove = Bound.System("Failures/Remove", {
+    commands: Bound.System.commands(Bound.System.despawns(Mark))
+  }, () => {})
+  const runtime = Bound.Runtime.make({ services: Bound.Runtime.services() }).value
+  type Exhausted = System.SystemFailure<"Failures/Spawn", System.EntityIdExhausted>
+  expect<System.FailureOf<typeof Spawn>>().type.toBe<Exhausted>()
+  expect<System.FailureOf<typeof Remove>>().type.toBe<never>()
+  expect(runtime.tick(Bound.Schedule(Bound.Schedule(Spawn), Remove))).type.toBe<Result.Result<void, Exhausted>>()
+})

@@ -23,8 +23,8 @@ const observer = (name: string) => {
   const runs: Array<{ added: Array<number>; changed: Array<number> }> = []
   const system = Game.System(name, { queries: { added: Added, changed: Changed } }, ({ queries }) => {
     runs.push({
-      added: queries.added.each().map((entity) => queries.added.data.position.get(entity).x),
-      changed: queries.changed.each().map((entity) => queries.changed.data.position.get(entity).x)
+      added: queries.added.rows().map((row) => row.values.position.x),
+      changed: queries.changed.rows().map((row) => row.values.position.x)
     })
   })
   return { system, runs }
@@ -57,9 +57,8 @@ describe("Runtime change detection", () => {
     const first = observer("Lifecycle/First")
     const second = observer("Lifecycle/Second")
     const Move = Game.System("Lifecycle/Move", { queries: { positions: Positions } }, ({ queries }) => {
-      const { data } = queries.positions
-      for (const entity of queries.positions.each()) {
-        data.position.update(entity, (position) => ({ x: position.x + 10 }))
+      for (const { count, position } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 10 }
       }
     })
     const runtime = makeRuntime()
@@ -93,9 +92,8 @@ describe("Runtime change detection", () => {
   it("does not report writes from a system whose run failed", () => {
     const reader = observer("Lifecycle/FailureReader")
     const Failing = Game.System("Lifecycle/Failing", { queries: { positions: Positions } }, ({ queries }) => {
-      const { data } = queries.positions
-      for (const entity of queries.positions.each()) {
-        data.position.set(entity, { x: 100 })
+      for (const { count, position } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: 100 }
       }
       return Result.failure("Rejected" as const)
     })
@@ -112,11 +110,10 @@ describe("Runtime change detection", () => {
   it("does not show a system its own writes as changes, during that run or after it", () => {
     const seen: Array<Array<number>> = []
     const Mover = Game.System("Lifecycle/Mover", { queries: { positions: Positions, changed: Changed } }, ({ queries }) => {
-      const { data } = queries.positions
-      for (const entity of queries.positions.each()) {
-        data.position.set(entity, { x: data.position.get(entity).x + 1 })
+      for (const { count, position } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 1 }
       }
-      seen.push(queries.changed.each().map((entity) => queries.changed.data.position.get(entity).x))
+      seen.push(queries.changed.rows().map((row) => row.values.position.x))
     })
     const reader = observer("Lifecycle/MoverReader")
     const runtime = makeRuntime()
@@ -257,13 +254,17 @@ describe("Runtime change detection", () => {
       queries: { tagged: Game.Query({ selection: { tag: Game.Query.read(Tag) } }) },
       commands: Game.System.commands(Game.System.removes(Tag))
     }, ({ queries, commands }) => {
-      for (const entity of queries.tagged.each()) commands.remove(entity, Tag)
+      for (const { count, entities } of queries.tagged.each()) {
+        for (let i = 0; i < count; i++) commands.remove(entities[i]!, Tag)
+      }
     })
     const DespawnAll = Game.System("Lifecycle/DespawnAll", {
       queries: { all: Game.Query({ selection: {}, with: [Position] }) },
       commands: Game.System.commands(Game.System.despawns(Position))
     }, ({ queries, commands }) => {
-      for (const entity of queries.all.each()) commands.despawn(entity)
+      for (const { count, entities } of queries.all.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
     })
     const read = Game.Schedule(Reader)
     const churn = Game.Schedule(

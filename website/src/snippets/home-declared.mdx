@@ -18,11 +18,12 @@ const Move = Game.System(
   "Arena/Move",
   { queries: { moving: Moving } },
   ({ queries }) => {
-    const { data } = queries.moving
-    for (const entity of queries.moving.each()) {
-      // ...so a read cell has no set()
-// @errors: 2339
-      data.position.set(entity, { x: 1, y: 1 })
+    for (const { count, position } of queries.moving.each()) {
+      for (let i = 0; i < count; i++) {
+        // ...so a read column cannot be written
+// @errors: 2542
+        position[i] = { x: 1, y: 1 }
+      }
     }
   }
 )

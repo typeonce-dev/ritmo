@@ -4,7 +4,7 @@ import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("AnyOfTypes/Position")
 const Sprite = Descriptor.TransientComponent<string>()("AnyOfTypes/Sprite")
-const Foreign = Descriptor.TransientComponent<number>()("AnyOfTypes/Foreign")
+const Foreign = Descriptor.TransientComponent(0)("AnyOfTypes/Foreign")
 
 const Root = Schema.defineRoot("AnyOfTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
@@ -18,9 +18,10 @@ describe("Game.Query.anyOf", () => {
       filters: [Game.Query.anyOf(Game.Query.changed(Position), Game.Query.changed(Sprite))]
     })
     Game.System("AnyOfTypes/Redraw", { queries: { redraw: Redraw } }, ({ queries }) => {
-      const { data } = queries.redraw
-      for (const entity of queries.redraw.each()) {
-        expect(data.position.get(entity)).type.toBe<{ readonly x: number; readonly y: number }>()
+      for (const { count, position } of queries.redraw.each()) {
+        for (let i = 0; i < count; i++) {
+          expect(position[i]!).type.toBe<{ readonly x: number; readonly y: number }>()
+        }
       }
     })
   })

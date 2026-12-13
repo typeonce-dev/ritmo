@@ -33,11 +33,18 @@ const Step = Game.System("Rewind/Step", {
 }, ({ services, queries, commands }) => {
   const plan = services.plans.snapshot()
   if (plan._tag === "Spawn") commands.spawn(Game.Command.spawn([Sprite, { label: "shot" }], [Position, { x: plan.x }]))
-  const { data } = queries.sprites
-  if (plan._tag === "Move") for (const entity of queries.sprites.each()) data.position.set(entity, { x: plan.x })
+  if (plan._tag === "Move") {
+    for (const { count, position } of queries.sprites.each()) {
+      for (let i = 0; i < count; i++) position[i] = { x: plan.x }
+    }
+  }
   if (plan._tag === "Despawn") {
-    const first = queries.sprites.each()[0]
-    if (first !== undefined) commands.despawn(first)
+    for (const { count, entities } of queries.sprites.each()) {
+      if (count > 0) {
+        commands.despawn(entities[0]!)
+        break
+      }
+    }
   }
 })
 const simulate = Game.Schedule(Step, Game.Schedule.applyDeferred())

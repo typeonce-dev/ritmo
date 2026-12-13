@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -27,19 +27,45 @@ const spawn = Game.Schedule(
 const Living = Game.Query({ selection: { position: Game.Query.read(Position) }, without: [Dead] })
 const Enemies = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] })
 
-/** Keeps the first living entity in `local` and reads it on every later run. */
-const homing = (outcomes: Array<string>) => Game.System("Kept/Homing", {
+/** Keeps the first living entity id in `local` and resolves it with `get(id)` on every later run. */
+const homingId = (outcomes: Array<string>) => Game.System("Kept/HomingId", {
   queries: { living: Living },
   local: () => ({ target: undefined as QueryEntity<typeof Game.schema, typeof Living> | undefined })
 }, ({ queries, local }) => {
   if (local.target === undefined) {
-    local.target = queries.living.each()[0]
+    local.target = queries.living.each()[0]?.entities[0]
     return
   }
-  try {
-    outcomes.push(String(queries.living.data.position.get(local.target).x))
-  } catch (error) {
-    outcomes.push((error as Error).message)
+  const found = queries.living.get(local.target)
+  outcomes.push(found.ok ? String(queries.living.read(found.value, "position").x) : found.error._tag)
+})
+
+/** Keeps the first living match and batch in `local` and tries to read them on the next run. */
+const homingKept = (outcomes: Array<string>) => Game.System("Kept/HomingKept", {
+  queries: { living: Living },
+  local: () => ({
+    batch: undefined as QueryBatch<typeof Game.schema, typeof Living> | undefined,
+    match: undefined as QueryMatch<typeof Game.schema, typeof Living> | undefined
+  })
+}, ({ queries, local }) => {
+  if (local.batch === undefined) {
+    const first = queries.living.each()[0]
+    local.batch = first
+    if (first !== undefined) {
+      const found = queries.living.get(first.entities[0]!)
+      if (found.ok) local.match = found.value
+    }
+    return
+  }
+  for (const read of [
+    () => String(local.batch!.position[0]!.x),
+    () => String(queries.living.read(local.match!, "position").x)
+  ]) {
+    try {
+      outcomes.push(read())
+    } catch (error) {
+      outcomes.push((error as Error).message)
+    }
   }
 })
 
@@ -48,41 +74,46 @@ const kill = Game.Schedule(
     queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
     commands: Game.System.commands(Game.System.inserts(Dead))
   }, ({ queries, commands }) => {
-    commands.insert(queries.all.each()[0]!, [Dead, {}])
+    const first = queries.all.each()[0]
+    if (first !== undefined) commands.insert(first.entities[0]!, [Dead, {}])
   }),
   Game.Schedule.applyDeferred()
 )
 
-const stale = "Kept/Homing used Kept/Position of entity 1, which matches none of its queries: an entity kept from an earlier run is not checked against its query again. "
-  + "Keep entity.id and resolve it with queries.x.get(id) in each run, which is fallible"
+const stalePosition =
+  "The data of Kept/Position was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()"
 
-describe("an entity kept past its run, on a debug runtime", () => {
-  it("throws once it has left the query through without", () => {
-    const runtime = make(true)
-    const outcomes: Array<string> = []
-    const system = Game.Schedule(homing(outcomes))
-    runtime.tick(spawn)
-    runtime.tick(system)
-    runtime.tick(system)
-    runtime.tick(kill)
-    runtime.tick(system)
+describe("a kept id, batch, or match past its run", () => {
+  it("reports QueryMismatch once a kept id leaves the query through without (debug and release)", () => {
+    for (const debug of [true, false]) {
+      const runtime = make(debug)
+      const outcomes: Array<string> = []
+      const system = Game.Schedule(homingId(outcomes))
+      runtime.tick(spawn)
+      runtime.tick(system)
+      runtime.tick(system)
+      runtime.tick(kill)
+      runtime.tick(system)
 
-    expect(outcomes).toEqual(["1", stale])
+      expect(outcomes).toEqual(["1", "QueryMismatch"])
+    }
   })
 
-  it("is read without a check on a runtime without debug", () => {
-    const runtime = make(false)
-    const outcomes: Array<string> = []
-    const system = Game.Schedule(homing(outcomes))
-    runtime.tick(spawn)
-    runtime.tick(system)
-    runtime.tick(kill)
-    runtime.tick(system)
+  it("throws staleRun when a kept batch or match is read in a later run (debug and release)", () => {
+    for (const debug of [true, false]) {
+      const runtime = make(debug)
+      const outcomes: Array<string> = []
+      const system = Game.Schedule(homingKept(outcomes))
+      runtime.tick(spawn)
+      runtime.tick(system)
+      runtime.tick(kill)
+      runtime.tick(system)
 
-    expect(outcomes).toEqual(["1"])
+      expect(outcomes).toEqual([stalePosition, stalePosition])
+    }
   })
 
-  it("throws once it has left through with", () => {
+  it("reports QueryMismatch once a kept id leaves through with", () => {
     const runtime = make(true)
     const outcomes: Array<string> = []
     const Track = Game.System("Kept/Track", {
@@ -90,33 +121,31 @@ describe("an entity kept past its run, on a debug runtime", () => {
       local: () => ({ target: undefined as QueryEntity<typeof Game.schema, typeof Enemies> | undefined })
     }, ({ queries, local }) => {
       if (local.target === undefined) {
-        local.target = queries.enemies.each()[0]
+        local.target = queries.enemies.each()[0]?.entities[0]
         return
       }
-      try {
-        outcomes.push(String(queries.enemies.data.position.get(local.target).x))
-      } catch (error) {
-        outcomes.push((error as Error).message.split(":")[0]!)
-      }
+      const found = queries.enemies.get(local.target)
+      outcomes.push(found.ok ? String(queries.enemies.read(found.value, "position").x) : found.error._tag)
     })
     const Calm = Game.System("Kept/Calm", {
       queries: { enemies: Enemies },
       commands: Game.System.commands(Game.System.removes(Enemy))
     }, ({ queries, commands }) => {
-      commands.remove(queries.enemies.each()[0]!, Enemy)
+      const first = queries.enemies.each()[0]
+      if (first !== undefined) commands.remove(first.entities[0]!, Enemy)
     })
     runtime.tick(spawn)
     runtime.tick(Game.Schedule(Track))
     runtime.tick(Game.Schedule(Calm, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Track))
 
-    expect(outcomes).toEqual(["Kept/Track used Kept/Position of entity 1, which matches none of its queries"])
+    expect(outcomes).toEqual(["QueryMismatch"])
   })
 
-  it("keeps the more specific error of a despawned entity", () => {
+  it("reports MissingEntity for a despawned kept id", () => {
     const runtime = make(true)
     const outcomes: Array<string> = []
-    const system = Game.Schedule(homing(outcomes))
+    const system = Game.Schedule(homingId(outcomes))
     runtime.tick(spawn)
     runtime.tick(system)
     runtime.tick(Game.Schedule(
@@ -124,28 +153,37 @@ describe("an entity kept past its run, on a debug runtime", () => {
         queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
         commands: Game.System.commands(Game.System.despawns(Position))
       }, ({ queries, commands }) => {
-        commands.despawn(queries.all.each()[0]!)
+        const first = queries.all.each()[0]
+        if (first !== undefined) commands.despawn(first.entities[0]!)
       }),
       Game.Schedule.applyDeferred()
     ))
     runtime.tick(system)
 
-    expect(outcomes.map((outcome) => outcome.split(":")[0])).toEqual(["Kept/Position was used for an entity that was despawned"])
+    expect(outcomes).toEqual(["MissingEntity"])
   })
 
-  it("reads an entity from another of the system's queries, in the same run", () => {
+  it("resolves an entity from one query against another query in the same run", () => {
     const runtime = make(true)
     runtime.tick(spawn)
     runtime.tick(kill)
-    const Cross = Game.Inspector("Kept/Cross", { queries: { living: Living, enemies: Enemies } }, ({ queries }) =>
-      queries.enemies.each().map((entity) => queries.living.data.position.get(entity).x))
+    const Cross = Game.Inspector("Kept/Cross", { queries: { living: Living, enemies: Enemies } }, ({ queries }) => {
+      const xs: Array<number | string> = []
+      for (const { count, entities } of queries.enemies.each()) {
+        for (let i = 0; i < count; i++) {
+          const found = queries.living.get(entities[i]!)
+          xs.push(found.ok ? queries.living.read(found.value, "position").x : found.error._tag)
+        }
+      }
+      return xs
+    })
 
-    expect(runtime.inspect(Cross)).toEqual([1, 2])
+    expect(runtime.inspect(Cross)).toEqual(["QueryMismatch", 2])
   })
 })
 
-describe("a kept entity whose id is used again, on a debug runtime", () => {
-  // Saved worlds and rewinds give ids out again: the kept entity must not reach the new one's slot.
+describe("a kept batch or match whose entity id is reused after restore or rewind", () => {
+  // Saved worlds and rewinds give ids out again: a kept batch or match must never reach the new entity's slot.
   const Health = Descriptor.ConstructedComponent(Codecs.number)("Kept/Health")
   const Saved = Schema.bind(Schema.fragment({ components: { Health } }), Root)
   const makeSaved = (debug: boolean) => {
@@ -160,24 +198,39 @@ describe("a kept entity whose id is used again, on a debug runtime", () => {
     Saved.Schedule.applyDeferred()
   )
   const Healths = Saved.Query({ selection: { health: Saved.Query.write(Health) } })
-  /** Keeps the first entity it sees in a closure (a restore rebuilds `local`), then reads and heals it on every run. */
+  /** Keeps the first batch and match in a closure (a restore rebuilds `local`), then tries to read and heal on every run. */
   const healer = (outcomes: Array<string>) => {
-    let target: QueryEntity<typeof Saved.schema, typeof Healths> | undefined
+    let batch: QueryBatch<typeof Saved.schema, typeof Healths> | undefined
+    let match: QueryMatch<typeof Saved.schema, typeof Healths> | undefined
     return Saved.System("Kept/Healer", { queries: { healths: Healths } }, ({ queries }) => {
-      target ??= queries.healths.each()[0]
-      if (target === undefined) return
+      if (batch === undefined) {
+        const first = queries.healths.each()[0]
+        if (first === undefined) return
+        batch = first
+        const found = queries.healths.get(first.entities[0]!)
+        if (found.ok) match = found.value
+        outcomes.push(String(batch.health[0]!))
+        batch.health[0] = 1000
+        return
+      }
       try {
-        outcomes.push(String(queries.healths.data.health.get(target)))
-        queries.healths.data.health.set(target, 1000)
+        outcomes.push(String(batch.health[0]!))
+        batch.health[0] = 1000
+      } catch (error) {
+        outcomes.push((error as Error).message.split(":")[0]!)
+      }
+      try {
+        outcomes.push(String(queries.healths.read(match!, "health")))
+        queries.healths.write(match!, "health", 1000)
       } catch (error) {
         outcomes.push((error as Error).message.split(":")[0]!)
       }
     })
   }
   const AllHealth = Saved.Inspector("Kept/AllHealth", { queries: { healths: Saved.Query({ selection: { health: Saved.Query.read(Health) } }) } }, ({ queries }) =>
-    queries.healths.each().map((entity) => [entity.id, queries.healths.data.health.get(entity)] as const))
+    queries.healths.rows().map((row) => [row.id, row.values.health] as const))
 
-  it("throws once a restore gives its id to another entity", () => {
+  it("throws staleRun once a restore gives its id to another entity", () => {
     const other = makeSaved(false)
     other.tick(spawnWith(77))
     const save = JSON.parse(JSON.stringify(worldOf(other.snapshot())))
@@ -189,11 +242,15 @@ describe("a kept entity whose id is used again, on a debug runtime", () => {
     expect(runtime.restore(save).ok).toBe(true)
     runtime.tick(system)
 
-    expect(outcomes).toEqual(["5", "Kept/Health was used for an entity that was despawned"])
+    expect(outcomes).toEqual([
+      "5",
+      "The data of Kept/Health was used after the run that handed it out",
+      "The data of Kept/Health was used after the run that handed it out"
+    ])
     expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
   })
 
-  it("throws once a rewind takes it back and a spawn gets its id again", () => {
+  it("throws staleRun once a rewind takes it back and a spawn gets its id again", () => {
     const runtime = makeSaved(true)
     const outcomes: Array<string> = []
     const system = Saved.Schedule(healer(outcomes))
@@ -204,7 +261,11 @@ describe("a kept entity whose id is used again, on a debug runtime", () => {
     runtime.tick(spawnWith(77))
     runtime.tick(system)
 
-    expect(outcomes).toEqual(["5", "Kept/Health was used for an entity that was despawned"])
+    expect(outcomes).toEqual([
+      "5",
+      "The data of Kept/Health was used after the run that handed it out",
+      "The data of Kept/Health was used after the run that handed it out"
+    ])
     expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
   })
 })

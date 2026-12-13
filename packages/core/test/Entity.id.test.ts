@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 
-const Health = Descriptor.TransientComponent<number>()("EntityId/Health")
+const Health = Descriptor.TransientComponent(0)("EntityId/Health")
 const Root = Schema.defineRoot("EntityId")
 const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 
@@ -15,10 +15,13 @@ describe("Game.Entity.id", () => {
       }),
       Game.Schedule.applyDeferred(),
       Game.System("EntityId/Check", { queries: { healths: Game.Query({ selection: { health: Game.Query.read(Health) } }) } }, ({ queries }) => {
-        for (const entity of queries.healths.each()) {
-          const handle = Game.Entity.handle(entity, Health)
-          seen.push(Game.Entity.id(handle) === entity.id, handle === Game.Entity.handle(entity.id, Health))
-          seen.push(queries.healths.get(Game.Entity.id(handle)).ok)
+        for (const { count, entities } of queries.healths.each()) {
+          for (let i = 0; i < count; i++) {
+            const entity = entities[i]!
+            const handle = Game.Entity.handle(entity, Health)
+            seen.push(Game.Entity.id(handle) === entity, handle === Game.Entity.handle(entity, Health))
+            seen.push(queries.healths.get(Game.Entity.id(handle)).ok)
+          }
         }
       })
     ))

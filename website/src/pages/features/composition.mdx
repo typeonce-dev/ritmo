@@ -48,11 +48,13 @@ const Ignite = Game.System(
 
   ({ queries, events, commands }) => {
     if (events.sparks.all().length === 0) return
-    for (const entity of queries.dry.each()) {
-      commands.insert(entity, [Burning, {}])
+    for (const { count, entities } of queries.dry.each()) {
+      for (let i = 0; i < count; i++) {
+        commands.insert(entities[i]!, [Burning, {}])
 
-      // Not declared, so it does not compile
-      commands.insert(entity, [Wet, {}])
+        // Not declared, so it does not compile
+        commands.insert(entities[i]!, [Wet, {}])
+      }
     }
   }
 )
@@ -101,11 +103,12 @@ const Wander = Game.System(
     }
   },
   ({ queries }) => {
-    const { data } = queries.strolling
-    for (const entity of queries.strolling.each()) {
-      const { x, y } = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
-      data.position.set(entity, { x: x + velocity.x, y: y + velocity.y })
+    for (const { count, position, velocity } of queries.strolling.each()) {
+      for (let i = 0; i < count; i++) {
+        const { x, y } = position[i]!
+        const v = velocity[i]!
+        position[i] = { x: x + v.x, y: y + v.y }
+      }
     }
   }
 )
@@ -153,8 +156,10 @@ const Hiss = Game.System(
     removed: { doused: Game.System.readRemoved(Burning) } // [!code highlight]
   },
   ({ queries, removed }) => {
-    for (const entity of queries.lit.each()) {
-      // play the whoosh at entity
+    for (const { count, entities } of queries.lit.each()) {
+      for (let i = 0; i < count; i++) {
+        // play the whoosh at entities[i]!
+      }
     }
     for (const entityId of removed.doused.all()) {
       // play the hiss
@@ -243,14 +248,16 @@ const Follow = Game.System(
     relationFailures: { childOf: Game.System.readRelationFailures(ChildOf) }
   },
   ({ queries, lookup, relationFailures }) => {
-    for (const item of queries.held.each()) {
-      const hand = lookup.related(item.id, ChildOf)
-      if (!hand.ok) {
-        const missing = hand.error._tag
-        //    ^?
-        continue
+    for (const { count, entities } of queries.held.each()) {
+      for (let i = 0; i < count; i++) {
+        const hand = lookup.related(entities[i]!, ChildOf)
+        if (!hand.ok) {
+          const missing = hand.error._tag
+          //    ^?
+          continue
+        }
+        // hand.value is the parent's id: read it through a declared query
       }
-      // hand.value is the parent's id: read it through a declared query
     }
 
     for (const failure of relationFailures.childOf.all()) {

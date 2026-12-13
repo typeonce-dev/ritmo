@@ -67,16 +67,21 @@ const Step = Game.System("RecreateRender/Step", {
     }
   }
   if (plan._tag === "Relabel") {
-    const { data } = queries.bodies
-    for (const entity of queries.bodies.each()) {
-      if (data.body.get(entity).label !== plan.from) continue
-      data.body.set(entity, { label: plan.to })
-      if (plan.x !== undefined) data.position.set(entity, { x: plan.x })
+    for (const { count, body, position } of queries.bodies.each()) {
+      for (let i = 0; i < count; i++) {
+        if (body[i]!.label !== plan.from) continue
+        body[i] = { label: plan.to }
+        if (plan.x !== undefined) position[i] = { x: plan.x }
+      }
     }
   }
   if (plan._tag === "Curtain") {
     if (plan.down) commands.spawn(Game.Command.spawn([Curtain, { label: "curtain" }]))
-    else for (const entity of queries.curtains.each()) commands.despawn(entity)
+    else {
+      for (const { count, entities } of queries.curtains.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
+    }
   }
 })
 const simulate = Game.Schedule(Step, Game.Schedule.applyDeferred())
@@ -84,7 +89,7 @@ const simulate = Game.Schedule(Step, Game.Schedule.applyDeferred())
 // The render system waits while a curtain is down.
 const open = Game.Condition.check("RecreateRender/Open", {
   queries: { curtains: Game.Query({ selection: { curtain: Game.Query.read(Curtain) } }) }
-}, ({ queries }) => queries.curtains.each().length === 0)
+}, ({ queries }) => queries.curtains.count() === 0)
 
 /** How the render system is set up: with a transform (the default), without one, or with a transform and the hierarchy. */
 type Variant = "transform" | "bare" | "tree"

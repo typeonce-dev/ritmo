@@ -43,9 +43,8 @@ const Move = Game.System("Debug/Move", {
   events: { ping: Game.System.writeEvent(Ping) },
   nextMachines: { flow: Game.System.nextState(Flow) }
 }, ({ queries, resources, events, nextMachines }) => {
-  const { data } = queries.moving
-  for (const entity of queries.moving.each()) {
-    data.position.update(entity, (position) => ({ x: position.x + 1 }))
+  for (const { count, position } of queries.moving.each()) {
+    for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 1 }
   }
   resources.score.update((score) => score + 10)
   events.ping.emit(7)
@@ -267,8 +266,9 @@ describe("Runtime debug handle", () => {
       queries: { moving: Moving },
       commands: Game.System.commands(Game.System.spawns(Tagged))
     }, ({ queries, commands }) => {
-      const { data } = queries.moving
-      for (const entity of queries.moving.each()) data.position.set(entity, { x: 99 })
+      for (const { count, position } of queries.moving.each()) {
+        for (let i = 0; i < count; i++) position[i] = { x: 99 }
+      }
       commands.spawn(Game.Command.spawn([Tagged, {}]))
       return Result.failure("Nope" as const)
     })
@@ -377,7 +377,9 @@ describe("Runtime debug handle", () => {
       queries: { tagged: Game.Query({ selection: { tagged: Game.Query.read(Tagged) } }) },
       commands: Game.System.commands(Game.System.removes(Tagged))
     }, ({ queries, commands }) => {
-      for (const entity of queries.tagged.each()) commands.remove(entity, Tagged)
+      for (const { count, entities } of queries.tagged.each()) {
+        for (let i = 0; i < count; i++) commands.remove(entities[i]!, Tagged)
+      }
     })
     const read = Game.Schedule(ReadRemoved)
     runtime.tick(read)
@@ -402,7 +404,9 @@ describe("Runtime debug handle", () => {
       queries: { all: Game.Query({ selection: {}, with: [Tagged] }) },
       commands: Game.System.commands(Game.System.despawns(Tagged))
     }, ({ queries, commands }) => {
-      for (const entity of queries.all.each()) commands.despawn(entity)
+      for (const { count, entities } of queries.all.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
     })
     const read = Game.Schedule(ReadDespawned)
     runtime.tick(read)

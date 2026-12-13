@@ -522,70 +522,171 @@ type NameInSecondCall<Constructor extends string> =
   `the name goes in the second call: Descriptor.${Constructor}<Value>()(name)` & { readonly __never__: never }
 
 /**
+ * Marks a component descriptor whose fields are stored as Structure-of-Arrays
+ * columns (`{ x: z.number(), y: z.number() }` or `{ x: 0, y: 0 }`).
+ * Query batches expose each field directly as its own contiguous column.
+ */
+export interface StructDescriptor {
+  readonly [structFieldsKey]: ReadonlyArray<string>
+}
+
+/** A record of field codecs accepted by {@link ConstructedComponent} for Structure-of-Arrays storage. */
+export type FieldCodecs = Readonly<Record<string, Codec<any, any>>>
+
+type CheckedFieldCodecs<F extends FieldCodecs> = [keyof F] extends [never]
+  ? { readonly __fixFields__: "a struct component needs at least one field" }
+  : { readonly [K in keyof F]: CheckedCodec<F[K]> }
+
+type StructCodecValue<F extends FieldCodecs> = { readonly [K in keyof F]: CodecType<F[K]> }
+type StructCodecRaw<F extends FieldCodecs> = { readonly [K in keyof F]: CodecEncoded<F[K]> }
+
+/** Widens literal primitive defaults (`0`, `""`, `false`) to their base primitive types (`number`, `string`, `boolean`). */
+type WidenFieldDefault<T> =
+  T extends number ? number
+  : T extends string ? string
+  : T extends boolean ? boolean
+  : T
+
+type StructDefaultsValue<F extends Readonly<Record<string, unknown>>> = {
+  readonly [K in keyof F]: WidenFieldDefault<F[K]>
+}
+
+/**
  * Defines a saved component: per-entity data validated by a schema the game
  * brings (any Standard Schema, see {@link Codec}). Raw input (`setRaw`,
  * `Game.Command.entryRaw`) and saved values are decoded by it, and snapshots
  * save its values through its `"~encode"`.
+ *
+ * Pass a record of field schemas (`{ x: z.number(), y: z.number() }`) for
+ * multi-field components: Ritmo stores each field in its own Structure-of-Arrays
+ * column so query loops read and write fields directly with zero per-entity
+ * object allocations, while snapshots still save `{ x, y }` plain objects.
+ * Pass a single schema (`z.number()`, `z.enum(...)`, a branded schema, or a
+ * custom codec) for single values, unions, arrays, or branded objects.
  *
  * Every component is either this or {@link TransientComponent}. Use this for
  * the game state a save must keep (positions, health, a unit's kind), and for
  * values that should never exist in the world in an unvalidated shape
  * (vectors, sizes, ids). Use `TransientComponent` for what is rebuilt after a
  * load or belongs to the host, and {@link Tag} for a marker with no data.
- * Components are the only descriptor kind queries match directly
- * (`Game.Query.read(...)`, `write(...)`, `optional(...)`). `Raw` (what the
- * raw APIs take) is the schema's saved form. The options are
- * {@link ComponentOptions}: `immutable`, and `meta` for each field's unit,
- * range, and hint ({@link FieldMeta}).
  *
  * @example
  * ```ts
- * const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Game/Position")
- * // What an entity is, replaced with commands.insert and never written by a query:
+ * // Multi-field component: Structure-of-Arrays columns (zero object allocations in loops)
+ * const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Game/Position")
+ * // Single-value component:
  * const EnemyKind = Descriptor.ConstructedComponent(z.enum(["grunt", "boss"]))("Game/EnemyKind", { immutable: true })
  * // A branded value: only the schema's decode makes one, never a cast.
  * const Velocity = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }).brand<"Velocity">())("Game/Velocity")
- * // A tuning value that says what its number means:
- * const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number() }))("Game/Health", {
- *   meta: { hp: { unit: "points", range: [0, 100], hint: "Hit points left; 0 despawns the entity." } }
- * })
  * ```
  */
-export const ConstructedComponent = <const S extends Codec<any, any>>(
+export function ConstructedComponent<const S extends Codec<any, any>>(
   schema: S & CheckedCodec<S>
-) => <const Name extends string, const Options extends ComponentOptions = {}>(
+): <const Name extends string, const Options extends ComponentOptions = {}>(
   name: Name,
   options?: Options & CheckedOptions<CodecType<S>, Options>
-): Named<Name, WithComponentOptions<ConstructedDescriptor<"component", Name, CodecType<S>, CodecEncoded<S>, SchemaIssues>, Options>> =>
-  applyComponentOptions(makeConstructedDescriptor("component", name, schema), options) as never
+) => Named<Name, WithComponentOptions<ConstructedDescriptor<"component", Name, CodecType<S>, CodecEncoded<S>, SchemaIssues>, Options>>
+export function ConstructedComponent<const F extends FieldCodecs>(
+  fields: F & CheckedFieldCodecs<F>
+): <const Name extends string, const Options extends ComponentOptions = {}>(
+  name: Name,
+  options?: Options & CheckedOptions<StructCodecValue<F>, Options>
+) => Named<Name, WithComponentOptions<StructDescriptor & ConstructedDescriptor<"component", Name, StructCodecValue<F>, StructCodecRaw<F>, SchemaIssues>, Options>>
+export function ConstructedComponent(schemaOrFields: Codec<any, any> | FieldCodecs) {
+  if (isStandardSchema(schemaOrFields)) {
+    const numeric = isProvenNumericCodec(schemaOrFields["~standard"].validate)
+    return (name: string, options?: ComponentOptions) => {
+      const descriptor = makeConstructedDescriptor("component", name, schemaOrFields)
+      if (numeric) (descriptor as unknown as Record<symbol, unknown>)[provenNumericKey] = true
+      return applyComponentOptions(descriptor, options) as never
+    }
+  }
+  const fields = Object.keys(schemaOrFields)
+  const fieldNumeric = fields.map((key) => isProvenNumericCodec(schemaOrFields[key]!["~standard"].validate))
+  const codec = structCodec(schemaOrFields)
+  return (name: string, options?: ComponentOptions) => {
+    const descriptor = makeConstructedDescriptor("component", name, codec)
+    ;(descriptor as unknown as Record<symbol, unknown>)[structFieldsKey] = fields
+    ;(descriptor as unknown as Record<symbol, unknown>)[structFieldNumericKey] = fieldNumeric
+    return applyComponentOptions(descriptor, options) as never
+  }
+}
+
+type TransientValueRejection<Value> = [ValueRejection<"component", Value>] extends [never]
+  ? [Value] extends [number]
+    ? [number] extends [Value]
+      ? "pass 0 for a numeric transient component so Ritmo stores it in a typed Float64Array column: Descriptor.TransientComponent(0)(name)"
+      : never
+    : never
+  : ValueRejection<"component", Value>
+
+type CheckedTransientValue<Value, Make> = [TransientValueRejection<Value>] extends [never]
+  ? Make
+  : (name: TransientValueRejection<Value>) => never
 
 /**
  * Defines a transient component: per-entity data that snapshots skip, with
  * no schema. A rewind (`runtime.checkpoint`) still puts it back.
  *
- * Every component is either this or {@link ConstructedComponent}. Use this
- * for what is rebuilt rather than saved (a sprite frame, a cached path, a
- * reference to a host object), and for everything in a prototype that does
- * not save yet. Restored entities come back without it, so a system that
- * needs it inserts it again, for example from an `added(...)` query; a
- * transient component set only at spawn is gone for good after a load (the
- * `transient-component-never-inserted` lint of `debug.describe()` reports one).
- * When a save must keep the value, use `ConstructedComponent(schema)`.
- *
- * The value is a real type: `any` and `never` do not compile (here and in
- * every other descriptor constructor). Use `unknown` for a value no system
- * reads, and `Descriptor.Tag` for a marker.
+ * - Pass `0` (`TransientComponent(0)("Game/Speed")`) for a numeric column
+ *   stored in contiguous `Float64Array` memory.
+ * - Pass a plain object of field defaults (`TransientComponent({ x: 0, y: 0 })("Game/Velocity")`)
+ *   for a multi-field Structure-of-Arrays component (zero per-entity object
+ *   allocations in query loops; every numeric field gets a `Float64Array` column).
+ * - Call with a type argument and no runtime argument
+ *   (`TransientComponent<SpriteRef>()("Game/Sprite")`) for objects, unions, or
+ *   host references.
  *
  * @example
  * ```ts
- * const SpriteRef = Descriptor.TransientComponent<{ frame: number }>()("Game/SpriteRef")
+ * // Multi-field component: Structure-of-Arrays columns
+ * const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Game/Velocity")
+ * // Numeric component: contiguous Float64Array column
+ * const Speed = Descriptor.TransientComponent(0)("Game/Speed")
+ * // Host / union / object component:
+ * const Label = Descriptor.TransientComponent<string>()("Game/Label")
  * ```
  */
-export const TransientComponent = <Value>(_name?: NameInSecondCall<"TransientComponent">): CheckedValue<"component", Value, <const Name extends string, const Options extends ComponentOptions = {}>(
+export function TransientComponent(
+  sample: number
+): <const Name extends string, const Options extends ComponentOptions = {}>(
+  name: Name,
+  options?: Options & CheckedOptions<number, Options>
+) => Named<Name, WithComponentOptions<TransientDescriptor<"component", Name, number>, Options>>
+export function TransientComponent<const F extends Readonly<Record<string, unknown>>>(
+  fields: F & ([keyof F] extends [never] ? { readonly __fixFields__: "a struct component needs at least one field" } : unknown)
+): <const Name extends string, const Options extends ComponentOptions = {}>(
+  name: Name,
+  options?: Options & CheckedOptions<StructDefaultsValue<F>, Options>
+) => Named<Name, WithComponentOptions<StructDescriptor & TransientDescriptor<"component", Name, StructDefaultsValue<F>>, Options>>
+export function TransientComponent<Value>(
+  _name?: NameInSecondCall<"TransientComponent">
+): CheckedTransientValue<Value, <const Name extends string, const Options extends ComponentOptions = {}>(
   name: Name,
   options?: Options & CheckedOptions<Value, Options>
-) => Named<Name, WithComponentOptions<TransientDescriptor<"component", Name, Value>, Options>>> =>
-  ((name: string, options?: ComponentOptions) => applyComponentOptions(makeTransientDescriptor("component", name), options)) as never
+) => Named<Name, WithComponentOptions<TransientDescriptor<"component", Name, Value>, Options>>>
+export function TransientComponent(sampleOrFields?: unknown) {
+  if (typeof sampleOrFields === "number") {
+    return (name: string, options?: ComponentOptions) => {
+      const descriptor = makeTransientDescriptor("component", name)
+      ;(descriptor as unknown as Record<symbol, unknown>)[provenNumericKey] = true
+      return applyComponentOptions(descriptor, options) as never
+    }
+  }
+  if (sampleOrFields !== undefined && typeof sampleOrFields === "object" && sampleOrFields !== null && !Array.isArray(sampleOrFields)) {
+    const record = sampleOrFields as Record<string, unknown>
+    const keys = Object.keys(record)
+    const fieldNumeric = keys.map((key) => typeof record[key] === "number")
+    return (name: string, options?: ComponentOptions) => {
+      const descriptor = makeTransientDescriptor("component", name)
+      ;(descriptor as unknown as Record<symbol, unknown>)[structFieldsKey] = keys
+      ;(descriptor as unknown as Record<symbol, unknown>)[structFieldNumericKey] = fieldNumeric
+      return applyComponentOptions(descriptor, options) as never
+    }
+  }
+  return (name: string, options?: ComponentOptions) =>
+    applyComponentOptions(makeTransientDescriptor("component", name), options) as never
+}
 
 /**
  * Defines a marker component: no data, only presence (`[Player, {}]`).
@@ -761,10 +862,11 @@ type StateRejection<Definition> = Definition extends StandardSchema<infer _Encod
  * const Jump = Game.System("Game/Jump", {
  *   queries: { bodies: Game.Query({ selection: { contact: Game.Query.write(Contact) } }) }
  * }, ({ queries }) => {
- *   const { data } = queries.bodies
- *   for (const entity of queries.bodies.each()) {
- *     data.contact.transition(entity, { from: "ground", to: "air", data: { vy: 12, coyote: 0 } })
- *     data.contact.update(entity, { state: "air", data: (air) => ({ ...air, vy: air.vy - gravity }) })
+ *   for (const { count, contact } of queries.bodies.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       contact.transition(i, { from: "ground", to: "air", data: { vy: 12, coyote: 0 } })
+ *       contact.update(i, { state: "air", data: (air) => ({ ...air, vy: air.vy - gravity }) })
+ *     }
  *   }
  * })
  * ```
@@ -938,10 +1040,24 @@ export const Relation = <const Name extends string, const RelatedName extends st
   name: Name,
   relatedName: RelatedName
 ): Named<Name | RelatedName, RelationPair<Name, RelatedName, "relation">> => makePair("relation", name, relatedName) as never
+/** Whether a descriptor was declared with Structure-of-Arrays fields. */
+export const isStruct = (descriptor: Descriptor.Any): descriptor is Descriptor.Any & StructDescriptor =>
+  structFieldsKey in descriptor
+
 import type { CompareNum } from "./internal/numbers.ts"
 import type { Construction } from "./internal/schema.ts"
 import type { PairBrand, RelatedDefinition, RelationDefinition, RelationKind } from "./internal/modules/Relation.ts"
-import { construction, constructionKey, tagSchema } from "./internal/schema.ts"
+import {
+  construction,
+  constructionKey,
+  isProvenNumericCodec,
+  isStandardSchema,
+  provenNumericKey,
+  structCodec,
+  structFieldNumericKey,
+  structFieldsKey,
+  tagSchema
+} from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"

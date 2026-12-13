@@ -115,12 +115,11 @@ const despawn: BenchCase = {
     const DespawnAll = Game.System("Bench/DespawnAll", {
       queries: { movers: ReadMovers },
       commands: Game.System.commands(Game.System.despawns(Position))
-    }, ({ queries, commands }) =>
-      {
-        for (const entity of queries.movers.each()) {
-          commands.despawn(entity)
-        }
-      })
+    }, ({ queries, commands }) => {
+      for (const { count, entities } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
+    })
     const schedule = Game.Schedule(DespawnAll, Game.Schedule.applyDeferred())
     let runtime = makeRuntime()
     return {
@@ -145,9 +144,10 @@ const iterateRead: BenchCase = {
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
       let total = 0
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) {
-        total += data.position.get(entity).x + data.velocity.get(entity).x
+      for (const { count, position, velocity } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          total += position[i]!.x + velocity[i]!.x
+        }
       }
       resources.sum.set(total)
     })
@@ -167,9 +167,12 @@ const iterateOptional: BenchCase = {
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
       let total = 0
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        total += data.position.get(entity).x + (data.velocity.get(entity)?.x ?? 0)
+      for (const { count, position, velocity } of queries.all.each()) {
+        if (velocity !== undefined) {
+          for (let i = 0; i < count; i++) total += position[i]!.x + velocity[i]!.x
+        } else {
+          for (let i = 0; i < count; i++) total += position[i]!.x
+        }
       }
       resources.sum.set(total)
     })
@@ -207,10 +210,12 @@ const iterateWrite: BenchCase = {
     const runtime = makeRuntime()
     populate(runtime, N, 0)
     const Move = Game.System("Bench/Move", { queries: { movers: Movers } }, ({ queries }) => {
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) {
-        const velocity = data.velocity.get(entity)
-        data.position.update(entity, (position) => ({ x: position.x + velocity.x, y: position.y + velocity.y }))
+      for (const { count, position, velocity } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const p = position[i]!
+          const v = velocity[i]!
+          position[i] = { x: p.x + v.x, y: p.y + v.y }
+        }
       }
     })
     const schedule = Game.Schedule(Move)
@@ -229,10 +234,112 @@ const numberWrite: BenchCase = {
     const Decay = Game.System("Bench/Decay", {
       queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
     }, ({ queries }) => {
-      const { data } = queries.healths
-      for (const entity of queries.healths.each()) data.health.set(entity, data.health.get(entity) - 0.5)
+      for (const { count, health } of queries.healths.each()) {
+        for (let i = 0; i < count; i++) health[i] = health[i]! - 0.5
+      }
     })
     const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const transform: BenchCase = {
+  name: "query/transform-100k",
+  description: "Update one numeric column across 100k entities (full chunks and partial tail)",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Transform", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      for (const { count, health } of queries.healths.each()) {
+        for (let i = 0; i < count; i++) health[i] = health[i]! - 0.5
+      }
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const inlineTransforms: BenchCase = {
+  name: "query/inline-transforms-100k",
+  description: "Update two numeric columns with a shared rate across 100k entities",
+  setup: () => {
+    const X = Descriptor.TransientComponent(0)("Inline/X")
+    const Y = Descriptor.TransientComponent(0)("Inline/Y")
+    const Rate = Descriptor.TransientComponent(0)("Inline/Rate")
+    const G = Schema.bind(Schema.fragment({ components: { X, Y, Rate } }), Schema.defineRoot("Inline"))
+    const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
+    const Seed = G.System("Inline/Seed", {
+      commands: G.System.commands(G.System.spawns(X, Y, Rate))
+    }, ({ commands }) => {
+      for (let i = 0; i < 100_000; i++) commands.spawn(G.Command.spawn([X, i], [Y, -i], [Rate, 1 + i % 7]))
+    })
+    const seed = runtime.tick(G.Schedule(Seed, G.Schedule.applyDeferred()))
+    if (!seed.ok) throw new Error("Failed to seed inline benchmark")
+    const Move = G.System("Inline/Move", {
+      queries: { movers: G.Query({ selection: { x: G.Query.write(X), y: G.Query.write(Y), rate: G.Query.read(Rate) } }) }
+    }, ({ queries: { movers } }) => {
+      for (const { count, x, y, rate } of movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const r = rate[i]!
+          x[i] = x[i]! + r
+          y[i] = y[i]! - r
+        }
+      }
+    })
+    const schedule = G.Schedule(Move)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const integrate: BenchCase = {
+  name: "query/scaled-add-100k",
+  description: "Apply a scaled numeric update to 100k independent entities",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 100_000, 0)
+    const Decay = Game.System("Bench/Scaled", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      for (const { count, health } of queries.healths.each()) {
+        for (let i = 0; i < count; i++) health[i] = health[i]! + health[i]! * -0.000001
+      }
+    })
+    const schedule = Game.Schedule(Decay)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const structMove: BenchCase = {
+  name: "query/struct-move-100k",
+  description: "Integrate SoA struct velocity into SoA struct position across 100k entities",
+  critical: true,
+  setup: () => {
+    const Pos = Descriptor.TransientComponent({ x: 0, y: 0 })("StructBench/Pos")
+    const Vel = Descriptor.TransientComponent({ x: 0, y: 0 })("StructBench/Vel")
+    const G = Schema.bind(Schema.fragment({ components: { Pos, Vel } }), Schema.defineRoot("StructBench"))
+    const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
+    const Seed = G.System("StructBench/Seed", {
+      commands: G.System.commands(G.System.spawns(Pos, Vel))
+    }, ({ commands }) => {
+      for (let i = 0; i < 100_000; i++) {
+        commands.spawn(G.Command.spawn([Pos, { x: i, y: -i }], [Vel, { x: 1 + (i & 7), y: -1 - (i & 3) }]))
+      }
+    })
+    if (!runtime.tick(G.Schedule(Seed, G.Schedule.applyDeferred())).ok) throw new Error("Failed to seed struct benchmark")
+    const Move = G.System("StructBench/Move", {
+      queries: { movers: G.Query({ selection: { pos: G.Query.write(Pos), vel: G.Query.read(Vel) } }) }
+    }, ({ queries }) => {
+      for (const { count, pos, vel } of queries.movers.each()) {
+        const px = pos.x, py = pos.y, vx = vel.x, vy = vel.y
+        for (let i = 0; i < count; i++) {
+          px[i] = px[i]! + vx[i]!
+          py[i] = py[i]! + vy[i]!
+        }
+      }
+    })
+    const schedule = G.Schedule(Move)
     return { run: () => runtime.tick(schedule) }
   }
 }
@@ -244,11 +351,12 @@ const setRaw: BenchCase = {
     const runtime = makeRuntime()
     populate(runtime, N, 0)
     const Move = Game.System("Bench/MoveRaw", { queries: { movers: Movers } }, ({ queries }) => {
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) {
-        const position = data.position.get(entity)
-        const velocity = data.velocity.get(entity)
-        data.position.setRaw(entity, { x: position.x + velocity.x, y: position.y + velocity.y })
+      for (const { count, entities, position, velocity } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const p = position[i]!
+          const v = velocity[i]!
+          queries.movers.setRaw(entities[i]!, "position", { x: p.x + v.x, y: p.y + v.y })
+        }
       }
     })
     const schedule = Game.Schedule(Move)
@@ -272,13 +380,12 @@ const sparseSingle: BenchCase = {
       selection: { position: Game.Query.write(Position) },
       with: [Player]
     })
-    const MovePlayer = Game.System("Bench/MovePlayer", { queries: { player: PlayerQuery } }, ({ queries }) =>
-      {
-        const player = queries.player.single()
-        if (player.ok) {
-          queries.player.data.position.update(player.value, (position) => ({ x: position.x + 1, y: position.y }))
-        }
-      })
+    const MovePlayer = Game.System("Bench/MovePlayer", { queries: { player: PlayerQuery } }, ({ queries }) => {
+      const player = queries.player.single()
+      if (player.ok) {
+        queries.player.update(player.value, "position", (position) => ({ x: position.x + 1, y: position.y }))
+      }
+    })
     const schedule = Game.Schedule(MovePlayer)
     return {
       run: () => {
@@ -299,21 +406,24 @@ const changedFilter: BenchCase = {
     const TagHot = Game.System("Bench/TagHot", {
       queries: { movers: ReadMovers },
       commands: Game.System.commands(Game.System.inserts(Hot))
-    }, ({ queries, commands }) =>
-      {
-        let tagged = 0
-        for (const entity of queries.movers.each()) {
-          if (tagged++ >= 100) break
-          commands.insert(entity.id, [Hot, {}])
-        }
-      })
+    }, ({ queries, commands }) => {
+      let left = 100
+      for (const { count, entities } of queries.movers.each()) {
+        const take = count < left ? count : left
+        for (let i = 0; i < take; i++) commands.insert(entities[i]!, [Hot, {}])
+        left -= take
+        if (left === 0) break
+      }
+    })
     runtime.tick(Game.Schedule(TagHot, Game.Schedule.applyDeferred()))
     const Writer = Game.System("Bench/WriteHot", {
       queries: { hot: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Hot] }) }
     }, ({ queries }) => {
-      const { data } = queries.hot
-      for (const entity of queries.hot.each()) {
-        data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+      for (const { count, position } of queries.hot.each()) {
+        for (let i = 0; i < count; i++) {
+          const p = position[i]!
+          position[i] = { x: p.x + 1, y: p.y }
+        }
       }
     })
     const Reader = Game.System("Bench/ReadChanged", {
@@ -326,9 +436,8 @@ const changedFilter: BenchCase = {
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
       let total = 0
-      const { data } = queries.changed
-      for (const entity of queries.changed.each()) {
-        total += data.position.get(entity).x
+      for (const { count, position } of queries.changed.each()) {
+        for (let i = 0; i < count; i++) total += position[i]!.x
       }
       resources.sum.set(total)
     })
@@ -350,14 +459,15 @@ const churn: BenchCase = {
     const TagHot = Game.System("Bench/TagChurn", {
       queries: { movers: ReadMovers },
       commands: Game.System.commands(Game.System.inserts(Hot))
-    }, ({ queries, commands }) =>
-      {
-        let tagged = 0
-        for (const entity of queries.movers.each()) {
-          if (tagged++ >= 1_000) break
-          commands.insert(entity.id, [Hot, {}])
-        }
-      })
+    }, ({ queries, commands }) => {
+      let left = 1_000
+      for (const { count, entities } of queries.movers.each()) {
+        const take = count < left ? count : left
+        for (let i = 0; i < take; i++) commands.insert(entities[i]!, [Hot, {}])
+        left -= take
+        if (left === 0) break
+      }
+    })
     runtime.tick(Game.Schedule(TagHot, Game.Schedule.applyDeferred()))
     const Toggle = Game.System("Bench/ToggleMarker", {
       queries: {
@@ -366,14 +476,56 @@ const churn: BenchCase = {
       },
       commands: Game.System.commands(Game.System.inserts(Marker), Game.System.removes(Marker))
     }, ({ queries, commands }) => {
-      for (const entity of queries.unmarked.each()) {
-        commands.insert(entity.id, [Marker, {}])
+      for (const { count, entities } of queries.unmarked.each()) {
+        for (let i = 0; i < count; i++) commands.insert(entities[i]!, [Marker, {}])
       }
-      for (const entity of queries.marked.each()) {
-        commands.remove(entity, Marker)
+      for (const { count, entities } of queries.marked.each()) {
+        for (let i = 0; i < count; i++) commands.remove(entities[i]!, Marker)
       }
     })
     const schedule = Game.Schedule(Toggle, Game.Schedule.applyDeferred())
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
+const rotateBlock: BenchCase = {
+  name: "structural/rotate-256",
+  description: "Replace a block of 256 live actors and read the ordered result after the flush",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, 256, 0)
+    const Cycle = Game.System("Bench/Rotate", {
+      queries: { movers: ReadMovers },
+      commands: Game.System.commands(Game.System.spawns(Position, Velocity), Game.System.despawns(Position))
+    }, ({ queries, commands }) => {
+      for (const { count, entities } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          const id = entities[i]!
+          commands.despawn(id)
+          commands.spawn(Game.Command.spawn([Position, { x: id, y: 0 }], [Velocity, { x: 1, y: 1 }]))
+        }
+      }
+    })
+    const Verify = Game.System("Bench/Rotated", { queries: { movers: ReadMovers } }, ({ queries }) => {
+      const batches = queries.movers.each()
+      let total = 0
+      let firstId = -1
+      let firstX = 0
+      let lastId = -1
+      for (const { count, entities, position } of batches) {
+        if (count === 0) continue
+        if (firstId < 0) {
+          firstId = entities[0]!
+          firstX = position[0]!.x
+        }
+        lastId = entities[count - 1]!
+        total += count
+      }
+      if (total !== 256 || lastId !== firstId + 255 || firstX !== firstId - 256) {
+        throw new Error("Replacement block lost its order or addressed the wrong occupant")
+      }
+    })
+    const schedule = Game.Schedule(Cycle, Game.Schedule.applyDeferred(), Verify)
     return { run: () => runtime.tick(schedule) }
   }
 }
@@ -456,15 +608,14 @@ const lookupGet: BenchCase = {
     const Resolve = Game.System("Bench/Resolve", {
       queries: { movers: ReadMovers },
       resources: { sum: Game.System.writeResource(Sum) }
-    }, ({ queries, resources }) =>
-      {
-        let total = 0
-        for (const id of ids) {
-          const match = queries.movers.get(id)
-          if (match.ok) total += queries.movers.data.position.get(match.value).x
-        }
-        resources.sum.set(total)
-      })
+    }, ({ queries, resources }) => {
+      let total = 0
+      for (const id of ids) {
+        const match = queries.movers.get(id)
+        if (match.ok) total += queries.movers.read(match.value, "position").x
+      }
+      resources.sum.set(total)
+    })
     const schedule = Game.Schedule(Resolve)
     return { run: () => runtime.tick(schedule) }
   }
@@ -556,6 +707,29 @@ const hierarchy: BenchCase = {
   }
 }
 
+const snapshotChecksum: BenchCase = {
+  name: "snapshot/checksum-10k",
+  description: "Encode and canonically hash 10k entities after a numeric update",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Change = Game.System("Bench/ChangeHealth", {
+      queries: { actors: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      for (const { count, health } of queries.actors.each()) {
+        for (let i = 0; i < count; i++) health[i] = health[i]! - 0.25
+      }
+    })
+    const frame = Game.Schedule(Change)
+    return {
+      prepare: () => runtime.tick(frame),
+      run: () => {
+        if (!runtime.checksum().ok) throw new Error("Failed to checksum benchmark world")
+      }
+    }
+  }
+}
+
 const snapshotRoundTrip: BenchCase = {
   name: "snapshot/json-roundtrip-10k",
   description: "Snapshot 10k entities, JSON stringify/parse, and restore",
@@ -588,10 +762,12 @@ const frame: BenchCase = {
     const Movers2 = Movers
     const movement = Array.from({ length: 15 }, (_, index) =>
       Game.System(`Frame/Move${index}`, { queries: { movers: Movers2 } }, ({ queries }) => {
-        const { data } = queries.movers
-        for (const entity of queries.movers.each()) {
-          if ((data.position.get(entity).x + index) % 15 === 0) {
-            data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+        for (const { count, position } of queries.movers.each()) {
+          for (let i = 0; i < count; i++) {
+            const p = position[i]!
+            if ((p.x + index) % 15 === 0) {
+              position[i] = { x: p.x + 1, y: p.y }
+            }
           }
         }
       }))
@@ -603,10 +779,11 @@ const frame: BenchCase = {
         },
         resources: { sum: Game.System.writeResource(Sum) }
       }, ({ queries, resources }) => {
-        let total = queries.changed.each().length
+        let total = queries.changed.count()
         if (index % 5 === 0) {
-          const { data } = queries.statics
-          for (const entity of queries.statics.each()) total += data.position.get(entity).x
+          for (const { count, position } of queries.statics.each()) {
+            for (let i = 0; i < count; i++) total += position[i]!.x
+          }
         }
         resources.sum.set(total)
       }))
@@ -635,7 +812,9 @@ const frame: BenchCase = {
       queries: { bullets: Bullets },
       commands: Game.System.commands(Game.System.despawns(Health))
     }, ({ queries, commands }) => {
-      for (const entity of queries.bullets.each()) commands.despawn(entity)
+      for (const { count, entities } of queries.bullets.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
     })
     const Cleanup = Game.System("Frame/Cleanup", {
       despawned: { entities: Game.System.readDespawned() },
@@ -699,12 +878,13 @@ const entityStates: BenchCase = {
     const Fall = StateGame.System("Bench/Fall", {
       queries: { motions: StateGame.Query({ selection: { motion: StateGame.Query.write(Motion) } }) }
     }, ({ queries }) => {
-      const { data } = queries.motions
-      for (const entity of queries.motions.each()) {
-        const motion = data.motion.get(entity)
-        if (motion._tag === "ground") data.motion.transition(entity, { from: "ground", to: "air", data: { vy: 9 } })
-        else if (motion.vy <= 0) data.motion.transition(entity, { from: "air", to: "ground" })
-        else data.motion.update(entity, { state: "air", data: (air) => ({ vy: air.vy - 1 }) })
+      for (const { count, motion } of queries.motions.each()) {
+        for (let i = 0; i < count; i++) {
+          const cur = motion[i]!
+          if (cur._tag === "ground") motion.transition(i, { from: "ground", to: "air", data: { vy: 9 } })
+          else if (cur.vy <= 0) motion.transition(i, { from: "air", to: "ground" })
+          else motion.update(i, { state: "air", data: (air) => ({ vy: air.vy - 1 }) })
+        }
       }
     })
     const schedule = StateGame.Schedule(Fall)
@@ -739,12 +919,37 @@ const machineUpdates: BenchCase = {
 }
 
 const moveAll = Game.System("Bench/MoveAll", { queries: { movers: Movers } }, ({ queries }) => {
-  const { data } = queries.movers
-  for (const entity of queries.movers.each()) {
-    const velocity = data.velocity.get(entity)
-    data.position.update(entity, (position) => ({ x: position.x + velocity.x, y: position.y + velocity.y }))
+  for (const { count, position, velocity } of queries.movers.each()) {
+    for (let i = 0; i < count; i++) {
+      const p = position[i]!
+      const v = velocity[i]!
+      position[i] = { x: p.x + v.x, y: p.y + v.y }
+    }
   }
 })
+
+const checkpointNumeric: BenchCase = {
+  name: "checkpoint/numeric-10k",
+  description: "Retain a checkpoint before a dense numeric update, including the partial final chunk",
+  setup: () => {
+    const runtime = makeRuntime()
+    populate(runtime, N, 0)
+    const Decay = Game.System("Bench/CheckpointNumeric", {
+      queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
+    }, ({ queries }) => {
+      for (const { count, health } of queries.healths.each()) {
+        for (let i = 0; i < count; i++) health[i] = health[i]! + health[i]! * -0.000001
+      }
+    })
+    const schedule = Game.Schedule(Decay)
+    return {
+      run: () => {
+        runtime.checkpoint(schedule)
+        return runtime.tick(schedule)
+      }
+    }
+  }
+}
 
 const checkpointTick: BenchCase = {
   name: "checkpoint/take-tick-10k",
@@ -797,20 +1002,27 @@ export const cases: ReadonlyArray<BenchCase> = [
   rows,
   iterateWrite,
   numberWrite,
+  transform,
+  inlineTransforms,
+  integrate,
+  structMove,
   setRaw,
   entityStates,
   machineUpdates,
   sparseSingle,
   changedFilter,
   churn,
+  rotateBlock,
   scheduleOverhead,
   longOrdered,
   lookupGet,
   events,
   hostEvents,
   hierarchy,
+  snapshotChecksum,
   snapshotRoundTrip,
   frame,
+  checkpointNumeric,
   checkpointTick,
   rollback
 ]

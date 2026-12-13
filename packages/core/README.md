@@ -9,9 +9,58 @@ services, and no user-facing casts for normal usage.
 pnpm add @typeonce/ritmo
 ```
 
+Queries yield contiguous columnar batches (`for (const { count, entities, ... } of queries.movers.each())`),
+ordered by ascending entity ID within each matching archetype.
+Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })` or
+`Descriptor.TransientComponent({ x: 0, y: 0 })`) store each field in its own packed column (SoA)
+with `Float64Array` backing for numeric fields, and scalar numeric transient components pass `0`
+(`Descriptor.TransientComponent(0)`). The same loop participates in change tracking, rollback,
+checkpoints, and replay with zero per-entity allocation.
+
+<!-- example-check:
+const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Motion/Position")
+const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Motion/Velocity")
+const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity } }), Schema.defineRoot("Motion"))
+-->
+```ts
+const Movers = Game.Query({ selection: {
+  pos: Game.Query.write(Position),
+  vel: Game.Query.read(Velocity)
+} })
+
+const Move = Game.System("Motion/Move", {
+  queries: { movers: Movers }
+}, ({ queries: { movers } }) => {
+  for (const { count, pos, vel } of movers.each()) {
+    const px = pos.x, py = pos.y, vx = vel.x, vy = vel.y
+    for (let i = 0; i < count; i++) {
+      px[i] = px[i]! + vx[i]!
+      py[i] = py[i]! + vy[i]!
+    }
+  }
+})
+
+const ReadTotalX = Game.Inspector("Motion/ReadTotalX", {
+  queries: { positions: Game.Query({ selection: { pos: Game.Query.read(Position) } }) }
+}, ({ queries }) => {
+  let sum = 0
+  for (const { count, pos } of queries.positions.each()) {
+    for (let i = 0; i < count; i++) sum += pos.x[i]!
+  }
+  return sum
+})
+
+const step = Game.Schedule(Move, Game.Schedule.applyDeferred())
+const created = Game.Runtime.make({ services: Game.Runtime.services() })
+if (created.ok) {
+  created.value.tick(step)
+  const totalX = created.value.inspect(ReadTotalX)
+}
+```
+
 Every component and resource is either saved or transient. A saved one is
-constructed from a schema the game brings (any
-[Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
+constructed from a schema (or a flat record of field schemas for SoA struct storage)
+the game brings (any [Standard Schema](https://standardschema.dev): Zod, Valibot, ArkType, or
 Effect), which validates raw input and saved values; a transient one has no
 schema, and saves leave it out.
 
@@ -19,10 +68,10 @@ schema, and saves leave it out.
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
-// Game state a save keeps.
-const Position = Descriptor.ConstructedComponent(z.object({ x: z.number(), y: z.number() }))("Example/Position")
+// Game state a save keeps (SoA struct: x and y stored in packed Float64Arrays).
+const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Example/Position")
 // Rebuilt after a load, never saved.
-const Sprite = Descriptor.TransientComponent<{ frame: number }>()("Example/Sprite")
+const Sprite = Descriptor.TransientComponent({ frame: 0 })("Example/Sprite")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
 ```
@@ -76,3 +125,22 @@ Related packages, released together with the same version:
 - [`@typeonce/ritmo-tools`](https://github.com/typeonce-dev/ritmo/blob/main/packages/tools/README.md): the `ritmo-tools` command for game assets: pixel art and animation sheets fixed onto a true pixel grid and palette, sound effects as recipes, game music, and pixel art effects as code, each with a review page
 
 Source: https://github.com/typeonce-dev/ritmo
+
+### Saved IDs and live access
+
+A saved ID is a positive safe integer below `Number.MAX_SAFE_INTEGER`.
+The next-ID counter may reach that value to denote exhaustion. A runtime
+can address up to 2³² records including reservations since its last load,
+subject to memory. A system with spawn permission can fail with
+`System.EntityIdExhausted`. When a reservation would exceed either limit,
+`runtime.tick` returns a `SystemFailure` whose `error._tag` is
+`"EntityIdExhausted"`. That system's writes, reservations and queued commands
+roll back. Earlier successful systems stay committed. Let the compiler infer
+the tick result and check `result.ok` before continuing.
+
+A query batch and its columns belong to one runtime and one system or inspector
+run. Restore replaces all live entities. Rewind restores the entities of the
+checkpoint and invalidates entities created on the abandoned branch. Keep the
+entity id (`entities[i]!`) for later lookup and handle the result of
+`queries.x.get(id)` in the current run. Reacquiring the same query never
+reactivates an earlier batch or column.

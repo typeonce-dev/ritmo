@@ -9,7 +9,7 @@ interface Node {
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("RenderTypes/Position")
 const Sprite = Descriptor.TransientComponent<{ label: string }>()("RenderTypes/Sprite")
-const Health = Descriptor.TransientComponent<number>()("RenderTypes/Health")
+const Health = Descriptor.TransientComponent(0)("RenderTypes/Health")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<Node>>()("RenderTypes/Nodes")
 const Root = Schema.defineRoot("RenderTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)

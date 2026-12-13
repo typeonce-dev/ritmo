@@ -74,7 +74,7 @@ describe("Codecs", () => {
     const Read = Game.Inspector("Codec/Read", {
       queries: { players: Game.Query({ selection: { player: Game.Query.read(Player) } }) },
       resources: { inventory: Game.System.readResource(Inventory) }
-    }, ({ queries, resources }) => ({ players: queries.players.each().length, inventory: resources.inventory.get() }))
+    }, ({ queries, resources }) => ({ players: queries.players.count(), inventory: resources.inventory.get() }))
     expect(loaded.inspect(Read)).toEqual({ players: 1, inventory: new Map([["coin", 4], ["gem", 1]]) })
   })
 

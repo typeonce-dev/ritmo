@@ -7,7 +7,7 @@ declare const RuntimeValues: typeof import("../src/internal/modules/Runtime.ts")
 
 const Freeze = Descriptor.TransientResource<{ readonly remaining: number }>()("CheckTypes/Freeze")
 const Enemy = Descriptor.Tag("CheckTypes/Enemy")
-const Health = Descriptor.TransientComponent<number>()("CheckTypes/Health")
+const Health = Descriptor.TransientComponent(0)("CheckTypes/Health")
 const Ping = Descriptor.Event<number>()("CheckTypes/Ping")
 const Clock = Descriptor.Service<{ readonly now: () => number }>()("CheckTypes/Clock")
 
@@ -31,7 +31,7 @@ describe("Game.Condition.check", () => {
     }, (context) => {
       expect(context.resources.freeze.get().remaining).type.toBe<number>()
       expect(context.machines.flow.get()).type.toBe<{ readonly _tag: "Playing" } | { readonly _tag: "Over" }>()
-      expect(context.queries.enemies.data.health.get(context.queries.enemies.each()[0]!)).type.toBe<number>()
+      expect(context.queries.enemies.each()[0]!.health[0]!).type.toBe<number>()
       // @ts-expect-error Property 'set' does not exist on type 'ResourceReadView<{ readonly remaining: number; }>'.
       context.resources.freeze.set({ remaining: 0 })
       // @ts-expect-error Property 'events' does not exist on type 'CheckContext<SystemSpec<SchemaDefinition<{ readonly Enemy

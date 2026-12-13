@@ -131,9 +131,10 @@ const Damage = Game.System(
 
   ({ queries, events }) => {
     for (const hit of events.hits.all()) {
-      const { data } = queries.enemies
-      for (const entity of queries.enemies.each()) {
-        data.health.set(entity, data.health.get(entity) - hit.amount)
+      for (const { count, health } of queries.enemies.each()) {
+        for (let i = 0; i < count; i++) {
+          health[i] = health[i]! - hit.amount
+        }
       }
     }
   }
@@ -207,10 +208,11 @@ const Cull = Game.System(
   },
 
   ({ queries, commands }) => {
-    const { data } = queries.enemies
-    for (const entity of queries.enemies.each()) {
-      // entity proves this is an Enemy: a raw id would not compile
-      if (data.health.get(entity) <= 0) commands.despawn(entity) // [!code highlight]
+    for (const { count, entities, health } of queries.enemies.each()) {
+      for (let i = 0; i < count; i++) {
+        // entities[i]! proves this is an Enemy: a raw id would not compile
+        if (health[i]! <= 0) commands.despawn(entities[i]!) // [!code highlight]
+      }
     }
   }
 )

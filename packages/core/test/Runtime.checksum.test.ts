@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { Descriptor, Schema } from "@typeonce/ritmo"
+import { checksum } from "@typeonce/ritmo/internal/checksum"
 import * as Codecs from "./codecs.ts"
 
 const point = Codecs.struct({ x: Codecs.number, y: Codecs.number })
@@ -30,6 +31,19 @@ const checksumOf = (runtime: ReturnType<typeof makeRuntime>) => {
 }
 
 describe("runtime.checksum", () => {
+  it("reads two keys once each in UTF-16 order before skipping undefined", () => {
+    const seen: string[] = []
+    const payload = {
+      get z() { seen.push("z"); return undefined },
+      get a() { seen.push("a"); return "🦕" }
+    }
+    expect(checksum(payload)).toBe(checksum({ a: "🦕" }))
+    expect(seen).toEqual(["a", "z"])
+    expect(checksum({ 2: "two", 10: "ten" })).toBe(checksum(new Proxy({ 2: "two", 10: "ten" }, {
+      ownKeys: () => ["10", "2"]
+    })))
+  })
+
   it("is 16 hex digits, the same for the same world", () => {
     const sum = checksumOf(makeRuntime())
     expect(sum).toMatch(/^[0-9a-f]{16}$/)

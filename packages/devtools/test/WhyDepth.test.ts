@@ -4,8 +4,8 @@ import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
 
-const Health = Descriptor.TransientComponent<number>()("Why/Health")
-const Armor = Descriptor.TransientComponent<number>()("Why/Armor")
+const Health = Descriptor.TransientComponent(0)("Why/Health")
+const Armor = Descriptor.TransientComponent(0)("Why/Armor")
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Why/Position")
 const Aim = Descriptor.TransientResource<{ readonly target: number }>()("Why/Aim")
 const Heat = Descriptor.TransientResource<number>()("Why/Heat")
@@ -38,8 +38,9 @@ const ApplyDamage = Game.System("Why/ApplyDamage", {
   queries: { hurt: Game.Query({ selection: { health: Game.Query.write(Health), armor: Game.Query.read(Armor) } }) }
 }, ({ events, queries }) => {
   const total = events.damage.all().reduce((sum, damage) => sum + damage.amount, 0)
-  const { data } = queries.hurt
-  for (const entity of queries.hurt.each()) data.health.update(entity, (health) => health - total)
+  for (const { count, health } of queries.hurt.each()) {
+    for (let i = 0; i < count; i++) health[i] = health[i]! - total
+  }
 })
 
 const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
@@ -162,7 +163,7 @@ describe("why with depth", () => {
   it("names entities in read lines with the session's labels", () => {
     const Labels = Game.Inspector("labels", {
       queries: { armored: Game.Query({ selection: { armor: Game.Query.read(Armor) } }) }
-    }, ({ queries }) => new Map(queries.armored.each().map((entity) => [entity.id, "hero"] as const)))
+    }, ({ queries }) => new Map(queries.armored.rows().map((row) => [row.id, "hero"] as const)))
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Aim: { target: 0 }, Heat: 0, Cool: 0 },

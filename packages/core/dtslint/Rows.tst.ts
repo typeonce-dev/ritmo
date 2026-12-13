@@ -4,7 +4,7 @@ import type { QueryRow, QueryValues } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Rows/Position")
-const Health = Descriptor.TransientComponent<number>()("Rows/Health")
+const Health = Descriptor.TransientComponent(0)("Rows/Health")
 const Shield = Descriptor.TransientComponent<{ charges: number }>()("Rows/Shield")
 const Phase = Descriptor.EntityState("Rows/Phase", { idle: {}, busy: {} })
 const Root = Schema.defineRoot("Rows")
@@ -34,17 +34,18 @@ describe("queries.x.rows()", () => {
     })
   })
 
-  it("a value is what the slot's get returns", () => {
-    Game.System("Rows/SameAsGet", { queries: { units: Units } }, ({ queries }) => {
-      const { data } = queries.units
-      for (const entity of queries.units.each()) {
-        const values: QueryValues<typeof Units> = {
-          position: data.position.get(entity),
-          health: data.health.get(entity),
-          shield: data.shield.get(entity),
-          phase: data.phase.get(entity)
+  it("a value is what the batch columns hold", () => {
+    Game.System("Rows/SameAsBatch", { queries: { units: Units } }, ({ queries }) => {
+      for (const { count, position, health, shield, phase } of queries.units.each()) {
+        for (let i = 0; i < count; i++) {
+          const values: QueryValues<typeof Units> = {
+            position: position[i]!,
+            health: health[i]!,
+            shield: shield?.[i],
+            phase: phase[i]!
+          }
+          void values
         }
-        void values
       }
     })
   })
@@ -61,11 +62,14 @@ describe("queries.x.rows()", () => {
     })
   })
 
-  it("a row carries the id, not the entity: data does not take it", () => {
-    Game.System("Rows/NotAnEntity", { queries: { units: Units } }, ({ queries }) => {
+  it("a row carries a plain EntityId, not a proven EntityRef", () => {
+    Game.System("Rows/NotAnEntity", {
+      queries: { units: Units },
+      commands: Game.System.commands(Game.System.despawns(Health))
+    }, ({ queries, commands }) => {
       const row = queries.units.rows()[0]!
-      expect(queries.units.data.health.get).type.not.toBeCallableWith(row.id)
-      expect(queries.units.data.health.get).type.not.toBeCallableWith(row)
+      // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
+      commands.despawn(row.id)
       expect(queries.units.get).type.toBeCallableWith(row.id)
     })
   })

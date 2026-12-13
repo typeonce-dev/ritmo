@@ -145,35 +145,36 @@ const MoveBall = Game.System(
     const input = resources.input.get()
     // Keys, d-pad, stick, or touch stick: length at most 1, whichever is used.
     const move = input.vectors.move
-    const { data } = queries.ball
-    for (const entity of queries.ball.each()) {
-      const state = data.ball.get(entity)
-      const position = data.position.get(entity)
-      let { x: vx, y: vy } = data.velocity.get(entity)
-      vx += (move.x * SPEED - vx) * GRIP * dt
-      vy += (move.y * SPEED - vy) * GRIP * dt
-      const moving = move.x !== 0 || move.y !== 0
-      const heading = moving ? Ops.atan2(move.y, move.x) : state.heading
-      let cooldown = Math.max(0, state.cooldown - 1)
-      if (input.actions.dash.pressed && cooldown === 0) {
-        vx = Ops.cos(heading) * DASH_SPEED
-        vy = Ops.sin(heading) * DASH_SPEED
-        cooldown = DASH_COOLDOWN
-        resources.dashes.update((count) => count + 1)
+    for (const { count, position: positions, velocity: velocities, ball: balls } of queries.ball.each()) {
+      for (let i = 0; i < count; i++) {
+        const state = balls[i]!
+        const position = positions[i]!
+        let { x: vx, y: vy } = velocities[i]!
+        vx += (move.x * SPEED - vx) * GRIP * dt
+        vy += (move.y * SPEED - vy) * GRIP * dt
+        const moving = move.x !== 0 || move.y !== 0
+        const heading = moving ? Ops.atan2(move.y, move.x) : state.heading
+        let cooldown = Math.max(0, state.cooldown - 1)
+        if (input.actions.dash.pressed && cooldown === 0) {
+          vx = Ops.cos(heading) * DASH_SPEED
+          vy = Ops.sin(heading) * DASH_SPEED
+          cooldown = DASH_COOLDOWN
+          resources.dashes.update((count) => count + 1)
+        }
+        let x = position.x + vx * dt
+        let y = position.y + vy * dt
+        if (x < RADIUS || x > ARENA.width - RADIUS) {
+          x = Math.min(Math.max(x, RADIUS), ARENA.width - RADIUS)
+          vx = -vx
+        }
+        if (y < RADIUS || y > ARENA.height - RADIUS) {
+          y = Math.min(Math.max(y, RADIUS), ARENA.height - RADIUS)
+          vy = -vy
+        }
+        positions[i] = { x, y }
+        velocities[i] = { x: vx, y: vy }
+        balls[i] = { heading, cooldown }
       }
-      let x = position.x + vx * dt
-      let y = position.y + vy * dt
-      if (x < RADIUS || x > ARENA.width - RADIUS) {
-        x = Math.min(Math.max(x, RADIUS), ARENA.width - RADIUS)
-        vx = -vx
-      }
-      if (y < RADIUS || y > ARENA.height - RADIUS) {
-        y = Math.min(Math.max(y, RADIUS), ARENA.height - RADIUS)
-        vy = -vy
-      }
-      data.position.set(entity, { x, y })
-      data.velocity.set(entity, { x: vx, y: vy })
-      data.ball.set(entity, { heading, cooldown })
     }
   }
 )
@@ -205,13 +206,12 @@ export const ReadLab = Game.Inspector("Controls/ReadLab", {
   resources: { input: Game.System.readResource(Input), dashes: Game.System.readResource(Dashes) },
   machines: { mode: Game.System.machine(Mode) }
 }, ({ queries, resources, machines }): Lab => {
-  const { data } = queries.ball
-  const found = queries.ball.each()[0]
+  const found = queries.ball.rows()[0]
   return {
     ball: found?.id ?? null,
-    position: found === undefined ? { x: 0, y: 0 } : data.position.get(found),
-    heading: found === undefined ? 0 : data.ball.get(found).heading,
-    ready: found === undefined || data.ball.get(found).cooldown === 0,
+    position: found === undefined ? { x: 0, y: 0 } : found.values.position,
+    heading: found === undefined ? 0 : found.values.ball.heading,
+    ready: found === undefined || found.values.ball.cooldown === 0,
     dashes: resources.dashes.get(),
     paused: machines.mode.is("Paused"),
     input: resources.input.get()

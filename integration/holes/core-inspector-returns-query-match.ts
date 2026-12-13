@@ -6,9 +6,9 @@ const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number() }))("Game/P
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ components: { Pos } }), Root)
 
-// Breaking the rule: Inspector returns live query entities / data out of the read!
+// Breaking the rule: Inspector returns live query batches out of the read!
 export const LeakEntities = Game.Inspector(
   "Game/LeakEntities",
   { queries: { all: Game.Query({ selection: { pos: Game.Query.read(Pos) } }) } },
-  ({ queries }) => ({ entities: queries.all.each(), data: queries.all.data })
+  ({ queries }) => ({ batches: queries.all.each() })
 )

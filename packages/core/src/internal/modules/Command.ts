@@ -454,7 +454,11 @@ export const spawn = <
 >(
   ...entries: ExactEntries<S, Entries>
 ): DraftFor<S, Entries, {}, Root> => {
-  for (let i = 0; i < entries.length; i++) {
+  const len = entries.length
+  if (len === 1 && Array.isArray(entries[0])) {
+    return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+  }
+  for (let i = 0; i < len; i++) {
     if (!Array.isArray(entries[i])) {
       return build(unspawnedId, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
     }
@@ -634,7 +638,7 @@ type RemoveAllowed<D, Removes> =
  * (`cond ? a : b`) is checked for every one of them.
  */
 type DespawnRejections<E, Despawns> =
-  E extends { readonly kind: "EntityRef"; readonly __proves?: (_: infer Proves) => void }
+  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
     ? [Extract<Proves, Despawns>] extends [never]
       ? `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns)`
       : never
@@ -642,7 +646,7 @@ type DespawnRejections<E, Despawns> =
       ? [Extract<Spawned, Names<Despawns>>] extends [never]
         ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
         : never
-      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass the entity from each()`
+      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
 
 type DespawnAllowed<E, Despawns> =
   DespawnRejections<E, Despawns> extends infer Rejection extends string
@@ -696,7 +700,7 @@ type DraftRequirementsMet<S extends Schema.Any, P> =
 
 /** What one possible target holds: a query's proof, or a `SpawnedId`'s draft. A raw id proves nothing. */
 type HeldBy<E> =
-  E extends { readonly kind: "EntityRef"; readonly __proves?: (_: infer Proves) => void }
+  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
     ? Names<Proves>
     : E extends { readonly [spawnedTypeId]: (_: never) => infer Spawned extends string }
       ? Spawned
@@ -704,7 +708,7 @@ type HeldBy<E> =
 
 /** What one possible target's query proves absent: its `without`. */
 type LackedBy<E> =
-  E extends { readonly kind: "EntityRef"; readonly __lacks?: (_: infer Lacks) => void }
+  E extends { readonly __entity: Record<string, true>; readonly __lacks?: (_: infer Lacks) => void }
     ? Names<Lacks>
     : never
 
@@ -779,11 +783,11 @@ type RemoveRequirementsMet<S extends Schema.Any, E, Removed extends string> =
 
 /** A remove target: an entity from a query, or the id `spawn` returned in this run (raw ids are rejected, even in a union). */
 type RemoveTargetRejections<S extends Schema.Any, Root, E> =
-  E extends { readonly kind: "EntityRef"; readonly id: Entity.EntityId<S, Root> }
+  E extends Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> }
     ? never
     : E extends SpawnedId<S, Root, string>
       ? never
-      : "remove needs an entity from a query (pass the entity from each()) or the id spawn returned in this run, not a raw id"
+      : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
 
 type RemoveTargetAllowed<S extends Schema.Any, Root, E> =
   RemoveTargetRejections<S, Root, E> extends infer Rejection extends string
@@ -817,7 +821,7 @@ type SchemaComponent<S extends Schema.Any> = Extract<Schema.Components<S>[keyof 
 
 /** An entity a system has proven something about: an entity from a query, or the id `spawn` returned. */
 type EntityTarget<S extends Schema.Any, Root> =
-  | { readonly kind: "EntityRef"; readonly id: Entity.EntityId<S, Root> }
+  | (Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> })
   | SpawnedId<S, Root, string>
 
 /** The keys every member of a union of proofs requires (what a draft holds in every case). */
@@ -852,7 +856,9 @@ export interface CommandsApi<
   Relates = never
 > {
   /**
-   * Queues a staged entity for spawning and returns its stable runtime id.
+   * Queues a staged entity and returns its reserved runtime id. Both
+   * `spawn` and `spawnIn` release the reservation if the system or its
+   * exit phase fails. Discard that id on failure. A retry can reserve it.
    *
    * Checks that the draft holds every component its components require
    * (`Schema.requires`); drafts are checked here, so a partial draft built

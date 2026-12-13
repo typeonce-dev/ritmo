@@ -23,7 +23,7 @@ describe("Result", () => {
 
 describe("Codecs", () => {
   const Root = Schema.defineRoot("Values")
-  const Health = Descriptor.TransientComponent<number>()("Values/Health")
+  const Health = Descriptor.TransientComponent(0)("Values/Health")
 
   it("infers the decoded type of each test codec", () => {
     expect(Codecs.literal("idle", "run")).type.toBe<Codecs.TestCodec<"idle" | "run">>()
@@ -74,9 +74,13 @@ describe("Codecs", () => {
 })
 
 describe("Descriptor values", () => {
-  it("infers the descriptor of a typed value", () => {
-    const Health = Descriptor.TransientComponent<number>()("Values/TypedHealth")
+  it("infers the descriptor of a typed value, numeric sample, and struct", () => {
+    const Health = Descriptor.TransientComponent(0)("Values/TypedHealth")
     expect(Health).type.toBe<Descriptor.TransientDescriptor<"component", "Values/TypedHealth", number>>()
+    // @ts-expect-error pass 0 for a numeric transient component
+    Descriptor.TransientComponent<number>()("Values/BadNumeric")
+    const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Values/Velocity")
+    expect(Velocity).type.toBe<Descriptor.StructDescriptor & Descriptor.TransientDescriptor<"component", "Values/Velocity", { readonly x: number; readonly y: number }>>()
     expect(Descriptor.TransientResource<unknown>()("Values/Blob")).type.toBe<Descriptor.TransientDescriptor<"resource", "Values/Blob", unknown>>()
   })
 

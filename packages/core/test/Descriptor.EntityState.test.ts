@@ -16,7 +16,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Contact, Mode } }), Roo
 const Contacts = Game.Query({ selection: { contact: Game.Query.write(Contact) } })
 const ReadContacts = Game.Inspector("State/ReadContacts", {
   queries: { contacts: Game.Query({ selection: { contact: Game.Query.read(Contact) } }) }
-}, ({ queries }) => queries.contacts.each().map((entity) => queries.contacts.data.contact.get(entity)))
+}, ({ queries }) => queries.contacts.rows().map((row) => row.values.contact))
 
 const makeRuntime = () => {
   const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
@@ -34,11 +34,12 @@ describe("Descriptor.EntityState", () => {
     const runtime = makeRuntime()
     const results: Array<unknown> = []
     const Jump = Game.System("State/Jump", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) {
-        results.push(data.contact.transition(entity, { from: "ground", to: "air", data: { vy: 2, coyote: 0 } }))
-        // Stale: the contact is no longer "ground", so nothing is written.
-        results.push(data.contact.transition(entity, { from: "ground", to: "air", data: { vy: 9, coyote: 9 } }))
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) {
+          results.push(contact.transition(i, { from: "ground", to: "air", data: { vy: 2, coyote: 0 } }))
+          // Stale: the contact is no longer "ground", so nothing is written.
+          results.push(contact.transition(i, { from: "ground", to: "air", data: { vy: 9, coyote: 9 } }))
+        }
       }
     })
     runtime.tick(Game.Schedule(Jump))
@@ -54,12 +55,13 @@ describe("Descriptor.EntityState", () => {
     const runtime = makeRuntime()
     const results: Array<unknown> = []
     const Fall = Game.System("State/Fall", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) {
-        results.push(data.contact.update(entity, { state: "air", data: (air) => ({ ...air, vy: air.vy - 1 }) }))
-        data.contact.transition(entity, { from: "ground", to: "air", data: { vy: 2, coyote: 0 } })
-        results.push(data.contact.update(entity, { state: "air", data: (air) => ({ ...air, vy: air.vy - 1 }) }))
-        results.push(data.contact.update(entity, { state: "air", data: (air) => ({ vy: air.vy - 1, coyote: 4 }) }))
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) {
+          results.push(contact.update(i, { state: "air", data: (air) => ({ ...air, vy: air.vy - 1 }) }))
+          contact.transition(i, { from: "ground", to: "air", data: { vy: 2, coyote: 0 } })
+          results.push(contact.update(i, { state: "air", data: (air) => ({ ...air, vy: air.vy - 1 }) }))
+          results.push(contact.update(i, { state: "air", data: (air) => ({ vy: air.vy - 1, coyote: 4 }) }))
+        }
       }
     })
     runtime.tick(Game.Schedule(Fall))
@@ -78,13 +80,14 @@ describe("Descriptor.EntityState", () => {
     const runtime = makeRuntime()
     const seen: Array<unknown> = []
     const Crouch = Game.System("State/Crouch", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) {
-        data.contact.transition(entity, { from: "ground", to: "crouch" })
-        seen.push(data.contact.get(entity))
-        data.contact.transition(entity, { from: "crouch", to: "ground", data: { platform: null } })
-        data.contact.transition(entity, { from: "ground", to: "crouch" })
-        seen.push(data.contact.get(entity))
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) {
+          contact.transition(i, { from: "ground", to: "crouch" })
+          seen.push(contact.get(i))
+          contact.transition(i, { from: "crouch", to: "ground", data: { platform: null } })
+          contact.transition(i, { from: "ground", to: "crouch" })
+          seen.push(contact.get(i))
+        }
       }
     })
     runtime.tick(Game.Schedule(Crouch))
@@ -98,15 +101,16 @@ describe("Descriptor.EntityState", () => {
     const Jump = Game.System("State/Wander", {
       queries: { modes: Game.Query({ selection: { mode: Game.Query.write(Mode) } }) }
     }, ({ queries }) => {
-      const { data } = queries.modes
-      for (const entity of queries.modes.each()) {
-        data.mode.transition(entity, { from: "a", to: "c" })
-        data.mode.transition(entity, { from: "c", to: "b", data: { n: 1 } })
+      for (const { count, mode } of queries.modes.each()) {
+        for (let i = 0; i < count; i++) {
+          mode.transition(i, { from: "a", to: "c" })
+          mode.transition(i, { from: "c", to: "b", data: { n: 1 } })
+        }
       }
     })
     const ReadModes = Game.Inspector("State/ReadModes", {
       queries: { modes: Game.Query({ selection: { mode: Game.Query.read(Mode) } }) }
-    }, ({ queries }) => queries.modes.each().map((entity) => queries.modes.data.mode.get(entity)))
+    }, ({ queries }) => queries.modes.rows().map((row) => row.values.mode))
     runtime.tick(Game.Schedule(Jump))
     expect(runtime.inspect(ReadModes)).toEqual([{ _tag: "b", n: 1 }])
   })
@@ -114,8 +118,9 @@ describe("Descriptor.EntityState", () => {
   it("is an ordinary write: change detection sees it and a failed system rolls it back", () => {
     const runtime = makeRuntime()
     const Fail = Game.System("State/Fail", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) data.contact.transition(entity, { from: "ground", to: "crouch" })
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) contact.transition(i, { from: "ground", to: "crouch" })
+      }
       return Result.failure("Rejected" as const)
     })
     expect(runtime.tick(Game.Schedule(Fail)).ok).toBe(false)
@@ -123,15 +128,16 @@ describe("Descriptor.EntityState", () => {
 
     const changed: Array<number> = []
     const Crouch = Game.System("State/CrouchOnce", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) data.contact.transition(entity, { from: "ground", to: "crouch" })
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) contact.transition(i, { from: "ground", to: "crouch" })
+      }
     })
     const Watch = Game.System("State/Watch", {
       queries: {
         changed: Game.Query({ selection: { contact: Game.Query.read(Contact) }, filters: [Game.Query.changed(Contact)] })
       }
     }, ({ queries }) => {
-      changed.push(queries.changed.each().length)
+      changed.push(queries.changed.count())
     })
     runtime.tick(Game.Schedule(Watch))
     runtime.tick(Game.Schedule(Crouch, Watch))
@@ -143,13 +149,14 @@ describe("Descriptor.EntityState", () => {
     const runtime = makeRuntime()
     const results: Array<unknown> = []
     const Raw = Game.System("State/Raw", { queries: { contacts: Contacts } }, ({ queries }) => {
-      const { data } = queries.contacts
-      for (const entity of queries.contacts.each()) {
-        results.push(
-          data.contact.setRaw(entity, { _tag: "air", vy: 1, coyote: 2 }).ok,
-          data.contact.setRaw(entity, { _tag: "swim" } as never),
-          data.contact.setRaw(entity, { _tag: "air", vy: "fast" } as never)
-        )
+      for (const { count, contact } of queries.contacts.each()) {
+        for (let i = 0; i < count; i++) {
+          results.push(
+            contact.setRaw(i, { _tag: "air", vy: 1, coyote: 2 }).ok,
+            contact.setRaw(i, { _tag: "swim" } as never),
+            contact.setRaw(i, { _tag: "air", vy: "fast" } as never)
+          )
+        }
       }
     })
     runtime.tick(Game.Schedule(Raw))

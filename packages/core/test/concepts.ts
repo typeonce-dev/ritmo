@@ -6,7 +6,7 @@
  */
 import { Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryBatch } from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
 
 // 1. Descriptors name the data a world can hold. Constructed descriptors carry
@@ -40,18 +40,19 @@ const Moving = Game.Query({
   selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) }
 })
 
-const positionOf = (data: QueryData<typeof Moving>, entity: QueryEntity<typeof Game.schema, typeof Moving>) => data.position.get(entity)
+const positionOf = (batch: QueryBatch<typeof Game.schema, typeof Moving>, index: number) => batch.position[index]!
 
 const Move = Game.System("Concepts/Move", {
   queries: { moving: Moving },
   resources: { dt: Game.System.readResource(DeltaTime) }
 }, ({ queries, resources }) => {
   const dt = resources.dt.get()
-  const { data } = queries.moving
-  for (const entity of queries.moving.each()) {
-    const velocity = data.velocity.get(entity)
-    const position = positionOf(data, entity)
-    data.position.set(entity, { x: position.x + velocity.x * dt, y: position.y + velocity.y * dt })
+  for (const batch of queries.moving.each()) {
+    for (let i = 0; i < batch.count; i++) {
+      const velocity = batch.velocity[i]!
+      const position = positionOf(batch, i)
+      batch.position[i] = { x: position.x + velocity.x * dt, y: position.y + velocity.y * dt }
+    }
   }
 })
 
@@ -76,11 +77,12 @@ const Attack = Game.System("Concepts/Attack", {
   },
   events: { hit: Game.System.writeEvent(Hit) }
 }, ({ queries, events }) => {
-  const { data } = queries.attackers
-  for (const entity of queries.attackers.each()) {
-    const enemy = queries.enemies.get(data.target.get(entity).enemy)
-    if (enemy.ok) {
-      events.hit.emit({ amount: 1 })
+  for (const { count, target } of queries.attackers.each()) {
+    for (let i = 0; i < count; i++) {
+      const enemy = queries.enemies.get(target[i]!.enemy)
+      if (enemy.ok) {
+        events.hit.emit({ amount: 1 })
+      }
     }
   }
 })
@@ -107,7 +109,7 @@ const Report = Game.System("Concepts/Report", {
   machines: { flow: Game.System.machine(Flow) },
   services: { log: Game.System.service(Log) }
 }, ({ queries, machines, services }) => {
-  services.log.write(`${machines.flow.get()._tag}: ${queries.moved.each().length} moved`)
+  services.log.write(`${machines.flow.get()._tag}: ${queries.moved.count()} moved`)
 })
 
 // 9. Schedules order systems and make every visibility boundary explicit.
@@ -128,7 +130,7 @@ const InspectPosition = Game.Inspector("Concepts/InspectPosition", {
   ...movementAccess,
   machines: { flow: Game.System.machine(Flow) }
 }, ({ queries, machines }) => ({
-  position: queries.moving.each().map((entity) => queries.moving.data.position.get(entity)),
+  position: queries.moving.rows().map((row) => row.values.position),
   flow: machines.flow.get()._tag
 }))
 
@@ -143,7 +145,7 @@ export const runLookups = () => {
   const Lookup = Game.System("Concepts/Lookup", movementAccess, ({ queries }) => {
     const [first] = queries.moving.each()
     if (first === undefined) return
-    found = queries.moving.get(first.id).ok
+    found = queries.moving.get(first.entities[0]!).ok
     const result = queries.moving.singleOptional()
     only = result.ok && result.value !== undefined
   })

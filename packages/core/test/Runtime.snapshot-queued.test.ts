@@ -32,7 +32,7 @@ const Read = Game.Inspector("Queued/Read", {
   queries: { all: Game.Query({ selection: { hp: Game.Query.read(Hp) } }) },
   machines: { flow: Game.System.machine(Flow), round: Game.System.machine(Round) }
 }, ({ queries, machines }) => ({
-  entities: queries.all.each().map((entity) => entity.id),
+  entities: queries.all.rows().map((row) => row.id),
   flow: machines.flow.get(),
   round: machines.round.get()._tag
 }))

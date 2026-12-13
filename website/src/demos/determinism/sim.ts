@@ -71,9 +71,10 @@ const SeededGust = Game.System(
   ({ queries, resources }) => {
     if (!gusting(resources.tick.get())) return
     const rng = Random.draw(resources.rng)
-    const { data } = queries.balls
-    for (const entity of queries.balls.each()) {
-      data.velocity.set(entity, push(data.velocity.get(entity), rng.range(0, 2 * Math.PI), Ops.cos, Ops.sin))
+    for (const { count, velocity } of queries.balls.each()) {
+      for (let i = 0; i < count; i++) {
+        velocity[i] = push(velocity[i]!, rng.range(0, 2 * Math.PI), Ops.cos, Ops.sin)
+      }
     }
   }
 )
@@ -84,19 +85,30 @@ const UnseededGust = Game.System(
   { queries: { balls: Balls }, resources: { tick: Game.System.readResource(Tick) } },
   ({ queries, resources }) => {
     if (!gusting(resources.tick.get())) return
-    const { data } = queries.balls
-    for (const entity of queries.balls.each()) {
-      // oxlint-disable-next-line ritmo/use-random-for-randomness -- the demo's point: this copy drifts
-      const angle = Math.random() * 2 * Math.PI
-      data.velocity.set(entity, push(data.velocity.get(entity), angle, Ops.cos, Ops.sin))
+    for (const { count, velocity } of queries.balls.each()) {
+      for (let i = 0; i < count; i++) {
+        // oxlint-disable-next-line ritmo/use-random-for-randomness -- the demo's point: this copy drifts
+        const angle = Math.random() * 2 * Math.PI
+        velocity[i] = push(velocity[i]!, angle, Ops.cos, Ops.sin)
+      }
     }
   }
 )
 
 /** Moves the balls, bounces them off the walls and off each other. */
 const Bounce = Game.System("Drift/Bounce", { queries: { balls: Balls } }, ({ queries }) => {
-  const { data } = queries.balls
-  const balls = queries.balls.each().map((entity) => ({ entity, p: { ...data.position.get(entity) }, v: { ...data.velocity.get(entity) } }))
+  const batches = queries.balls.each()
+  const balls: Array<{
+    batch: (typeof batches)[number]
+    index: number
+    p: { x: number; y: number }
+    v: { x: number; y: number }
+  }> = []
+  for (const batch of batches) {
+    for (let index = 0; index < batch.count; index++) {
+      balls.push({ batch, index, p: { ...batch.position[index]! }, v: { ...batch.velocity[index]! } })
+    }
+  }
   for (const ball of balls) {
     ball.p.x += ball.v.x
     ball.p.y += ball.v.y
@@ -130,8 +142,8 @@ const Bounce = Game.System("Drift/Bounce", { queries: { balls: Balls } }, ({ que
     }
   }
   for (const ball of balls) {
-    data.position.set(ball.entity, ball.p)
-    data.velocity.set(ball.entity, ball.v)
+    ball.batch.position[ball.index] = ball.p
+    ball.batch.velocity[ball.index] = ball.v
   }
 })
 
@@ -142,7 +154,7 @@ export const drifting = Game.Schedule(Count, UnseededGust, Bounce)
 const ReadBalls = Game.Inspector(
   "Drift/Read",
   { queries: { balls: Game.Query({ selection: { position: Game.Query.read(Position) } }) } },
-  ({ queries }) => queries.balls.each().map((entity) => queries.balls.data.position.get(entity))
+  ({ queries }) => queries.balls.rows().map((row) => row.values.position)
 )
 
 /** FNV-1a over the bits of every position, as 8 hex digits. */

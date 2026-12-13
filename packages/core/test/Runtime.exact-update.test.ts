@@ -31,9 +31,8 @@ describe("update", () => {
       queries: { positions: Positions },
       resources: { config: Game.System.writeResource(Config) }
     }, ({ queries, resources }) => {
-      for (const entity of queries.positions.each()) {
-        queries.positions.data.position.update(entity, (p) => ({ ...p, x: p.x + 1 }))
-      }
+      const match = queries.positions.single()
+      if (match.ok) queries.positions.update(match.value, "position", (p) => ({ ...p, x: p.x + 1 }))
       resources.config.update((c) => ({ ...c, speed: c.speed + 1 }))
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Move))

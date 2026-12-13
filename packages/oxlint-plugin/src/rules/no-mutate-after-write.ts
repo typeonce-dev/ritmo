@@ -35,6 +35,23 @@ export default defineRule({
     // Maps variable -> list of intervals [handedEnd, nextReassignStart] where the variable holds a world-owned value.
     const events = new Map<unknown, Array<{ readonly kind: "hand" | "reassign"; readonly at: number }>>()
     const pendingMutations: Array<{ readonly variable: unknown; readonly name: string; readonly node: ESTree.Node }> = []
+    const batchVars = new Set<unknown>()
+    const columnVars = new Set<unknown>()
+
+    const isEachCall = (node: ESTree.Node): boolean => {
+      const expr = unwrap(node)
+      if (expr.type !== "CallExpression" || calledMethod(expr) !== "each" || expr.callee.type !== "MemberExpression") return false
+      const path = contextPath(expr.callee.object)
+      return path !== undefined && path[0] === "queries" && path.length >= 2
+    }
+
+    const recordBinding = (id: ESTree.Node | null | undefined, target: Set<unknown>): void => {
+      if (id === null || id === undefined) return
+      if (id.type === "Identifier") {
+        const variable = variableOf(id)
+        if (variable !== undefined) target.add(variable)
+      }
+    }
 
     const pushEvent = (variable: unknown, kind: "hand" | "reassign", at: number): void => {
       let list = events.get(variable)
@@ -56,10 +73,28 @@ export default defineRule({
 
     const isWorldWriteReceiver = (receiver: ESTree.Node): boolean => {
       const path = contextPath(receiver)
-      if (path === undefined) return false
-      const head = path[0]
-      if (head === "resources" || head === "events") return path.length >= 2
-      if (head === "queries") return path.length >= 4 && path[2] === "data"
+      if (path !== undefined) {
+        const head = path[0]
+        if (head === "resources" || head === "events") return path.length >= 2
+        if (head === "queries") return path.length === 2
+      }
+      return false
+    }
+
+    const isColumnIndexedWrite = (target: ESTree.MemberExpression): boolean => {
+      if (!target.computed) return false
+      const obj = unwrap(target.object)
+      if (obj.type === "Identifier") {
+        const variable = variableOf(obj)
+        return variable !== undefined && columnVars.has(variable)
+      }
+      if (obj.type === "MemberExpression" && !obj.computed) {
+        const base = unwrap(obj.object)
+        if (base.type === "Identifier") {
+          const variable = variableOf(base)
+          return variable !== undefined && (batchVars.has(variable) || columnVars.has(variable))
+        }
+      }
       return false
     }
 
@@ -75,12 +110,44 @@ export default defineRule({
     }
 
     return {
+      ForOfStatement(node) {
+        if (systemOf(node) === undefined || !isEachCall(node.right)) return
+        const left = node.left
+        const pattern = left.type === "VariableDeclaration" ? left.declarations[0]?.id : left
+        if (pattern === undefined) return
+        if (pattern.type === "Identifier") {
+          recordBinding(pattern, batchVars)
+        } else if (pattern.type === "ObjectPattern") {
+          for (const prop of pattern.properties) {
+            if (prop.type === "Property") recordBinding(prop.value, columnVars)
+          }
+        }
+      },
+      VariableDeclarator(node) {
+        if (systemOf(node) === undefined || node.init === null || node.init === undefined) return
+        const init = unwrap(node.init)
+        if (init.type === "MemberExpression" && !init.computed) {
+          const base = unwrap(init.object)
+          if (base.type === "Identifier") {
+            const variable = variableOf(base)
+            if (variable !== undefined && batchVars.has(variable)) recordBinding(node.id, columnVars)
+          }
+        } else if (init.type === "Identifier" && node.id.type === "ObjectPattern") {
+          const variable = variableOf(init)
+          if (variable !== undefined && batchVars.has(variable)) {
+            for (const prop of node.id.properties) {
+              if (prop.type === "Property") recordBinding(prop.value, columnVars)
+            }
+          }
+        }
+      },
       CallExpression(node) {
         if (systemOf(node) === undefined) return
         const method = calledMethod(node)
         if (method === undefined) return
-        if (writeMethods.has(method) && node.callee.type === "MemberExpression" && isWorldWriteReceiver(node.callee.object)) {
+        if ((writeMethods.has(method) || method === "write") && node.callee.type === "MemberExpression" && isWorldWriteReceiver(node.callee.object)) {
           const valueArg = method === "emit" ? node.arguments[0]
+            : (method === "write" || (method === "setRaw" && node.arguments.length >= 3)) ? node.arguments[2]
             : node.arguments.length >= 2 ? node.arguments[1]
             : node.arguments[0]
           markHanded(valueArg, node.range[1])
@@ -104,6 +171,10 @@ export default defineRule({
           return
         }
         if (node.left.type === "MemberExpression") {
+          if (isColumnIndexedWrite(node.left)) {
+            markHanded(node.right, node.range[1])
+            return
+          }
           recordMutation(node.left, node)
         }
       },

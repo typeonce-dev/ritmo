@@ -28,11 +28,12 @@ const Separate = Game.System("Game/Separate", {
 }, ({ queries, local: { grid, bodies } }) => {
   grid.clear()
   bodies.length = 0
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) {
-    const at = data.position.get(entity)
-    grid.insert(bodies.length, at.x, at.y, data.body.get(entity).radius)
-    bodies.push(at)
+  for (const { count, position, body } of queries.bodies.each()) {
+    for (let i = 0; i < count; i++) {
+      const at = position[i]!
+      grid.insert(bodies.length, at.x, at.y, body[i]!.radius)
+      bodies.push(at)
+    }
   }
   for (const [index, at] of bodies.entries()) {
     grid.forEachIn(at.x - range, at.y - range, at.x + range, at.y + range, (other) => {

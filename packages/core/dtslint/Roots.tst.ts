@@ -56,17 +56,20 @@ describe("games with different roots", () => {
     // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
     GameB.System("Roots/WhenOfA", { when: [GameA.Condition.inState(FlowA, "Menu")] }, () => {})
     GameA.System("Roots/Ids", { queries: { placed: PlacedA } }, ({ queries }) => {
-      for (const entity of queries.placed.each()) {
-        GameB.System("Roots/IdOfA", { queries: { placed: GameB.Query({ selection: { position: GameB.Query.read(Position) } }) } }, ({ queries }) => {
-          expect(queries.placed.get).type.not.toBeCallableWith(entity.id)
+      for (const { count, entities } of queries.placed.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          GameB.System("Roots/IdOfA", { queries: { placed: GameB.Query({ selection: { position: GameB.Query.read(Position) } }) } }, ({ queries }) => {
+            expect(queries.placed.get).type.not.toBeCallableWith(entity)
+            // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
+            queries.placed.get(entity)
+          })
+          const handle = GameA.Entity.handle(entity)
+          expect(handle).type.toBe<Entity.Handle<typeof RootA>>()
+          expect(GameA.Entity.id).type.toBeCallableWith(handle)
           // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
-          queries.placed.get(entity.id)
-        })
-        const handle = GameA.Entity.handle(entity)
-        expect(handle).type.toBe<Entity.Handle<typeof RootA>>()
-        expect(GameA.Entity.id).type.toBeCallableWith(handle)
-        // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
-        GameB.Entity.id(handle)
+          GameB.Entity.id(handle)
+        }
       }
     })
   })

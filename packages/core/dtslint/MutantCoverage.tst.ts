@@ -15,7 +15,7 @@ const Svc = Descriptor.Service<{ readonly ok: boolean }>()("MutCov/Svc")
 const Game = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Score }, events: { Hit } }), Root)
 const Mode = Game.StateMachine("MutCov/Mode", { Menu: {}, Playing: {} })
 
-const DupA = Descriptor.TransientComponent<number>()("MutCov/Dup")
+const DupA = Descriptor.TransientComponent(0)("MutCov/Dup")
 const DupB = Descriptor.TransientComponent<string>()("MutCov/Dup")
 
 declare const badResourceRt: Runtime.Runtime<

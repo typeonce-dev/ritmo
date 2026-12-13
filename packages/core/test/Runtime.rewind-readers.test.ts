@@ -103,8 +103,12 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
           commands.spawn(Game.Command.spawn([Tint, 1]))
         }
         if (tick === 2) {
-          for (const entity of queries.shown.each()) commands.remove(entity, Pos)
-          for (const entity of queries.tinted.each()) commands.despawn(entity)
+          for (const batch of queries.shown.each()) {
+            for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Pos)
+          }
+          for (const batch of queries.tinted.each()) {
+            for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
+          }
         }
         if (startsPlaying(tick)) nextMachines.flow.set({ _tag: "Playing" })
       })
@@ -195,8 +199,16 @@ describe("readers outside the rewound schedule", () => {
       despawned: { all: Game.System.readDespawned() },
       removed: { pos: Game.System.readRemoved(Pos) }
     }, ({ queries, despawned, removed }) => {
-      const changed = queries.changed.each().map((entity) => `${entity.id}=${queries.changed.data.pos.get(entity)}`)
-      log.push(`added ${queries.added.each().map((entity) => entity.id).join()} | changed ${changed.join()} | despawned ${despawned.all.all().join()} | removed ${removed.pos.all().join()}`)
+      const changed: Array<string> = []
+      for (const batch of queries.changed.each()) {
+        const { entities, pos } = batch
+        for (let i = 0; i < batch.count; i++) changed.push(`${entities[i]!}=${pos[i]!}`)
+      }
+      const added: Array<number> = []
+      for (const batch of queries.added.each()) {
+        for (let i = 0; i < batch.count; i++) added.push(batch.entities[i]!)
+      }
+      log.push(`added ${added.join()} | changed ${changed.join()} | despawned ${despawned.all.all().join()} | removed ${removed.pos.all().join()}`)
     })
     const runtime = makeRuntime()
     const render = Game.Schedule(Draw)
@@ -216,7 +228,15 @@ describe("readers outside the rewound schedule", () => {
         tint: Game.Query({ selection: { tint: Game.Query.read(Tint) }, filters: [Game.Query.added(Tint)] })
       }
     }, ({ queries }) => {
-      log.push(`pos ${queries.pos.each().map((entity) => entity.id).join()} | tint ${queries.tint.each().map((entity) => entity.id).join()}`)
+      const posIds: Array<number> = []
+      for (const batch of queries.pos.each()) {
+        for (let i = 0; i < batch.count; i++) posIds.push(batch.entities[i]!)
+      }
+      const tintIds: Array<number> = []
+      for (const batch of queries.tint.each()) {
+        for (let i = 0; i < batch.count; i++) tintIds.push(batch.entities[i]!)
+      }
+      log.push(`pos ${posIds.join()} | tint ${tintIds.join()}`)
     })
     const runtime = makeRuntime()
     const render = Game.Schedule(Draw)

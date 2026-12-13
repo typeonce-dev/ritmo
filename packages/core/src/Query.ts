@@ -38,16 +38,18 @@
  * }, ({ queries, resources }) => {
  *   const dt = resources.dt.get()
  *
- *   const { data } = queries.moving
- *   for (const entity of queries.moving.each()) {
- *     const velocity = data.velocity.get(entity)
- *     data.position.update(entity, (position) => ({
- *       x: position.x + velocity.x * dt,
- *       y: position.y + velocity.y * dt
- *     }))
+ *   for (const { count, position, velocity, sprite } of queries.moving.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       const p = position[i]!
+ *       const v = velocity[i]!
+ *       position[i] = {
+ *         x: p.x + v.x * dt,
+ *         y: p.y + v.y * dt
+ *       }
  *
- *     // An optional slot reads `undefined` when the entity lacks the component.
- *     void data.sprite.get(entity)
+ *       // An optional column is `undefined` for batches lacking the component.
+ *       void sprite?.[i]
+ *     }
  *   }
  * })
  * ```

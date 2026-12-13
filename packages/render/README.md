@@ -72,7 +72,7 @@ declare const Game: ReturnType<typeof _game>
 -->
 ```ts
 const Look = Descriptor.ConstructedComponent(z.object({ character: z.enum(["hero", "slime"]) }))("Game/Look") // which sprite sheet, saved
-const Frame = Descriptor.TransientComponent<number>()("Game/Frame") // changes every few ticks, not saved
+const Frame = Descriptor.TransientComponent(0)("Game/Frame") // changes every few ticks, not saved
 
 const Render = RenderSync.system(Game, {
   name: "Game/Render",

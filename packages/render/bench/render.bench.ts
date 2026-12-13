@@ -37,7 +37,7 @@ const layer = () => {
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderBench/Position")
 const Previous = Descriptor.TransientComponent<{ x: number; y: number }>()("RenderBench/Previous")
-const Frame = Descriptor.TransientComponent<number>()("RenderBench/Frame")
+const Frame = Descriptor.TransientComponent(0)("RenderBench/Frame")
 const Sprite = Descriptor.TransientComponent<{ texture: string }>()("RenderBench/Sprite")
 const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Node>>()("RenderBench/Nodes")
 const Clock = Descriptor.Service<{ alpha: number }>()("RenderBench/Clock")
@@ -128,11 +128,14 @@ const changed: BenchCase = {
     let frame = 0
     const Move = Game.System("RenderBench/Move", { queries: { movers: Movers } }, ({ queries }) => {
       frame++
+      const target = frame % 10
       let index = 0
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) {
-        if (index++ % 10 === frame % 10) {
-          data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+      for (const { count, position } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          if (index++ % 10 === target) {
+            const p = position[i]!
+            position[i] = { x: p.x + 1, y: p.y }
+          }
         }
       }
     })
@@ -150,11 +153,14 @@ const tree: BenchCase = {
     let frame = 0
     const Move = Game.System("RenderBench/MoveTree", { queries: { movers: Movers } }, ({ queries }) => {
       frame++
+      const target = frame % 10
       let index = 0
-      const { data } = queries.movers
-      for (const entity of queries.movers.each()) {
-        if (index++ % 10 === frame % 10) {
-          data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+      for (const { count, position } of queries.movers.each()) {
+        for (let i = 0; i < count; i++) {
+          if (index++ % 10 === target) {
+            const p = position[i]!
+            position[i] = { x: p.x + 1, y: p.y }
+          }
         }
       }
     })
@@ -171,10 +177,12 @@ const churn: BenchCase = {
     runtime.tick(Game.Schedule(SpawnSprites(5_000), Game.Schedule.applyDeferred(), Sync))
     const Rendered = Game.Query({ selection: { sprite: Game.Query.read(Sprite) } })
     const Despawn = Game.System("RenderBench/Despawn", { queries: { rendered: Rendered }, commands: Game.System.commands(Game.System.despawns(Sprite)) }, ({ queries, commands }) => {
-      let count = 0
-      for (const entity of queries.rendered.each()) {
-        if (count++ === 500) break
-        commands.despawn(entity)
+      let left = 500
+      for (const { count, entities } of queries.rendered.each()) {
+        const take = count < left ? count : left
+        for (let i = 0; i < take; i++) commands.despawn(entities[i]!)
+        left -= take
+        if (left === 0) break
       }
     })
     const schedule = Game.Schedule(Despawn, SpawnSprites(500), Game.Schedule.applyDeferred(), Sync)

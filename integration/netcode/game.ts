@@ -97,10 +97,12 @@ const Move = Game.System("Netcode/Move", {
   queries: { players: Game.Query({ selection: { position: Game.Query.write(Position), player: Game.Query.read(Player) } }) }
 }, ({ resources, queries }) => {
   const inputs = resources.inputs.get()
-  const { data } = queries.players
-  for (const entity of queries.players.each()) {
-    const input = inputs[data.player.get(entity).seat]!
-    data.position.update(entity, (at) => ({ x: clamp(at.x + input.dx * 2, 0, arena.width), y: clamp(at.y + input.dy * 2, 0, arena.height) }))
+  for (const { count, position, player } of queries.players.each()) {
+    for (let i = 0; i < count; i++) {
+      const input = inputs[player[i]!.seat]!
+      const at = position[i]!
+      position[i] = { x: clamp(at.x + input.dx * 2, 0, arena.width), y: clamp(at.y + input.dy * 2, 0, arena.height) }
+    }
   }
 })
 
@@ -117,23 +119,31 @@ const Fire = Game.System("Netcode/Fire", {
   const time = resources.time.get()
   const inputs = resources.inputs.get()
   const random = Random.draw(resources.rng)
-  const players = queries.players.each()
-  const { data } = queries.players
-  for (const entity of players) {
-    const player = data.player.get(entity)
-    if (player.ready !== null && !Clock.reached(time, player.ready)) continue
-    if (!inputs[player.seat]!.fire) continue
-    const at = data.position.get(entity)
-    const other = players.find((candidate) => data.player.get(candidate).seat !== player.seat)
-    const target = other === undefined ? undefined : data.position.get(other)
-    // Aim at the other player, a little off: the spread is the game's randomness.
-    const aim = target === undefined ? (player.seat === 0 ? 0 : Math.PI) : Ops.atan2(target.y - at.y, target.x - at.x)
-    const heading = aim + random.integer(-2, 3) * 0.05
-    commands.spawnIn(Rally, Game.Command.spawn(
-      [Position, { x: at.x, y: at.y }],
-      [Shot, { owner: Game.Entity.handle(entity.id, Player), vx: Ops.cos(heading) * muzzleSpeed, vy: Ops.sin(heading) * muzzleSpeed, life: 0 }]
-    ))
-    data.player.set(entity, { ...player, ready: Clock.deadline(time, reload) })
+  const playerBatches = queries.players.each()
+  for (const { count, entities, position, player } of playerBatches) {
+    for (let i = 0; i < count; i++) {
+      const current = player[i]!
+      if (current.ready !== null && !Clock.reached(time, current.ready)) continue
+      if (!inputs[current.seat]!.fire) continue
+      const at = position[i]!
+      let target: { readonly x: number; readonly y: number } | undefined
+      findOther: for (const otherBatch of playerBatches) {
+        for (let j = 0; j < otherBatch.count; j++) {
+          if (otherBatch.player[j]!.seat !== current.seat) {
+            target = otherBatch.position[j]!
+            break findOther
+          }
+        }
+      }
+      // Aim at the other player, a little off: the spread is the game's randomness.
+      const aim = target === undefined ? (current.seat === 0 ? 0 : Math.PI) : Ops.atan2(target.y - at.y, target.x - at.x)
+      const heading = aim + random.integer(-2, 3) * 0.05
+      commands.spawnIn(Rally, Game.Command.spawn(
+        [Position, { x: at.x, y: at.y }],
+        [Shot, { owner: Game.Entity.handle(entities[i]!, Player), vx: Ops.cos(heading) * muzzleSpeed, vy: Ops.sin(heading) * muzzleSpeed, life: 0 }]
+      ))
+      player[i] = { ...current, ready: Clock.deadline(time, reload) }
+    }
   }
 })
 
@@ -141,8 +151,9 @@ const Fire = Game.System("Netcode/Fire", {
 const Arm = Game.System("Netcode/Arm", {
   queries: { fresh: Game.Query({ selection: { shot: Game.Query.write(Shot) }, filters: [Game.Query.added(Shot)] }) }
 }, ({ queries }) => {
-  const { data } = queries.fresh
-  for (const entity of queries.fresh.each()) data.shot.update(entity, (shot) => ({ ...shot, life: 50 }))
+  for (const { count, shot } of queries.fresh.each()) {
+    for (let i = 0; i < count; i++) shot[i] = { ...shot[i]!, life: 50 }
+  }
 })
 
 const Fly = Game.System("Netcode/Fly", {
@@ -156,28 +167,32 @@ const Fly = Game.System("Netcode/Fly", {
 }, ({ queries, resources, events, commands }) => {
   // The same share of speed lost every tick, frame-rate independent.
   const slow = Ops.exp(-drag * step.dt)
-  const { data } = queries.shots
-  for (const entity of queries.shots.each()) {
-    const shot = data.shot.get(entity)
-    const at = data.position.get(entity)
-    const next = { x: at.x + shot.vx, y: at.y + shot.vy }
-    if (shot.life <= 1 || next.x < 0 || next.x > arena.width || next.y < 0 || next.y > arena.height) {
-      commands.despawn(entity)
-      continue
-    }
-    data.position.set(entity, next)
-    data.shot.set(entity, { ...shot, vx: shot.vx * slow, vy: shot.vy * slow, life: shot.life - 1 })
-    const owner = queries.players.get(shot.owner)
-    const seat = owner.ok ? queries.players.data.player.get(owner.value).seat : -1
-    const playersData = queries.players.data
-    for (const target of queries.players.each()) {
-      const other = playersData.player.get(target).seat
-      const where = playersData.position.get(target)
-      if (other === seat || Math.abs(where.x - next.x) > 3 || Math.abs(where.y - next.y) > 3) continue
-      resources.score.update(([left, right]) => seat === 0 ? [left + 1, right] : [left, right + 1])
-      events.hit.emit({ seat, shot: entity.id })
-      commands.despawn(entity)
-      break
+  const playerBatches = queries.players.each()
+  for (const { count, entities, position, shot } of queries.shots.each()) {
+    for (let i = 0; i < count; i++) {
+      const current = shot[i]!
+      const at = position[i]!
+      const next = { x: at.x + current.vx, y: at.y + current.vy }
+      const entity = entities[i]!
+      if (current.life <= 1 || next.x < 0 || next.x > arena.width || next.y < 0 || next.y > arena.height) {
+        commands.despawn(entity)
+        continue
+      }
+      position[i] = next
+      shot[i] = { ...current, vx: current.vx * slow, vy: current.vy * slow, life: current.life - 1 }
+      const owner = queries.players.get(current.owner)
+      const seat = owner.ok ? queries.players.read(owner.value, "player").seat : -1
+      hitCheck: for (const pBatch of playerBatches) {
+        for (let j = 0; j < pBatch.count; j++) {
+          const other = pBatch.player[j]!.seat
+          const where = pBatch.position[j]!
+          if (other === seat || Math.abs(where.x - next.x) > 3 || Math.abs(where.y - next.y) > 3) continue
+          resources.score.update(([left, right]) => seat === 0 ? [left + 1, right] : [left, right + 1])
+          events.hit.emit({ seat, shot: entity })
+          commands.despawn(entity)
+          break hitCheck
+        }
+      }
     }
   }
 })
@@ -268,10 +283,12 @@ const Draw = Game.System("Netcode/Draw", {
   for (const entity of [...removed.shots.all(), ...removed.positions.all()]) {
     if (sprites.delete(entity)) drawn.destroyed.push(entity)
   }
-  const { data } = queries.sync
-  for (const entity of queries.sync.each()) {
-    if (!sprites.has(entity.id)) drawn.created.push(entity.id)
-    sprites.set(entity.id, { ...data.position.get(entity) })
+  for (const { count, entities, position } of queries.sync.each()) {
+    for (let i = 0; i < count; i++) {
+      const id = entities[i]!
+      if (!sprites.has(id)) drawn.created.push(id)
+      sprites.set(id, { ...position[i]! })
+    }
   }
 })
 

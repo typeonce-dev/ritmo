@@ -1,17 +1,24 @@
 /**
- * Query execution: entity caching, slot accessors, and entity lookup.
+ * Archetype batch query engine.
  *
- * Each query spec gets one compiled state per world. The state caches the
- * ordered list of its entities' records and is recomputed only when a component
- * or relation it depends on changed membership. A query keeps one accessor per
- * slot and no object per entity, so iteration allocates nothing.
+ * Queries match `Archetype`s by component bitmask (cached and refreshed only
+ * when `world.archetypeEpoch()` advances).
  *
- * Lifecycle filters (`added`, `changed`) are evaluated per call against the
- * reading system's previous-run tick (`since`), starting from the smaller of
- * the world's change log and the cached base entity set.
- *
- * Entities are always returned in ascending entity id order, which is spawn
- * order, so iteration is deterministic.
+ * - **Direct batch path** (unfiltered queries without relation filters/slots):
+ *   returns cached per-chunk `QueryBatch` views directly over the chunk's
+ *   contiguous columns with zero per-frame allocations. Writable column
+ *   getters lazily snapshot their chunk column into `chunk.before[c]` right
+ *   before the user's inner loop (warming L1/L2 cache).
+ * - **Staged batch path** (queries with `added`/`changed`/`anyOf` filters or
+ *   relation filters/slots): filters per archetype so `optional(...)` columns
+ *   remain homogeneous (`ReadonlyColumn<T> | undefined`). Writable staged
+ *   columns scatter back to live chunk storage via sparse undo on flush/commit
+ *   and are discarded on rollback.
+ * - **Deterministic order:** within every archetype, entities are strictly in
+ *   ascending entity id order; across archetypes, batches are ordered by
+ *   canonical component-name key (`arch.canonicalNameKey`), completely
+ *   independent of registration order, spawn history, or JS engine. `rows()`
+ *   returns plain objects in strictly ascending global entity id order.
  */
 import type { Descriptor } from "../Descriptor.ts"
 import * as DescriptorModule from "../Descriptor.ts"
@@ -22,17 +29,14 @@ import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { EntityRecord, World } from "./world.ts"
-import { ABSENT, emptyTicks, PAGE_BITS, PAGE_MASK } from "./world.ts"
+import type { Archetype, Chunk, World } from "./world.ts"
+import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, differs } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
 /**
  * What a rewind changed for one reader that did not rewind, per component
- * ordinal: the entities whose component it should see as added, and as
- * changed, on top of what their change ticks say, and those whose component
- * it had seen before the rewind took it away, which it never sees as added
- * again. Only entities that hold the component when the reader runs count.
+ * ordinal.
  */
 export interface Reverts {
   readonly added: Map<number, Set<number>>
@@ -41,12 +45,14 @@ export interface Reverts {
 }
 
 type SlotPlan =
-  | { readonly slot: string; readonly mode: "read"; readonly ordinal: number }
-  | { readonly slot: string; readonly mode: "optional"; readonly ordinal: number }
+  | { readonly slot: string; readonly mode: "read"; readonly ordinal: number; readonly kind: number; readonly fields: ReadonlyArray<string> | undefined }
+  | { readonly slot: string; readonly mode: "optional"; readonly ordinal: number; readonly kind: number; readonly fields: ReadonlyArray<string> | undefined }
   | {
       readonly slot: string
       readonly mode: "write"
       readonly ordinal: number
+      readonly kind: number
+      readonly fields: ReadonlyArray<string> | undefined
       readonly constructor: Construction | undefined
       readonly entityState: Cells.EntityStatePlan | undefined
     }
@@ -61,18 +67,10 @@ interface LifecycleFilterPlan {
   readonly ordinal: number
 }
 
-/** A query filter: one lifecycle filter, or `anyOf` several (passes when one does). */
 type FilterPlan = ReadonlyArray<LifecycleFilterPlan>
 
-type RowBuilder = (entities: ReadonlyArray<EntityRecord>) => Array<{ readonly id: number; readonly values: Record<string, unknown> }>
-
-/**
- * Shared structural match cache for queries with identical component
- * `(required, without)` masks and no relation filters: multiple systems
- * querying the same shape refresh and store one id-ordered array instead of
- * duplicating work per system.
- */
-interface StructuralCache {
+interface QueryState {
+  readonly ordinal: number
   readonly required: ReadonlyArray<number>
   readonly without: ReadonlyArray<number>
   readonly reqMask0: number
@@ -80,161 +78,70 @@ interface StructuralCache {
   readonly reqExtra: ReadonlyArray<number> | undefined
   readonly withoutExtra: ReadonlyArray<number> | undefined
   readonly simpleMask: boolean
-  readonly pureSingleOrdinal: number
-  readonly hasRelations: boolean
+  readonly hasRelationFilters: boolean
+  readonly hasRelationSlots: boolean
+  readonly isDirect: boolean
+  /** Unfiltered query whose slots are purely relation slots (safe to cache across ticks when structEpoch & relationVersions are unchanged). */
+  readonly isPureRelation: boolean
+  readonly relationKeys: ReadonlyArray<symbol>
+  relBatches: Array<Record<string, unknown>> | undefined
+  relSeenStructEpoch: number
+  relSeenVersions: Array<number>
   readonly withRelations: ReadonlyArray<Relation.Relation.Any>
   readonly withoutRelations: ReadonlyArray<Relation.Relation.Any>
   readonly withRelated: ReadonlyArray<Relation.Relation.Any>
   readonly withoutRelated: ReadonlyArray<Relation.Relation.Any>
-  readonly componentDeps: ReadonlyArray<number>
-  readonly relationDeps: ReadonlyArray<symbol>
-  readonly componentSeen: Array<number>
-  readonly relationSeen: Array<number>
-  entitiesSeen: number
-  records: ReadonlyArray<EntityRecord>
-  built: boolean
-}
-
-interface QueryState {
-  readonly ordinal: number
-  readonly cache: StructuralCache
   readonly filters: ReadonlyArray<FilterPlan>
   readonly singleFilter: LifecycleFilterPlan | undefined
-  readonly singleFilterRequired: boolean
   readonly slots: ReadonlyArray<SlotPlan>
-  /** The run the query last handed its `data` out in, shared by every accessor it made. */
-  readonly handout: Cells.Stamp
-  data: Record<string, unknown> | undefined
-  /** Whether `data` was made with entities to choose its accessors' classes from. */
-  dataChosen: boolean
-  rowBuilder: RowBuilder | undefined
+  readonly slotByName: ReadonlyMap<string, SlotPlan>
+  readonly firstSlotName: string
+  /** Archetypes matching `(reqMask, withoutMask)`, sorted by `canonicalNameKey`. */
+  matchingArchetypes: Array<Archetype>
+  seenArchetypeEpoch: number
+  /** Cached direct batches for unfiltered, non-relation queries (`depth === 1`). */
+  directBatches: Array<Record<string, unknown>>
+  seenStructEpoch: number
+  /** Cached per-chunk batch object for `depth === 1` zero-alloc steady state. */
+  readonly chunkBatchCache: WeakMap<Chunk, Record<string, unknown>>
+  /** ONE shared monomorphic batch factory across ALL matching archetypes (1 V8 Hidden Class even with 26+ archetypes!). */
+  batchFactory: ((chunk: Chunk, cols: Int32Array, serial: number) => Record<string, unknown>) | undefined
+  /** ONE shared monomorphic staged-batch factory per QueryState (zero Object.defineProperty per tick!). */
+  stagedFactory: ((arch: Archetype, srcChunks: ReadonlyArray<Chunk>, srcRows: ReadonlyArray<number>, ids: ReadonlyArray<number>, serial: number, reuseRead: boolean) => Record<string, unknown>) | undefined
+  /** Active run serial of the last resolved single-entity match (`depth === 1`). */
+  resolvedSerial: number
+  /** Resolved entity ids in the current run (populated in debug mode only). */
+  resolvedIds: Set<number> | undefined
+  /** Resolved `(serial, id)` pairs during nested runs (`depth > 1`). */
+  nestedResolved: Array<number> | undefined
+  /** Precomputed slot -> physical start column index per archetype. */
+  readonly archSlotCols: Map<Archetype, Int32Array>
+  /** Cached slot readers for `rows()` per archetype. */
+  readonly archRowReaders: Map<Archetype, ReadonlyArray<readonly [string, (ch: Chunk, r: number, id: number) => unknown]>>
+  /** Active run serial stamped onto cached batches for `depth === 1`. */
+  activeSerial: number
+  /** Run serial that currently owns the cross-run staged scratch buffers (`depth === 1`). */
+  stagedScratchSerial: number
+  readonly stagedScratchChunks: Array<Chunk>
+  readonly stagedScratchRows: Array<number>
+  readonly stagedScratchIds: Array<number>
+  readonly stagedScratchReadBufs: Array<Array<unknown> | Float64Array | undefined>
 }
 
 const unique = <T>(values: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(values)]
+const emptyBatches: ReadonlyArray<Record<string, unknown>> = Object.freeze([])
 
-const emptyRecords: ReadonlyArray<EntityRecord> = []
-
-interface GetterSlot {
-  get(record: EntityRecord): unknown
-}
-
-const makeRowBuilder = (slots: ReadonlyArray<SlotPlan>, made: Record<string, unknown>): RowBuilder => {
-  const count = slots.length
-  if (count === 0) {
-    return (entities) => {
-      const len = entities.length
-      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-      for (let i = 0; i < len; i++) out[i] = { id: entities[i]!.id, values: {} }
-      return out
-    }
-  }
-  if (count === 1) {
-    const k0 = slots[0]!.slot
-    const s0 = made[k0] as GetterSlot
-    return (entities) => {
-      const len = entities.length
-      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-      for (let i = 0; i < len; i++) {
-        const e = entities[i]!
-        const v: Record<string, unknown> = {}
-        v[k0] = s0.get(e)
-        out[i] = { id: e.id, values: v }
-      }
-      return out
-    }
-  }
-  if (count === 2) {
-    const k0 = slots[0]!.slot
-    const k1 = slots[1]!.slot
-    const s0 = made[k0] as GetterSlot
-    const s1 = made[k1] as GetterSlot
-    return (entities) => {
-      const len = entities.length
-      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-      for (let i = 0; i < len; i++) {
-        const e = entities[i]!
-        const v: Record<string, unknown> = {}
-        v[k0] = s0.get(e)
-        v[k1] = s1.get(e)
-        out[i] = { id: e.id, values: v }
-      }
-      return out
-    }
-  }
-  if (count === 3) {
-    const k0 = slots[0]!.slot
-    const k1 = slots[1]!.slot
-    const k2 = slots[2]!.slot
-    const s0 = made[k0] as GetterSlot
-    const s1 = made[k1] as GetterSlot
-    const s2 = made[k2] as GetterSlot
-    return (entities) => {
-      const len = entities.length
-      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-      for (let i = 0; i < len; i++) {
-        const e = entities[i]!
-        const v: Record<string, unknown> = {}
-        v[k0] = s0.get(e)
-        v[k1] = s1.get(e)
-        v[k2] = s2.get(e)
-        out[i] = { id: e.id, values: v }
-      }
-      return out
-    }
-  }
-  if (count === 4) {
-    const k0 = slots[0]!.slot
-    const k1 = slots[1]!.slot
-    const k2 = slots[2]!.slot
-    const k3 = slots[3]!.slot
-    const s0 = made[k0] as GetterSlot
-    const s1 = made[k1] as GetterSlot
-    const s2 = made[k2] as GetterSlot
-    const s3 = made[k3] as GetterSlot
-    return (entities) => {
-      const len = entities.length
-      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-      for (let i = 0; i < len; i++) {
-        const e = entities[i]!
-        const v: Record<string, unknown> = {}
-        v[k0] = s0.get(e)
-        v[k1] = s1.get(e)
-        v[k2] = s2.get(e)
-        v[k3] = s3.get(e)
-        out[i] = { id: e.id, values: v }
-      }
-      return out
-    }
-  }
-  const names = slots.map((plan) => plan.slot)
-  const getters = names.map((name) => made[name] as GetterSlot)
-  return (entities) => {
-    const len = entities.length
-    const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(len)
-    for (let i = 0; i < len; i++) {
-      const e = entities[i]!
-      const v: Record<string, unknown> = {}
-      for (let s = 0; s < count; s++) v[names[s]!] = getters[s]!.get(e)
-      out[i] = { id: e.id, values: v }
-    }
-    return out
-  }
-}
+const compareArch = (a: Archetype, b: Archetype): number =>
+  a.canonicalNameKey < b.canonicalNameKey ? -1 : a.canonicalNameKey > b.canonicalNameKey ? 1 : 0
 
 export type QueryEngine = ReturnType<typeof makeQueryEngine>
 
 export const makeQueryEngine = (world: World) => {
   const states = new WeakMap<AnyQuery, QueryState>()
-  const structuralCaches = new Map<string, StructuralCache>()
   let nextOrdinal = 0
+  const inv = world.invocation
+  const tx = world.transactionState
 
-  /**
-   * The ordinal of a selected component, checking that the descriptor the
-   * query names behaves like the one the schema registers under that name:
-   * identity is (kind, name), so a look-alike built elsewhere must not add
-   * or drop behaviour (entity-state transitions, a constructor, immutability,
-   * transience) the schema does not declare.
-   */
   const registeredOrdinal = (descriptor: Descriptor.Any): number => {
     const ordinal = world.ordinalOf(descriptor as never)
     const registered = world.descriptorAt(ordinal) as Descriptor.Any
@@ -243,7 +150,8 @@ export const makeQueryEngine = (world: World) => {
       DescriptorModule.isEntityState(candidate as never) ? "an entity state" : undefined,
       DescriptorModule.hasConstructor(candidate) ? "constructed" : undefined,
       DescriptorModule.isImmutable(candidate) ? "immutable" : undefined,
-      DescriptorModule.isTransient(candidate) ? "transient" : undefined
+      DescriptorModule.isTransient(candidate) ? "transient" : undefined,
+      DescriptorModule.isStruct(candidate) ? "struct" : undefined
     ].filter((trait) => trait !== undefined).join(", ")
     const expected = traits(registered)
     const actual = traits(descriptor)
@@ -253,7 +161,6 @@ export const makeQueryEngine = (world: World) => {
     return ordinal
   }
 
-  /** Eagerly enables change tracking for any lifecycle filters declared on `query`. */
   const trackFilters = (query: AnyQuery): void => {
     const filters = query.filters
     for (let i = 0; i < filters.length; i++) {
@@ -273,60 +180,75 @@ export const makeQueryEngine = (world: World) => {
     const withRelations: Array<Relation.Relation.Any> = [...query.withRelations]
     const withRelated: Array<Relation.Relation.Any> = [...query.withRelated]
     const slots: Array<SlotPlan> = []
-    const handout: Cells.Stamp = { live: false }
+    const slotByName = new Map<string, SlotPlan>()
+    let hasRelationSlots = false
 
     for (const [slot, access] of Object.entries(query.selection)) {
+      let plan: SlotPlan
       switch (access.mode) {
-        case "read":
+        case "read": {
+          const ordinal = registeredOrdinal(access.descriptor)
+          required.push(ordinal)
+          plan = { slot, mode: "read", ordinal, kind: world.compKindAt(ordinal), fields: world.structFieldsAt(ordinal) }
+          break
+        }
         case "write": {
           const ordinal = registeredOrdinal(access.descriptor)
           required.push(ordinal)
-          if (access.mode === "write") {
-            slots.push({
-              slot,
-              mode: "write",
-              ordinal,
-              constructor: constructionOf(access.descriptor),
-              entityState: DescriptorModule.isEntityState(access.descriptor) ? Cells.entityStatePlan(access.descriptor.name, access.descriptor.states) : undefined
-            })
-          } else {
-            slots.push({ slot, mode: "read", ordinal })
+          plan = {
+            slot,
+            mode: "write",
+            ordinal,
+            kind: world.compKindAt(ordinal),
+            fields: world.structFieldsAt(ordinal),
+            constructor: constructionOf(access.descriptor),
+            entityState: DescriptorModule.isEntityState(access.descriptor)
+              ? Cells.entityStatePlan(access.descriptor.name, access.descriptor.states)
+              : undefined
           }
           break
         }
-        case "optional":
-          slots.push({ slot, mode: "optional", ordinal: registeredOrdinal(access.descriptor) })
+        case "optional": {
+          const ordinal = registeredOrdinal(access.descriptor)
+          plan = { slot, mode: "optional", ordinal, kind: world.compKindAt(ordinal), fields: world.structFieldsAt(ordinal) }
           break
+        }
         case "readRelation":
           withRelations.push(access.descriptor)
-          slots.push({ slot, mode: access.mode, relation: access.descriptor })
+          hasRelationSlots = true
+          plan = { slot, mode: "readRelation", relation: access.descriptor }
           break
         case "readRelated":
           withRelated.push(access.descriptor)
-          slots.push({ slot, mode: access.mode, relation: access.descriptor })
+          hasRelationSlots = true
+          plan = { slot, mode: "readRelated", relation: access.descriptor }
           break
         case "optionalRelation":
         case "optionalRelated":
-          slots.push({ slot, mode: access.mode, relation: access.descriptor })
+          hasRelationSlots = true
+          plan = { slot, mode: access.mode, relation: access.descriptor }
           break
       }
+      slots.push(plan)
+      slotByName.set(slot, plan)
+    }
+
+    const filters: Array<FilterPlan> = query.filters.map((filter) =>
+      (filter.kind === "anyOf" ? filter.filters : [filter]).map((member) => {
+        const ordinal = world.ordinalOf(member.descriptor)
+        world.trackChanges(ordinal)
+        return { kind: member.kind, ordinal }
+      })
+    )
+    for (let i = 0; i < filters.length; i++) {
+      const f = filters[i]!
+      if (f.length === 1) required.push(f[0]!.ordinal)
     }
 
     const uniqueRequired = unique(required)
     const uniqueWithout = unique(query.without.map((descriptor) => world.ordinalOf(descriptor)))
     const uniqueWithRelations = unique(withRelations)
     const uniqueWithRelated = unique(withRelated)
-    const componentDeps = unique([...uniqueRequired, ...uniqueWithout])
-    for (let i = 0; i < componentDeps.length; i++) {
-      world.subscribeMembership(componentDeps[i]!)
-    }
-
-    const relationDeps = unique([
-      ...uniqueWithRelations,
-      ...query.withoutRelations,
-      ...uniqueWithRelated,
-      ...query.withoutRelated
-    ].map((relation) => relation.key))
 
     let reqMask0 = 0
     let withoutMask0 = 0
@@ -351,123 +273,100 @@ export const makeQueryEngine = (world: World) => {
       }
     }
 
-    const hasRelations =
+    const hasRelationFilters =
       uniqueWithRelations.length + query.withoutRelations.length + uniqueWithRelated.length + query.withoutRelated.length > 0
-    const simpleMask = !hasRelations && reqExtra === undefined && withoutExtra === undefined
-    const pureSingleOrdinal =
-      simpleMask && uniqueRequired.length === 1 && uniqueWithout.length === 0 ? uniqueRequired[0]! : -1
-
-    const filters = query.filters.map((filter) =>
-      (filter.kind === "anyOf" ? filter.filters : [filter]).map((member) => {
-        const ordinal = world.ordinalOf(member.descriptor)
-        world.trackChanges(ordinal)
-        return { kind: member.kind, ordinal }
-      })
-    )
+    const simpleMask = reqExtra === undefined && withoutExtra === undefined
     const singleFilter = filters.length === 1 && filters[0]!.length === 1 ? filters[0]![0]! : undefined
-    const singleFilterRequired = singleFilter !== undefined && uniqueRequired.includes(singleFilter.ordinal)
+    const firstSlot = slots[0]
+    const firstSlotName = firstSlot !== undefined
+      ? ("relation" in firstSlot ? firstSlot.relation.name : world.nameAt(firstSlot.ordinal))
+      : "query"
 
-    let cache: StructuralCache
-    if (!hasRelations) {
-      const key = simpleMask
-        ? `${reqMask0}|${withoutMask0}`
-        : `${reqMask0}|${withoutMask0}|${reqExtra?.join(",") ?? ""}|${withoutExtra?.join(",") ?? ""}`
-      const existing = structuralCaches.get(key)
-      if (existing !== undefined) {
-        cache = existing
-      } else {
-        cache = {
-          required: uniqueRequired,
-          without: uniqueWithout,
-          reqMask0,
-          withoutMask0,
-          reqExtra,
-          withoutExtra,
-          simpleMask,
-          pureSingleOrdinal,
-          hasRelations: false,
-          withRelations: uniqueWithRelations,
-          withoutRelations: query.withoutRelations,
-          withRelated: uniqueWithRelated,
-          withoutRelated: query.withoutRelated,
-          componentDeps,
-          relationDeps,
-          componentSeen: componentDeps.map(() => -1),
-          relationSeen: relationDeps.map(() => -1),
-          entitiesSeen: -1,
-          records: emptyRecords,
-          built: false
-        }
-        structuralCaches.set(key, cache)
-      }
-    } else {
-      cache = {
-        required: uniqueRequired,
-        without: uniqueWithout,
-        reqMask0,
-        withoutMask0,
-        reqExtra,
-        withoutExtra,
-        simpleMask,
-        pureSingleOrdinal,
-        hasRelations: true,
-        withRelations: uniqueWithRelations,
-        withoutRelations: query.withoutRelations,
-        withRelated: uniqueWithRelated,
-        withoutRelated: query.withoutRelated,
-        componentDeps,
-        relationDeps,
-        componentSeen: componentDeps.map(() => -1),
-        relationSeen: relationDeps.map(() => -1),
-        entitiesSeen: -1,
-        records: emptyRecords,
-        built: false
-      }
+    const isPureRelation =
+      filters.length === 0
+      && (hasRelationFilters || hasRelationSlots)
+      && slots.every((s) => "relation" in s)
+    const relKeySet = new Set<symbol>()
+    if (isPureRelation) {
+      for (const r of uniqueWithRelations) relKeySet.add(r.key)
+      for (const r of query.withoutRelations) relKeySet.add(r.key)
+      for (const r of uniqueWithRelated) relKeySet.add(r.key)
+      for (const r of query.withoutRelated) relKeySet.add(r.key)
+      for (const s of slots) if ("relation" in s) relKeySet.add(s.relation.key)
     }
+    const relationKeys = [...relKeySet]
 
     return {
       ordinal: nextOrdinal++,
-      cache,
+      required: uniqueRequired,
+      without: uniqueWithout,
+      reqMask0,
+      withoutMask0,
+      reqExtra,
+      withoutExtra,
+      simpleMask,
+      hasRelationFilters,
+      hasRelationSlots,
+      isDirect: filters.length === 0 && !hasRelationFilters && !hasRelationSlots,
+      isPureRelation,
+      relationKeys,
+      relBatches: undefined,
+      relSeenStructEpoch: -1,
+      relSeenVersions: new Array<number>(relationKeys.length).fill(-1),
+      withRelations: uniqueWithRelations,
+      withoutRelations: query.withoutRelations,
+      withRelated: uniqueWithRelated,
+      withoutRelated: query.withoutRelated,
       filters,
       singleFilter,
-      singleFilterRequired,
       slots,
-      handout,
-      data: undefined,
-      dataChosen: false,
-      rowBuilder: undefined
+      slotByName,
+      firstSlotName,
+      matchingArchetypes: [],
+      seenArchetypeEpoch: -1,
+      directBatches: [],
+      seenStructEpoch: -1,
+      chunkBatchCache: new WeakMap(),
+      batchFactory: undefined,
+      stagedFactory: undefined,
+      resolvedSerial: 0,
+      resolvedIds: undefined,
+      nestedResolved: undefined,
+      archSlotCols: new Map(),
+      archRowReaders: new Map(),
+      activeSerial: 0,
+      stagedScratchSerial: -1,
+      stagedScratchChunks: [],
+      stagedScratchRows: [],
+      stagedScratchIds: [],
+      stagedScratchReadBufs: []
     }
   }
 
   const stateOf = (query: AnyQuery): QueryState => {
     let state = states.get(query)
-    if (!state) {
+    if (state === undefined) {
       state = compile(query)
       states.set(query, state)
     }
     return state
   }
 
-  /**
-   * Structural match: components and relations, without lifecycle filters.
-   * Fast path checks ordinals 0..31 with a single bitwise AND/zero check.
-   */
-  const matchesStructure = (cache: StructuralCache, record: EntityRecord): boolean => {
-    const mask = record.heldMask
-    if ((mask & cache.reqMask0) !== cache.reqMask0 || (mask & cache.withoutMask0) !== 0) return false
-    if (cache.simpleMask) return true
-    const reqExtra = cache.reqExtra
+  const archMatchesMask = (state: QueryState, arch: Archetype): boolean => {
+    if ((arch.mask0 & state.reqMask0) !== state.reqMask0 || (arch.mask0 & state.withoutMask0) !== 0) return false
+    if (state.simpleMask) return true
+    const reqExtra = state.reqExtra
     if (reqExtra !== undefined) {
-      const extra = record.heldExtra
+      const extra = arch.maskExtra
       if (extra === undefined || extra.length < reqExtra.length) return false
       for (let w = 0; w < reqExtra.length; w++) {
         const need = reqExtra[w]!
         if ((extra[w]! & need) !== need) return false
       }
     }
-    const withoutExtra = cache.withoutExtra
+    const withoutExtra = state.withoutExtra
     if (withoutExtra !== undefined) {
-      const extra = record.heldExtra
+      const extra = arch.maskExtra
       if (extra !== undefined) {
         const len = Math.min(withoutExtra.length, extra.length)
         for (let w = 0; w < len; w++) {
@@ -475,42 +374,59 @@ export const makeQueryEngine = (world: World) => {
         }
       }
     }
-    if (!cache.hasRelations) return true
-    for (const relation of cache.withRelations) {
-      if (world.relationTarget(relation, record.id) === undefined) return false
+    return true
+  }
+
+  const refreshArchetypes = (state: QueryState): void => {
+    const epoch = world.archetypeEpoch()
+    if (state.seenArchetypeEpoch === epoch) return
+    const all = world.archetypes
+    const matched: Array<Archetype> = []
+    for (let i = 0; i < all.length; i++) {
+      const arch = all[i]!
+      if (archMatchesMask(state, arch)) matched.push(arch)
     }
-    for (const relation of cache.withoutRelations) {
-      if (world.relationTarget(relation, record.id) !== undefined) return false
+    if (matched.length > 1) matched.sort(compareArch)
+    state.matchingArchetypes = matched
+    state.seenArchetypeEpoch = epoch
+    state.seenStructEpoch = -1
+  }
+
+  const matchesRelations = (state: QueryState, id: number): boolean => {
+    for (let i = 0; i < state.withRelations.length; i++) {
+      if (world.relationTarget(state.withRelations[i]!, id) === undefined) return false
     }
-    for (const relation of cache.withRelated) {
-      if (world.relatedSourceIds(relation, record.id).length === 0) return false
+    for (let i = 0; i < state.withoutRelations.length; i++) {
+      if (world.relationTarget(state.withoutRelations[i]!, id) !== undefined) return false
     }
-    for (const relation of cache.withoutRelated) {
-      if (world.relatedSourceIds(relation, record.id).length > 0) return false
+    for (let i = 0; i < state.withRelated.length; i++) {
+      if (world.relatedSourceIds(state.withRelated[i]!, id).length === 0) return false
+    }
+    for (let i = 0; i < state.withoutRelated.length; i++) {
+      if (world.relatedSourceIds(state.withoutRelated[i]!, id).length > 0) return false
     }
     return true
   }
 
-  /**
-   * Whether a filter member matches for a reader with changes from a rewind,
-   * given whether the change ticks say it does (`ticked`). A component the
-   * reader had seen before a rewind took it away is not added when it is
-   * brought back.
-   */
-  const reverted = (reverts: Reverts, member: LifecycleFilterPlan, record: EntityRecord, ticked: boolean): boolean => {
-    if (member.kind === "added" && reverts.seen.get(member.ordinal)?.has(record.id) === true) return false
-    return ticked || ((member.kind === "added" ? reverts.added : reverts.changed).get(member.ordinal)?.has(record.id) === true
-      && world.has(record, member.ordinal))
+  const reverted = (reverts: Reverts, member: LifecycleFilterPlan, chunk: Chunk, id: number, ticked: boolean): boolean => {
+    if (member.kind === "added" && reverts.seen.get(member.ordinal)?.has(id) === true) return false
+    return ticked || (
+      (member.kind === "added" ? reverts.added : reverts.changed).get(member.ordinal)?.has(id) === true
+      && chunk.arch.ordToLocal[member.ordinal] !== -1
+    )
   }
 
-  const matchesFilters = (state: QueryState, record: EntityRecord, since: number, reverts: Reverts | undefined): boolean => {
-    for (const filter of state.filters) {
+  const matchesFilters = (state: QueryState, chunk: Chunk, row: number, id: number, since: number, reverts: Reverts | undefined): boolean => {
+    const filters = state.filters
+    for (let f = 0; f < filters.length; f++) {
+      const group = filters[f]!
       let matched = false
-      for (const member of filter) {
+      for (let m = 0; m < group.length; m++) {
+        const member = group[m]!
         matched = member.kind === "added"
-          ? world.addedSince(record, member.ordinal, since)
-          : world.changedSince(record, member.ordinal, since)
-        if (reverts !== undefined) matched = reverted(reverts, member, record, matched)
+          ? world.addedSinceChunk(chunk, row, member.ordinal, since)
+          : world.changedSinceChunk(chunk, row, member.ordinal, since)
+        if (reverts !== undefined) matched = reverted(reverts, member, chunk, id, matched)
         if (matched) break
       }
       if (!matched) return false
@@ -521,565 +437,2001 @@ export const makeQueryEngine = (world: World) => {
   const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any, any>> =>
     world.relatedSourceIds(relation, id).map(world.entityIdOf)
 
-  /** The ids related to `id` through a relation, or `undefined` when there are none. */
   const relatedOrNone = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any, any>> | undefined => {
     const ids = relatedIds(relation, id)
     return ids.length === 0 ? undefined : ids
   }
 
-  /** The accessor of a slot. `numeric` picks the class that sees numbers. */
-  const makeAccessor = (plan: SlotPlan, stamp: Cells.Stamp, numeric: boolean): unknown => {
-    switch (plan.mode) {
-      case "read":
-        return Cells.readAccessor(world, plan.ordinal, stamp, numeric)
-      case "write":
-        return Cells.writeAccessor(world, plan.ordinal, stamp, numeric, plan.constructor, plan.entityState)
-      case "optional":
-        return Cells.optionalAccessor(world, plan.ordinal, stamp)
-      case "readRelation":
-      case "optionalRelation": {
-        const target = (id: number) => {
-          const found = world.relationTarget(plan.relation, id)
-          return found === undefined ? undefined : world.entityIdOf(found)
+  // --- Monomorphic per-QueryState direct batch factory (1 V8 Hidden Class across ALL archetypes!) ---
+
+  interface BatchSelf {
+    _chunk: Chunk
+    _cols: Int32Array
+    _c0: number
+    _c1: number
+    _serial: number
+    _sub: Array<unknown> | undefined
+  }
+
+  interface StructSelf {
+    _chunk: Chunk
+    _startCol: number
+    _serial: number
+  }
+
+  const getArchSlotCols = (state: QueryState, arch: Archetype): Int32Array => {
+    let cols = state.archSlotCols.get(arch)
+    if (cols !== undefined) return cols
+    const slots = state.slots
+    cols = new Int32Array(slots.length)
+    for (let s = 0; s < slots.length; s++) {
+      const plan = slots[s]!
+      cols[s] = "ordinal" in plan ? arch.compStartCol[plan.ordinal]! : -1
+    }
+    state.archSlotCols.set(arch, cols)
+    return cols
+  }
+
+  const getBatchFactory = (state: QueryState): ((chunk: Chunk, cols: Int32Array, serial: number) => Record<string, unknown>) => {
+    if (state.batchFactory !== undefined) return state.batchFactory
+
+    const buildProto = (direct: boolean) => {
+      const proto: Record<string, unknown> = {}
+      const subBuilders: Array<(chunk: Chunk, cols: Int32Array, serial: number) => unknown> = []
+      const firstName = state.firstSlotName
+
+      if (direct) {
+        Object.defineProperty(proto, "count", {
+          enumerable: true,
+          get(this: BatchSelf) {
+            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(firstName)
+            return this._chunk.len
+          }
+        })
+        Object.defineProperty(proto, "entities", {
+          enumerable: true,
+          get(this: BatchSelf) {
+            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(firstName)
+            return this._chunk.ids
+          }
+        })
+      } else {
+        Object.defineProperty(proto, "count", {
+          enumerable: true,
+          get(this: BatchSelf) {
+            const s = this._serial
+            if (!this._chunk.live || (inv.serial !== s && !world.isRunActive(s))) Cells.staleRun(firstName)
+            return this._chunk.len
+          }
+        })
+        Object.defineProperty(proto, "entities", {
+          enumerable: true,
+          get(this: BatchSelf) {
+            const s = this._serial
+            if (!this._chunk.live || (inv.serial !== s && !world.isRunActive(s))) Cells.staleRun(firstName)
+            return this._chunk.ids
+          }
+        })
+      }
+
+      const slots = state.slots
+      for (let s = 0; s < slots.length; s++) {
+        const plan = slots[s]!
+        const slotIdx = s
+        if (plan.mode === "read" || plan.mode === "optional") {
+          const ord = plan.ordinal
+          const slotName = plan.slot
+          const compName = world.nameAt(ord)
+          if (plan.kind === COMP_TAG) {
+            if (plan.mode === "read") {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ser = direct ? state.activeSerial : this._serial
+                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  return TAG_COLUMN
+                }
+              })
+            } else {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ser = direct ? state.activeSerial : this._serial
+                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  return this._cols[slotIdx] === -1 ? undefined : TAG_COLUMN
+                }
+              })
+            }
+          } else if (plan.kind === COMP_SCALAR) {
+            if (plan.mode === "read") {
+              if (direct && slotIdx === 0) {
+                Object.defineProperty(proto, slotName, {
+                  enumerable: true,
+                  get(this: BatchSelf) {
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    return this._chunk.cols[this._c0]
+                  }
+                })
+              } else if (direct && slotIdx === 1) {
+                Object.defineProperty(proto, slotName, {
+                  enumerable: true,
+                  get(this: BatchSelf) {
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    return this._chunk.cols[this._c1]
+                  }
+                })
+              } else {
+                Object.defineProperty(proto, slotName, {
+                  enumerable: true,
+                  get(this: BatchSelf) {
+                    const ser = direct ? state.activeSerial : this._serial
+                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    return this._chunk.cols[this._cols[slotIdx]!]
+                  }
+                })
+              }
+            } else {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ser = direct ? state.activeSerial : this._serial
+                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  const colIdx = this._cols[slotIdx]!
+                  return colIdx < 0 ? undefined : this._chunk.cols[colIdx]
+                }
+              })
+            }
+          } else {
+            const fields = plan.fields!
+            const sProto: Record<string, unknown> = {}
+            for (let f = 0; f < fields.length; f++) {
+              const fieldOffset = f
+              Object.defineProperty(sProto, fields[f]!, {
+                enumerable: true,
+                get: direct
+                  ? function (this: StructSelf) {
+                      if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                      return this._chunk.cols[this._startCol + fieldOffset]
+                    }
+                  : function (this: StructSelf) {
+                      const ser = this._serial
+                      if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                      return this._chunk.cols[this._startCol + fieldOffset]
+                    }
+              })
+            }
+            const subIdx = subBuilders.length
+            subBuilders.push((chunk, cols, serial) => {
+              const startCol = cols[slotIdx]!
+              if (startCol < 0) return undefined
+              const obj = Object.create(sProto) as StructSelf
+              obj._chunk = chunk
+              obj._startCol = startCol
+              obj._serial = serial
+              return obj
+            })
+            Object.defineProperty(proto, slotName, {
+              enumerable: true,
+              get: direct
+                ? function (this: BatchSelf) {
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    return this._sub![subIdx]
+                  }
+                : function (this: BatchSelf) {
+                    const ser = this._serial
+                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    return this._sub![subIdx]
+                  }
+            })
+          }
+        } else if (plan.mode === "write") {
+          const ord = plan.ordinal
+          const slotName = plan.slot
+          const compName = world.nameAt(ord)
+          if (plan.entityState !== undefined && plan.constructor !== undefined) {
+            const ctor = plan.constructor
+            const esPlan = plan.entityState
+            Object.defineProperty(proto, slotName, {
+              enumerable: true,
+              get(this: BatchSelf) {
+                const ser = direct ? state.activeSerial : this._serial
+                const ch = this._chunk
+                if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                const colIdx = this._cols[slotIdx]!
+                return Cells.bindDirectEntityStateColumn(
+                  ch.cols[colIdx] as Array<unknown>,
+                  world,
+                  ch,
+                  colIdx,
+                  ser,
+                  ctor,
+                  esPlan
+                )
+              }
+            })
+          } else if (plan.kind === COMP_SCALAR) {
+            const saveCol = world.isColumnF64(ord) ? world.saveF64Column : world.saveChunkColumn
+            if (direct && slotIdx === 0) {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ch = this._chunk
+                  if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                  const colIdx = this._c0
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  return ch.cols[colIdx]
+                }
+              })
+            } else if (direct && slotIdx === 1) {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ch = this._chunk
+                  if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                  const colIdx = this._c1
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  return ch.cols[colIdx]
+                }
+              })
+            } else {
+              Object.defineProperty(proto, slotName, {
+                enumerable: true,
+                get(this: BatchSelf) {
+                  const ser = direct ? state.activeSerial : this._serial
+                  const ch = this._chunk
+                  if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  const colIdx = this._cols[slotIdx]!
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  return ch.cols[colIdx]
+                }
+              })
+            }
+          } else if (plan.kind === COMP_STRUCT) {
+            const fields = plan.fields!
+            const sProto: Record<string, unknown> = {}
+            for (let f = 0; f < fields.length; f++) {
+              const fieldOffset = f
+              const saveCol = world.isColumnF64(ord, f) ? world.saveF64Column : world.saveChunkColumn
+              Object.defineProperty(sProto, fields[f]!, {
+                enumerable: true,
+                get: direct
+                  ? function (this: StructSelf) {
+                      const ch = this._chunk
+                      if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                      const colIdx = this._startCol + fieldOffset
+                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                      return ch.cols[colIdx]
+                    }
+                  : function (this: StructSelf) {
+                      const ser = this._serial
+                      const ch = this._chunk
+                      if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                      const colIdx = this._startCol + fieldOffset
+                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                      return ch.cols[colIdx]
+                    }
+              })
+            }
+            const subIdx = subBuilders.length
+            subBuilders.push((chunk, cols, serial) => {
+              const obj = Object.create(sProto) as StructSelf
+              obj._chunk = chunk
+              obj._startCol = cols[slotIdx]!
+              obj._serial = serial
+              return obj
+            })
+            Object.defineProperty(proto, slotName, {
+              enumerable: true,
+              get: direct
+                ? function (this: BatchSelf) {
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    return this._sub![subIdx]
+                  }
+                : function (this: BatchSelf) {
+                    const ser = this._serial
+                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    return this._sub![subIdx]
+                  }
+            })
+          } else {
+            Object.defineProperty(proto, slotName, {
+              enumerable: true,
+              get(this: BatchSelf) {
+                const ser = direct ? state.activeSerial : this._serial
+                if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                return TAG_COLUMN
+              }
+            })
+          }
         }
-        return Cells.relationAccessor(stamp, plan.relation.name, plan.mode === "readRelation", target)
       }
-      case "readRelated":
-      case "optionalRelated":
-        return Cells.relationAccessor(stamp, plan.relation.relatedName, plan.mode === "readRelated", (id) => relatedOrNone(plan.relation, id))
-    }
-  }
 
-  const isStale = (cache: StructuralCache): boolean => {
-    if (!cache.built) return true
-    if (cache.required.length === 0 && cache.entitiesSeen !== world.entitiesVersion()) return true
-    const componentDeps = cache.componentDeps
-    for (let index = 0; index < componentDeps.length; index++) {
-      if (cache.componentSeen[index] !== world.componentVersion(componentDeps[index]!)) return true
+      return { proto, subBuilders }
     }
-    const relationDeps = cache.relationDeps
-    for (let index = 0; index < relationDeps.length; index++) {
-      if (cache.relationSeen[index] !== world.relationVersion(relationDeps[index]!)) return true
-    }
-    return false
-  }
 
-  const byId = (left: EntityRecord, right: EntityRecord): number => left.id - right.id
+    const directSpec = buildProto(true)
+    let nestedSpec: ReturnType<typeof buildProto> | undefined
 
-  const markSeen = (cache: StructuralCache): void => {
-    cache.entitiesSeen = world.entitiesVersion()
-    const cDeps = cache.componentDeps
-    const cSeen = cache.componentSeen
-    for (let index = 0; index < cDeps.length; index++) {
-      cSeen[index] = world.componentVersion(cDeps[index]!)
-    }
-    const rDeps = cache.relationDeps
-    const rSeen = cache.relationSeen
-    for (let index = 0; index < rDeps.length; index++) {
-      rSeen[index] = world.relationVersion(rDeps[index]!)
-    }
-  }
-
-  const indexOf = (records: ReadonlyArray<EntityRecord>, id: number): number => {
-    let low = 0
-    let high = records.length
-    while (low < high) {
-      const middle = (low + high) >>> 1
-      if (records[middle]!.id < id) low = middle + 1
-      else high = middle
-    }
-    return low
-  }
-
-  /**
-   * Records whose membership in one of the query's components changed since
-   * the cache was built, or `undefined` when an incremental update is not
-   * possible or not worth it.
-   */
-  const affectedRecords = (cache: StructuralCache): ReadonlyArray<EntityRecord> | undefined => {
-    if (!cache.built || cache.required.length === 0) return undefined
-    const rDeps = cache.relationDeps
-    for (let index = 0; index < rDeps.length; index++) {
-      if (cache.relationSeen[index] !== world.relationVersion(rDeps[index]!)) return undefined
-    }
-    const affected: Array<EntityRecord> = []
-    const limit = Math.min(512, cache.records.length >>> 2)
-    const cDeps = cache.componentDeps
-    for (let index = 0; index < cDeps.length; index++) {
-      const changes = world.membershipChangesSince(cDeps[index]!, cache.componentSeen[index]!)
-      if (changes === undefined) return undefined
-      for (let c = 0; c < changes.length; c++) affected.push(changes[c]!)
-      if (affected.length > limit) return undefined
-    }
-    return affected
-  }
-
-  /**
-   * Applies membership changes to the cached, id-ordered entity set. A new
-   * array is built so arrays handed out earlier never change.
-   */
-  const refreshIncrementally = (cache: StructuralCache, affected: ReadonlyArray<EntityRecord>): void => {
-    const records = cache.records.slice()
-    const visited = affected.length > 1 ? new Set<EntityRecord>() : undefined
-    for (let i = 0; i < affected.length; i++) {
-      const record = affected[i]!
-      if (visited !== undefined) {
-        if (visited.has(record)) continue
-        visited.add(record)
+    const factory = (chunk: Chunk, cols: Int32Array, serial: number): Record<string, unknown> => {
+      const spec = serial === 0 ? directSpec : (nestedSpec ??= buildProto(false))
+      const batch = Object.create(spec.proto) as BatchSelf
+      batch._chunk = chunk
+      batch._cols = cols
+      batch._c0 = cols.length > 0 ? cols[0]! : -1
+      batch._c1 = cols.length > 1 ? cols[1]! : -1
+      batch._serial = serial
+      const subBuilders = spec.subBuilders
+      const subCount = subBuilders.length
+      if (subCount > 0) {
+        const subs = new Array<unknown>(subCount)
+        for (let i = 0; i < subCount; i++) subs[i] = subBuilders[i]!(chunk, cols, serial)
+        batch._sub = subs
+      } else {
+        batch._sub = undefined
       }
-      const index = indexOf(records, record.id)
-      const present = records[index] === record
-      const belongs = record.alive && matchesStructure(cache, record)
-      if (belongs && !present) {
-        if (index === records.length) records.push(record)
-        else records.splice(index, 0, record)
-      } else if (!belongs && present) {
-        if (index === records.length - 1) records.pop()
-        else records.splice(index, 1)
-      }
+      return batch as unknown as Record<string, unknown>
     }
-    cache.records = records
+    state.batchFactory = factory
+    return factory
   }
 
-  const refresh = (cache: StructuralCache): void => {
-    if (!isStale(cache)) return
-
-    const affected = affectedRecords(cache)
-    if (affected !== undefined) {
-      refreshIncrementally(cache, affected)
-      markSeen(cache)
-      return
-    }
-
-    const records: Array<EntityRecord> = []
-    const required = cache.required
-    if (required.length === 0) {
-      world.forEachRecord((record) => {
-        if (matchesStructure(cache, record)) records.push(record)
-      })
-    } else if (cache.pureSingleOrdinal !== -1) {
-      // Every member of this single ordinal matches unconditionally, already in id order.
-      world.forEachMember(cache.pureSingleOrdinal, (record) => {
-        records.push(record)
-      })
-    } else {
-      let bestOrdinal = required[0]!
-      let bestCount = world.memberCount(bestOrdinal)
-      for (let i = 1; i < required.length; i++) {
-        const ordinal = required[i]!
-        const count = world.memberCount(ordinal)
-        if (count < bestCount) {
-          bestCount = count
-          bestOrdinal = ordinal
+  const refreshDirectBatches = (state: QueryState): void => {
+    refreshArchetypes(state)
+    const se = world.structEpoch()
+    if (state.seenStructEpoch === se) return
+    const batches: Array<Record<string, unknown>> = []
+    const archs = state.matchingArchetypes
+    if (archs.length > 0) {
+      const factory = getBatchFactory(state)
+      for (let a = 0; a < archs.length; a++) {
+        const arch = archs[a]!
+        const chunks = arch.chunks
+        if (chunks.length === 0) continue
+        const cols = getArchSlotCols(state, arch)
+        for (let ci = 0; ci < chunks.length; ci++) {
+          const ch = chunks[ci]!
+          if (ch.len === 0) continue
+          let b = state.chunkBatchCache.get(ch)
+          if (b === undefined) {
+            b = factory(ch, cols, 0)
+            state.chunkBatchCache.set(ch, b)
+          }
+          batches.push(b)
         }
       }
-      if (bestCount > 0) {
-        if (cache.simpleMask) {
-          const reqMask0 = cache.reqMask0
-          const withoutMask0 = cache.withoutMask0
-          world.forEachMember(bestOrdinal, (record) => {
-            const mask = record.heldMask
-            if ((mask & reqMask0) === reqMask0 && (mask & withoutMask0) === 0) records.push(record)
+    }
+    state.directBatches = batches
+    state.seenStructEpoch = se
+  }
+
+  // --- Staged batch path (lifecycle filters / relations) ---
+
+  interface StagedBatchSelf {
+    _arch: Archetype
+    _srcChunks: ReadonlyArray<Chunk>
+    _srcRows: ReadonlyArray<number>
+    _ids: ReadonlyArray<number>
+    _serial: number
+    _reuseRead: boolean
+    _bufs: Array<unknown> | undefined
+    _origs: Array<unknown> | undefined
+    _reg: Uint8Array | undefined
+    _structs: Array<unknown> | undefined
+  }
+
+  interface StagedStructSelf {
+    _batch: StagedBatchSelf
+    _startCol: number
+  }
+
+  const getStagedFactory = (
+    state: QueryState
+  ): ((arch: Archetype, srcChunks: ReadonlyArray<Chunk>, srcRows: ReadonlyArray<number>, ids: ReadonlyArray<number>, serial: number, reuseRead: boolean) => Record<string, unknown>) => {
+    if (state.stagedFactory !== undefined) return state.stagedFactory
+
+    const proto: Record<string, unknown> = {}
+    const firstName = state.firstSlotName
+    let bufCount = 0
+    let writeBufCount = 0
+    let structCount = 0
+
+    Object.defineProperty(proto, "count", {
+      enumerable: true,
+      get(this: StagedBatchSelf) {
+        const ser = this._serial === 0 ? state.activeSerial : this._serial
+        if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(firstName)
+        return this._ids.length
+      }
+    })
+    Object.defineProperty(proto, "entities", {
+      enumerable: true,
+      get(this: StagedBatchSelf) {
+        const ser = this._serial === 0 ? state.activeSerial : this._serial
+        if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(firstName)
+        return this._ids
+      }
+    })
+
+    const readPhysicalCol = (self: StagedBatchSelf, bufIdx: number, colIdx: number): Array<unknown> | Float64Array => {
+      let bufs = self._bufs
+      if (bufs === undefined) self._bufs = bufs = new Array<unknown>(bufCount)
+      let buf = bufs[bufIdx] as Array<unknown> | Float64Array | undefined
+      if (buf === undefined) {
+        const srcChunks = self._srcChunks
+        const srcRows = self._srcRows
+        const count = self._ids.length
+        if (self._arch.colRepr[colIdx] === REPR_F64) {
+          let backing = self._reuseRead ? state.stagedScratchReadBufs[bufIdx] : undefined
+          if (!(backing instanceof Float64Array) || backing.length < count) {
+            backing = new Float64Array(self._reuseRead ? Math.max(count, 64) : count)
+            if (self._reuseRead) state.stagedScratchReadBufs[bufIdx] = backing
+          }
+          const f = backing.length === count ? backing : backing.subarray(0, count)
+          for (let i = 0; i < count; i++) f[i] = srcChunks[i]!.cols[colIdx]![srcRows[i]!] as number
+          buf = f
+        } else {
+          let a: Array<unknown>
+          if (self._reuseRead) {
+            const cached = state.stagedScratchReadBufs[bufIdx]
+            if (Array.isArray(cached)) {
+              a = cached
+              a.length = count
+            } else {
+              a = new Array<unknown>(count)
+              state.stagedScratchReadBufs[bufIdx] = a
+            }
+          } else {
+            a = new Array<unknown>(count)
+          }
+          for (let i = 0; i < count; i++) a[i] = srcChunks[i]!.cols[colIdx]![srcRows[i]!]
+          buf = a
+        }
+        bufs[bufIdx] = buf
+      }
+      return buf
+    }
+
+    const ensureWritePhysicalCol = (
+      self: StagedBatchSelf,
+      bufIdx: number,
+      wIdx: number,
+      colIdx: number,
+      ord: number,
+      kind: number
+    ): Array<unknown> | Float64Array => {
+      let bufs = self._bufs
+      if (bufs === undefined) self._bufs = bufs = new Array<unknown>(bufCount)
+      let origs = self._origs
+      if (origs === undefined) self._origs = origs = new Array<unknown>(writeBufCount)
+      let reg = self._reg
+      if (reg === undefined) self._reg = reg = new Uint8Array(writeBufCount)
+      let buf = bufs[bufIdx] as Array<unknown> | Float64Array | undefined
+      if (buf === undefined) {
+        const srcChunks = self._srcChunks
+        const srcRows = self._srcRows
+        const count = self._ids.length
+        if (self._arch.colRepr[colIdx] === REPR_F64) {
+          const fa = new Float64Array(count)
+          const oa = new Float64Array(count)
+          for (let i = 0; i < count; i++) {
+            const v = srcChunks[i]!.cols[colIdx]![srcRows[i]!] as number
+            fa[i] = v
+            oa[i] = v
+          }
+          buf = fa
+          origs[wIdx] = oa
+        } else {
+          const a = new Array<unknown>(count)
+          const oa = new Array<unknown>(count)
+          for (let i = 0; i < count; i++) {
+            const v = srcChunks[i]!.cols[colIdx]![srcRows[i]!]
+            a[i] = v
+            oa[i] = v
+          }
+          buf = a
+          origs[wIdx] = oa
+        }
+        bufs[bufIdx] = buf
+      }
+      if (reg[wIdx] === 0) {
+        reg[wIdx] = 1
+        world.registerDirtyStaging(
+          () => {
+            const curBuf = self._bufs?.[bufIdx] as Array<unknown> | Float64Array | undefined
+            const curOrig = self._origs?.[wIdx] as Array<unknown> | Float64Array | undefined
+            if (curBuf === undefined || curOrig === undefined) return
+            const srcChunks = self._srcChunks
+            const srcRows = self._srcRows
+            const count = self._ids.length
+            for (let i = 0; i < count; i++) {
+              const after = curBuf[i]
+              if (differs(curOrig[i], after)) {
+                const ch = srcChunks[i]!
+                const row = srcRows[i]!
+                if (kind === COMP_SCALAR) {
+                  world.writeChunkValueInTx(ch, row, ord, after)
+                } else {
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveChunkColumn(ch, colIdx)
+                  ;(ch.cols[colIdx] as Array<unknown>)[row] = after
+                }
+                curOrig[i] = after
+              }
+            }
+            if (self._reg !== undefined) self._reg[wIdx] = 0
+          },
+          () => {
+            if (self._bufs !== undefined) self._bufs[bufIdx] = undefined
+            if (self._origs !== undefined) self._origs[wIdx] = undefined
+            if (self._reg !== undefined) self._reg[wIdx] = 0
+          }
+        )
+      }
+      return buf
+    }
+
+    const slots = state.slots
+    for (let s = 0; s < slots.length; s++) {
+      const plan = slots[s]!
+      const slotName = plan.slot
+      if (plan.mode === "read" || plan.mode === "optional") {
+        const ord = plan.ordinal
+        const compName = world.nameAt(ord)
+        if (plan.kind === COMP_TAG) {
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              return this._arch.compStartCol[ord] === -1 ? undefined : TAG_COLUMN
+            }
+          })
+        } else if (plan.kind === COMP_SCALAR) {
+          const bufIdx = bufCount++
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              const startCol = this._arch.compStartCol[ord]!
+              if (startCol < 0) return undefined
+              return readPhysicalCol(this, bufIdx, startCol)
+            }
           })
         } else {
-          world.forEachMember(bestOrdinal, (record) => {
-            if (matchesStructure(cache, record)) records.push(record)
+          const fields = plan.fields!
+          const sProto: Record<string, unknown> = {}
+          for (let f = 0; f < fields.length; f++) {
+            const fieldOffset = f
+            const bufIdx = bufCount++
+            Object.defineProperty(sProto, fields[f]!, {
+              enumerable: true,
+              get(this: StagedStructSelf) {
+                const b = this._batch
+                if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
+                return readPhysicalCol(b, bufIdx, this._startCol + fieldOffset)
+              }
+            })
+          }
+          const structIdx = structCount++
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              const startCol = this._arch.compStartCol[ord]!
+              if (startCol < 0) return undefined
+              let structs = this._structs
+              if (structs === undefined) this._structs = structs = new Array<unknown>(structCount)
+              let obj = structs[structIdx] as StagedStructSelf | undefined
+              if (obj === undefined) {
+                obj = Object.create(sProto) as StagedStructSelf
+                obj._batch = this
+                obj._startCol = startCol
+                structs[structIdx] = obj
+              }
+              return obj
+            }
           })
         }
-      }
-    }
-
-    cache.records = records
-    cache.built = true
-    markSeen(cache)
-  }
-
-  /** Page-cached scan over `state.cache.records` for a single lifecycle filter without reverts. */
-  const scanSingleFilter = (state: QueryState, filter: LifecycleFilterPlan, since: number): Array<EntityRecord> => {
-    const pages = world.pagesOf(filter.ordinal)
-    const isAdded = filter.kind === "added"
-    const baseRecords = state.cache.records
-    const len = baseRecords.length
-    const result: Array<EntityRecord> = []
-    let pageIdx = -1
-    let ticks: Float64Array | undefined
-    if (state.singleFilterRequired) {
-      for (let i = 0; i < len; i++) {
-        const record = baseRecords[i]!
-        const id = record.id
-        const idx = id >>> PAGE_BITS
-        if (idx !== pageIdx) {
-          pageIdx = idx
-          const page = pages[idx]
-          ticks = page === undefined ? undefined : (isAdded || page.changed === emptyTicks ? page.added : page.changed)
-        }
-        if (ticks !== undefined && ticks[id & PAGE_MASK]! > since) result.push(record)
-      }
-    } else {
-      let values: Array<unknown> | undefined
-      for (let i = 0; i < len; i++) {
-        const record = baseRecords[i]!
-        const id = record.id
-        const idx = id >>> PAGE_BITS
-        if (idx !== pageIdx) {
-          pageIdx = idx
-          const page = pages[idx]
-          if (page === undefined) {
-            values = undefined
-            ticks = undefined
-          } else {
-            values = page.values
-            ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
+      } else if (plan.mode === "write") {
+        const ord = plan.ordinal
+        const compName = world.nameAt(ord)
+        if (plan.entityState !== undefined && plan.constructor !== undefined) {
+          const bufIdx = bufCount++
+          const wIdx = writeBufCount++
+          const ctor = plan.constructor
+          const esPlan = plan.entityState
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              const startCol = this._arch.compStartCol[ord]!
+              const buf = ensureWritePhysicalCol(this, bufIdx, wIdx, startCol, ord, COMP_SCALAR) as Array<unknown>
+              return Cells.bindStagedEntityStateColumn(
+                buf,
+                world,
+                () => { ensureWritePhysicalCol(this, bufIdx, wIdx, startCol, ord, COMP_SCALAR) },
+                this._serial,
+                ctor,
+                esPlan
+              )
+            }
+          })
+        } else if (plan.kind === COMP_SCALAR) {
+          const bufIdx = bufCount++
+          const wIdx = writeBufCount++
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              return ensureWritePhysicalCol(this, bufIdx, wIdx, this._arch.compStartCol[ord]!, ord, COMP_SCALAR)
+            }
+          })
+        } else if (plan.kind === COMP_STRUCT) {
+          const fields = plan.fields!
+          const sProto: Record<string, unknown> = {}
+          for (let f = 0; f < fields.length; f++) {
+            const fieldOffset = f
+            const bufIdx = bufCount++
+            const wIdx = writeBufCount++
+            Object.defineProperty(sProto, fields[f]!, {
+              enumerable: true,
+              get(this: StagedStructSelf) {
+                const b = this._batch
+                if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
+                return ensureWritePhysicalCol(b, bufIdx, wIdx, this._startCol + fieldOffset, ord, COMP_STRUCT)
+              }
+            })
           }
-        }
-        const slot = id & PAGE_MASK
-        if (values !== undefined && values[slot] !== ABSENT && ticks![slot]! > since) result.push(record)
-      }
-    }
-    return result
-  }
-
-  /**
-   * The records a query's filters pass. `since` is the tick of the reading
-   * system's previous run; `added`/`changed` filters match changes made after it.
-   */
-  const filteredRecords = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
-    const cache = state.cache
-    // A reader with changes from a rewind scans: change logs do not hold them.
-    if (reverts !== undefined) {
-      const result: Array<EntityRecord> = []
-      const baseRecords = cache.records
-      for (let i = 0; i < baseRecords.length; i++) {
-        const record = baseRecords[i]!
-        if (matchesFilters(state, record, since, reverts)) result.push(record)
-      }
-      return result
-    }
-
-    const single = state.singleFilter
-    if (single !== undefined) {
-      const ordinal = single.ordinal
-      // Cross-system cache for pure single-component `changed(X)` queries.
-      if (single.kind === "changed" && cache.pureSingleOrdinal === ordinal) {
-        const range = world.changedRange(ordinal, since)
-        if (range !== undefined) {
-          const fromPos = range[0]
-          const toPos = range[1]
-          if (fromPos === toPos) return emptyRecords
-          const compVer = world.componentVersion(ordinal)
-          const cached = world.changedCache(ordinal)
-          if (cached !== undefined && cached.version === compVer && cached.fromPos === fromPos && cached.toPos === toPos) {
-            return cached.records
-          }
-          const view = world.changedCandidatesView(ordinal, since)!
-          const count = view.end - view.start
-          let result: Array<EntityRecord>
-          if (count * 4 >= cache.records.length) {
-            result = scanSingleFilter(state, single, since)
-          } else {
-            result = collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
-          }
-          world.setChangedCache(ordinal, { version: compVer, fromPos, toPos, records: result })
-          return result
-        }
-        return scanSingleFilter(state, single, since)
-      }
-
-      const view = world.changedCandidatesView(ordinal, since)
-      if (view !== undefined) {
-        const count = view.end - view.start
-        if (count === 0) return emptyRecords
-        if (count * 4 < cache.records.length) {
-          return collectSingleCandidates(cache, single, view.ids, view.start, view.end, since)
-        }
-      }
-      return scanSingleFilter(state, single, since)
-    }
-
-    // General multi-filter / anyOf path.
-    let bestIds: ReadonlyArray<number> | undefined
-    let bestStart = 0
-    let bestEnd = 0
-    let bestLen = Infinity
-    for (let f = 0; f < state.filters.length; f++) {
-      const filter = state.filters[f]!
-      if (filter.length === 1) {
-        const view = world.changedCandidatesView(filter[0]!.ordinal, since)
-        if (view === undefined) continue
-        const len = view.end - view.start
-        if (len === 0) return emptyRecords
-        if (len < bestLen) {
-          bestIds = view.ids
-          bestStart = view.start
-          bestEnd = view.end
-          bestLen = len
+          const structIdx = structCount++
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              let structs = this._structs
+              if (structs === undefined) this._structs = structs = new Array<unknown>(structCount)
+              let obj = structs[structIdx] as StagedStructSelf | undefined
+              if (obj === undefined) {
+                obj = Object.create(sProto) as StagedStructSelf
+                obj._batch = this
+                obj._startCol = this._arch.compStartCol[ord]!
+                structs[structIdx] = obj
+              }
+              return obj
+            }
+          })
+        } else {
+          Object.defineProperty(proto, slotName, {
+            enumerable: true,
+            get(this: StagedBatchSelf) {
+              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              return TAG_COLUMN
+            }
+          })
         }
       } else {
-        let union: Array<number> | undefined = []
-        for (let m = 0; m < filter.length; m++) {
-          const view = world.changedCandidatesView(filter[m]!.ordinal, since)
-          if (view === undefined) {
-            union = undefined
+        const rel = plan.relation
+        const relName = plan.mode === "readRelated" || plan.mode === "optionalRelated" ? rel.relatedName : rel.name
+        const isTarget = plan.mode === "readRelation" || plan.mode === "optionalRelation"
+        const bufIdx = bufCount++
+        Object.defineProperty(proto, slotName, {
+          enumerable: true,
+          get(this: StagedBatchSelf) {
+            const ser = this._serial === 0 ? state.activeSerial : this._serial
+            if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(relName)
+            let bufs = this._bufs
+            if (bufs === undefined) this._bufs = bufs = new Array<unknown>(bufCount)
+            let relBuf = bufs[bufIdx] as Array<unknown> | undefined
+            if (relBuf === undefined) {
+              const ids = this._ids
+              const count = ids.length
+              relBuf = new Array<unknown>(count)
+              if (isTarget) {
+                for (let i = 0; i < count; i++) {
+                  const t = world.relationTarget(rel, ids[i]!)
+                  relBuf[i] = t === undefined ? undefined : world.entityIdOf(t)
+                }
+              } else {
+                for (let i = 0; i < count; i++) {
+                  relBuf[i] = relatedOrNone(rel, ids[i]!)
+                }
+              }
+              bufs[bufIdx] = relBuf
+            }
+            return relBuf
+          }
+        })
+      }
+    }
+
+    const factory = (
+      arch: Archetype,
+      srcChunks: ReadonlyArray<Chunk>,
+      srcRows: ReadonlyArray<number>,
+      ids: ReadonlyArray<number>,
+      serial: number,
+      reuseRead: boolean
+    ): Record<string, unknown> => {
+      const batch = Object.create(proto) as StagedBatchSelf
+      batch._arch = arch
+      batch._srcChunks = srcChunks
+      batch._srcRows = srcRows
+      batch._ids = ids
+      batch._serial = serial
+      batch._reuseRead = reuseRead
+      batch._bufs = undefined
+      batch._origs = undefined
+      batch._reg = undefined
+      batch._structs = undefined
+      return batch as unknown as Record<string, unknown>
+    }
+    state.stagedFactory = factory
+    return factory
+  }
+
+  /** Collects matching rows from a single candidate view with zero `Set`/`Map` allocation when IDs are ascending and 1 archetype matches. */
+  const collectSingleViewCandidates = (
+    state: QueryState,
+    archs: ReadonlyArray<Archetype>,
+    view: { readonly ids: ReadonlyArray<number>; readonly start: number; readonly end: number },
+    isAdded: boolean,
+    ord: number,
+    since: number,
+    checkAllFilters: boolean,
+    useScratch: boolean
+  ): Array<{ readonly arch: Archetype; readonly chunks: Array<Chunk>; readonly rows: Array<number>; readonly ids: Array<number> }> => {
+    const vIds = view.ids
+    const start = view.start
+    const end = view.end
+    let prevId = -1
+    let seen: Set<number> | undefined
+    if (archs.length === 1) {
+      const onlyArch = archs[0]!
+      const gChunks: Array<Chunk> = useScratch ? state.stagedScratchChunks : []
+      const gRows: Array<number> = useScratch ? state.stagedScratchRows : []
+      const gIds: Array<number> = useScratch ? state.stagedScratchIds : []
+      if (useScratch) {
+        gChunks.length = 0
+        gRows.length = 0
+        gIds.length = 0
+      }
+      let sorted = true
+      let lastAdded = -1
+      for (let i = start; i < end; i++) {
+        const id = vIds[i]!
+        if (id > prevId) {
+          prevId = id
+        } else {
+          if (seen === undefined) {
+            seen = new Set<number>()
+            for (let j = start; j < i; j++) seen.add(vIds[j]!)
+          }
+          if (seen.has(id)) continue
+          seen.add(id)
+        }
+        const ch = world.chunkOf(id)
+        if (ch === undefined || ch.arch !== onlyArch) continue
+        const row = world.rowOf(id)
+        const pass = checkAllFilters
+          ? matchesFilters(state, ch, row, id, since, undefined)
+          : (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since))
+        if (!pass) continue
+        if (id < lastAdded) sorted = false
+        lastAdded = id
+        gChunks.push(ch)
+        gRows.push(row)
+        gIds.push(id)
+      }
+      if (gIds.length === 0) return []
+      if (!sorted) {
+        const order = gIds.map((_, idx) => idx).sort((x, y) => gIds[x]! - gIds[y]!)
+        const sc: Array<Chunk> = new Array(order.length)
+        const sr: Array<number> = new Array(order.length)
+        const si: Array<number> = new Array(order.length)
+        for (let i = 0; i < order.length; i++) {
+          const k = order[i]!
+          sc[i] = gChunks[k]!
+          sr[i] = gRows[k]!
+          si[i] = gIds[k]!
+        }
+        return [{ arch: onlyArch, chunks: sc, rows: sr, ids: si }]
+      }
+      return [{ arch: onlyArch, chunks: gChunks, rows: gRows, ids: gIds }]
+    }
+
+    const byArch = new Map<Archetype, { chunks: Array<Chunk>; rows: Array<number>; ids: Array<number> }>()
+    for (let i = start; i < end; i++) {
+      const id = vIds[i]!
+      if (id > prevId) {
+        prevId = id
+      } else {
+        if (seen === undefined) {
+          seen = new Set<number>()
+          for (let j = start; j < i; j++) seen.add(vIds[j]!)
+        }
+        if (seen.has(id)) continue
+        seen.add(id)
+      }
+      const ch = world.chunkOf(id)
+      if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
+      const row = world.rowOf(id)
+      const pass = checkAllFilters
+        ? matchesFilters(state, ch, row, id, since, undefined)
+        : (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since))
+      if (!pass) continue
+      let bucket = byArch.get(ch.arch)
+      if (bucket === undefined) {
+        bucket = { chunks: [], rows: [], ids: [] }
+        byArch.set(ch.arch, bucket)
+      }
+      bucket.chunks.push(ch)
+      bucket.rows.push(row)
+      bucket.ids.push(id)
+    }
+    if (byArch.size === 0) return []
+    return finalizeArchBuckets(archs, byArch)
+  }
+
+  /** Collects matching rows grouped by archetype (preserving canonical archetype order and ascending id order). */
+  const collectFilteredByArch = (
+    state: QueryState,
+    since: number,
+    reverts: Reverts | undefined,
+    useScratch = false
+  ): Array<{ readonly arch: Archetype; readonly chunks: Array<Chunk>; readonly rows: Array<number>; readonly ids: Array<number> }> => {
+    refreshArchetypes(state)
+    const archs = state.matchingArchetypes
+    if (archs.length === 0) return []
+
+    // Fast candidate-log path for single lifecycle filter OR single `anyOf(...)` group without reverts or relation filters.
+    if (state.filters.length === 1 && reverts === undefined && !state.hasRelationFilters) {
+      const group = state.filters[0]!
+      if (group.length === 1) {
+        const member = group[0]!
+        const view = world.changedCandidatesView(member.ordinal, since)
+        if (view !== undefined) {
+          const candCount = view.end - view.start
+          if (candCount === 0) return []
+          let total = 0
+          for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+          if (candCount * 4 < total) {
+            return collectSingleViewCandidates(state, archs, view, member.kind === "added", member.ordinal, since, false, useScratch)
+          }
+        }
+      } else {
+        // Multi-member `anyOf(...)`: check all member candidate logs.
+        let allValid = true
+        let candTotal = 0
+        let nonEmptyCount = 0
+        let singleNonEmptyIdx = -1
+        const views: Array<{ readonly ids: ReadonlyArray<number>; readonly start: number; readonly end: number }> = new Array(group.length)
+        for (let m = 0; m < group.length; m++) {
+          const v = world.changedCandidatesView(group[m]!.ordinal, since)
+          if (v === undefined) {
+            allValid = false
             break
           }
-          for (let i = view.start; i < view.end; i++) union.push(view.ids[i]!)
+          views[m] = v
+          const cnt = v.end - v.start
+          if (cnt > 0) {
+            candTotal += cnt
+            nonEmptyCount += 1
+            singleNonEmptyIdx = m
+          }
         }
-        if (union === undefined) continue
-        if (union.length === 0) return emptyRecords
-        if (union.length < bestLen) {
-          bestIds = union
-          bestStart = 0
-          bestEnd = union.length
-          bestLen = union.length
+        if (allValid) {
+          if (candTotal === 0) return []
+          let total = 0
+          for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+          if (candTotal * 4 < total) {
+            if (nonEmptyCount === 1) {
+              const member = group[singleNonEmptyIdx]!
+              return collectSingleViewCandidates(state, archs, views[singleNonEmptyIdx]!, member.kind === "added", member.ordinal, since, true, useScratch)
+            }
+            const byArch = new Map<Archetype, { chunks: Array<Chunk>; rows: Array<number>; ids: Array<number> }>()
+            const seen = new Set<number>()
+            for (let m = 0; m < views.length; m++) {
+              const v = views[m]!
+              for (let i = v.start; i < v.end; i++) {
+                const id = v.ids[i]!
+                if (seen.has(id)) continue
+                seen.add(id)
+                const ch = world.chunkOf(id)
+                if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
+                const row = world.rowOf(id)
+                if (!matchesFilters(state, ch, row, id, since, undefined)) continue
+                let bucket = byArch.get(ch.arch)
+                if (bucket === undefined) {
+                  bucket = { chunks: [], rows: [], ids: [] }
+                  byArch.set(ch.arch, bucket)
+                }
+                bucket.chunks.push(ch)
+                bucket.rows.push(row)
+                bucket.ids.push(id)
+              }
+            }
+            if (byArch.size === 0) return []
+            return finalizeArchBuckets(archs, byArch)
+          }
         }
       }
     }
 
-    if (bestIds === undefined || bestLen * 4 >= cache.records.length) {
-      const result: Array<EntityRecord> = []
-      const baseRecords = cache.records
-      for (let i = 0; i < baseRecords.length; i++) {
-        const record = baseRecords[i]!
-        if (matchesFilters(state, record, since, undefined)) result.push(record)
+    const out: Array<{ readonly arch: Archetype; readonly chunks: Array<Chunk>; readonly rows: Array<number>; readonly ids: Array<number> }> = []
+    const hasFilters = state.filters.length > 0
+    const hasRelFilters = state.hasRelationFilters
+    const singleScratch = useScratch && archs.length === 1
+    for (let a = 0; a < archs.length; a++) {
+      const arch = archs[a]!
+      if (arch.entityCount === 0) continue
+      const chunks = arch.chunks
+      let gChunks: Array<Chunk> | undefined
+      let gRows: Array<number> | undefined
+      let gIds: Array<number> | undefined
+      if (singleScratch) {
+        gChunks = state.stagedScratchChunks
+        gRows = state.stagedScratchRows
+        gIds = state.stagedScratchIds
+        gChunks.length = 0
+        gRows.length = 0
+        gIds.length = 0
       }
-      return result
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const ch = chunks[ci]!
+        const len = ch.len
+        const cIds = ch.ids
+        for (let r = 0; r < len; r++) {
+          const id = cIds[r]!
+          if (hasRelFilters && !matchesRelations(state, id)) continue
+          if (hasFilters && !matchesFilters(state, ch, r, id, since, reverts)) continue
+          if (gChunks === undefined) {
+            gChunks = [ch]
+            gRows = [r]
+            gIds = [id]
+          } else {
+            gChunks.push(ch)
+            gRows!.push(r)
+            gIds!.push(id)
+          }
+        }
+      }
+      if (gChunks !== undefined && gChunks.length > 0) {
+        out.push({ arch, chunks: gChunks, rows: gRows!, ids: gIds! })
+      }
     }
-
-    const records: Array<EntityRecord> = []
-    const seen = bestLen > 1 ? new Set<number>() : undefined
-    let sorted = true
-    let prev = -1
-    for (let i = bestStart; i < bestEnd; i++) {
-      const id = bestIds[i]!
-      if (seen !== undefined) {
-        if (seen.has(id)) continue
-        seen.add(id)
-      }
-      const record = world.recordAt(id)
-      if (record !== undefined && matchesStructure(cache, record) && matchesFilters(state, record, since, undefined)) {
-        if (id < prev) sorted = false
-        prev = id
-        records.push(record)
-      }
-    }
-    if (!sorted) records.sort(byId)
-    return records
+    return out
   }
 
-  /** Collects matching records from a small candidate slice for a single lifecycle filter. */
-  const collectSingleCandidates = (
-    cache: StructuralCache,
-    filter: LifecycleFilterPlan,
-    ids: ReadonlyArray<number>,
-    start: number,
-    end: number,
-    since: number
-  ): Array<EntityRecord> => {
-    const pages = world.pagesOf(filter.ordinal)
-    const isAdded = filter.kind === "added"
-    const count = end - start
-    const seen = count > 1 ? new Set<number>() : undefined
-    const records: Array<EntityRecord> = []
-    let sorted = true
-    let prev = -1
-    const pureSingle = cache.pureSingleOrdinal === filter.ordinal
-    for (let i = start; i < end; i++) {
-      const id = ids[i]!
-      if (seen !== undefined) {
-        if (seen.has(id)) continue
-        seen.add(id)
+  const finalizeArchBuckets = (
+    archs: ReadonlyArray<Archetype>,
+    byArch: Map<Archetype, { chunks: Array<Chunk>; rows: Array<number>; ids: Array<number> }>
+  ): Array<{ readonly arch: Archetype; readonly chunks: Array<Chunk>; readonly rows: Array<number>; readonly ids: Array<number> }> => {
+    const out: Array<{ readonly arch: Archetype; readonly chunks: Array<Chunk>; readonly rows: Array<number>; readonly ids: Array<number> }> = []
+    for (let a = 0; a < archs.length; a++) {
+      const arch = archs[a]!
+      const group = byArch.get(arch)
+      if (group === undefined) continue
+      const gIds = group.ids
+      let sorted = true
+      for (let i = 1; i < gIds.length; i++) {
+        if (gIds[i]! < gIds[i - 1]!) {
+          sorted = false
+          break
+        }
       }
-      const record = world.recordAt(id)
-      if (record === undefined) continue
-      if (!pureSingle && !matchesStructure(cache, record)) continue
-      const page = pages[id >>> PAGE_BITS]
-      if (page === undefined) continue
-      const slot = id & PAGE_MASK
-      if (page.values[slot] === ABSENT) continue
-      const ticks = isAdded || page.changed === emptyTicks ? page.added : page.changed
-      if (ticks[slot]! <= since) continue
-      if (id < prev) sorted = false
-      prev = id
-      records.push(record)
+      if (!sorted) {
+        const order = gIds.map((_, idx) => idx).sort((x, y) => gIds[x]! - gIds[y]!)
+        const sc: Array<Chunk> = new Array(order.length)
+        const sr: Array<number> = new Array(order.length)
+        const si: Array<number> = new Array(order.length)
+        for (let i = 0; i < order.length; i++) {
+          const k = order[i]!
+          sc[i] = group.chunks[k]!
+          sr[i] = group.rows[k]!
+          si[i] = gIds[k]!
+        }
+        out.push({ arch, chunks: sc, rows: sr, ids: si })
+      } else {
+        out.push({ arch, ...group })
+      }
     }
-    if (!sorted) records.sort(byId)
-    return records
+    return out
   }
 
-  const entityOf = (
+  /** Zero-allocation count for filtered queries (hoists chunk-level tick arrays out of row loops). */
+  const countFiltered = (state: QueryState, since: number, reverts: Reverts | undefined): number => {
+    const archs = state.matchingArchetypes
+    if (state.filters.length === 1 && reverts === undefined && !state.hasRelationFilters) {
+      const group = state.filters[0]!
+      if (group.length === 1) {
+        const member = group[0]!
+        const isAdded = member.kind === "added"
+        const ord = member.ordinal
+        const view = world.changedCandidatesView(ord, since)
+        if (view !== undefined) {
+          const candCount = view.end - view.start
+          if (candCount === 0) return 0
+          let total = 0
+          for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+          if (candCount * 4 < total) {
+            let prevId = -1
+            let seen: Set<number> | undefined
+            let matched = 0
+            const vIds = view.ids
+            for (let i = view.start; i < view.end; i++) {
+              const id = vIds[i]!
+              if (id > prevId) {
+                prevId = id
+              } else {
+                if (seen === undefined) {
+                  seen = new Set<number>()
+                  for (let j = view.start; j < i; j++) seen.add(vIds[j]!)
+                }
+                if (seen.has(id)) continue
+                seen.add(id)
+              }
+              const ch = world.chunkOf(id)
+              if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
+              const row = world.rowOf(id)
+              if (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since)) {
+                matched += 1
+              }
+            }
+            return matched
+          }
+        }
+        // Hoisted direct chunk scan (O(1) per uniform chunk, tight Float64Array loop otherwise — zero function calls!).
+        let matched = 0
+        for (let a = 0; a < archs.length; a++) {
+          const arch = archs[a]!
+          if (arch.entityCount === 0) continue
+          const local = arch.ordToLocal[ord]!
+          if (local < 0) continue
+          const chunks = arch.chunks
+          if (isAdded) {
+            for (let ci = 0; ci < chunks.length; ci++) {
+              const ch = chunks[ci]!
+              const len = ch.len
+              const ad = ch.added[local]
+              if (ad === undefined) {
+                if (ch.defaultAddedTick[local]! > since) matched += len
+              } else {
+                for (let r = 0; r < len; r++) if (ad[r]! > since) matched += 1
+              }
+            }
+          } else {
+            for (let ci = 0; ci < chunks.length; ci++) {
+              const ch = chunks[ci]!
+              const len = ch.len
+              const chg = ch.changed[local]
+              if (chg !== undefined) {
+                for (let r = 0; r < len; r++) if (chg[r]! > since) matched += 1
+              } else {
+                const ad = ch.added[local]
+                if (ad === undefined) {
+                  if (ch.defaultAddedTick[local]! > since) matched += len
+                } else {
+                  for (let r = 0; r < len; r++) if (ad[r]! > since) matched += 1
+                }
+              }
+            }
+          }
+        }
+        return matched
+      } else {
+        let allValid = true
+        let candTotal = 0
+        const views: Array<{ readonly ids: ReadonlyArray<number>; readonly start: number; readonly end: number }> = new Array(group.length)
+        for (let m = 0; m < group.length; m++) {
+          const v = world.changedCandidatesView(group[m]!.ordinal, since)
+          if (v === undefined) {
+            allValid = false
+            break
+          }
+          views[m] = v
+          candTotal += v.end - v.start
+        }
+        if (allValid) {
+          if (candTotal === 0) return 0
+          let total = 0
+          for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+          if (candTotal * 4 < total) {
+            const seen = new Set<number>()
+            let matched = 0
+            for (let m = 0; m < views.length; m++) {
+              const v = views[m]!
+              for (let i = v.start; i < v.end; i++) {
+                const id = v.ids[i]!
+                if (seen.has(id)) continue
+                seen.add(id)
+                const ch = world.chunkOf(id)
+                if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
+                if (matchesFilters(state, ch, world.rowOf(id), id, since, undefined)) matched += 1
+              }
+            }
+            return matched
+          }
+        }
+      }
+    }
+
+    let matched = 0
+    const hasFilters = state.filters.length > 0
+    const hasRelFilters = state.hasRelationFilters
+    for (let a = 0; a < archs.length; a++) {
+      const arch = archs[a]!
+      if (arch.entityCount === 0) continue
+      const chunks = arch.chunks
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const ch = chunks[ci]!
+        const len = ch.len
+        const cIds = ch.ids
+        for (let r = 0; r < len; r++) {
+          const id = cIds[r]!
+          if (hasRelFilters && !matchesRelations(state, id)) continue
+          if (hasFilters && !matchesFilters(state, ch, r, id, since, reverts)) continue
+          matched += 1
+        }
+      }
+    }
+    return matched
+  }
+
+  // --- Public QueryEngine methods ---
+
+  const each = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<Record<string, unknown>> => {
+    const serial = inv.serial
+    if (serial === 0) throw new Error("Query data requires a running system or inspector")
+
+    // Ultra-fast steady-state path: unfiltered direct query, no structural change, depth 1.
+    if (state.isDirect && inv.depth === 1) {
+      if (world.hasDirtyStaging()) world.flushDirtyStaging()
+      if (state.seenStructEpoch !== world.structEpoch()) {
+        refreshDirectBatches(state)
+      }
+      if (state.directBatches.length === 0) return emptyBatches
+      state.activeSerial = serial
+      return state.directBatches
+    }
+
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+
+    // Cached pure-relation query path (e.g. RenderSync hierarchy `parented` query): zero allocations when unchanged!
+    if (state.isPureRelation && inv.depth === 1) {
+      const se = world.structEpoch()
+      const keys = state.relationKeys
+      const seenVers = state.relSeenVersions
+      let fresh = state.relBatches !== undefined && state.relSeenStructEpoch === se
+      if (fresh) {
+        for (let k = 0; k < keys.length; k++) {
+          if (world.relationVersion(keys[k]!) !== seenVers[k]) {
+            fresh = false
+            break
+          }
+        }
+      }
+      if (!fresh) {
+        const groups = collectFilteredByArch(state, since, reverts)
+        if (groups.length === 0) {
+          state.relBatches = emptyBatches as Array<Record<string, unknown>>
+        } else {
+          const stagedFactory = getStagedFactory(state)
+          const batches = new Array<Record<string, unknown>>(groups.length)
+          for (let i = 0; i < groups.length; i++) {
+            const g = groups[i]!
+            batches[i] = stagedFactory(g.arch, g.chunks, g.rows, g.ids, 0, false)
+          }
+          state.relBatches = batches
+        }
+        state.relSeenStructEpoch = se
+        for (let k = 0; k < keys.length; k++) seenVers[k] = world.relationVersion(keys[k]!)
+      }
+      if (state.relBatches!.length === 0) return emptyBatches
+      state.activeSerial = serial
+      return state.relBatches!
+    }
+
+    if (state.isDirect) {
+      refreshDirectBatches(state)
+      if (state.directBatches.length === 0) return emptyBatches
+      // Nested run (e.g. tick launched inside inspector): bind fresh batches with this run's serial.
+      const nested: Array<Record<string, unknown>> = []
+      const archs = state.matchingArchetypes
+      const factory = getBatchFactory(state)
+      for (let a = 0; a < archs.length; a++) {
+        const arch = archs[a]!
+        const chunks = arch.chunks
+        if (chunks.length === 0) continue
+        const cols = getArchSlotCols(state, arch)
+        for (let ci = 0; ci < chunks.length; ci++) {
+          if (chunks[ci]!.len > 0) nested.push(factory(chunks[ci]!, cols, serial))
+        }
+      }
+      return nested
+    }
+
+    const canUseScratch = inv.depth === 1 && state.stagedScratchSerial !== serial
+    if (canUseScratch) state.stagedScratchSerial = serial
+    const groups = collectFilteredByArch(state, since, reverts, canUseScratch)
+    if (groups.length === 0) return emptyBatches
+    const batches = new Array<Record<string, unknown>>(groups.length)
+    const reuseRead = canUseScratch && groups.length === 1
+    let stagedFactory: ReturnType<typeof getStagedFactory> | undefined
+    let directFactory: ReturnType<typeof getBatchFactory> | undefined
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i]!
+      const n = g.ids.length
+      if (inv.depth === 1 && !state.hasRelationSlots && n > 0) {
+        const firstCh = g.chunks[0]!
+        if (n === firstCh.len && firstCh === g.chunks[n - 1]!) {
+          let b = state.chunkBatchCache.get(firstCh)
+          if (b === undefined) {
+            directFactory ??= getBatchFactory(state)
+            b = directFactory(firstCh, getArchSlotCols(state, g.arch), 0)
+            state.chunkBatchCache.set(firstCh, b)
+          }
+          state.activeSerial = serial
+          batches[i] = b
+          continue
+        }
+      }
+      stagedFactory ??= getStagedFactory(state)
+      batches[i] = stagedFactory(g.arch, g.chunks, g.rows, g.ids, serial, reuseRead)
+    }
+    return batches
+  }
+
+  const count = (state: QueryState, since: number, reverts: Reverts | undefined): number => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    refreshArchetypes(state)
+    const archs = state.matchingArchetypes
+    if (archs.length === 0) return 0
+    if (state.filters.length === 0 && !state.hasRelationFilters) {
+      let total = 0
+      for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+      return total
+    }
+    return countFiltered(state, since, reverts)
+  }
+
+  const isDebug = world.freezesValues
+  const moved = Object.freeze(Result.success(undefined))
+  const nobody = Object.freeze(Result.success(undefined))
+
+  const slotDisplayName = (state: QueryState, slotName: string): string => {
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined) return slotName
+    if ("relation" in plan) return plan.mode === "readRelated" || plan.mode === "optionalRelated" ? plan.relation.relatedName : plan.relation.name
+    return world.nameAt(plan.ordinal)
+  }
+
+  const recordResolved = (state: QueryState, id: number, serial: number): void => {
+    if (inv.depth === 1) {
+      if (state.resolvedSerial !== serial) {
+        state.resolvedSerial = serial
+        if (isDebug && state.resolvedIds !== undefined && state.resolvedIds.size > 0) state.resolvedIds.clear()
+        if (state.nestedResolved !== undefined && state.nestedResolved.length > 0) state.nestedResolved.length = 0
+      }
+      if (isDebug) {
+        if (state.resolvedIds === undefined) state.resolvedIds = new Set()
+        state.resolvedIds.add(id)
+      }
+      return
+    }
+    let nested = state.nestedResolved
+    if (nested === undefined) state.nestedResolved = nested = []
+    nested.push(serial, id)
+  }
+
+  const checkResolved = (state: QueryState, id: number, slotName: string): void => {
+    const s = inv.serial
+    if (s === 0) Cells.staleRun(slotDisplayName(state, slotName))
+    if (inv.depth === 1) {
+      if (state.resolvedSerial !== s) Cells.staleRun(slotDisplayName(state, slotName))
+      if (isDebug && (state.resolvedIds === undefined || !state.resolvedIds.has(id))) {
+        Cells.staleRun(slotDisplayName(state, slotName))
+      }
+      return
+    }
+    const nested = state.nestedResolved
+    if (nested !== undefined) {
+      for (let i = nested.length - 2; i >= 0; i -= 2) {
+        if (nested[i] === s && nested[i + 1] === id) return
+      }
+    }
+    Cells.staleRun(slotDisplayName(state, slotName))
+  }
+
+  const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    const chunk = world.chunkOf(id)
+    if (chunk === undefined) return Cells.staleEntity(world.nameAt(ordinal), false)
+    if (chunk.arch.ordToLocal[ordinal] === -1) return Cells.staleEntity(world.nameAt(ordinal), true)
+    return chunk
+  }
+
+  const readSlot = (state: QueryState, id: number, slotName: string): unknown => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined) throw new Error(`Unknown query slot: ${slotName}`)
+    if (plan.mode === "read" || plan.mode === "write") {
+      const chunk = resolveSlotChunk(id, plan.ordinal)
+      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    }
+    if (plan.mode === "optional") {
+      if (world.hasDirtyStaging()) world.flushDirtyStaging()
+      const chunk = world.chunkOf(id)
+      if (chunk === undefined) return Cells.staleEntity(world.nameAt(plan.ordinal), false)
+      if (chunk.arch.ordToLocal[plan.ordinal] === -1) return undefined
+      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    }
+    if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
+      if (!world.isLive(id)) Cells.staleEntity(plan.relation.name, false)
+      const target = world.relationTarget(plan.relation, id)
+      if (target === undefined) {
+        if (plan.mode === "readRelation") Cells.staleEntity(plan.relation.name, true)
+        return undefined
+      }
+      return world.entityIdOf(target)
+    }
+    if (!world.isLive(id)) Cells.staleEntity(plan.relation.relatedName, false)
+    const related = relatedOrNone(plan.relation, id)
+    if (related === undefined && plan.mode === "readRelated") Cells.staleEntity(plan.relation.relatedName, true)
+    return related
+  }
+
+  const writeSlot = (state: QueryState, id: number, slotName: string, value: unknown): void => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write") {
+      throw new Error(`write requires a writable slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    world.writeChunkValueInTx(chunk, world.rowOf(id), plan.ordinal, value)
+  }
+
+  const updateSlot = (state: QueryState, id: number, slotName: string, fnOrChange: unknown): unknown => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write") {
+      throw new Error(`update requires a writable slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const row = world.rowOf(id)
+    if (plan.entityState !== undefined) {
+      const req = fnOrChange as { readonly state: string; readonly data: (current: object) => object }
+      const current = world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string }
+      if (current._tag !== req.state) {
+        return Result.failure({
+          _tag: "EntityStateMismatch",
+          component: plan.entityState.component,
+          expected: req.state,
+          actual: current._tag
+        })
+      }
+      world.writeChunkValueInTx(chunk, row, plan.ordinal, { _tag: req.state, ...req.data(current) })
+      return moved
+    }
+    const current = world.readChunkValue(chunk, row, plan.ordinal)
+    const next = (fnOrChange as (cur: unknown) => unknown)(current)
+    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    return undefined
+  }
+
+  const transitionSlot = (
+    state: QueryState,
+    id: number,
+    slotName: string,
+    move: { readonly from: string; readonly to: string; readonly data?: object }
+  ): Result.Result<void, Cells.EntityStateMismatch> => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write" || plan.entityState === undefined) {
+      throw new Error(`transition requires a writable EntityState slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const row = world.rowOf(id)
+    const actual = (world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string })._tag
+    if (actual !== move.from) {
+      return Result.failure({
+        _tag: "EntityStateMismatch",
+        component: plan.entityState.component,
+        expected: move.from,
+        actual
+      })
+    }
+    const next = move.data === undefined
+      ? plan.entityState.empty.get(move.to) ?? { _tag: move.to }
+      : { _tag: move.to, ...move.data }
+    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    return moved
+  }
+
+  const updateRawSlot = (
+    state: QueryState,
+    id: number,
+    slotName: string,
+    fn: (current: unknown) => unknown
+  ): Result.Result<void, unknown> => {
+    checkResolved(state, id, slotName)
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write" || plan.constructor === undefined) {
+      throw new Error(`updateRaw requires a writable constructed slot on this query (got ${slotName})`)
+    }
+    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const current = world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    return Cells.validateAndWriteRaw(world, id, plan.ordinal, plan.constructor, fn(current))
+  }
+
+  const get = (
     id: number,
     state: QueryState,
     since: number,
     reverts: Reverts | undefined
-  ): Result.Result<EntityRecord, Query.Query.LookupError> => {
-    const record = world.recordAt(id)
-    if (record === undefined) {
-      return Result.failure(Query.missingEntityError(id))
-    }
-    if (!matchesStructure(state.cache, record) || (state.filters.length > 0 && !matchesFilters(state, record, since, reverts))) {
+  ): Result.Result<number, Query.Query.LookupError> => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    const chunk = world.chunkOf(id)
+    if (chunk === undefined) return Result.failure(Query.missingEntityError(id))
+    if (!archMatchesMask(state, chunk.arch)) return Result.failure(Query.queryMismatchError(id))
+    if (state.hasRelationFilters && !matchesRelations(state, id)) return Result.failure(Query.queryMismatchError(id))
+    if (state.filters.length > 0 && !matchesFilters(state, chunk, world.rowOf(id), id, since, reverts)) {
       return Result.failure(Query.queryMismatchError(id))
     }
-    return Result.success(record)
+    const serial = inv.serial
+    if (serial === 0) throw new Error("Query data requires a running system or inspector")
+    const eid = world.entityIdOf(id)
+    recordResolved(state, eid, serial)
+    return Result.success(eid)
   }
 
-  /** The entities of a query: their records, in id order. */
-  const each = (query: AnyQuery, since: number, reverts: Reverts | undefined): ReadonlyArray<EntityRecord> => {
-    const state = stateOf(query)
-    refresh(state.cache)
-    return state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
-  }
-
-  const get = (id: number, query: AnyQuery, since: number, reverts: Reverts | undefined): Result.Result<EntityRecord, Query.Query.LookupError> =>
-    entityOf(id, stateOf(query), since, reverts)
-
-  /**
-   * The query's `data` for the running run: one accessor per slot, made once.
-   * An empty query cannot tell which class its slots want, so it chooses again
-   * once it has entities.
-   */
-  const data = (query: AnyQuery): Record<string, unknown> => {
-    const state = stateOf(query)
-    world.handOut(state.handout)
-    if (state.data !== undefined && state.dataChosen) return state.data
-    refresh(state.cache)
-    const first = state.cache.records[0]
-    if (state.data !== undefined && first === undefined) return state.data
-    state.dataChosen = first !== undefined
-    const made: Record<string, unknown> = {}
-    const accessors: Array<{ reset(): void }> = []
-    for (const plan of state.slots) {
-      const numeric = (plan.mode === "read" || plan.mode === "write") && first !== undefined && typeof world.valueAt(first, plan.ordinal) === "number"
-      const accessor = makeAccessor(plan, state.handout, numeric)
-      made[plan.slot] = accessor
-      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") accessors.push(accessor as { reset(): void })
-    }
-    state.data = made
-    state.rowBuilder = makeRowBuilder(state.slots, made)
-    // Accessors made while the query was empty may be kept: they keep forgetting their page with the end of a run.
-    state.handout.accessors = [...(state.handout.accessors ?? []), ...accessors]
-    return made
-  }
-
-  /** Plain `{ id, values }` snapshot rows using the query's specialized monomorphic row builder. */
-  const rows = (query: AnyQuery, since: number, reverts: Reverts | undefined): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
-    const state = stateOf(query)
-    refresh(state.cache)
-    const entities = state.filters.length === 0 ? state.cache.records : filteredRecords(state, since, reverts)
-    if (entities.length === 0) return []
-    data(query)
-    return state.rowBuilder!(entities)
-  }
-
-  /**
-   * `matchesStructure` for one query, made once: the components it requires
-   * and excludes as bit masks over an entity's held bits, so a check is one
-   * test per word. A query with relation filters checks them too.
-   */
-  const structureMatcher = (cache: StructuralCache): ((record: EntityRecord) => boolean) => {
-    if (cache.simpleMask) {
-      const reqMask0 = cache.reqMask0
-      const withoutMask0 = cache.withoutMask0
-      return (record) => {
-        const mask = record.heldMask
-        return (mask & reqMask0) === reqMask0 && (mask & withoutMask0) === 0
-      }
-    }
-    return (record) => matchesStructure(cache, record)
-  }
-
-  const guardedData = (query: AnyQuery, made: Record<string, unknown>, systemQueries: ReadonlyArray<AnyQuery>, system: string): Record<string, unknown> => {
-    const own = stateOf(query)
-    const matchesOwn = structureMatcher(own.cache)
-    const others = systemQueries.filter((other) => other !== query).map((other) => structureMatcher(stateOf(other).cache))
-    const guarded: Record<string, unknown> = {}
-    for (const plan of own.slots) {
-      const accessor = made[plan.slot] as Record<string, unknown>
-      const holds = plan.mode === "read" || plan.mode === "write"
-      // Off the hot path: the entity left the slot's own query, or is not one of this runtime's.
-      const recheck = (record: EntityRecord): void => {
-        const used = "relation" in plan ? plan.relation.name : record.nameAt(plan.ordinal)
-        if (!record.alive) Cells.staleEntity(used, record)
-        if (holds && !world.has(record, plan.ordinal)) return
-        for (const other of others) {
-          if (other(record)) return
+  const single = (
+    state: QueryState,
+    since: number,
+    reverts: Reverts | undefined
+  ): Result.Result<number, Query.Query.SingleError> => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    refreshArchetypes(state)
+    const serial = inv.serial
+    if (serial === 0) throw new Error("Query data requires a running system or inspector")
+    if (state.filters.length === 0 && !state.hasRelationFilters) {
+      const archs = state.matchingArchetypes
+      let total = 0
+      let foundChunk: Chunk | undefined
+      for (let a = 0; a < archs.length; a++) {
+        const arch = archs[a]!
+        const c = arch.entityCount
+        if (c > 0) {
+          total += c
+          if (foundChunk === undefined) {
+            for (let ci = 0; ci < arch.chunks.length; ci++) {
+              if (arch.chunks[ci]!.len > 0) {
+                foundChunk = arch.chunks[ci]
+                break
+              }
+            }
+          }
         }
-        if (world.recordAt(record.id) !== record) return
-        throw new Error(
-          `${system} used ${used} of entity ${record.id}, which matches none of its queries: an entity kept from an earlier run is not checked against its query again. `
-          + "Keep entity.id and resolve it with queries.x.get(id) in each run, which is fallible"
-        )
       }
-      const slot = new GuardedSlot(accessor, matchesOwn, recheck)
-      // Only the methods the slot has: a read slot stays without `set`.
-      for (const method of entityMethods) {
-        if (typeof accessor[method] !== "function") Object.defineProperty(slot, method, { value: undefined })
-      }
-      guarded[plan.slot] = slot
+      if (total === 0) return Result.failure(Query.noEntitiesError())
+      if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
+      const eid = world.entityIdOf(foundChunk!.ids[0]!)
+      recordResolved(state, eid, serial)
+      return Result.success(eid)
     }
-    return guarded
+    const groups = collectFilteredByArch(state, since, reverts)
+    let total = 0
+    for (let i = 0; i < groups.length; i++) total += groups[i]!.ids.length
+    if (total === 0) return Result.failure(Query.noEntitiesError())
+    if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
+    const g = groups[0]!
+    const eid = world.entityIdOf(g.ids[0]!)
+    recordResolved(state, eid, serial)
+    return Result.success(eid)
   }
 
-  return { each, get, data, rows, guardedData, trackFilters }
-}
-
-/** The slot methods that take an entity first: what a debug runtime's `data` checks. */
-const entityMethods = ["get", "has", "set", "update", "setRaw", "updateRaw", "transition"] as const
-
-type SlotAccessor = Record<(typeof entityMethods)[number], (entity: unknown, argument?: unknown) => unknown>
-
-/**
- * A slot of a debug runtime's `data`: checks that the entity is alive and
- * matches the slot's own query (bit masks), and only when that fails against
- * the system's other queries, then calls the slot. One class for every slot
- * keeps the calls cheap.
- */
-class GuardedSlot {
-  readonly accessor: SlotAccessor
-  readonly matches: (record: EntityRecord) => boolean
-  readonly recheck: (record: EntityRecord) => void
-
-  constructor(accessor: Record<string, unknown>, matches: (record: EntityRecord) => boolean, recheck: (record: EntityRecord) => void) {
-    this.accessor = accessor as SlotAccessor
-    this.matches = matches
-    this.recheck = recheck
+  const singleOptional = (
+    state: QueryState,
+    since: number,
+    reverts: Reverts | undefined
+  ): Result.Result<number | undefined, Query.Query.MultipleEntitiesError> => {
+    const res = single(state, since, reverts)
+    if (res.ok) return res
+    return res.error._tag === "NoEntities" ? nobody : Result.failure(res.error)
   }
 
-  check(entity: unknown): void {
-    if (typeof entity === "object" && entity !== null && (!(entity as EntityRecord).alive || !this.matches(entity as EntityRecord))) this.recheck(entity as EntityRecord)
+  const setRaw = (
+    id: number,
+    state: QueryState,
+    slotName: string,
+    raw: unknown
+  ): Result.Result<void, unknown> => {
+    if (inv.serial === 0) throw new Error("setRaw requires a running system")
+    const plan = state.slotByName.get(slotName)
+    if (plan === undefined || plan.mode !== "write" || plan.constructor === undefined) {
+      throw new Error(`setRaw requires a writable constructed slot on this query (got ${slotName})`)
+    }
+    return Cells.validateAndWriteRaw(world, id, plan.ordinal, plan.constructor, raw)
   }
 
-  get(entity: unknown): unknown {
-    this.check(entity)
-    return this.accessor.get(entity)
+  const readRowValues = (state: QueryState, chunk: Chunk, row: number, id: number): Record<string, unknown> => {
+    const values: Record<string, unknown> = {}
+    const slots = state.slots
+    const arch = chunk.arch
+    for (let s = 0; s < slots.length; s++) {
+      const plan = slots[s]!
+      switch (plan.mode) {
+        case "read":
+        case "write":
+          values[plan.slot] = world.readChunkValue(chunk, row, plan.ordinal)
+          break
+        case "optional":
+          values[plan.slot] = arch.ordToLocal[plan.ordinal] === -1
+            ? undefined
+            : world.readChunkValue(chunk, row, plan.ordinal)
+          break
+        case "readRelation":
+        case "optionalRelation": {
+          const found = world.relationTarget(plan.relation, id)
+          values[plan.slot] = found === undefined ? undefined : world.entityIdOf(found)
+          break
+        }
+        case "readRelated":
+        case "optionalRelated":
+          values[plan.slot] = relatedOrNone(plan.relation, id)
+          break
+      }
+    }
+    return values
   }
 
-  has(entity: unknown): unknown {
-    this.check(entity)
-    return this.accessor.has(entity)
+  /** Builds a fast archetype-specialized reader for `rows()` (hoists all slot/column/field metadata out of the inner loop). */
+  const getArchRowReaders = (state: QueryState, arch: Archetype): ReadonlyArray<readonly [string, (ch: Chunk, r: number, id: number) => unknown]> => {
+    const cached = state.archRowReaders.get(arch)
+    if (cached !== undefined) return cached
+    const slots = state.slots
+    const readers: Array<readonly [string, (ch: Chunk, r: number, id: number) => unknown]> = new Array(slots.length)
+    for (let s = 0; s < slots.length; s++) {
+      const plan = slots[s]!
+      if (plan.mode === "read" || plan.mode === "write" || plan.mode === "optional") {
+        const startCol = arch.compStartCol[plan.ordinal]!
+        if (startCol === -1) {
+          readers[s] = [plan.slot, () => undefined]
+        } else if (startCol === -2) {
+          readers[s] = [plan.slot, () => true]
+        } else if (plan.kind === COMP_SCALAR) {
+          readers[s] = [plan.slot, (ch, r) => ch.cols[startCol]![r]]
+        } else {
+          const fields = plan.fields!
+          if (fields.length === 2) {
+            const f0 = fields[0]!
+            const f1 = fields[1]!
+            const c0 = startCol
+            const c1 = startCol + 1
+            readers[s] = [plan.slot, (ch, r) => {
+              const obj: Record<string, unknown> = {}
+              obj[f0] = ch.cols[c0]![r]
+              obj[f1] = ch.cols[c1]![r]
+              return obj
+            }]
+          } else {
+            const ord = plan.ordinal
+            readers[s] = [plan.slot, (ch, r) => world.readChunkValue(ch, r, ord)]
+          }
+        }
+      } else if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
+        const rel = plan.relation
+        readers[s] = [plan.slot, (_ch, _r, id) => {
+          const found = world.relationTarget(rel, id)
+          return found === undefined ? undefined : world.entityIdOf(found)
+        }]
+      } else {
+        const rel = plan.relation
+        readers[s] = [plan.slot, (_ch, _r, id) => relatedOrNone(rel, id)]
+      }
+    }
+    state.archRowReaders.set(arch, readers)
+    return readers
   }
 
-  set(entity: unknown, value: unknown): unknown {
-    this.check(entity)
-    return this.accessor.set(entity, value)
+  const makeRowCtor = (): (new (id: number, values: Record<string, unknown>) => { readonly id: number; readonly values: Record<string, unknown> }) => {
+    function Row(this: { id: number; values: Record<string, unknown> }, id: number, values: Record<string, unknown>) {
+      this.id = id
+      this.values = values
+    }
+    Row.prototype = Object.prototype
+    return Row as unknown as new (id: number, values: Record<string, unknown>) => { readonly id: number; readonly values: Record<string, unknown> }
+  }
+  const RowCtor = makeRowCtor()
+
+  const makeRowValues2Ctor = (k0: string, k1: string): {
+    readonly ctor: new (v0: unknown, v1: unknown) => Record<string, unknown>
+    readonly pin: unknown
+  } => {
+    function RV2(this: Record<string, unknown>, v0: unknown, v1: unknown) {
+      this[k0] = v0
+      this[k1] = v1
+    }
+    RV2.prototype = Object.prototype
+    const ctor = RV2 as unknown as new (v0: unknown, v1: unknown) => Record<string, unknown>
+    // Complete slack tracking (8 calls) and retain one empty sentinel so full GC
+    // does not collect the weak hidden-class transition off Object.prototype.
+    let pin: unknown
+    for (let i = 0; i < 8; i++) pin = new RowCtor(0, new ctor(undefined, undefined))
+    return { ctor, pin }
   }
 
-  update(entity: unknown, f: unknown): unknown {
-    this.check(entity)
-    return this.accessor.update(entity, f)
+  const rowValues2Cache = new Map<string, { readonly ctor: new (v0: unknown, v1: unknown) => Record<string, unknown>; readonly pin: unknown }>()
+
+  const fillScalarRows2 = (
+    archs: ReadonlyArray<Archetype>,
+    total: number,
+    k0: string,
+    ord0: number,
+    k1: string,
+    ord1: number
+  ): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
+    const cacheKey = `${k0}\0${k1}`
+    let entry = rowValues2Cache.get(cacheKey)
+    if (entry === undefined) {
+      entry = makeRowValues2Ctor(k0, k1)
+      rowValues2Cache.set(cacheKey, entry)
+    }
+    const RV2 = entry.ctor
+    const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(total)
+    let outIdx = 0
+    for (let a = 0; a < archs.length; a++) {
+      const arch = archs[a]!
+      if (arch.entityCount === 0) continue
+      const c0 = arch.compStartCol[ord0]!
+      const c1 = arch.compStartCol[ord1]!
+      const chunks = arch.chunks
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const ch = chunks[ci]!
+        const len = ch.len
+        if (len === 0) continue
+        const ids = ch.ids
+        const col0 = c0 >= 0 ? ch.cols[c0]! : undefined
+        const col1 = c1 >= 0 ? ch.cols[c1]! : undefined
+        if (ids[len - 1]! <= 0x3fffffff) {
+          if (col0 !== undefined && col1 !== undefined) {
+            for (let r = 0; r < len; r++) {
+              out[outIdx++] = new RowCtor(ids[r]! | 0, new RV2(col0[r], col1[r]))
+            }
+          } else {
+            for (let r = 0; r < len; r++) {
+              out[outIdx++] = new RowCtor(ids[r]! | 0, new RV2(col0 === undefined ? undefined : col0[r], col1 === undefined ? undefined : col1[r]))
+            }
+          }
+        } else {
+          for (let r = 0; r < len; r++) {
+            out[outIdx++] = new RowCtor(ids[r]!, new RV2(col0 === undefined ? undefined : col0[r], col1 === undefined ? undefined : col1[r]))
+          }
+        }
+      }
+    }
+    if (archs.length > 1) out.sort((a, b) => a.id - b.id)
+    return out
   }
 
-  setRaw(entity: unknown, raw: unknown): unknown {
-    this.check(entity)
-    return this.accessor.setRaw(entity, raw)
+  const rows = (
+    query: AnyQuery,
+    since: number,
+    reverts: Reverts | undefined
+  ): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    const state = stateOf(query)
+    if (state.filters.length === 0 && !state.hasRelationFilters) {
+      refreshArchetypes(state)
+      const archs = state.matchingArchetypes
+      let total = 0
+      for (let a = 0; a < archs.length; a++) total += archs[a]!.entityCount
+      if (total === 0) return []
+      const slots = state.slots
+      if (slots.length === 2) {
+        const s0 = slots[0]!
+        const s1 = slots[1]!
+        if (
+          (s0.mode === "read" || s0.mode === "write" || s0.mode === "optional") && s0.kind === COMP_SCALAR &&
+          (s1.mode === "read" || s1.mode === "write" || s1.mode === "optional") && s1.kind === COMP_SCALAR
+        ) {
+          return fillScalarRows2(archs, total, s0.slot, s0.ordinal, s1.slot, s1.ordinal)
+        }
+      }
+      const out = new Array<{ readonly id: number; readonly values: Record<string, unknown> }>(total)
+      let outIdx = 0
+      for (let a = 0; a < archs.length; a++) {
+        const arch = archs[a]!
+        if (arch.entityCount === 0) continue
+        const readers = getArchRowReaders(state, arch)
+        const rLen = readers.length
+        const chunks = arch.chunks
+        if (rLen === 1) {
+          const k0 = readers[0]![0]
+          const fn0 = readers[0]![1]
+          for (let ci = 0; ci < chunks.length; ci++) {
+            const ch = chunks[ci]!
+            const len = ch.len
+            if (len === 0) continue
+            const ids = ch.ids
+            for (let r = 0; r < len; r++) {
+              const id = ids[r]!
+              const v: Record<string, unknown> = {}
+              v[k0] = fn0(ch, r, id)
+              out[outIdx++] = { id, values: v }
+            }
+          }
+        } else if (rLen === 2) {
+          const k0 = readers[0]![0]
+          const fn0 = readers[0]![1]
+          const k1 = readers[1]![0]
+          const fn1 = readers[1]![1]
+          for (let ci = 0; ci < chunks.length; ci++) {
+            const ch = chunks[ci]!
+            const len = ch.len
+            if (len === 0) continue
+            const ids = ch.ids
+            for (let r = 0; r < len; r++) {
+              const id = ids[r]!
+              const v: Record<string, unknown> = {}
+              v[k0] = fn0(ch, r, id)
+              v[k1] = fn1(ch, r, id)
+              out[outIdx++] = { id, values: v }
+            }
+          }
+        } else {
+          for (let ci = 0; ci < chunks.length; ci++) {
+            const ch = chunks[ci]!
+            const len = ch.len
+            if (len === 0) continue
+            const ids = ch.ids
+            for (let r = 0; r < len; r++) {
+              const id = ids[r]!
+              const values: Record<string, unknown> = {}
+              for (let s = 0; s < rLen; s++) {
+                const entry = readers[s]!
+                values[entry[0]] = entry[1](ch, r, id)
+              }
+              out[outIdx++] = { id, values }
+            }
+          }
+        }
+      }
+      if (archs.length > 1) out.sort((a, b) => a.id - b.id)
+      return out
+    }
+    const groups = collectFilteredByArch(state, since, reverts)
+    const out: Array<{ readonly id: number; readonly values: Record<string, unknown> }> = []
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]!
+      for (let i = 0; i < group.ids.length; i++) {
+        const id = group.ids[i]!
+        out.push({ id, values: readRowValues(state, group.chunks[i]!, group.rows[i]!, id) })
+      }
+    }
+    if (groups.length > 1) out.sort((a, b) => a.id - b.id)
+    return out
   }
 
-  updateRaw(entity: unknown, f: unknown): unknown {
-    this.check(entity)
-    return this.accessor.updateRaw(entity, f)
+  const matchesQueryStructure = (query: AnyQuery, id: number): boolean => {
+    const chunk = world.chunkOf(id)
+    if (chunk === undefined) return false
+    const state = stateOf(query)
+    if (!archMatchesMask(state, chunk.arch)) return false
+    if (state.hasRelationFilters && !matchesRelations(state, id)) return false
+    return true
   }
 
-  transition(entity: unknown, move: unknown): unknown {
-    this.check(entity)
-    return this.accessor.transition(entity, move)
+  const bindMatcher = (query: AnyQuery): ((id: number) => boolean) => {
+    const state = stateOf(query)
+    if (!state.hasRelationFilters) {
+      let lastChunkId = -1
+      let lastStructEpoch = -1
+      let lastArch: Archetype | undefined
+      return (id: number): boolean => {
+        const cid = world.chunkIdOf(id)
+        if (cid < 0) return false
+        const se = world.structEpoch()
+        if (cid === lastChunkId && se === lastStructEpoch) return true
+        const chunk = world.chunkOf(id)
+        if (chunk === undefined) return false
+        const arch = chunk.arch
+        if (arch !== lastArch) {
+          if (!archMatchesMask(state, arch)) return false
+          lastArch = arch
+        }
+        lastChunkId = cid
+        lastStructEpoch = se
+        return true
+      }
+    }
+    return (id: number): boolean => {
+      const chunk = world.chunkOf(id)
+      if (chunk === undefined) return false
+      if (!archMatchesMask(state, chunk.arch)) return false
+      return matchesRelations(state, id)
+    }
+  }
+
+  const failGetMissing = (id: number): Result.Result<never, Query.Query.LookupError> =>
+    Result.failure(Query.missingEntityError(id))
+
+  const failGetMismatch = (id: number): Result.Result<never, Query.Query.LookupError> =>
+    Result.failure(Query.queryMismatchError(id))
+
+  const failNoRun = (): never => {
+    throw new Error("Query data requires a running system or inspector")
+  }
+
+  const findSingleChunk = (state: QueryState): Chunk | number => {
+    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    refreshArchetypes(state)
+    const archs = state.matchingArchetypes
+    let total = 0
+    let foundChunk: Chunk | undefined
+    for (let a = 0; a < archs.length; a++) {
+      const arch = archs[a]!
+      const c = arch.entityCount
+      if (c > 0) {
+        total += c
+        if (foundChunk === undefined) {
+          for (let ci = 0; ci < arch.chunks.length; ci++) {
+            if (arch.chunks[ci]!.len > 0) {
+              foundChunk = arch.chunks[ci]
+              break
+            }
+          }
+        }
+      }
+    }
+    return total === 1 ? foundChunk! : total
+  }
+
+  const failSingleCount = (total: number): Result.Result<never, Query.Query.SingleError> =>
+    total === 0 ? Result.failure(Query.noEntitiesError()) : Result.failure(Query.multipleEntitiesError(total))
+
+  const bindQuery = (query: AnyQuery) => {
+    const state = stateOf(query)
+    const slots = state.slots
+    const p0 = slots[0]
+    const p1 = slots[1]
+    const k0 = p0 !== undefined && !("relation" in p0) ? p0.slot : ""
+    const ord0 = p0 !== undefined && !("relation" in p0) ? p0.ordinal : -1
+    const p0Scalar = p0 !== undefined && !("relation" in p0) && p0.kind === COMP_SCALAR
+    const p0Opt = p0 !== undefined && p0.mode === "optional"
+    const p0WriteScalar = p0Scalar && p0.mode === "write" && p0.entityState === undefined
+    const k1 = p1 !== undefined && !("relation" in p1) ? p1.slot : ""
+    const ord1 = p1 !== undefined && !("relation" in p1) ? p1.ordinal : -1
+    const p1Scalar = p1 !== undefined && !("relation" in p1) && p1.kind === COMP_SCALAR
+    const p1Opt = p1 !== undefined && p1.mode === "optional"
+
+    const fastRead = (id: number, slot: string): unknown => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0Scalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord0]!
+            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (p0Opt) return undefined
+          }
+        } else if (slot === k1 && p1Scalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord1]!
+            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (p1Opt) return undefined
+          }
+        }
+      }
+      return readSlot(state, id, slot)
+    }
+
+    const fastWrite = (id: number, slot: string, value: unknown): void => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0WriteScalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
+            world.writeChunkValueInTx(ch, world.rowOf(id), ord0, value)
+            return
+          }
+        }
+      }
+      writeSlot(state, id, slot, value)
+    }
+
+    const fastUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+        if (slot === k0 && p0WriteScalar) {
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord0]!
+            if (colIdx >= 0) {
+              const row = world.rowOf(id)
+              const cur = ch.cols[colIdx]![row]
+              const next = (fnOrChange as (v: unknown) => unknown)(cur)
+              world.writeChunkValueInTx(ch, row, ord0, next)
+              return undefined
+            }
+          }
+        }
+      }
+      return updateSlot(state, id, slot, fnOrChange)
+    }
+
+    const transition = (
+      id: number,
+      slot: string,
+      move: { readonly from: string; readonly to: string; readonly data?: object }
+    ) => transitionSlot(state, id, slot, move)
+    const setRawBound = (id: number, slot: string, raw: unknown) => setRaw(id, state, slot, raw)
+    const updateRawBound = (id: number, slot: string, fn: (current: unknown) => unknown) => updateRawSlot(state, id, slot, fn)
+
+    if (state.isDirect && state.simpleMask) {
+      const req0 = state.reqMask0
+      const wo0 = state.withoutMask0
+      const fastGet = (id: number): Result.Result<number, Query.Query.LookupError> => {
+        if (world.hasDirtyStaging()) world.flushDirtyStaging()
+        const chunk = world.chunkOf(id)
+        if (chunk === undefined) return failGetMissing(id)
+        const m0 = chunk.arch.mask0
+        if ((m0 & req0) !== req0 || (m0 & wo0) !== 0) return failGetMismatch(id)
+        const serial = inv.serial
+        if (serial === 0) return failNoRun()
+        if (inv.depth === 1 && !isDebug) {
+          state.resolvedSerial = serial
+        } else {
+          recordResolved(state, id, serial)
+        }
+        return { ok: true as const, value: id }
+      }
+      const fastSingle = (): Result.Result<number, Query.Query.SingleError> => {
+        const serial = inv.serial
+        if (serial === 0) return failNoRun()
+        const found = findSingleChunk(state)
+        if (typeof found === "number") return failSingleCount(found)
+        const rawId = found.ids[0]!
+        const id = rawId <= 0x3fffffff ? rawId | 0 : rawId
+        if (inv.depth === 1 && !isDebug) {
+          state.resolvedSerial = serial
+        } else {
+          recordResolved(state, id, serial)
+        }
+        return { ok: true as const, value: id }
+      }
+      return {
+        each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts),
+        count: (since: number, reverts: Reverts | undefined) => count(state, since, reverts),
+        get: fastGet,
+        single: fastSingle,
+        singleOptional: () => {
+          const res = fastSingle()
+          if (res.ok) return res
+          return res.error._tag === "NoEntities" ? nobody : Result.failure(res.error)
+        },
+        read: fastRead,
+        write: fastWrite,
+        update: fastUpdate,
+        transition,
+        setRaw: setRawBound,
+        updateRaw: updateRawBound
+      }
+    }
+    return {
+      each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts),
+      count: (since: number, reverts: Reverts | undefined) => count(state, since, reverts),
+      get: (id: number, since: number, reverts: Reverts | undefined) => get(id, state, since, reverts),
+      single: (since: number, reverts: Reverts | undefined) => single(state, since, reverts),
+      singleOptional: (since: number, reverts: Reverts | undefined) => singleOptional(state, since, reverts),
+      read: fastRead,
+      write: fastWrite,
+      update: fastUpdate,
+      transition,
+      setRaw: setRawBound,
+      updateRaw: updateRawBound
+    }
+  }
+
+  return {
+    bindQuery,
+    bindMatcher,
+    rows,
+    trackFilters,
+    matchesQueryStructure
   }
 }

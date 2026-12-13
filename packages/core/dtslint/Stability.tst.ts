@@ -118,7 +118,7 @@ describe("stability types", () => {
         const first = queries.positions.each()[0]
         if (first) {
           // @ts-expect-error Cannot assign to 'x' because it is a read-only property.
-          queries.positions.data.position.get(first).x = 1
+          first.position[0]!.x = 1
         }
         return { value: resources.value.get() }
       }

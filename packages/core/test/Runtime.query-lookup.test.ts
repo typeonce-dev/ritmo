@@ -148,7 +148,7 @@ describe("Runtime query and lookup", () => {
         {
           const result = queries.positions.singleOptional()
           resources.lastError.set(result.ok ? "" : result.error._tag)
-          resources.lastX.set(result.ok && result.value ? queries.positions.data.position.get(result.value).x : -1)
+          resources.lastX.set(result.ok && result.value ? queries.positions.read(result.value, "position").x : -1)
         }
     )
 
@@ -197,11 +197,11 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          queries.positions.data.position.update(result.value, (position) => ({
+          queries.positions.update(result.value, "position", (position) => ({
             ...position,
             x: position.x + 1
           }))
-          resources.lastX.set(queries.positions.data.position.get(result.value).x)
+          resources.lastX.set(queries.positions.read(result.value, "position").x)
         }
     )
 
@@ -356,7 +356,7 @@ describe("Runtime query and lookup", () => {
       },
       ({ queries, resources }) =>
         {
-          resources.count.set(queries.visible.each().length)
+          resources.count.set(queries.visible.count())
         }
     )
 
@@ -417,8 +417,8 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastError.set(queries.positioned.data.velocity.get(result.value) !== undefined ? "Present" : "Missing")
-          resources.lastX.set(queries.positioned.data.position.get(result.value).x)
+          resources.lastError.set(queries.positioned.read(result.value, "velocity") !== undefined ? "Present" : "Missing")
+          resources.lastX.set(queries.positioned.read(result.value, "position").x)
         }
     )
 
@@ -475,7 +475,7 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastX.set(queries.positions.data.position.get(result.value).x)
+          resources.lastX.set(queries.positions.read(result.value, "position").x)
           resources.lastError.set("")
         }
     )
@@ -591,7 +591,7 @@ describe("Runtime query and lookup", () => {
             return
           }
 
-          resources.lastX.set(queries.positions.data.position.get(resourceResult.value).x + queries.positions.data.position.get(eventResult.value).x)
+          resources.lastX.set(queries.positions.read(resourceResult.value, "position").x + queries.positions.read(eventResult.value, "position").x)
           resources.lastError.set("")
         }
     )
@@ -677,14 +677,21 @@ describe("optional slots", () => {
     })
     const Read = Local.Inspector("Optional/Read", {
       queries: { named: Local.Query({ selection: { name: Local.Query.read(Name), note: Local.Query.optional(Note) } }) }
-    }, ({ queries }) => queries.named.each().map((entity) => [queries.named.data.name.get(entity), queries.named.data.note.has(entity), queries.named.data.note.get(entity)] as const).sort())
+    }, ({ queries }) => {
+      const out: Array<readonly [string, boolean, string | undefined]> = []
+      for (const batch of queries.named.each()) {
+        const { name, note } = batch
+        for (let i = 0; i < batch.count; i++) out.push([name[i]!, note !== undefined, note?.[i]] as const)
+      }
+      return out.sort()
+    })
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
     expect(runtime.inspect(Read)).toEqual([["blank", true, undefined], ["none", false, undefined]])
   })
 
   it("follow the entity gaining and losing the component while it keeps matching", () => {
-    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
+    const Hp = Descriptor.TransientComponent(0)("Optional/Hp")
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const Named = Local.Query({ selection: { name: Local.Query.read(Name), hp: Local.Query.optional(Hp) } })
@@ -695,13 +702,22 @@ describe("optional slots", () => {
       queries: { named: Named },
       commands: Local.System.commands(Local.System.inserts(Hp), Local.System.removes(Hp))
     }, ({ queries, commands }) => {
-      const { data } = queries.named
-      for (const entity of queries.named.each()) {
-        if (data.hp.get(entity) === undefined) commands.insert(entity, [Hp, 5])
-        else commands.remove(entity, Hp)
+      for (const batch of queries.named.each()) {
+        const { entities, hp } = batch
+        for (let i = 0; i < batch.count; i++) {
+          if (hp === undefined) commands.insert(entities[i]!, [Hp, 5])
+          else commands.remove(entities[i]!, Hp)
+        }
       }
     })
-    const Read = Local.Inspector("Optional/Read", { queries: { named: Named } }, ({ queries }) => queries.named.each().map((entity) => queries.named.data.hp.get(entity)))
+    const Read = Local.Inspector("Optional/Read", { queries: { named: Named } }, ({ queries }) => {
+      const out: Array<number | undefined> = []
+      for (const batch of queries.named.each()) {
+        const { hp } = batch
+        for (let i = 0; i < batch.count; i++) out.push(hp?.[i])
+      }
+      return out
+    })
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
     const step = Local.Schedule(toggle, Local.Schedule.applyDeferred())
@@ -713,7 +729,7 @@ describe("optional slots", () => {
   })
 
   it("fail when read after the run that handed them out, held or not", () => {
-    const Hp = Descriptor.TransientComponent<number>()("Optional/Hp")
+    const Hp = Descriptor.TransientComponent(0)("Optional/Hp")
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Hp, Name)) }, ({ commands }) => {
@@ -721,10 +737,7 @@ describe("optional slots", () => {
     })
     const Keep = Local.Inspector("Optional/Keep", {
       queries: { named: Local.Query({ selection: { name: Local.Query.read(Name), hp: Local.Query.optional(Hp) } }) }
-    }, ({ queries }) => {
-      const { hp } = queries.named.data
-      return queries.named.each().map((entity) => () => hp.get(entity))
-    })
+    }, ({ queries }) => queries.named.each().map((batch) => () => batch.hp?.[0]))
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
     const reads = runtime.inspect(Keep)

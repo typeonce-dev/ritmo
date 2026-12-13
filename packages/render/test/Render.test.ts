@@ -78,9 +78,11 @@ describe("@typeonce/ritmo-render", () => {
     const Move = Game.System("RenderTest/Move", {
       queries: { moving: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Sprite] }) }
     }, ({ queries }) => {
-      const { data } = queries.moving
-      for (const entity of queries.moving.each()) {
-        data.position.update(entity, (position) => ({ x: position.x + 10, y: position.y }))
+      for (const { count, position } of queries.moving.each()) {
+        for (let i = 0; i < count; i++) {
+          const current = position[i]!
+          position[i] = { x: current.x + 10, y: current.y }
+        }
       }
     })
     const Despawn = Game.System("RenderTest/Despawn", {
@@ -140,11 +142,11 @@ describe("@typeonce/ritmo-render", () => {
       resources: { Zoom: 2 }
     }).value
     runtime.tick(Zoomed.Schedule(Spawn, Zoomed.Schedule.applyDeferred(), render))
-    expect(layer.children.map((node) => [node.label, node.x])).toEqual([["#hero", 6], ["#none", 2]])
+    expect(layer.children.map((node) => [node.label, node.x]).sort()).toEqual([["#hero", 6], ["#none", 2]])
   })
 
   it("re-applies nodes when a redrawOn component changes, once per entity", () => {
-    const Frame = Descriptor.TransientComponent<number>()("RenderTest/Frame")
+    const Frame = Descriptor.TransientComponent(0)("RenderTest/Frame")
     const Animated = Schema.bind(Schema.fragment({ components: { Position, Sprite, Frame } }), Root)
     const layer = new FakeLayer()
     const applied: Array<string> = []
@@ -168,10 +170,14 @@ describe("@typeonce/ritmo-render", () => {
     const step = (moves: boolean) => Animated.System(`RenderTest/Step${moves}`, {
       queries: { heroes: Animated.Query({ selection: { position: Animated.Query.write(Position), frame: Animated.Query.write(Frame) } }) }
     }, ({ queries }) => {
-      const { data } = queries.heroes
-      for (const entity of queries.heroes.each()) {
-        data.frame.update(entity, (frame) => frame + 1)
-        if (moves) data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+      for (const { count, position, frame } of queries.heroes.each()) {
+        for (let i = 0; i < count; i++) {
+          frame[i] = frame[i]! + 1
+          if (moves) {
+            const current = position[i]!
+            position[i] = { x: current.x + 1, y: current.y }
+          }
+        }
       }
     })
 
@@ -203,7 +209,9 @@ describe("@typeonce/ritmo-render", () => {
       queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) },
       commands: Game.System.commands(Game.System.removes(Sprite))
     }, ({ queries, commands }) => {
-      for (const entity of queries.sprites.each()) commands.remove(entity, Sprite)
+      for (const { count, entities } of queries.sprites.each()) {
+        for (let i = 0; i < count; i++) commands.remove(entities[i]!, Sprite)
+      }
     })
     const Readd = Game.System("RenderTest/ReaddSprite", { commands: Game.System.commands(Game.System.inserts(Sprite)) }, ({ commands }) => {
       commands.insert(ids[0]!, [Sprite, { label: "new" }])
@@ -266,12 +274,17 @@ describe("@typeonce/ritmo-render", () => {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }], [Sprite, { label: "a" }])))
     })
     const Move = Game.System("RenderTest/MoveNoTransform", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.position.update(entity, (position) => ({ x: position.x + 1, y: position.y }))
+      for (const { count, position } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          const current = position[i]!
+          position[i] = { x: current.x + 1, y: current.y }
+        }
+      }
     })
     const Relabel = Game.System("RenderTest/Relabel", { queries: { all: Game.Query({ selection: { sprite: Game.Query.write(Sprite) } }) } }, ({ queries }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) data.sprite.set(entity, { label: "b" })
+      for (const { count, sprite } of queries.all.each()) {
+        for (let i = 0; i < count; i++) sprite[i] = { label: "b" }
+      }
     })
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Nodes, inLayer(layer))) }).value
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), render))

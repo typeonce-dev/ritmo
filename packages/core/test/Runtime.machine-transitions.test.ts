@@ -239,3 +239,48 @@ describe("nextMachines.x.transition", () => {
     expect(log).toEqual(["round={\"_tag\":\"Playing\",\"round\":1} phase={\"_tag\":\"Setup\"} free={\"_tag\":\"A\"}"])
   })
 })
+
+describe("unchanged transition batches", () => {
+  const Queue = Game.System("MachineMoves/QueueIdentical", {
+    nextMachines: { lights: Game.System.nextState(Lights), free: Game.System.nextState(Free) }
+  }, ({ nextMachines }) => {
+    nextMachines.free.setIfChanged({ _tag: "A" })
+    nextMachines.lights.setIfChanged({ _tag: "Off" })
+  })
+
+  it("keeps requests pending until the marker and observes identity transitions in a mixed batch", () => {
+    const runtime = makeRuntime({ _tag: "Lobby" })
+    const observations: unknown[] = []
+    const Read = Game.System("MachineMoves/PendingIdentical", {
+      nextMachines: { lights: Game.System.nextState(Lights), free: Game.System.nextState(Free) },
+      transitionEvents: { lights: Game.System.readTransitionEvent(Lights), free: Game.System.readTransitionEvent(Free) }
+    }, ({ nextMachines, transitionEvents }) => {
+      observations.push([nextMachines.lights.getPending()?._tag, nextMachines.free.getPending()?._tag,
+        transitionEvents.lights.all().length, transitionEvents.free.all().length])
+    })
+    const Force = Game.System("MachineMoves/ForceSame", {
+      nextMachines: { free: Game.System.nextState(Free) }
+    }, ({ nextMachines }) => {
+      nextMachines.free.set({ _tag: "A" })
+    })
+    const flush = Game.Schedule.applyStateTransitions()
+    expect(runtime.tick(Game.Schedule(Queue, Read)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(flush, Read)).ok).toBe(true)
+    expect(runtime.tick(Game.Schedule(Queue, Force, flush, Read)).ok).toBe(true)
+    expect(observations).toEqual([
+      ["Off", "A", 0, 0], [undefined, undefined, 0, 0], [undefined, undefined, 0, 1]
+    ])
+  })
+
+  it("reports unchanged requests in definition order even when tracing starts after queuing", () => {
+    const runtime = makeRuntime({ _tag: "Lobby" }, { debug: true })
+    expect(runtime.tick(Game.Schedule(Queue)).ok).toBe(true)
+    const observed: string[] = []
+    const stop = runtime.debug.observe((event) => {
+      if (event.type === "transition") observed.push(event.machine + "/" + event.outcome)
+    })
+    expect(runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions())).ok).toBe(true)
+    stop()
+    expect(observed).toEqual(["MachineMoves/Lights/unchanged", "MachineMoves/Free/unchanged"])
+  })
+})

@@ -444,12 +444,13 @@ export interface DeadlineBrand<Hz extends number> {
  *   events: { hit: Game.System.writeEvent(Hit) }
  * }, ({ queries, resources, events }) => {
  *   const time = resources.time.get()
- *   const { data } = queries.armed
- *   for (const entity of queries.armed.each()) {
- *     const { ready } = data.weapon.get(entity)
- *     if (ready === null || Clock.reached(time, ready)) {
- *       events.hit.emit({ amount: 1 })
- *       data.weapon.set(entity, { ready: Clock.deadline(time, cooldown) })
+ *   for (const { count, weapon } of queries.armed.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       const { ready } = weapon[i]!
+ *       if (ready === null || Clock.reached(time, ready)) {
+ *         events.hit.emit({ amount: 1 })
+ *         weapon[i] = { ready: Clock.deadline(time, cooldown) }
+ *       }
  *     }
  *   }
  * })

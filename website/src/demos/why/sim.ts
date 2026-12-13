@@ -33,8 +33,7 @@ const OutsideTheZone = Invariant.fromInspector(
     "ball outside the red zone",
     { queries: { ball: Game.Query({ selection: { position: Game.Query.read(Position) } }) } },
     ({ queries }) => {
-      const ball = queries.ball.each()[0]
-      const position = ball === undefined ? undefined : queries.ball.data.position.get(ball)
+      const position = queries.ball.rows()[0]?.values.position
       return position !== undefined && inZone(position)
         ? `ball at ${Math.round(position.x)}, ${Math.round(position.y)}`
         : undefined

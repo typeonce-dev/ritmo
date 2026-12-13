@@ -99,9 +99,11 @@ const Stun = Game.System("Arena/Stun", {
   queries: { calm: Calm },
   commands: Game.System.commands(Game.System.inserts(Stunned))
 }, ({ queries, commands }) => {
-  for (const entity of queries.calm.each()) {
-    commands.insert(entity, [Stunned, 30])
-    commands.insert(entity, [Velocity, { x: 0, y: 0 }])
+  for (const { count, entities } of queries.calm.each()) {
+    for (let i = 0; i < count; i++) {
+      commands.insert(entities[i]!, [Stunned, 30])
+      commands.insert(entities[i]!, [Velocity, { x: 0, y: 0 }])
+    }
   }
 })
 ```
@@ -138,8 +140,12 @@ Koota's old handle reports `isAlive() === false`, yet `get` still returns
 the new entity's data. A removed Miniplex entity is an object that keeps
 taking writes, outside the world.
 
-Ritmo never reuses an id. Following one is a lookup, and its type says it
-can fail:
+In Ritmo, despawning the guard leaves its committed id unused for the
+rest of that timeline. A failed system or exit phase releases its spawn
+reservations, so a retry can receive the same numbers. Discard ids from
+failed work and from branches abandoned by rewind or restore.
+
+Looking up the guard by id can fail. The return type makes that explicit.
 
 ```ts twoslash title="follow.ts"
 import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
@@ -168,7 +174,7 @@ const Follow = Game.System("Arena/Follow", {
     local.target = undefined
     return
   }
-  const { x, y } = queries.guards.data.position.get(target.value)
+  const { x, y } = queries.guards.read(target.value, "position")
 })
 ```
 
@@ -451,7 +457,9 @@ const Stun = Game.System(
   },
   ({ queries, events, commands }) => {
     if (events.hits.all().length === 0) return
-    for (const entity of queries.calm.each()) commands.insert(entity, [Stunned, 30])
+    for (const { count, entities } of queries.calm.each()) {
+      for (let i = 0; i < count; i++) commands.insert(entities[i]!, [Stunned, 30])
+    }
   }
 )
 
@@ -464,11 +472,12 @@ const Recover = Game.System(
     commands: Game.System.commands(Game.System.removes(Stunned)) // [!code highlight]
   },
   ({ queries, commands }) => {
-    const { data } = queries.stunned
-    for (const entity of queries.stunned.each()) {
-      const frames = data.frames.get(entity) - 1
-      if (frames > 0) data.frames.set(entity, frames)
-      else commands.remove(entity, Stunned)
+    for (const { count, entities, frames } of queries.stunned.each()) {
+      for (let i = 0; i < count; i++) {
+        const next = frames[i]! - 1
+        if (next > 0) frames[i] = next
+        else commands.remove(entities[i]!, Stunned)
+      }
     }
   }
 )
@@ -488,14 +497,15 @@ const Move = Game.System(
     }
   },
   ({ queries }) => {
-    const { data } = queries.moving
-    for (const entity of queries.moving.each()) {
-      const position = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
-      data.position.set(entity, {
-        x: position.x + velocity.x,
-        y: position.y + velocity.y
-      })
+    for (const { count, position, velocity } of queries.moving.each()) {
+      for (let i = 0; i < count; i++) {
+        const p = position[i]!
+        const v = velocity[i]!
+        position[i] = {
+          x: p.x + v.x,
+          y: p.y + v.y
+        }
+      }
     }
   }
 )
@@ -530,7 +540,7 @@ them. The work the others skip:
   failing system can be rolled back.
 - **A change is a different value**: old and new are compared when the
   system commits, so `changed` never sees a write that changed nothing.
-- **Every access is checked**: a query's `data` must come from this run, and
+- **Every access is checked**: a query's batches must come from this run, and
   the entity must still hold the component.
 - **Structural changes are queued** until `applyDeferred()`, so no system
   sees the world change shape mid-run.

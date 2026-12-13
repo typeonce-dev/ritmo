@@ -26,12 +26,14 @@ import type { RootToken, Schema } from "../../Schema.ts"
  * const PlayerQuery = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] })
  *
  * const FollowPlayer = Game.System("Game/FollowPlayer", { queries: { players: PlayerQuery } }, ({ queries }) => {
- *   for (const entity of queries.players.each()) {
- *     const handle = Game.Entity.handle(entity, Player)
- *     // Later (another run, or after reading it back from a component):
- *     const resolved = queries.players.get(handle)
- *     if (!resolved.ok) return
- *     console.log(queries.players.data.position.get(resolved.value))
+ *   for (const { count, entities } of queries.players.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       const handle = Game.Entity.handle(entities[i]!, Player)
+ *       // Later (another run, or after reading it back from a component):
+ *       const resolved = queries.players.get(handle)
+ *       if (!resolved.ok) return
+ *       console.log(queries.players.read(resolved.value, "position"))
+ *     }
  *   }
  * })
  * ```
@@ -58,8 +60,10 @@ export type ComponentProof = Record<string, unknown>
  * `EntityId` proves only that the id belongs to a runtime built from schema `S`.
  * It does not prove anything about the entity's current component set.
  *
- * It is a branded number: stable for the lifetime of the runtime (ids are
- * never reused), usable as a `Map` or `Set` key and as an external
+ * It is a branded number. Committed ids stay unique along one timeline.
+ * A failed system or exit phase discards its reservations, and rewind or
+ * restore can replace a timeline. Discard external ids from abandoned
+ * work. On the current timeline, use it as a `Map` or `Set` key and as an external
  * integration key (a renderer's node map), and printed as itself. The brand
  * keeps it apart from a plain number and from a `Handle` at compile time; at
  * runtime it is the number.
@@ -160,70 +164,54 @@ export type ProvenKey<D> =
   D extends { readonly kind: infer Kind extends string; readonly name: infer Name extends string } ? `proves ${Kind} ${Name}` : never
 
 /**
- * One entity from a query: `queries.x.each()`, `single()`, or `get(...)`. It
- * carries its `id` and what the query proves about it, and goes to the query's
- * `data` (`data.position.get(entity)`) and to `commands`.
+ * One proven entity identity from a query (`batch.entities[i]`, or a
+ * `QueryMatch` from `get(id)` / `single()`).
  *
- * It keeps naming its entity in later runs, since ids are never reused: `data`
- * reads that entity's current value, or throws once the entity no longer holds
- * the component, so a kept entity never reads another one. A runtime without
- * `debug` does not re-check the query: an entity that left through `without`
- * is still readable. A runtime made with `debug` checks every entity a slot is
- * given against the system's queries, and throws for one that matches none of
- * them. To follow an entity across runs, keep the `id` (or a
- * `Game.Entity.handle(...)` to store) and resolve it with `queries.x.get(...)`
- * in each run, which is fallible.
+ * At runtime it is the entity's numeric `EntityId` (zero heap allocation).
+ * At compile time it also carries what the producing query proved about the
+ * entity's components and relations, so `commands.despawn`, `commands.insert`,
+ * and `commands.remove` can verify permissions and `Schema.requires`.
+ *
+ * Because `EntityRef` is a subtype of `EntityId`, pass it directly to
+ * `commands`, `lookup`, `queries.x.get`, `Game.Entity.handle`, and `Map`/`Set`
+ * keys. To follow an entity across runs, keep it as a `Game.Entity.handle(...)`
+ * and resolve it with `queries.x.get(...)` in each run, which is fallible.
  */
-export interface EntityRef<S extends Schema.Any, Root = unknown, in Proves = never, in Lacks = never, in Relates = never> {
-  /**
-   * Runtime tag for debugging and pattern matching.
-   */
-  readonly kind: "EntityRef"
-  /**
-   * The component descriptors the query that produced this ref proves (its
-   * required slots and `with`): what `commands.despawn`, `insert`, and
-   * `remove` check. Type-level only. Contravariant on purpose: a ref proving
-   * more is a subtype, so a union of refs (`cond ? a : b`) keeps only what both
-   * prove.
-   */
-  readonly __proves?: (_: Proves) => void
-  /**
-   * The component descriptors the producing query proves absent (its
-   * `without`): what `commands.remove` checks against `Schema.requires`.
-   * Type-level only.
-   */
-  readonly __lacks?: (_: Lacks) => void
-  /**
-   * What a slot of a query's `data` asks of an entity: the components and
-   * relations the query proves, one key each (see {@link ProvenKey}).
-   * Type-level only, and what makes an entity one: an id or a hand-written
-   * object is not.
-   */
-  readonly __entity: { readonly [Key in ProvenKey<Proves | Relates>]: true }
-  /**
-   * The schema-bound entity identity.
-   */
-  readonly id: EntityId<S, Root>
-  readonly __schemaRoot?: Root | undefined
-}
+export type EntityRef<S extends Schema.Any, Root = unknown, Proves = never, Lacks = never, Relates = never> =
+  EntityId<S, Root> & {
+    /**
+     * The component descriptors the query that produced this ref proves (its
+     * required slots and `with`): what `commands.despawn`, `insert`, and
+     * `remove` check. Type-level only. Contravariant on purpose: a ref proving
+     * more is a subtype, so a union of refs (`cond ? a : b`) keeps only what both
+     * prove.
+     */
+    readonly __proves?: (_: Proves) => void
+    /**
+     * The component descriptors the producing query proves absent (its
+     * `without`): what `commands.remove` checks against `Schema.requires`.
+     * Type-level only.
+     */
+    readonly __lacks?: (_: Lacks) => void
+    /**
+     * The components and relations the query proves, one key each (see {@link ProvenKey}).
+     * Type-level only.
+     */
+    readonly __entity: { readonly [Key in ProvenKey<Proves | Relates>]: true }
+  }
 
 /**
  * The parameter of a lookup or command that takes an id (`queries.x.get`,
- * `lookup.related`, `commands.relate`): the id, plus a member no value has,
- * so passing the entity instead names the fix. Commands that check what the
- * entity proves (`insert`, `remove`, `despawn`) take the entity itself.
+ * `lookup.related`, `commands.relate`): an `EntityId` (or `EntityRef` /
+ * `QueryMatch`, both subtypes of `EntityId`).
  */
 export type IdParameter<S extends Schema.Any, Root = unknown> =
-  | EntityId<S, Root>
-  | {
-      readonly kind: "EntityRef"
-      readonly __fixId__: "this takes an entity id, not an entity: pass entity.id"
-      readonly __never__: never
-    }
+  EntityId<S, Root>
 
 /**
- * Anything that identifies one current-runtime entity: an id, or an entity
- * from a query.
+ * Anything that identifies one current-runtime entity: an `EntityId`
+ * (including `EntityRef` / `QueryMatch` from a query), or a `{ id }` row from
+ * `queries.x.rows()`.
  */
 export type HandleTarget<S extends Schema.Any, Root = unknown> =
   | EntityId<S, Root>
@@ -298,4 +286,4 @@ export const isHandle = <
   _root: Root,
   _intent?: Intent
 ): (raw: unknown) => raw is Handle<Root, Intent> =>
-  (raw: unknown): raw is Handle<Root, Intent> => typeof raw === "number" && Number.isInteger(raw) && raw > 0
+  (raw: unknown): raw is Handle<Root, Intent> => typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0 && raw < Number.MAX_SAFE_INTEGER

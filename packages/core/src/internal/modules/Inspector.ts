@@ -98,8 +98,10 @@ export namespace Inspector {
 }
 
 type IsLiveQueryValue<T> =
-  T extends { readonly __entity: Record<string, true> } ? true
-  : T extends { readonly get: (entity: Query.EntityProving<any>) => any } ? true
+  T extends { readonly count: number; readonly entities: Query.ReadonlyColumn<any> } ? true
+  : T extends { readonly id: any; readonly data: Record<string, { readonly get: () => any } | undefined> } ? true
+  : T extends { readonly get: () => any } ? true
+  : T extends { readonly transition: (index: number, move: any) => any } ? true
   : false
 
 type ContainsLiveQuery<T, Depth extends ReadonlyArray<0> = []> =
@@ -115,10 +117,10 @@ type ContainsLiveQuery<T, Depth extends ReadonlyArray<0> = []> =
   : T extends object ? { readonly [K in keyof T]: K extends symbol ? false : ContainsLiveQuery<T[K], [...Depth, 0]> }[keyof T]
   : false
 
-/** Rejects returning live query entities or query data from an inspector: both expire after the read. */
+/** Rejects returning live query batches, matches, or cells from an inspector: they expire after the read. */
 export type CheckedInspectorReturn<Value> =
   true extends ContainsLiveQuery<Value>
-    ? { readonly __fixInspector__: "return plain data (such as entity.id or queries.x.rows()) from Game.Inspector, never live query entities or query data" }
+    ? { readonly __fixInspector__: "return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells" }
     : unknown
 
 /** Low-level constructor used by the schema-bound `Game.Inspector` interface. */

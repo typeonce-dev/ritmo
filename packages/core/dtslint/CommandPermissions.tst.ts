@@ -5,7 +5,7 @@ import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Perms/Position")
 const Enemy = Descriptor.TransientComponent<{}>()("Perms/Enemy")
-const Noise = Descriptor.TransientComponent<number>()("Perms/Noise")
+const Noise = Descriptor.TransientComponent(0)("Perms/Noise")
 const Turned = Descriptor.TransientComponent<{ readonly seconds: number }>()("Perms/Turned")
 const { relation: ChildOf } = Descriptor.Hierarchy("Perms/ChildOf", "Perms/Children")
 const Root = Schema.defineRoot("Perms")
@@ -82,28 +82,35 @@ describe("declared commands", () => {
       commands.insert(id, [Turned, { seconds: 1 }])
       // @ts-expect-error Perms/Noise is not declared in this system's commands: add it to Game.System.inserts(...)
       commands.insert(id, [Turned, { seconds: 1 }], [Noise, 2])
-      for (const entity of queries.positions.each()) {
-        commands.insert(entity, [Turned, { seconds: 1 }])
-        commands.remove(entity, Turned)
-        // @ts-expect-error Perms/Position is not declared in this system's commands: add it to Game.System.removes(...)
-        commands.remove(entity, Position)
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          commands.insert(entity, [Turned, { seconds: 1 }])
+          commands.remove(entity, Turned)
+          // @ts-expect-error Perms/Position is not declared in this system's commands: add it to Game.System.removes(...)
+          commands.remove(entity, Position)
+        }
       }
     })
   })
 
-  it("removes only from a query match or a spawned id, never a raw id", () => {
+  it("removes only from a query entity or a spawned id, never a raw id", () => {
     Game.System("Perms/RemoveTarget", {
       queries: { positions: Positions },
       commands: Game.System.commands(Game.System.spawns(Turned), Game.System.removes(Turned))
     }, ({ queries, commands }) => {
       const spawned = commands.spawn(Game.Command.spawn([Turned, { seconds: 1 }]))
       commands.remove(spawned, Turned)
-      for (const match of queries.positions.each()) {
-        commands.remove(match, Turned)
-        // @ts-expect-error remove needs an entity from a query (pass the entity from each())
-        commands.remove(match.id, Turned)
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          commands.remove(entity, Turned)
+          const raw: Id = entity
+          // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single())
+          commands.remove(raw, Turned)
+        }
       }
-      // @ts-expect-error remove needs an entity from a query (pass the entity from each())
+      // @ts-expect-error remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single())
       commands.remove(id, Turned)
     })
   })
@@ -113,12 +120,18 @@ describe("declared commands", () => {
       queries: { enemies: Enemies, positions: Positions },
       commands: Game.System.commands(Game.System.despawns(Enemy))
     }, ({ queries, commands }) => {
-      for (const entity of queries.enemies.each()) commands.despawn(entity)
-      for (const match of queries.positions.each()) {
-        // @ts-expect-error despawn needs an entity from a query proving Perms/Enemy (declared in despawns)
-        commands.despawn(match)
-        // @ts-expect-error not a raw id: pass the entity from each()
-        commands.despawn(match.id)
+      for (const { count, entities } of queries.enemies.each()) {
+        for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
+      }
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          // @ts-expect-error despawn needs an entity from a query proving Perms/Enemy (declared in despawns)
+          commands.despawn(entity)
+          const raw: Id = entity
+          // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
+          commands.despawn(raw)
+        }
       }
     })
   })
@@ -128,9 +141,11 @@ describe("declared commands", () => {
       queries: { positions: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
       commands: Game.System.commands(Game.System.despawns(Enemy))
     }, ({ queries, commands }) => {
-      for (const match of queries.positions.each()) {
-        // @ts-expect-error despawn needs an entity from a query proving Perms/Enemy (declared in despawns)
-        commands.despawn(match)
+      for (const { count, entities } of queries.positions.each()) {
+        for (let i = 0; i < count; i++) {
+          // @ts-expect-error despawn needs an entity from a query proving Perms/Enemy (declared in despawns)
+          commands.despawn(entities[i]!)
+        }
       }
     })
     const inline = Game.Query({ selection: { position: Game.Query.read(Position) } })
@@ -152,7 +167,7 @@ describe("declared commands", () => {
       // @ts-expect-error despawn needs an entity spawned with Perms/Enemy (declared in despawns)
       commands.despawn(maybe)
       const stored: Id = enemy
-      // @ts-expect-error not a raw id: pass the entity from each()
+      // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
       commands.despawn(stored)
     })
   })
@@ -203,7 +218,7 @@ describe("declared commands", () => {
   })
 
   it("accepts only the game's own components in permissions", () => {
-    const Foreign = Descriptor.TransientComponent<number>()("Perms/Foreign")
+    const Foreign = Descriptor.TransientComponent(0)("Perms/Foreign")
     expect(Game.System.spawns).type.not.toBeCallableWith(Foreign)
     expect(Game.System.spawns).type.toBeCallableWith(Position)
   })

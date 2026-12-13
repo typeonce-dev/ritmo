@@ -7,7 +7,7 @@ import { describe, expect, it } from "tstyche"
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("ImmutableTypes/Position")
 const Kind = Descriptor.TransientComponent<"wall" | "pickup">()("ImmutableTypes/Kind", { immutable: true })
 const Team = Descriptor.ConstructedComponent(Codecs.literal("red", "blue"))("ImmutableTypes/Team", { immutable: true })
-const Cache = Descriptor.TransientComponent<number>()("ImmutableTypes/Cache", { immutable: true })
+const Cache = Descriptor.TransientComponent(0)("ImmutableTypes/Cache", { immutable: true })
 
 const Root = Schema.defineRoot("ImmutableTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Kind, Team, Cache } }), Root)
@@ -44,8 +44,10 @@ describe("immutable components", () => {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind) } }) },
       commands: Game.System.commands(Game.System.inserts(Kind))
     }, ({ queries, commands }) => {
-      for (const entity of queries.kinds.each()) {
-        commands.insert(entity, [Kind, "pickup"])
+      for (const { count, entities } of queries.kinds.each()) {
+        for (let i = 0; i < count; i++) {
+          commands.insert(entities[i]!, [Kind, "pickup"])
+        }
       }
     })
   })

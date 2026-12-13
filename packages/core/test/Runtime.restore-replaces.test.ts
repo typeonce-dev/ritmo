@@ -38,13 +38,17 @@ const DropShields = Game.System("Replaces/DropShields", {
   queries: { shielded: Game.Query({ selection: { shield: Game.Query.read(Shield) } }) },
   commands: Game.System.commands(Game.System.removes(Shield))
 }, ({ queries, commands }) => {
-  for (const entity of queries.shielded.each()) commands.remove(entity, Shield)
+  for (const batch of queries.shielded.each()) {
+    for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Shield)
+  }
 })
 const Despawn = Game.System("Replaces/Despawn", {
   queries: { all: Game.Query({ selection: { hp: Game.Query.read(Hp) } }) },
   commands: Game.System.commands(Game.System.despawns(Hp))
 }, ({ queries, commands }) => {
-  for (const entity of queries.all.each()) commands.despawn(entity)
+  for (const batch of queries.all.each()) {
+    for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
+  }
 })
 const Strike = Game.System("Replaces/Strike", { events: { hit: Game.System.writeEvent(Hit) } }, ({ events }) => {
   events.hit.emit(1)

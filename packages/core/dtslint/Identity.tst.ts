@@ -5,7 +5,7 @@ import { describe, expect, it } from "tstyche"
 
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Identity/Position")
 const Label = Descriptor.TransientComponent<string>()("Identity/Position")
-const Health = Descriptor.TransientComponent<number>()("Identity/Health")
+const Health = Descriptor.TransientComponent(0)("Identity/Health")
 const Score = Descriptor.TransientResource<number>()("Identity/Position")
 
 const Root = Schema.defineRoot("Identity")
@@ -63,11 +63,14 @@ describe("Game.Entity.id", () => {
   it("returns the entity id a handle names, with or without an intent", () => {
     const Healths = Game.Query({ selection: { health: Game.Query.read(Health) } })
     Game.System("Identity/Ids", { queries: { healths: Healths } }, ({ queries }) => {
-      for (const entity of queries.healths.each()) {
-        expect(Game.Entity.id(Game.Entity.handle(entity))).type.toBe<typeof entity.id>()
-        expect(Game.Entity.id(Game.Entity.handle(entity, Health))).type.toBe<typeof entity.id>()
-        // @ts-expect-error is not assignable to parameter of type
-        Other.Entity.id(Game.Entity.handle(entity))
+      for (const { count, entities } of queries.healths.each()) {
+        for (let i = 0; i < count; i++) {
+          const entity = entities[i]!
+          expect(Game.Entity.id(Game.Entity.handle(entity))).type.toBe<Entity.EntityId<typeof Game.schema, typeof Root>>()
+          expect(Game.Entity.id(Game.Entity.handle(entity, Health))).type.toBe<Entity.EntityId<typeof Game.schema, typeof Root>>()
+          // @ts-expect-error is not assignable to parameter of type
+          Other.Entity.id(Game.Entity.handle(entity))
+        }
       }
     })
   })

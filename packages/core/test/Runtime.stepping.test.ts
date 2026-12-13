@@ -17,8 +17,10 @@ const Move = Game.System("Stepping/Move", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.write(Position) } }) },
   events: { ping: Game.System.writeEvent(Ping) }
 }, ({ queries, events }) => {
-  const { data } = queries.movers
-  for (const entity of queries.movers.each()) data.position.update(entity, (position) => ({ x: position.x + 1 }))
+  for (const batch of queries.movers.each()) {
+    const { position } = batch
+    for (let i = 0; i < batch.count; i++) position[i] = { x: position[i]!.x + 1 }
+  }
   events.ping.emit(1)
 })
 const Seen: Array<number> = []

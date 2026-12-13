@@ -73,17 +73,18 @@ const Bodies = Game.Query({ selection: { contact: Game.Query.write(Contact) } })
 // ---cut---
 // @errors: 2741
 Game.System("Brawl/Breaker", { queries: { bodies: Bodies } }, ({ queries }) => {
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) {
-    // Pops the fighter up: it is in the air now, with a speed to fall from
-    data.contact.transition(entity, {
-      from: "ground",
-      to: "air",
-      data: { vy: 2, coyote: 0 }
-    })
+  for (const { count, contact } of queries.bodies.each()) {
+    for (let i = 0; i < count; i++) {
+      // Pops the fighter up: it is in the air now, with a speed to fall from
+      contact.transition(i, {
+        from: "ground",
+        to: "air",
+        data: { vy: 2, coyote: 0 }
+      })
 
-    // Landing needs the platform it lands on
-    data.contact.transition(entity, { from: "air", to: "ground", data: {} })
+      // Landing needs the platform it lands on
+      contact.transition(i, { from: "air", to: "ground", data: {} })
+    }
   }
 })
 ```
@@ -113,18 +114,19 @@ const Bodies = Game.Query({ selection: { contact: Game.Query.write(Contact) } })
 // ---cut---
 // @errors: 2322
 Game.System("Brawl/Fall", { queries: { bodies: Bodies } }, ({ queries }) => {
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) {
-    data.contact.update(entity, {
-      state: "air",
-      data: (air) => ({ ...air, vy: air.vy - 0.6 })
-    })
+  for (const { count, contact } of queries.bodies.each()) {
+    for (let i = 0; i < count; i++) {
+      contact.update(i, {
+        state: "air",
+        data: (air) => ({ ...air, vy: air.vy - 0.6 })
+      })
 
-    // A field of another state is caught, even through a spread
-    data.contact.update(entity, {
-      state: "air",
-      data: (air) => ({ ...air, platform: 1 })
-    })
+      // A field of another state is caught, even through a spread
+      contact.update(i, {
+        state: "air",
+        data: (air) => ({ ...air, platform: 1 })
+      })
+    }
   }
 })
 ```

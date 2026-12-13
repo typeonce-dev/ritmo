@@ -74,7 +74,7 @@ describe("Condition.check", () => {
   it("reads plain queries", () => {
     const enemiesLeft = Game.Condition.check("enemiesLeft", {
       queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }
-    }, ({ queries }) => queries.enemies.each().length > 0)
+    }, ({ queries }) => queries.enemies.count() > 0)
     const Spawn = Game.System("Check/SpawnEnemy", {
       commands: Game.System.commands(Game.System.spawns(Enemy))
     }, ({ commands }) => {
@@ -103,7 +103,7 @@ describe("Condition.check", () => {
       queries: { added: Game.Query({ selection: { enemy: Game.Query.read(Enemy) }, filters: [Game.Query.added(Enemy)] }) }
     }, ({ events, queries }) => {
       seenEvents.push(events.ping.all())
-      seenAdded.push(queries.added.each().length)
+      seenAdded.push(queries.added.count())
     })
     const runtime = makeRuntime()
     // The same check gates four systems; each evaluation must leave the reader untouched.

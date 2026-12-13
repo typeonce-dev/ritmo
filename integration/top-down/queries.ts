@@ -8,41 +8,46 @@ import {
   Wall
 } from "./schema.ts"
 
+export const PlanVelocityQuery = Game.Query({
+  selection: { velocity: Game.Query.write(Velocity) },
+  with: [Position, Collider, Player]
+})
+
 export const PlayerMovementQuery = Game.Query({
   selection: {
     position: Game.Query.write(Position),
-    velocity: Game.Query.write(Velocity),
-    collider: Game.Query.read(Collider),
-    player: Game.Query.read(Player)
-  }
+    velocity: Game.Query.read(Velocity),
+    collider: Game.Query.read(Collider)
+  },
+  with: [Player]
 })
 
 export const PlayerVelocityQuery = Game.Query({
   selection: {
-    velocity: Game.Query.read(Velocity),
-    player: Game.Query.read(Player)
-  }
+    velocity: Game.Query.read(Velocity)
+  },
+  with: [Player]
 })
 
 export const PlayerPositionQuery = Game.Query({
   selection: {
-    position: Game.Query.read(Position),
-    player: Game.Query.read(Player)
-  }
+    position: Game.Query.read(Position)
+  },
+  with: [Player]
 })
 
 export const WallCollisionQuery = Game.Query({
   selection: {
     position: Game.Query.read(Position),
-    collider: Game.Query.read(Collider),
-    wall: Game.Query.read(Wall)
-  }
+    collider: Game.Query.read(Collider)
+  },
+  with: [Wall]
 })
 
 export const CollectableQuery = Game.Query({
   selection: {
     position: Game.Query.read(Position),
-    collider: Game.Query.read(Collider),
     collectable: Game.Query.read(Collectable)
-  }
+  },
+  with: [Collider]
 })

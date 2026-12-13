@@ -122,8 +122,9 @@ describe("@typeonce/ritmo-pixi", () => {
     const Wreck = Game.System("PixiRemade/Wreck", {
       queries: { bodies: Game.Query({ selection: { body: Game.Query.write(Body) } }) }
     }, ({ queries }) => {
-      const { data } = queries.bodies
-      for (const entity of queries.bodies.each()) if (data.body.get(entity).kind === "tank") data.body.set(entity, { kind: "wreck" })
+      for (const { count, body } of queries.bodies.each()) {
+        for (let i = 0; i < count; i++) if (body[i]!.kind === "tank") body[i] = { kind: "wreck" }
+      }
     })
 
     const layer = new Container()

@@ -2,11 +2,32 @@
  * Implementation of the public `System` module. `src/System.ts` re-exports
  * its types, and only the values that have no `Game.*` twin.
  */
-import type { Descriptor } from "../../Descriptor.ts"
+import type { Descriptor, StateName, StateValueOf } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import * as Machine from "./Machine.ts"
 import type * as Relation from "./Relation.ts"
-import type { Query, QueryData, QueryEntity, QueryRow } from "./Query.ts"
+import type {
+  ConstructedRegularWriteSlotName,
+  ConstructedWriteError,
+  ConstructedWriteRaw,
+  ConstructedWriteSlotName,
+  EntityStateMismatchError,
+  EntityStateSlotStates,
+  EntityStateSlotTransitions,
+  EntityStateWriteSlotName,
+  ExactUpdate,
+  Query,
+  QueryBatch,
+  QueryEntity,
+  QueryMatch,
+  QueryRow,
+  QueryValues,
+  RegularWriteSlotName,
+  WriteSlotDescriptorName,
+  WriteSlotInput,
+  WriteSlotName,
+  WriteSlotValue
+} from "./Query.ts"
 import type { ConstructedWriteCell, ReadCell, ReadonlyValue, StateExactFields, StateMoveData, StateTargets, StateUpdateResult, WriteCell } from "./Query.ts"
 import * as Requirement from "../../Requirement.ts"
 import type * as Result from "../../Result.ts"
@@ -50,13 +71,12 @@ import type { CommandAccess, CommandsApi, NotDeclared } from "./Command.ts"
  *   }
  * }, ({ queries, resources }) => {
  *   const dt = resources.dt.get()
- *   const { data } = queries.moving
- *   for (const entity of queries.moving.each()) {
- *     const velocity = data.velocity.get(entity)
- *     data.position.update(entity, (position) => ({
- *       x: position.x + velocity.x * dt,
- *       y: position.y + velocity.y * dt
- *     }))
+ *   for (const { count, position, velocity } of queries.moving.each()) {
+ *     for (let i = 0; i < count; i++) {
+ *       const p = position[i]!
+ *       const v = velocity[i]!
+ *       position[i] = { x: p.x + v.x * dt, y: p.y + v.y * dt }
+ *     }
  *   }
  * })
  * ```
@@ -935,82 +955,135 @@ export type QueryHandle<S extends Schema.Any, Q extends Query.Any> =
   & (Q["filters"] extends readonly [] ? QueryLookups<S, Q> : FilteredQueryLookups)
 
 /**
- * What every query handle has: iteration over its current entities, and their
- * data. Type a game helper that takes a query with this, from the game's
- * schema and the query constant (`QueryIteration<GameSchema, typeof Walls>`),
- * and pass it `queries.walls`.
+ * What every query handle has: contiguous columnar batch iteration (`each()`),
+ * total match count (`count()`), optional single match (`singleOptional()`),
+ * and detached plain rows (`rows()`).
  */
 export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   /**
-   * Returns the query's entities, in spawn order (ascending entity id), so
-   * iteration is the same on every run and platform, with its `added` /
-   * `changed` filters applied. Read and write them through {@link data}; pass
-   * one to `commands` to act on it.
+   * Returns the query's matching entities as contiguous columnar batches, in
+   * strictly ascending entity id order, with any `added` / `changed` filters
+   * applied.
+   *
+   * Iterate `for (let i = 0; i < count; i++)` over each batch: `entities[i]`
+   * is the entity's proven id, and each selected component exposes its
+   * contiguous column (or Structure-of-Arrays field columns for struct
+   * components). Valid only during the run that handed it out.
    *
    * @example
    * ```ts
+   * const Position = Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Move/Position")
+   * const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("Move/Velocity")
+   * const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity } }), Schema.defineRoot("Move"))
+   * // ---cut---
    * const Movers = Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } })
    *
-   * Game.System("Game/Move", { queries: { movers: Movers } }, ({ queries }) => {
-   *   const { data } = queries.movers
-   *   for (const entity of queries.movers.each()) {
-   *     const position = data.position.get(entity)
-   *     const velocity = data.velocity.get(entity)
-   *     data.position.set(entity, { x: position.x + velocity.x, y: position.y + velocity.y })
+   * Game.System("Move/Step", { queries: { movers: Movers } }, ({ queries }) => {
+   *   for (const { count, position, velocity } of queries.movers.each()) {
+   *     const { x: px, y: py } = position
+   *     const { x: vx, y: vy } = velocity
+   *     for (let i = 0; i < count; i++) {
+   *       px[i]! += vx[i]!
+   *       py[i]! += vy[i]!
+   *     }
    *   }
    * })
    * ```
    */
-  each(): ReadonlyArray<QueryEntity<S, Q>>
+  each(): ReadonlyArray<QueryBatch<S, Q>>
+  /** Total number of entities currently matching this query. */
+  count(): number
   /**
-   * The query's slots, one per entry of its `selection`, each taking an entity:
-   * `data.position.get(entity)`. A read slot has no `set`. Valid during this
-   * run (see {@link QueryData}).
+   * Reads one selected slot of an entity resolved by `get(id)`, `single()`,
+   * `singleOptional()`, `children(...)`, or `descendants(...)`.
+   *
+   * Zero-allocation single-entity read. Inside `each()`, read the batch's
+   * columns directly instead.
    */
-  readonly data: QueryData<Q>
+  read<const K extends keyof Q["selection"] & string>(
+    entity: QueryMatch<S, Q>,
+    slot: K
+  ): QueryValues<Q>[K]
   /**
-   * Returns the one entity when zero or one satisfies the query.
+   * Replaces a writable slot on one resolved match (`get(id)`, `single()`,
+   * `singleOptional()`, `children(...)`, or `descendants(...)`).
    *
-   * Use this when absence is acceptable but multiplicity is still a bug. Zero
-   * entities return `ok: true` with `value: undefined`; several remain an
-   * explicit `MultipleEntities` failure.
-   *
-   * @example
-   * ```ts
-   * Game.System("Game/Respawn", {
-   *   queries: { player: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Player] }) }
-   * }, ({ queries }) => {
-   *   const player = queries.player.singleOptional()
-   *   if (!player.ok || !player.value) {
-   *     return
-   *   }
-   *
-   *   queries.player.data.position.set(player.value, { x: 0, y: 0 })
-   * })
-   * ```
+   * Rejects `Descriptor.EntityState` components that declare `transitions`
+   * (use `transition(...)` or `setRaw(...)`).
    */
-  singleOptional(): Result.Result<QueryEntity<S, Q> | undefined, Query.MultipleEntitiesError>
+  write<const K extends WriteSlotName<Q>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    value: WriteSlotInput<Q, K>
+  ): void
   /**
-   * Reads every entity of the query into plain values, in the order of
-   * {@link each}: each row's `id` and `values`, one field per slot of the
-   * `selection` (`undefined` for an optional slot whose entity lacks the
-   * component). See {@link QueryRow}.
-   *
-   * Use it to hand the world to code that runs after the system: a view or
-   * UI layer, an inspector's result, a memoized helper, a test's assertion.
-   * It reads every slot of every entity and makes an object per row, so a
-   * system that acts on entities reads {@link data} instead.
-   *
-   * @example
-   * ```ts
-   * const Enemies = Game.Query({ selection: { position: Game.Query.read(Position), health: Game.Query.read(Health) }, with: [Enemy] })
-   *
-   * const EnemyView = Game.Inspector("Game/EnemyView", { queries: { enemies: Enemies } }, ({ queries }) =>
-   *   queries.enemies.rows())
-   *
-   * // On the host, after a tick: plain values, safe to keep.
-   * for (const { id, values } of runtime.inspect(EnemyView)) console.log(id, values.position.x, values.health)
-   * ```
+   * Updates a writable slot on one resolved match from its current value.
+   * Rejects callbacks returning fields the value does not have (`ExactUpdate`).
+   */
+  update<const K extends RegularWriteSlotName<Q>, const Next extends ReadonlyValue<WriteSlotValue<Q, K>>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<WriteSlotValue<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
+  ): void
+  /**
+   * Updates the fields of the current state on a writable `EntityState` slot
+   * without leaving that state; returns `EntityStateMismatch` if the entity is
+   * in a different state.
+   */
+  update<
+    const K extends EntityStateWriteSlotName<Q>,
+    const State extends keyof EntityStateSlotStates<Q, K> & string,
+    const Next extends StateUpdateResult<EntityStateSlotStates<Q, K>, State>
+  >(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    change: {
+      readonly state: State
+      readonly data: (current: ReadonlyValue<StateValueOf<EntityStateSlotStates<Q, K>, State>>) => Next
+    } & StateExactFields<EntityStateSlotStates<Q, K>, State, Next, "transition">
+  ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
+  /**
+   * Moves a writable `EntityState` slot from `move.from` to `move.to` along its
+   * declared transition graph, returning `EntityStateMismatch` if the entity is
+   * in another state.
+   */
+  transition<
+    const K extends EntityStateWriteSlotName<Q>,
+    const From extends keyof EntityStateSlotStates<Q, K> & keyof EntityStateSlotTransitions<Q, K> & string,
+    const To extends StateTargets<EntityStateSlotTransitions<Q, K>, From> & keyof EntityStateSlotStates<Q, K> & string
+  >(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    move: { readonly from: From; readonly to: To } & StateMoveData<EntityStateSlotStates<Q, K>, To>
+  ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
+  /**
+   * Validates raw input for a writable constructed component slot on one
+   * matching entity and writes it only on success.
+   */
+  setRaw<const K extends ConstructedWriteSlotName<Q>>(
+    entity: QueryEntity<S, Q>,
+    slot: K,
+    raw: ConstructedWriteRaw<Q, K>
+  ): Result.Result<void, ConstructedWriteError<Q, K>>
+  /**
+   * Derives raw input for a writable constructed component slot from its
+   * current value on one resolved match, validates it, and writes only on success.
+   */
+  updateRaw<const K extends ConstructedRegularWriteSlotName<Q>, const Next extends ConstructedWriteRaw<Q, K>>(
+    entity: QueryMatch<S, Q>,
+    slot: K,
+    f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<ConstructedWriteRaw<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
+  ): Result.Result<void, ConstructedWriteError<Q, K>>
+  /**
+   * Returns the one match when zero or one entity satisfies the query.
+   * Zero entities return `ok: true` with `value: undefined`; several remain
+   * an explicit `MultipleEntities` failure.
+   */
+  singleOptional(): Result.Result<QueryMatch<S, Q> | undefined, Query.MultipleEntitiesError>
+  /**
+   * Reads every entity of the query into detached plain `{ id, values }` rows,
+   * in the order of {@link each}. Use it for views, inspector outputs, or
+   * tests that keep values past the run.
    */
   rows(): ReadonlyArray<QueryRow<S, Q>>
 }
@@ -1039,43 +1112,33 @@ export type LookupTarget<Q extends Query.Any, Target> =
 /** Lookups of one entity or one hierarchy through a query without `added` / `changed` filters. */
 export interface QueryLookups<S extends Schema.Any, Q extends Query.Any> {
   /**
-   * Retrieves one entity when it satisfies the query: by the id of an entity
-   * this run sees, or by a durable handle stored in an event, resource, or
-   * component (`Game.Entity.handle(...)`).
-   *
-   * A handle is storage-safe, not proof of liveness, so a stale or mismatched
-   * one is an explicit typed failure. A handle made with an intent component
-   * (`Game.Entity.handle(id, Player)`) needs a query that proves it (selects
-   * or requires it). Every read and write of an entity goes through a query
-   * the system declares, so its access is visible in the spec: there is no
-   * lookup that takes a query at call time.
+   * Retrieves one match when the entity satisfies the query: by entity id or
+   * durable handle (`Game.Entity.handle(...)`).
    */
   get<const Target extends Entity.IdParameter<S, Query.Root<Q>> | Entity.Handle<Query.Root<Q>, any>>(
     target: LookupTarget<Q, Target>
-  ): Result.Result<QueryEntity<S, Q>, Query.LookupError>
+  ): Result.Result<QueryMatch<S, Q>, Query.LookupError>
   /**
    * The direct children of one hierarchy parent that match this query, in the
-   * stored child order. Children that do not match are skipped; a missing
-   * parent is a `MissingEntity` failure.
+   * stored child order.
    */
   children<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
     entityId: Entity.IdParameter<S, Query.Root<Q>>,
     relation: R
-  ): Result.Result<ReadonlyArray<QueryEntity<S, Q>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<QueryMatch<S, Q>>, Relation.Relation.MissingEntityError>
   /**
    * The hierarchy descendants of one entity that match this query, in
-   * `options.order` (depth-first by default). Descendants that do not match
-   * are skipped. `lookup.descendants` returns every descendant's id instead.
+   * `options.order` (depth-first by default).
    */
   descendants<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
     entityId: Entity.IdParameter<S, Query.Root<Q>>,
     relation: R,
     options?: { readonly order?: "breadth" | "depth" }
-  ): Result.Result<ReadonlyArray<QueryEntity<S, Q>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<QueryMatch<S, Q>>, Relation.Relation.MissingEntityError>
   /**
-   * Returns the one entity when exactly one satisfies the query.
+   * Returns the one match when exactly one entity satisfies the query.
    */
-  single(): Result.Result<QueryEntity<S, Q>, Query.SingleError>
+  single(): Result.Result<QueryMatch<S, Q>, Query.SingleError>
 }
 
 /**
@@ -1525,6 +1588,11 @@ export interface SystemFailure<
   readonly error: Error
 }
 
+/** A system with spawn permission ran out of exact entity identifiers. */
+export interface EntityIdExhausted {
+  readonly _tag: "EntityIdExhausted"
+}
+
 /** Extracts the normalized failure carried by one system definition. */
 export type FailureOf<Value> =
   Value extends SystemDefinition<any, infer Error, any, infer Name, any>
@@ -1613,6 +1681,13 @@ export type SystemReturnFix = "a system returns nothing or Result.failure(...), 
 /** The failure type of a system body that returns `R`: the union of the errors of every `Result.failure(...)` it returns. */
 export type BodyFailure<R> = R extends Result.Failure<infer E> ? E : never
 
+/** The failures carried by a declaration, including its command permissions. */
+export type DeclaredFailure<Access, R> = BodyFailure<R> | (
+  Access extends { readonly commands: CommandAccess<infer Spawns, any, any, any, any, any> }
+    ? [Spawns] extends [never] ? never : EntityIdExhausted
+    : never
+)
+
 /**
  * The body `Game.System(...)` takes: a {@link SystemRun} whose whole return
  * type `R` is inferred, so a body returning failures of different shapes
@@ -1694,7 +1769,7 @@ export function System<
     readonly [Key in Exclude<keyof Access, keyof SystemAccessInput | "schema">]: UnknownCategory<Key>
   },
   run: SystemBody<SystemSpec<Access["schema"], Access, Root>, R>
-): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, BodyFailure<R>, Root, Name, SystemAccessNeeds<Access>>
+): SystemDefinition<SystemSpec<Access["schema"], Access, Root>, DeclaredFailure<Access, R>, Root, Name, SystemAccessNeeds<Access>>
 
 export function System(
   name: string,

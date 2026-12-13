@@ -28,15 +28,16 @@ describe("immutable components", () => {
     const Watch = Game.System("Immutable/Watch", {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind) }, filters: [Game.Query.changed(Kind)] }) }
     }, ({ queries }) => {
-      seen.push(queries.kinds.each().map((entity) => queries.kinds.data.kind.get(entity)))
+      seen.push(queries.kinds.rows().map((row) => row.values.kind))
     })
     const Upgrade = Game.System("Immutable/Upgrade", {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind), position: Game.Query.read(Position) } }) },
       commands: Game.System.commands(Game.System.inserts(Kind))
     }, ({ queries, commands }) => {
-      const { data } = queries.kinds
-      for (const entity of queries.kinds.each()) {
-        if (data.position.get(entity).x === 1) commands.insert(entity.id, [Kind, "pickup"])
+      for (const { count, entities, position } of queries.kinds.each()) {
+        for (let i = 0; i < count; i++) {
+          if (position[i]!.x === 1) commands.insert(entities[i]!, [Kind, "pickup"])
+        }
       }
     })
     const runtime = makeRuntime()

@@ -21,13 +21,23 @@ const makeRuntime = () => Game.Runtime.make({
 
 const Names = Game.Inspector("ScopeTriggers/Names", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }
-}, ({ queries }) => queries.named.each().map((entity) => queries.named.data.name.get(entity)).sort())
+}, ({ queries }) => {
+  const out: Array<string> = []
+  for (const batch of queries.named.each()) {
+    for (let i = 0; i < batch.count; i++) out.push(batch.name[i]!)
+  }
+  return out.sort()
+})
 
 const seenOnExit: Array<Array<string>> = []
 const ObserveOnExit = Game.System("ScopeTriggers/ObserveOnExit", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }
 }, ({ queries }) => {
-  seenOnExit.push(queries.named.each().map((entity) => queries.named.data.name.get(entity)).sort())
+  const out: Array<string> = []
+  for (const batch of queries.named.each()) {
+    for (let i = 0; i < batch.count; i++) out.push(batch.name[i]!)
+  }
+  seenOnExit.push(out.sort())
 })
 
 const SpawnRun = Game.System("ScopeTriggers/SpawnRun", { commands: Game.System.commands(Game.System.spawns(Player)) }, ({ commands }) => {

@@ -37,7 +37,7 @@ const readWorld = (runtime: ReturnType<typeof makeRuntime>) => {
     resources: { score: Game.System.readResource(Score) },
     machines: { flow: Game.System.machine(Flow) }
   }, ({ queries, resources, machines }) => ({
-    names: queries.named.each().map((entity) => [entity.id, queries.named.data.name.get(entity)] as const),
+    names: queries.named.rows().map((row) => [row.id, row.values.name] as const),
     score: resources.score.get(),
     flow: machines.flow.get()
   }))
@@ -104,10 +104,10 @@ describe("Runtime snapshots", () => {
       }
     }, ({ queries }) => {
       const matches = queries.named.children(parent, ChildOf)
-      children = matches.ok ? matches.value.map((entity) => queries.named.data.name.get(entity)) : []
-      const handle = queries.targets.data.target.get(queries.targets.each()[0]!).handle
+      children = matches.ok ? matches.value.map((entity) => queries.named.read(entity, "name")) : []
+      const handle = queries.targets.each()[0]!.target[0]!.handle
       const match = queries.named.get(handle)
-      resolved = match.ok ? queries.named.data.name.get(match.value) : "missing"
+      resolved = match.ok ? queries.named.read(match.value, "name") : "missing"
     })
     target.tick(Game.Schedule(Check))
 
@@ -150,7 +150,7 @@ describe("Runtime snapshots", () => {
     const save = JSON.parse(JSON.stringify(worldOf(source.snapshot())))
     const target = makeRuntime(0)
     expect(target.restore(save).ok).toBe(true)
-    const Count = Game.Inspector("Snapshot/CountCrowd", { queries: { named: Named } }, ({ queries }) => queries.named.each().length)
+    const Count = Game.Inspector("Snapshot/CountCrowd", { queries: { named: Named } }, ({ queries }) => queries.named.count())
     expect(target.inspect(Count)).toBe(count)
     expect(worldOf(target.snapshot()).nextEntity).toBe(save.nextEntity)
   }, 30_000)
@@ -196,7 +196,7 @@ describe("Runtime snapshots", () => {
       queries: { added: Game.Query({ selection: { name: Game.Query.read(Name) }, filters: [Game.Query.added(Name)] }) },
       despawned: { entities: Game.System.readDespawned() }
     }, ({ queries, despawned }) => {
-      seen.push({ added: queries.added.each().length, despawned: despawned.entities.all().length, lagged: despawned.entities.lagged() })
+      seen.push({ added: queries.added.count(), despawned: despawned.entities.all().length, lagged: despawned.entities.lagged() })
     })
     runtime.tick(Game.Schedule(Observe))
     runtime.restore(worldOf(runtime.snapshot()))
@@ -223,7 +223,7 @@ describe("Runtime snapshots", () => {
       queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) },
       resources: { frame: Game.System.readResource(Frame), score: Game.System.readResource(Score) }
     }, ({ queries, resources }) => ({
-      sprites: queries.sprites.each().length,
+      sprites: queries.sprites.count(),
       frame: resources.frame.get(),
       score: resources.score.get()
     }))

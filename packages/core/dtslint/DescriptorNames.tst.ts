@@ -13,14 +13,15 @@ const Flow = Game.StateMachine("Names/Flow", { Menu: {}, Playing: {} })
 
 describe("a descriptor name typed string", () => {
   it("makes no descriptor from any constructor", () => {
-    expect(Descriptor.TransientComponent<number>()(wide)).type.toBe<Rejected>()
+    expect(Descriptor.TransientComponent(0)(wide)).type.toBe<Rejected>()
+    expect(Descriptor.TransientComponent({ x: 0 })(wide)).type.toBe<Rejected>()
+    expect(Descriptor.TransientComponent<string>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.ConstructedComponent(Codecs.safeVector)(wide)).type.toBe<Rejected>()
-    expect(Descriptor.TransientComponent<number>()(wide)).type.toBe<Rejected>()
+    expect(Descriptor.ConstructedComponent({ x: Codecs.number })(wide)).type.toBe<Rejected>()
     expect(Descriptor.Tag(wide)).type.toBe<Rejected>()
     expect(Descriptor.EntityState(wide, { Idle: {} })).type.toBe<Rejected>()
     expect(Descriptor.TransientResource<number>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.ConstructedResource(Codecs.safeVector)(wide)).type.toBe<Rejected>()
-    expect(Descriptor.TransientResource<number>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.Event<number>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.Service<number>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.Hierarchy(wide, "Names/Children")).type.toBe<Rejected>()
@@ -32,9 +33,9 @@ describe("a descriptor name typed string", () => {
   })
 
   it("names the fix where the value is used", () => {
-    const mk = (name: string) => Descriptor.TransientComponent<number>()(name)
+    const mk = (name: string) => Descriptor.TransientComponent(0)(name)
     const One = mk("Names/One")
-    const Two = Descriptor.TransientComponent<number>()("Names/Two")
+    const Two = Descriptor.TransientComponent(0)("Names/Two")
     // @ts-expect-error a descriptor's name is a literal type: pass the name as a literal or `as const`, or make the helper generic over it
     Schema.fragment({ components: { One } })
     Schema.fragment({ components: { Two } })
@@ -45,7 +46,7 @@ describe("a descriptor name typed string", () => {
 })
 
 describe("a descriptor name from a generic helper", () => {
-  const component = <const Name extends string>(name: Name) => Descriptor.TransientComponent<number>()(name)
+  const component = <const Name extends string>(name: Name) => Descriptor.TransientComponent(0)(name)
   const resource = <const Name extends string>(name: Name) => Descriptor.ConstructedResource(Codecs.safeVector)(name)
 
   it("keeps each literal name, so two descriptors differ", () => {

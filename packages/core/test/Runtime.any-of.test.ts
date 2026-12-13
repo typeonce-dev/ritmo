@@ -18,7 +18,7 @@ const Redraw = Game.Query({
 const observer = () => {
   const runs: Array<Array<number>> = []
   const system = Game.System("AnyOf/Observer", { queries: { redraw: Redraw } }, ({ queries }) => {
-    runs.push(queries.redraw.each().map((entity) => queries.redraw.data.position.get(entity).x))
+    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
   })
   return { system, runs }
 }
@@ -37,11 +37,13 @@ const touch = (name: string, pick: (x: number) => boolean, slot: "position" | "s
       all: Game.Query({ selection: { position: Game.Query.write(Position), sprite: Game.Query.write(Sprite) } })
     }
   }, ({ queries }) => {
-    const { data } = queries.all
-    for (const entity of queries.all.each()) {
-      if (!pick(data.position.get(entity).x)) continue
-      if (slot === "position") data.position.update(entity, (position) => ({ x: position.x }))
-      else data.sprite.set(entity, "hit")
+    for (const { count, position, sprite } of queries.all.each()) {
+      for (let i = 0; i < count; i++) {
+        const pos = position[i]!
+        if (!pick(pos.x)) continue
+        if (slot === "position") position[i] = { x: pos.x }
+        else sprite[i] = "hit"
+      }
     }
   })
 
@@ -71,15 +73,16 @@ describe("Game.Query.anyOf", () => {
         })
       }
     }, ({ queries }) => {
-      seen.push(queries.tiles.each().map((entity) => queries.tiles.data.position.get(entity).x))
+      seen.push(queries.tiles.rows().map((row) => row.values.position.x))
     })
     const Pave = Game.System("AnyOf/Pave", {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
       commands: Game.System.commands(Game.System.inserts(Paved))
     }, ({ queries, commands }) => {
-      const { data } = queries.all
-      for (const entity of queries.all.each()) {
-        if (data.position.get(entity).x === 1) commands.insert(entity.id, [Paved, {}])
+      for (const { count, entities, position } of queries.all.each()) {
+        for (let i = 0; i < count; i++) {
+          if (position[i]!.x === 1) commands.insert(entities[i]!, [Paved, {}])
+        }
       }
     })
     const runtime = makeRuntime()
@@ -101,4 +104,33 @@ describe("Game.Query.anyOf", () => {
     expect(query?.anyOf).toEqual([{ added: [], changed: ["AnyOf/Position", "AnyOf/Sprite"] }])
     expect(query?.changed).toEqual([])
   })
+})
+
+it("shares exact anyOf intervals without sharing reader progress or branch history", () => {
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 }).value
+  const fast = observer()
+  const runs: number[][] = []
+  const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
+    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
+  })
+  const paused = { system: other, runs }
+  const frame = Game.Schedule(fast.system, paused.system)
+  expect(runtime.tick(Game.Schedule(spawn(40), Game.Schedule.applyDeferred())).ok).toBe(true)
+  expect(runtime.tick(frame).ok).toBe(true)
+  const first = touch("AnyOf/First", (x) => x === 3, "position")
+  const second = touch("AnyOf/Second", (x) => x === 37, "sprite")
+  expect(runtime.tick(Game.Schedule(first, fast.system)).ok).toBe(true)
+  expect(runtime.tick(Game.Schedule(fast.system)).ok).toBe(true)
+  expect(runtime.tick(Game.Schedule(second, fast.system, paused.system)).ok).toBe(true)
+  expect(fast.runs.slice(1)).toEqual([[3], [], [37]])
+  expect(paused.runs[1]).toEqual([3, 37])
+
+  const point = runtime.checkpoint(frame)
+  for (const x of [7, 11, 7]) {
+    expect(runtime.rewind(point).ok).toBe(true)
+    const update = touch("AnyOf/Branch", (index) => index === x, "position")
+    expect(runtime.tick(Game.Schedule(update, fast.system, paused.system)).ok).toBe(true)
+    expect(fast.runs.at(-1)).toEqual([x])
+    expect(paused.runs.at(-1)).toEqual([x])
+  }
 })

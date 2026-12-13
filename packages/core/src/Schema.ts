@@ -794,7 +794,7 @@ export namespace Schema {
         const WithRelated extends ReadonlyArray<RelationDescriptor<S>> = [],
         const WithoutRelated extends ReadonlyArray<RelationDescriptor<S>> = []
       >(spec: {
-        readonly selection: Selection
+        readonly selection: Selection & QueryModule.CheckedSelection<Selection>
         readonly with?: With
         readonly without?: Without & QueryModule.ExclusionsPossible<Selection, With, Without, Filters>
         readonly filters?: Filters
@@ -1004,7 +1004,7 @@ export namespace Schema {
         name: Name,
         spec: System.ExactAccess<Access>,
         run: System.SystemBody<System.SystemSpec<S, Access, Root>, R>
-      ): BoundSystem<S, Root, System.SystemSpec<S, Access, Root>, System.BodyFailure<R>, Name, System.SystemAccessNeeds<Access>>
+      ): BoundSystem<S, Root, System.SystemSpec<S, Access, Root>, System.DeclaredFailure<Access, R>, Name, System.SystemAccessNeeds<Access>>
       /** A read-only resource slot (`resources`). Use `changedResource` to skip work when it did not change. */
       readResource: <D extends ResourceDescriptor<S>>(descriptor: D) => System.ResourceRead<D>
       /** A writable resource slot (`resources`); writes roll back when the system fails. */

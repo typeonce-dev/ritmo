@@ -155,9 +155,8 @@ describe("Schema", () => {
       ({ queries, resources }) =>
         {
           resources.time.get()
-          const { data } = queries.moving
-          for (const entity of queries.moving.each()) {
-            data.position.get(entity)
+          for (const { count, position } of queries.moving.each()) {
+            for (let i = 0; i < count; i++) void position[i]
           }
         }
     )
@@ -199,16 +198,16 @@ describe("Schema", () => {
       },
       ({ queries }) =>
         {
-          const { data } = queries.moving
-          for (const entity of queries.moving.each()) {
-            expect(data.velocity).type.toBe<QueryTypes.OptionalSlot<{ dx: number; dy: number }>>()
+          for (const { count, velocity } of queries.moving.each()) {
+            expect(velocity).type.toBe<QueryTypes.ReadonlyColumn<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>> | undefined>()
 
-            // @ts-expect-error Object is possibly 'undefined'
-            data.velocity.get(entity).dx
+            // @ts-expect-error 'velocity' is possibly 'undefined'
+            velocity[0]
 
-            const velocity = data.velocity.get(entity)
             if (velocity !== undefined) {
-              expect(velocity).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
+              for (let i = 0; i < count; i++) {
+                expect(velocity[i]!).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
+              }
             }
           }
         }
@@ -247,7 +246,7 @@ describe("Schema", () => {
         {
           const result = queries.moving.singleOptional()
           expect(result).type.toBe<Result.Result<
-            QueryTypes.QueryEntity<typeof schema, typeof MovingQuery> | undefined,
+            QueryTypes.QueryMatch<typeof schema, typeof MovingQuery> | undefined,
             QueryTypes.Query.MultipleEntitiesError
           >>()
 
@@ -255,9 +254,9 @@ describe("Schema", () => {
             return
           }
 
-          expect(queries.moving.data.position.get(result.value)).type.toBe<QueryTypes.ReadonlyValue<{ x: number; y: number }>>()
-          queries.moving.data.position.set(result.value, { x: 0, y: 0 })
-          expect(queries.moving.data.velocity.get(result.value)).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
+          expect(queries.moving.read(result.value, "position")).type.toBe<QueryTypes.ReadonlyValue<{ x: number; y: number }>>()
+          queries.moving.write(result.value, "position", { x: 0, y: 0 })
+          expect(queries.moving.read(result.value, "velocity")).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
         }
     )
 
@@ -336,9 +335,13 @@ describe("Schema", () => {
       },
       ({ queries, removed, despawned }) =>
         {
-          for (const entity of queries.moved.each()) {
-            expect(queries.moved.data.velocity).type.toBe<QueryTypes.OptionalSlot<{ dx: number; dy: number }>>()
-            expect(queries.moved.data.velocity.get(entity)).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }> | undefined>()
+          for (const { count, velocity } of queries.moved.each()) {
+            expect(velocity).type.toBe<QueryTypes.ReadonlyColumn<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>> | undefined>()
+            if (velocity !== undefined) {
+              for (let i = 0; i < count; i++) {
+                expect(velocity[i]!).type.toBe<QueryTypes.ReadonlyValue<{ dx: number; dy: number }>>()
+              }
+            }
           }
 
           expect(removed.positions.all()).type.toBe<ReadonlyArray<EntityId<typeof schema, typeof Root>>>()
@@ -509,11 +512,11 @@ describe("Schema", () => {
             typeof Root
           >>>()
           expect(queries.nodes.children(entityId, ChildOf)).type.toBeAssignableTo<Result.Result<
-            ReadonlyArray<QueryTypes.QueryEntity<typeof schema, typeof query>>,
+            ReadonlyArray<QueryTypes.QueryMatch<typeof schema, typeof query>>,
             Relation.Relation.MissingEntityError
           >>()
           expect(queries.nodes.descendants(entityId, ChildOf, { order: "breadth" })).type.toBeAssignableTo<Result.Result<
-            ReadonlyArray<QueryTypes.QueryEntity<typeof schema, typeof query>>,
+            ReadonlyArray<QueryTypes.QueryMatch<typeof schema, typeof query>>,
             Relation.Relation.MissingEntityError
           >>()
 
@@ -572,57 +575,56 @@ describe("Schema", () => {
       },
       ({ queries }) =>
         {
-          const { data } = queries.player
-          for (const entity of queries.player.each()) {
-            data.position.get(entity)
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-            data.velocity.get(entity)
+          for (const batch of queries.player.each()) {
+            void batch.position[0]
+            // @ts-expect-error Property 'velocity' does not exist on type
+            void batch.velocity
           }
 
           const single = queries.player.single()
           if (single.ok) {
-            queries.player.data.position.get(single.value)
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-            queries.player.data.velocity.get(single.value)
+            queries.player.read(single.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(single.value, "velocity")
           }
 
           const singleOptional = queries.player.singleOptional()
           if (singleOptional.ok && singleOptional.value) {
-            queries.player.data.position.get(singleOptional.value)
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-            queries.player.data.velocity.get(singleOptional.value)
+            queries.player.read(singleOptional.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(singleOptional.value, "velocity")
 
-            const handle = Game.Entity.handle(singleOptional.value.id, Position)
+            const handle = Game.Entity.handle(singleOptional.value, Position)
             const fromHandle = queries.player.get(handle)
             if (fromHandle.ok) {
-              queries.player.data.position.get(fromHandle.value)
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-              queries.player.data.velocity.get(fromHandle.value)
+              queries.player.read(fromHandle.value, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(fromHandle.value, "velocity")
             }
           }
 
           const direct = queries.player.get(entityId)
           if (direct.ok) {
-            queries.player.data.position.get(direct.value)
-            // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-            queries.player.data.velocity.get(direct.value)
+            queries.player.read(direct.value, "position")
+            // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+            queries.player.read(direct.value, "velocity")
           }
 
           const children = queries.player.children(entityId, ChildOf)
           if (children.ok) {
             for (const child of children.value) {
-              queries.player.data.position.get(child)
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-              queries.player.data.velocity.get(child)
+              queries.player.read(child, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(child, "velocity")
             }
           }
 
           const descendants = queries.player.descendants(entityId, ChildOf, { order: "depth" })
           if (descendants.ok) {
             for (const descendant of descendants.value) {
-              queries.player.data.position.get(descendant)
-              // @ts-expect-error Property 'velocity' does not exist on type 'QueryData<QuerySpec<{ readonly position
-              queries.player.data.velocity.get(descendant)
+              queries.player.read(descendant, "position")
+              // @ts-expect-error Argument of type '"velocity"' is not assignable to parameter of type '"position" | "tagged"'
+              queries.player.read(descendant, "velocity")
             }
           }
         }
@@ -664,38 +666,41 @@ describe("Schema", () => {
           lifecycleOnly: LifecycleOnlyQuery
         }
       },
-      ({ queries, lookup }) =>
+      ({ queries }) =>
         {
-          const { data } = queries.targets
-          for (const entity of queries.targets.each()) {
-            const current = data.target.get(entity).target
-            if (!current) {
-              continue
+          for (const { count, entities, target } of queries.targets.each()) {
+            for (let i = 0; i < count; i++) {
+              const entity = entities[i]!
+              const current = target[i]!.target
+              if (!current) {
+                continue
+              }
+
+              // One get takes an id or a handle.
+              expect(queries.positions.get(entity)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+              expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+              queries.withPosition.get(current)
+
+              const unqualified = Game.Entity.handle(entity)
+              expect(unqualified).type.toBe<Entity.Handle<typeof Root>>()
+              const qualified = Game.Entity.handle(entity, Position)
+              expect(qualified).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
+              const resolved = queries.positions.get(entity)
+              if (resolved.ok) {
+                expect(Game.Entity.handle(resolved.value)).type.toBe<Entity.Handle<typeof Root>>()
+                expect(Game.Entity.handle(resolved.value, Position)).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
+              }
+              // A handle without an intent resolves through any declared query.
+              queries.wrong.get(unqualified)
+
+              // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
+              queries.wrong.get(current)
+              // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
+              queries.optionalOnly.get(current)
+              // A query with a changed filter has no lookups: they would fail whenever nothing changed.
+              // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
+              queries.lifecycleOnly.get(current)
             }
-
-            // One get takes an id or a handle.
-            expect(queries.positions.get(entity.id)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
-            expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryEntity<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
-            queries.withPosition.get(current)
-
-            const unqualified = Game.Entity.handle(entity.id)
-            expect(unqualified).type.toBe<Entity.Handle<typeof Root>>()
-            const fromRef = Game.Entity.handle(entity)
-            expect(fromRef).type.toBe<Entity.Handle<typeof Root>>()
-            const qualified = Game.Entity.handle(entity.id, Position)
-            expect(qualified).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
-            const fromRefQualified = Game.Entity.handle(entity, Position)
-            expect(fromRefQualified).type.toBe<Entity.Handle<typeof Root, typeof Position>>()
-            // A handle without an intent resolves through any declared query.
-            queries.wrong.get(unqualified)
-
-            // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.wrong.get(current)
-            // @ts-expect-error this query does not prove the handle's intent component: select it, or add it to with
-            queries.optionalOnly.get(current)
-            // A query with a changed filter has no lookups: they would fail whenever nothing changed.
-            // @ts-expect-error lookups need a query without added/changed filters: declare a second query for resolving entities
-            queries.lifecycleOnly.get(current)
           }
         }
     )
@@ -704,7 +709,7 @@ describe("Schema", () => {
   })
 
   it("cannot write through a query the system did not declare", () => {
-    const Hp = Descriptor.TransientComponent<number>()("UndeclaredWrite/Hp")
+    const Hp = Descriptor.TransientComponent(0)("UndeclaredWrite/Hp")
     const Game = Schema.bind(Schema.fragment({ components: { Hp } }), Root)
     const entityId = 1 as Entity.EntityId<typeof Game.schema, typeof Root>
     Game.System("UndeclaredWrite/Probe", {
@@ -712,8 +717,8 @@ describe("Schema", () => {
     }, ({ queries, lookup }) => {
       const read = queries.readers.get(entityId)
       if (read.ok) {
-        // @ts-expect-error Property 'set' does not exist on type 'ReadSlot<number,
-        queries.readers.data.hp.set(read.value, 0)
+        // @ts-expect-error Argument of type '"hp"' is not assignable to parameter of type 'never'
+        queries.readers.write(read.value, "hp", 0)
       }
       // @ts-expect-error Property 'get' does not exist on type 'LookupApi
       lookup.get(entityId, Game.Query({ selection: { hp: Game.Query.write(Hp) } }))
