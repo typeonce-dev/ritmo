@@ -16,9 +16,10 @@ import type {
   EntityStateSlotTransitions,
   EntityStateWriteSlotName,
   ExactUpdate,
+  MatchOf,
+  ProvenEntityOf,
   Query,
   QueryBatch,
-  QueryEntity,
   QueryMatch,
   QueryRow,
   QueryValues,
@@ -994,25 +995,27 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   /** Total number of entities currently matching this query. */
   count(): number
   /**
-   * Reads one selected slot of an entity resolved by `get(id)`, `single()`,
-   * `singleOptional()`, `children(...)`, or `descendants(...)`.
+   * Reads one selected slot of an entity this query resolved with `get(id)`,
+   * `single()`, `singleOptional()`, `children(...)`, or `descendants(...)`.
+   * A match of another query is not accepted: resolve it here first, with
+   * `get(match)`.
    *
    * Zero-allocation single-entity read. Inside `each()`, read the batch's
    * columns directly instead.
    */
-  read<const K extends keyof Q["selection"] & string>(
-    entity: QueryMatch<S, Q>,
+  read<const K extends keyof Q["selection"] & string, const Match>(
+    entity: MatchOf<S, Q, Match>,
     slot: K
   ): QueryValues<Q>[K]
   /**
-   * Replaces a writable slot on one resolved match (`get(id)`, `single()`,
-   * `singleOptional()`, `children(...)`, or `descendants(...)`).
+   * Replaces a writable slot on one match this query resolved (`get(id)`,
+   * `single()`, `singleOptional()`, `children(...)`, or `descendants(...)`).
    *
    * Rejects `Descriptor.EntityState` components that declare `transitions`
    * (use `transition(...)` or `setRaw(...)`).
    */
-  write<const K extends WriteSlotName<Q>>(
-    entity: QueryMatch<S, Q>,
+  write<const K extends WriteSlotName<Q>, const Match>(
+    entity: MatchOf<S, Q, Match>,
     slot: K,
     value: WriteSlotInput<Q, K>
   ): void
@@ -1020,8 +1023,8 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * Updates a writable slot on one resolved match from its current value.
    * Rejects callbacks returning fields the value does not have (`ExactUpdate`).
    */
-  update<const K extends RegularWriteSlotName<Q>, const Next extends ReadonlyValue<WriteSlotValue<Q, K>>>(
-    entity: QueryMatch<S, Q>,
+  update<const K extends RegularWriteSlotName<Q>, const Next extends ReadonlyValue<WriteSlotValue<Q, K>>, const Match>(
+    entity: MatchOf<S, Q, Match>,
     slot: K,
     f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<WriteSlotValue<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
   ): void
@@ -1033,9 +1036,10 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   update<
     const K extends EntityStateWriteSlotName<Q>,
     const State extends keyof EntityStateSlotStates<Q, K> & string,
-    const Next extends StateUpdateResult<EntityStateSlotStates<Q, K>, State>
+    const Next extends StateUpdateResult<EntityStateSlotStates<Q, K>, State>,
+    const Match
   >(
-    entity: QueryMatch<S, Q>,
+    entity: MatchOf<S, Q, Match>,
     slot: K,
     change: {
       readonly state: State
@@ -1050,18 +1054,20 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   transition<
     const K extends EntityStateWriteSlotName<Q>,
     const From extends keyof EntityStateSlotStates<Q, K> & keyof EntityStateSlotTransitions<Q, K> & string,
-    const To extends StateTargets<EntityStateSlotTransitions<Q, K>, From> & keyof EntityStateSlotStates<Q, K> & string
+    const To extends StateTargets<EntityStateSlotTransitions<Q, K>, From> & keyof EntityStateSlotStates<Q, K> & string,
+    const Match
   >(
-    entity: QueryMatch<S, Q>,
+    entity: MatchOf<S, Q, Match>,
     slot: K,
     move: { readonly from: From; readonly to: To } & StateMoveData<EntityStateSlotStates<Q, K>, To>
   ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
   /**
    * Validates raw input for a writable constructed component slot on one
-   * matching entity and writes it only on success.
+   * matching entity and writes it only on success. Takes any entity this
+   * query proves: `entities[i]` of a batch, or a match.
    */
-  setRaw<const K extends ConstructedWriteSlotName<Q>>(
-    entity: QueryEntity<S, Q>,
+  setRaw<const K extends ConstructedWriteSlotName<Q>, const Entity>(
+    entity: ProvenEntityOf<S, Q, Entity>,
     slot: K,
     raw: ConstructedWriteRaw<Q, K>
   ): Result.Result<void, ConstructedWriteError<Q, K>>
@@ -1069,8 +1075,8 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * Derives raw input for a writable constructed component slot from its
    * current value on one resolved match, validates it, and writes only on success.
    */
-  updateRaw<const K extends ConstructedRegularWriteSlotName<Q>, const Next extends ConstructedWriteRaw<Q, K>>(
-    entity: QueryMatch<S, Q>,
+  updateRaw<const K extends ConstructedRegularWriteSlotName<Q>, const Next extends ConstructedWriteRaw<Q, K>, const Match>(
+    entity: MatchOf<S, Q, Match>,
     slot: K,
     f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<ConstructedWriteRaw<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
   ): Result.Result<void, ConstructedWriteError<Q, K>>

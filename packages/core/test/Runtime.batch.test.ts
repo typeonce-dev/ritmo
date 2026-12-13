@@ -366,7 +366,7 @@ describe("columnar batch API and struct SoA components", () => {
     }, ({ queries }) => {
       for (const batch of queries.all.each()) {
         const { guarded, free } = batch
-        expect(guarded.length).toBe(2)
+        expect(batch.count).toBe(2)
         // Direct indexing [i] and get(i)
         expect(guarded[0]).toEqual({ _tag: "Idle" })
         expect(guarded.get(1)).toEqual({ _tag: "Charging", charge: 5 })
@@ -500,5 +500,63 @@ describe("columnar batch API and struct SoA components", () => {
     expect(runtime.restore(snap.value).ok).toBe(true)
     expect(() => runtime.inspect(ReadLeaked)).toThrow(/previous run|stale|after the system/i)
   })
-})
 
+  it("throws when a match is used with a query that did not hand it out, and reads it once that query resolves it", () => {
+    const Position = Descriptor.TransientComponent({ x: 0, y: 0 })("ForeignMatch/Position")
+    const Velocity = Descriptor.TransientComponent({ x: 0, y: 0 })("ForeignMatch/Velocity")
+    const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity } }), Schema.defineRoot("ForeignMatch"))
+    const Wide = Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } })
+    const Narrow = Game.Query({ selection: { position: Game.Query.write(Position) } })
+
+    const Seed = Game.System("ForeignMatch/Seed", {
+      commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+    }, ({ commands }) => {
+      commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Velocity, { x: 0, y: 0 }]))
+    })
+    const stale = "The data of ForeignMatch/Position was used after the run that handed it out, or with a match of another query: "
+      + "resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
+    const outcomes: Array<unknown> = []
+    const Use = Game.System("ForeignMatch/Use", { queries: { wide: Wide, narrow: Narrow } }, ({ queries }) => {
+      const wide = queries.wide.single()
+      if (!wide.ok) return
+      // The compiler rejects the wide query's match here; `as never` erases its type to make the same call.
+      expect(() => queries.narrow.read(wide.value as never, "position")).toThrow(stale)
+      expect(() => queries.narrow.write(wide.value as never, "position", { x: 9, y: 9 })).toThrow(stale)
+      // The fix both messages name: resolve the entity through the narrow query.
+      const narrow = queries.narrow.get(wide.value)
+      if (!narrow.ok) return
+      queries.narrow.write(narrow.value, "position", { x: 3, y: 4 })
+      outcomes.push(queries.narrow.read(narrow.value, "position"), queries.wide.read(wide.value, "position"))
+    })
+
+    for (const debug of [true, false]) {
+      outcomes.length = 0
+      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+      expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Use)).ok).toBe(true)
+      expect(outcomes).toEqual([{ x: 3, y: 4 }, { x: 3, y: 4 }])
+    }
+  })
+
+  it("rejects a write slot on a tag built through an erased type, so no write reaches the column all tags share", () => {
+    const Marker = Descriptor.Tag("TagWrite/Marker")
+    const Game = Schema.bind(Schema.fragment({ components: { Marker } }), Schema.defineRoot("TagWrite"))
+    const write = Game.Query.write as (descriptor: unknown) => unknown
+    expect(() => write(Marker)).toThrow(
+      "TagWrite/Marker is a tag, with no data to write: select it with Game.Query.read(TagWrite/Marker), or list it in `with` to only require it"
+    )
+
+    const Seed = Game.System("TagWrite/Seed", { commands: Game.System.commands(Game.System.spawns(Marker)) }, ({ commands }) => {
+      commands.spawn(Game.Command.spawn([Marker, {}]))
+    })
+    const Read = Game.Inspector("TagWrite/Read", {
+      queries: { marked: Game.Query({ selection: { marker: Game.Query.read(Marker) } }) }
+    }, ({ queries }) => {
+      const values: Array<{}> = []
+      for (const { count, marker } of queries.marked.each()) for (let i = 0; i < count; i++) values.push(marker[i]!)
+      return values
+    })
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
+    expect(runtime.inspect(Read)).toEqual([{}])
+  })
+})

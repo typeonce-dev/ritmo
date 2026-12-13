@@ -109,6 +109,62 @@ describe("query selections", () => {
       }
     })
   })
+
+  it("read a tag, which has no data to write", () => {
+    const Player = Descriptor.Tag("Fix/Player")
+    const Tagged = Schema.bind(Schema.fragment({ components: { Player, Health } }), Schema.defineRoot("FixTagged"))
+    // @ts-expect-error Fix/Player is a tag, with no data to write: select it with Game.Query.read(Fix/Player), or list it in `with` to only require it
+    Tagged.Query({ selection: { player: Tagged.Query.write(Player) } })
+    Tagged.Query({ selection: { player: Tagged.Query.read(Player) } })
+    Tagged.Query({ selection: { health: Tagged.Query.write(Health) }, with: [Player] })
+  })
+})
+
+describe("query batches and matches", () => {
+  const Wounded = Game.Query({ selection: { health: Game.Query.write(Health), position: Game.Query.read(Position) } })
+  const Living = Game.Query({ selection: { health: Game.Query.write(Health) } })
+  const heal = (health: import("@typeonce/ritmo/Query").WritableColumn<number>, count: number): void => {
+    for (let i = 0; i < count; i++) health[i] = health[i]! + 1
+  }
+
+  it("loop a batch to count, and write only through a write slot's column", () => {
+    const Readers = Game.Query({ selection: { health: Game.Query.read(Health) } })
+    Game.System("Fix/Columns", { queries: { readers: Readers, living: Living } }, ({ queries }) => {
+      for (const { count, health } of queries.readers.each()) {
+        // @ts-expect-error Property 'length' does not exist on type 'ReadonlyColumn<number>'
+        for (let i = 0; i < health.length; i++) void health[i]
+        for (let i = 0; i < count; i++) void health[i]
+        // @ts-expect-error this column is read-only: write a component through the column of a Game.Query.write(...) slot, and move an entity state with transition(...) or setRaw(...)
+        heal(health, count)
+      }
+      for (const { count, health } of queries.living.each()) heal(health, count)
+    })
+  })
+
+  it("use a match with the query that handed it out", () => {
+    Game.System("Fix/Matches", { queries: { wounded: Wounded, living: Living } }, ({ queries }) => {
+      const wounded = queries.wounded.single()
+      if (!wounded.ok) return
+      // @ts-expect-error this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns
+      queries.living.write(wounded.value, "health", 10)
+      const living = queries.living.get(wounded.value)
+      if (living.ok) queries.living.write(living.value, "health", 10)
+
+      const only = queries.living.singleOptional()
+      if (!only.ok) return
+      // @ts-expect-error this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it
+      queries.living.write(only.value, "health", 10)
+      if (only.value !== undefined) queries.living.write(only.value, "health", 10)
+
+      for (const { count, entities, health } of queries.living.each()) {
+        for (let i = 0; i < count; i++) {
+          // @ts-expect-error pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead
+          queries.living.write(entities[i]!, "health", 10)
+          health[i] = 10
+        }
+      }
+    })
+  })
 })
 
 describe("schema fragments", () => {
@@ -135,6 +191,13 @@ describe("value descriptors", () => {
     Descriptor.Event<number>("Fix/Name")
     // @ts-expect-error the name goes in the second call: Descriptor.Service<Value>()(name)
     Descriptor.Service<number>("Fix/Name")
+  })
+
+  it("type a struct's number field as number alone", () => {
+    // @ts-expect-error target takes a number and something else, but a number field is stored in a Float64Array column, which holds only numbers: type it number, with a number that means absent (such as -1), or declare the component with Descriptor.TransientComponent<Value>()(name)
+    Descriptor.TransientComponent({ target: 0 as number | undefined })("Fix/Target")
+    expect(Descriptor.TransientComponent({ target: -1 })("Fix/Target").name).type.toBe<"Fix/Target">()
+    expect(Descriptor.TransientComponent<{ readonly target: number | undefined }>()("Fix/Target").name).type.toBe<"Fix/Target">()
   })
 })
 

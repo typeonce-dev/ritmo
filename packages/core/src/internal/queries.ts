@@ -1722,11 +1722,11 @@ export const makeQueryEngine = (world: World) => {
 
   const checkResolved = (state: QueryState, id: number, slotName: string): void => {
     const s = inv.serial
-    if (s === 0) Cells.staleRun(slotDisplayName(state, slotName))
+    if (s === 0) Cells.staleMatch(slotDisplayName(state, slotName))
     if (inv.depth === 1) {
-      if (state.resolvedSerial !== s) Cells.staleRun(slotDisplayName(state, slotName))
+      if (state.resolvedSerial !== s) Cells.staleMatch(slotDisplayName(state, slotName))
       if (isDebug && (state.resolvedIds === undefined || !state.resolvedIds.has(id))) {
-        Cells.staleRun(slotDisplayName(state, slotName))
+        Cells.staleMatch(slotDisplayName(state, slotName))
       }
       return
     }
@@ -1736,7 +1736,7 @@ export const makeQueryEngine = (world: World) => {
         if (nested[i] === s && nested[i + 1] === id) return
       }
     }
-    Cells.staleRun(slotDisplayName(state, slotName))
+    Cells.staleMatch(slotDisplayName(state, slotName))
   }
 
   const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
