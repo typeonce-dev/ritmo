@@ -7,7 +7,11 @@
 
 # Ritmo
 
-**The all-in-one toolkit for agent-first game development.**
+**The game framework that keeps your agent on track.**
+
+The fastest type-safe TypeScript ECS runtime
+([measured](https://ritmo.typeonce.dev/docs/comparison/#performance)). Made for
+AI games that are meant to ship, not just look cool.
 
 🎮 You direct the mechanics and feel. Your coding agent writes the game.
 

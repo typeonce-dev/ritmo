@@ -10,6 +10,7 @@
 - `integration/*`: headless game simulations with tests, using the packages by name. `top-down` also has a `bench` case for its whole frame.
 - `packages/tools` (`@typeonce/ritmo-tools`) is the asset command for agents, not a runtime package: a CLI built on Effect (no index and no `dtslint`, since it has no TypeScript API; it ships `dist` only), the pixel fixer's page the website mounts, and the sound lab's review page (built into `dist` by `prepack`). The runtime rules below (no drawing, no platform APIs, `Clock`/`Random`/`Ops`) do not apply to it; its skills live in `packages/core/skills` like the others.
 - `bench/compare`: Ritmo against bitECS, Koota, and Miniplex on the community ECS benchmark cases (`pnpm bench:compare`). Internal, not a gate; run it before and after a storage or hot-path change. `test/` checks every claim the website's comparison page makes about the other libraries.
+- `bench/*.mjs` and `bench/games`: the browser checks CI runs on Chromium, Firefox, and WebKit, not benchmarks. `column-proof.mjs` compares column writes, structural edits, and rewind with a plain model; `present.mjs` plays three small games (`bench/games`, described in `oracle.ts`) from a production build; `demo.mjs` plays the website's demos, after `pnpm --dir website build`. They assert results; the timings they print are not a gate.
 - `website/`: the guide for humans (Astro), built from the workspace packages and deployed after each release.
 - `.changeset/README.md`: releases and adding a package.
 
