@@ -6,7 +6,7 @@
  * written by hand as the reverse schema with Valibot and ArkType.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { type } from "arktype"
 import { Schema as S } from "effect"
 import * as v from "valibot"
@@ -145,5 +145,107 @@ describe("schema libraries", () => {
       expect(restored.ok, name).toBe(false)
       expect(JSON.stringify(restored), name).toContain(name)
     }
+  })
+})
+
+describe("a schema that is a function, as every ArkType type is", () => {
+  // Ritmo told a schema from a record of fields, and a state with data from one without, by asking for an object:
+  // an ArkType type as a component's single schema threw at its declaration, and as a state's data it was taken
+  // for a state without data, so the data was dropped.
+  const Speed = Descriptor.ConstructedComponent(type("number"))("Functions/Speed")
+  const Label = Descriptor.ConstructedComponent(type({ x: "number", name: "string" }))("Functions/Label")
+  const Door = Descriptor.EntityState("Functions/Door", { open: {}, locked: type({ key: "number" }) })
+  const FunctionsRoot = Schema.defineRoot("Functions")
+  const Functions = Schema.bind(Schema.fragment({ components: { Speed, Label, Door } }), FunctionsRoot)
+  const Lap = Functions.StateMachine("Functions/Lap", { Idle: {}, Racing: type({ lap: "number" }) })
+  const Things = Functions.Query({
+    selection: { speed: Functions.Query.read(Speed), label: Functions.Query.read(Label), door: Functions.Query.read(Door) }
+  })
+  const Doors = Functions.Query({ selection: { door: Functions.Query.write(Door) } })
+  const Seed = Functions.System("Functions/Seed", { commands: Functions.System.commands(Functions.System.spawns(Speed, Label, Door)) }, ({ commands }) => {
+    commands.spawn(Functions.Command.spawn([Speed, 3], [Label, { x: 1, name: "one" }], [Door, { _tag: "locked", key: 7 }]))
+    commands.spawn(Functions.Command.spawn([Speed, 4], [Label, { x: 2, name: "two" }], [Door, { _tag: "open" }]))
+  })
+  const Look = Functions.Inspector("Functions/Look", { queries: { things: Things }, machines: { lap: Functions.System.machine(Lap) } }, ({ queries, machines }) => ({
+    rows: queries.things.rows().map((row) => row.values),
+    lap: machines.lap.get()
+  }))
+  const makeFunctions = (lap: number) => {
+    const made = Functions.Runtime.make({
+      services: Functions.Runtime.services(),
+      machines: Functions.Runtime.machines(Functions.Runtime.machine(Lap, { _tag: "Racing", lap }))
+    })
+    return made.value
+  }
+  const seeded = () => {
+    const runtime = makeFunctions(2)
+    expect(runtime.tick(Functions.Schedule(Seed, Functions.Schedule.applyDeferred())).ok).toBe(true)
+    return runtime
+  }
+  const expected = {
+    rows: [
+      { speed: 3, label: { x: 1, name: "one" }, door: { _tag: "locked", key: 7 } },
+      { speed: 4, label: { x: 2, name: "two" }, door: { _tag: "open" } }
+    ],
+    lap: { _tag: "Racing", lap: 2 }
+  }
+
+  it("is a component's single schema and a state's data, and saves and loads through JSON", () => {
+    const runtime = seeded()
+    expect(runtime.inspect(Look)).toEqual(expected)
+    const world = worldOf(runtime.snapshot())
+    expect(world.entities.map((entity) => entity.components)).toEqual([
+      { "Functions/Speed": 3, "Functions/Label": { x: 1, name: "one" }, "Functions/Door": { _tag: "locked", key: 7 } },
+      { "Functions/Speed": 4, "Functions/Label": { x: 2, name: "two" }, "Functions/Door": { _tag: "open" } }
+    ])
+    const other = makeFunctions(9)
+    expect(other.restore(JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
+    expect(other.inspect(Look)).toEqual(expected)
+  })
+
+  it("is described in the save schema, as the same game with Zod schemas is", () => {
+    const saveLints = (description: { readonly lints: ReadonlyArray<{ readonly code: string }> }) =>
+      description.lints.map((lint) => lint.code).filter((code) => code.startsWith("save-schema"))
+    const ArkGame = Schema.bind(Schema.fragment({
+      components: {
+        Fast: Descriptor.ConstructedComponent(type("number"))("Described/Speed"),
+        Gate: Descriptor.EntityState("Described/Door", { open: {}, locked: type({ key: "number" }) })
+      }
+    }), Schema.defineRoot("Described"))
+    const ZodGame = Schema.bind(Schema.fragment({
+      components: {
+        Fast: Descriptor.ConstructedComponent(z.number())("Described/Speed"),
+        Gate: Descriptor.EntityState("Described/Door", { open: {}, locked: z.object({ key: z.number() }) })
+      }
+    }), Schema.defineRoot("Described"))
+    const arktype = ArkGame.Runtime.make({ services: ArkGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+    const zod = ZodGame.Runtime.make({ services: ZodGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+    // Both describe their data: neither is listed as a schema the save cannot describe.
+    expect(arktype.saveSchema).toMatch(/^[0-9a-f]{16}$/)
+    expect(saveLints(arktype)).toEqual(saveLints(zod))
+    expect(saveLints(arktype)).not.toContain("save-schema-undescribable")
+  })
+
+  it("validates a state's data: a raw write and a save with data the schema refuses are rejected", () => {
+    const runtime = seeded()
+    const written: Array<boolean> = []
+    const Lock = Functions.System("Functions/Lock", { queries: { doors: Doors } }, ({ queries }) => {
+      for (const { count, door } of queries.doors.each()) {
+        for (let row = 0; row < count; row++) {
+          written.push(door.setRaw(row, { _tag: "locked", key: "seven" } as never).ok)
+          written.push(door.setRaw(row, { _tag: "locked", key: 8 }).ok)
+        }
+      }
+    })
+    expect(runtime.tick(Functions.Schedule(Lock)).ok).toBe(true)
+    expect(written).toEqual([false, true, false, true])
+    expect(runtime.inspect(Look).rows.map((row) => row.door)).toEqual([{ _tag: "locked", key: 8 }, { _tag: "locked", key: 8 }])
+
+    const world = worldOf(seeded().snapshot())
+    const broken = {
+      ...world,
+      entities: world.entities.map((entity) => ({ ...entity, components: { ...entity.components, "Functions/Door": { _tag: "locked", key: "seven" } } }))
+    }
+    expect(makeFunctions(1).restore(JSON.parse(JSON.stringify(broken))).ok).toBe(false)
   })
 })

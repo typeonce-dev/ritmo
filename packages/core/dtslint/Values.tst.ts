@@ -117,6 +117,14 @@ describe("schema libraries", () => {
     expect<Descriptor.Descriptor.Value<typeof Effect>>().type.toBe<{ readonly x: number }>()
   })
 
+  it("takes an ArkType type, which is a function, as a single value and as a state's data", () => {
+    expect(Descriptor.ConstructedComponent(type("number"))("Values/ArkNumber")).type.toBe<
+      Descriptor.ConstructedDescriptor<"component", "Values/ArkNumber", number, number, Descriptor.SchemaIssues>
+    >()
+    const Door = Descriptor.EntityState("Values/ArkDoor", { open: {}, locked: type({ key: "number" }) })
+    expect<Descriptor.Descriptor.Value<typeof Door>>().type.toBe<{ readonly _tag: "open" } | { readonly _tag: "locked"; readonly key: number }>()
+  })
+
   it("saves a transforming Zod or Effect schema through the playbook's codec, and names the fix without it", () => {
     const date = z.codec(z.iso.datetime(), z.date(), { decode: (text) => new Date(text), encode: (at) => at.toISOString() })
     expect(Descriptor.ConstructedResource(zodCodec(date))("Values/ZodDate")).type.toBe<
