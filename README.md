@@ -9,8 +9,9 @@
 
 **The game framework that keeps your agent on track.**
 
-The fastest type-safe TypeScript ECS runtime. Made for AI games that are meant to
-ship, not just look cool.
+The fastest type-safe TypeScript ECS runtime
+([measured](https://ritmo.typeonce.dev/docs/comparison/#performance)). Made for
+AI games that are meant to ship, not just look cool.
 
 🎮 You direct the mechanics and feel. Your coding agent writes the game.
 
@@ -19,9 +20,6 @@ names the fix, and headless runs show lints, invariants, and why each value
 changed.
 
 Ritmo works with your renderer and game loop. Drawing stays in your game.
-
-Its speed is [measured](https://ritmo.typeonce.dev/docs/comparison/#performance)
-against bitECS, Koota, and Miniplex.
 
 <p align="center">
   <picture>
@@ -122,7 +120,7 @@ All packages are released together with the same version.
 
 | Package | Contents |
 |---|---|
-| `@typeonce/ritmo` | The fastest type-safe ECS runtime, and a fixed-step loop, seeded random, same-bits trig (`Ops`) |
+| `@typeonce/ritmo` | ECS runtime and fixed-step loop, seeded random, same-bits trig (`Ops`) |
 | `@typeonce/ritmo-math` | 2D helpers on plain data: vectors, angles, swept circle collision, flow field |
 | `@typeonce/ritmo-browser` | Animation-frame ticks; keyboard, gamepad, pointer, and touch actions, merged into one input or split across local players |
 | `@typeonce/ritmo-render` | Entity-to-node sync for any renderer |

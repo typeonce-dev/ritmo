@@ -533,11 +533,12 @@ Node 24; `pnpm bench:compare` in the
 [repository](https://github.com/typeonce-dev/ritmo/tree/main/bench/compare) runs
 them.
 
-Ritmo's numbers are for components declared field by field, like `Position`
+The `move` number is for components declared field by field, like `Position`
 above: each field is one packed array, and a system writes into it. A
 component declared as one object schema is stored as objects, and the same
-`move` loop then costs about ten times more, because every write makes a new
-object. Ritmo's times include work the others skip:
+loop then costs about ten times more, because every write makes a new object.
+
+Ritmo's times include work the others skip:
 
 - **Every write keeps the old value** until the system finishes, so a
   failing system can be rolled back.

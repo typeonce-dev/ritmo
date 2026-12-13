@@ -11,7 +11,7 @@ import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
-// Data an entity can carry, with the schema a save checks each field against
+// Data an entity can carry: one schema per field, checked when a save loads
 const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
 const Velocity = Descriptor.ConstructedComponent(vec)("Arena/Velocity")
