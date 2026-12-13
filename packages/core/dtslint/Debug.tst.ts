@@ -135,41 +135,35 @@ describe("debug.beginFrame", () => {
   })
 })
 
-describe("Failed writes nobody read", () => {
-  it("are two lint codes, each with the counts behind it", () => {
-    expect<Extract<Debug.Lint["code"], "state-mismatch-unread" | "schema-failure-unread">>().type.toBe<"state-mismatch-unread" | "schema-failure-unread">()
-    expect<Debug.UnreadStateMismatch>().type.toBe<{
-      readonly system: string
-      readonly component: string
-      readonly expected: string
-      readonly actual: string
-      readonly count: number
-    }>()
+describe("A rejected raw write nobody read", () => {
+  it("is one lint code, with the count behind it", () => {
+    expect<Extract<Debug.Lint["code"], "schema-failure-unread">>().type.toBe<"schema-failure-unread">()
     expect<Debug.UnreadSchemaFailure>().type.toBe<{
       readonly system: string
       readonly subject: string
       readonly issue: string
       readonly count: number
     }>()
-    // @ts-expect-error Type '"state-mismatch"' is not assignable to type
-    const unknown: Debug.Lint["code"] = "state-mismatch"
+    // A failed transition or update of an entity state has no lint: it is how "move it if it is in this state" is written.
+    // @ts-expect-error Type '"state-mismatch-unread"' is not assignable to type
+    const unknown: Debug.Lint["code"] = "state-mismatch-unread"
     expect(unknown).type.toBe<Debug.Lint["code"]>()
   })
 
-  it("leave the Result of a write typed as on a release runtime", () => {
+  it("leaves the Result of a write typed as on a release runtime", () => {
     const Door = Descriptor.EntityState("DebugTypes/Door", { open: {}, closed: {} })
     const Hp = Descriptor.ConstructedComponent(Codecs.number)("DebugTypes/Hp")
     const Doors = Schema.bind(Schema.fragment({ components: { Door, Hp } }), Root)
     Doors.System("DebugTypes/Close", { queries: { doors: Doors.Query({ selection: { door: Doors.Query.write(Door), hp: Doors.Query.write(Hp) } }) } }, ({ queries }) => {
       for (const { count, door, entities } of queries.doors.each()) {
         for (let i = 0; i < count; i++) {
-          const moved = door.transition(i, { from: "open", to: "closed" })
-          expect(moved).type.toBe<Result.Result<void, EntityStateMismatchError<"open" | "closed">>>()
+          expect(door.transition(i, { from: "open", to: "closed" })).type.toBe<Result.Result<void, EntityStateMismatchError<"open" | "closed">>>()
+          const written = queries.doors.setRaw(entities[i]!, "hp", 1)
+          expect(written).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
           // The error is reachable only once `ok` was read, which is what marks the Result read.
           // @ts-expect-error Property 'error' does not exist on type
-          moved.error
-          if (!moved.ok) expect(moved.error.actual).type.toBe<"open" | "closed">()
-          expect(queries.doors.setRaw(entities[i]!, "hp", 1)).type.toBe<Result.Result<void, Descriptor.SchemaIssues>>()
+          written.error
+          if (!written.ok) expect(written.error.issues).type.toBe<Descriptor.SchemaIssues["issues"]>()
         }
       }
     })

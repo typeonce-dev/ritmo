@@ -581,10 +581,11 @@ export interface ConstructedWriteCell<T, Raw, Error, Name extends string = strin
    * ```ts
    * declare const position: Query.ConstructedWriteCell<{ x: number; y: number }, { x: number; y: number }, unknown>
    * // ---cut---
-   * position.updateRaw((current) => ({
+   * const written = position.updateRaw((current) => ({
    *   x: current.x + 1,
    *   y: current.y
    * }))
+   * if (!written.ok) console.error(written.error)
    * ```
    */
   updateRaw<Next extends Raw>(f: ((current: ReadonlyValue<T>) => Next) & ExactUpdate<Raw, Next, Name>): Result.Result<void, Error>

@@ -305,7 +305,6 @@ export interface DescribeInput {
   readonly requirementViolations: ReadonlyArray<Debug.RequirementViolation>
   readonly nextStateReplacements: ReadonlyArray<Debug.NextStateReplacement>
   readonly staleTargets: ReadonlyArray<Debug.StaleTarget>
-  readonly unreadStateMismatches: ReadonlyArray<Debug.UnreadStateMismatch>
   readonly unreadSchemaFailures: ReadonlyArray<Debug.UnreadSchemaFailure>
   readonly streamLosses: ReadonlyArray<Debug.StreamLoss>
   readonly hasResource: (descriptor: Descriptor.Any) => boolean
@@ -656,22 +655,13 @@ export const describe = (input: DescribeInput): Debug.Description => {
       message: `${stale.system} passed ${stale.command} an id spawned in an earlier run (last entity ${stale.entity}), so it was skipped ${times}`
     })
   }
-  for (const mismatch of input.unreadStateMismatches) {
-    const times = mismatch.count === 1 ? "once" : `${mismatch.count} times`
-    lints.push({
-      severity: "info",
-      code: "state-mismatch-unread",
-      subject: mismatch.system,
-      message: `${mismatch.system} called transition or update on ${mismatch.component} for an entity in ${mismatch.expected}, the entity was in ${mismatch.actual}, and nothing read the failed Result (${times}): the entity stayed in ${mismatch.actual}`
-    })
-  }
   for (const failure of input.unreadSchemaFailures) {
     const times = failure.count === 1 ? "once" : `${failure.count} times`
     lints.push({
       severity: "warning",
       code: "schema-failure-unread",
       subject: failure.system,
-      message: `${failure.system} passed setRaw or updateRaw a value the schema of ${failure.subject} rejects, and nothing read the failed Result (${times}), so nothing was written; first issue: ${failure.issue}`
+      message: `${failure.system} passed setRaw or updateRaw a value that the schema of ${failure.subject} rejects (${times}), so ${failure.subject} was not written, and nothing has read the failed Result; first issue: ${failure.issue}`
     })
   }
   for (const loss of input.streamLosses) {
@@ -829,10 +819,8 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `check lagged() in ${subject} where a missed entry matters (a node never destroyed, a count off), and rebuild from queries when it is true; fine if a missed entry is harmless`
     case "stale-target":
       return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again in each run with queries.x.get(id or handle) and pass the entity it returns`
-    case "state-mismatch-unread":
-      return `fine when the call means "move it if it is in this state": transition and update do nothing to an entity in another state. To say so in ${subject}, read ok of the Result (if (!moved.ok) ...) or test the state's _tag before the call; either one silences this. If the move must happen, handle the failure`
     case "schema-failure-unread":
-      return `read ok of the Result that setRaw or updateRaw returns in ${subject} and handle the failure (skip the input, use a fallback value, or fail the system with it): a rejected value writes nothing`
+      return `read ok of the Result that setRaw or updateRaw returns in ${subject}, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: "error" in written does not`
     case "next-state-replaced":
       return "decide between the values in one system, or check whether a next state is already queued (nextMachines.x.getPending()) before setting another"
     case "command-permission-unused":

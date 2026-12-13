@@ -124,6 +124,7 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
   expect(session.run("setup").data.ok).toBe(true)
   expect(session.run("update").data.ok).toBe(true)
   const warnings = session.report().data.warnings.filter((warning) => warning.code === code)
+  const nonFinite = session.report().data.warnings.filter((warning) => warning.code === "non-finite-value")
 
   // The real thing: save this world, and load the save into a fresh runtime.
   let failure: string | undefined
@@ -134,8 +135,14 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
     const loaded = make(false).restore(saved.value)
     if (!loaded.ok) failure = loaded.error._tag
   }
-  return { warnings, failure }
+  return { warnings, nonFinite, failure }
 }
+
+/** Whether a value holds a NaN or an infinite number, which the session reports as `non-finite-value`. */
+const holdsNonFinite = (value: unknown): boolean =>
+  typeof value === "number"
+    ? !Number.isFinite(value)
+    : typeof value === "object" && value !== null && !(value instanceof Date) && Object.values(value).some(holdsNonFinite)
 
 const show = (value: unknown): string =>
   value instanceof Date ? `Date(${Number.isNaN(value.getTime()) ? "invalid" : value.toISOString()})` : typeof value === "number" ? String(value) : JSON.stringify(value) ?? String(value)
@@ -148,11 +155,17 @@ describe("save-breaking-value", () => {
         let held = 0
         for (const value of entry.values) {
           for (const path of paths) {
-            const { warnings, failure } = tryValue(entry, path, value)
+            const { warnings, nonFinite, failure } = tryValue(entry, path, value)
             const where = `${entry.name}, ${show(value)} by ${path}`
             if (failure === undefined) {
               held += 1
               expect(warnings.map((warning) => warning.message), where).toEqual([])
+            } else if (holdsNonFinite(value)) {
+              broke += 1
+              // One cause, one report: the NaN or infinite number is the `non-finite-value` warning of the same write.
+              expect(warnings.map((warning) => warning.message), where).toEqual([])
+              expect(nonFinite.map((warning) => warning.count), where).toEqual([1])
+              expect(nonFinite[0]!.message, where).toContain(path.startsWith("resource") ? "Save/Kept" : "Save/Value")
             } else {
               broke += 1
               const resource = path.startsWith("resource")
@@ -161,6 +174,7 @@ describe("save-breaking-value", () => {
               expect(warnings.length, where).toBe(1)
               expect(warnings[0]!.count, where).toBe(1)
               expect(warnings[0]!.message, where).toContain(`fails with ${failure}`)
+              expect(nonFinite, where).toEqual([])
             }
           }
         }
@@ -202,7 +216,9 @@ describe("save-breaking-value", () => {
         const saved = runtime.snapshot()
         const fails = !saved.ok || !make(false).restore(saved.value).ok
         expect(fails, `${how} ${JSON.stringify(next)}`).toBe(next.y < 0 || Number.isNaN(next.x))
-        expect(session.report().data.warnings.filter((warning) => warning.code === code).length, `${how} ${JSON.stringify(next)}`).toBe(fails ? 1 : 0)
+        const codes = session.report().data.warnings.map((warning) => warning.code).filter((found) => found === code || found === "non-finite-value")
+        // The NaN is reported as the non-finite number it is, once.
+        expect(codes, `${how} ${JSON.stringify(next)}`).toEqual(!fails ? [] : Number.isNaN(next.x) ? ["non-finite-value"] : [code])
       }
     })
   })
@@ -347,7 +363,7 @@ describe("save-breaking-value", () => {
           count: 6,
           firstFrame: 2,
           lastFrame: 3,
-          message: "Save/Damage left e1 Save/Health as -3, which its schema rejects (Too small: expected number to be >=0): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidComponent (first at f2). Write a value the schema accepts, or write outside data with setRaw; a schema whose output is branded makes the compiler require a validated value"
+          message: "Save/Damage left e1 Save/Health as -3, which its schema rejects (Too small: expected number to be >=0): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidComponent (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
         },
         {
           code,
@@ -355,8 +371,63 @@ describe("save-breaking-value", () => {
           count: 1,
           firstFrame: 2,
           lastFrame: 2,
-          message: "Save/Tally left Save/Total as 0.5, which its schema rejects (Invalid input: expected int, received number): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidResource (first at f2). Write a value the schema accepts, or write outside data with setRaw; a schema whose output is branded makes the compiler require a validated value"
+          message: "Save/Tally left Save/Total as 0.5, which its schema rejects (Invalid input: expected int, received number): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidResource (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
         }
+      ])
+    })
+
+    it("waits while commands are queued at the frame's end: no save can be taken there, and the next applyDeferred() despawns the entity", () => {
+      const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), Damage, Death))
+      expect(session.run("update").data.ok).toBe(true)
+      // Health is -3 and the despawns are queued: a real snapshot() refuses this world.
+      expect(runtime.snapshot()).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
+      expect(warned()).toEqual([])
+      expect(session.run("update", { frames: 2 }).data.ok).toBe(true)
+      expect(loads()).toBe(true)
+      expect(warned()).toEqual([])
+    })
+
+    it("warns at the first frame end without queued commands when the value is still stored then", () => {
+      let frame = 0
+      const HurtOnce = Game.System("Save/HurtOnce", { queries: { living: Living } }, ({ queries }) => {
+        frame += 1
+        if (frame > 1) return
+        for (const { count, health } of queries.living.each()) {
+          for (let i = 0; i < count; i++) health[i] = -3
+        }
+      })
+      const QueueOnce = Game.System("Save/QueueOnce", { commands: Game.System.commands(Game.System.spawns(Health, Armor, Scratch)) }, ({ commands }) => {
+        if (frame === 1) commands.spawn(Game.Command.spawn([Health, 2], [Armor, 1], [Scratch, 0]))
+      })
+      const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), HurtOnce, QueueOnce))
+      expect(session.run("update").data.ok).toBe(true)
+      expect(runtime.snapshot()).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
+      expect(warned()).toEqual([])
+      // The spawn is applied, nothing else is queued, and the three entities still hold -3.
+      expect(session.run("update").data.ok).toBe(true)
+      expect(loads()).toBe(false)
+      expect(warned().map(({ count, firstFrame, lastFrame, message }) => ({ count, firstFrame, lastFrame, wrote: /\(first at f(\d+)\)/.exec(message)?.[1] }))).toEqual([
+        // Counted once per entity, at the frame that wrote them.
+        { count: 3, firstFrame: 2, lastFrame: 2, wrote: "2" }
+      ])
+      expect(session.run("update", { frames: 2 }).data.ok).toBe(true)
+      expect(warned().map((warning) => warning.count)).toEqual([3])
+    })
+
+    it("reports a NaN once, as the non-finite number it is", () => {
+      const Break = Game.System("Save/Break", { queries: { living: Living }, resources: { total: Game.System.writeResource(Total) } }, ({ queries, resources }) => {
+        for (const { count, health } of queries.living.each()) {
+          for (let i = 0; i < count; i++) health[i] = Number.NaN
+        }
+        resources.total.set(Number.POSITIVE_INFINITY)
+      })
+      const { session, loads } = sessionOf(Game.Schedule(Break))
+      expect(session.run("update").data.ok).toBe(true)
+      // The save does not load, and one warning per subject says why.
+      expect(loads()).toBe(false)
+      expect(session.report().data.warnings.map(({ code: found, count }) => ({ code: found, count }))).toEqual([
+        { code: "non-finite-value", count: 3 },
+        { code: "non-finite-value", count: 1 }
       ])
     })
 
@@ -389,6 +460,54 @@ describe("save-breaking-value", () => {
       session.close()
       expect(runtime.tick(Game.Schedule(Damage)).ok).toBe(true)
       expect(warned()).toEqual([])
+    })
+  })
+
+  describe("a schema that transforms without a ~encode", () => {
+    it("stores an output its own validation rejects, even through setRaw: the warning is true, and says to give the schema a ~encode", () => {
+      const { Value, Kept, Game } = makeGame(z.string().transform((text) => text.length))
+      const make = (debug: boolean) => {
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: "ab" as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        if (!made.ok) throw new Error("the runtime was not made")
+        return made.value
+      }
+      const Spawn = Game.System("Save/SpawnText", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+        // The stored value is the schema's output, a length.
+        commands.spawn(Game.Command.spawn([Value, 2 as never]))
+      })
+      const Load = Game.System("Save/LoadText", {
+        queries: { values: Game.Query({ selection: { value: Game.Query.write(Value) } }) },
+        resources: { kept: Game.System.writeResource(Kept) }
+      }, ({ queries, resources }) => {
+        for (const { count, entities } of queries.values.each()) {
+          for (let i = 0; i < count; i++) {
+            const written = queries.values.setRaw(entities[i]!, "value", "abcd")
+            if (!written.ok) throw new Error("the schema accepts a string")
+          }
+        }
+        const written = resources.kept.setRaw("abcdef")
+        if (!written.ok) throw new Error("the schema accepts a string")
+      })
+      const runtime = make(true)
+      const session = Session.make(runtime as never, {
+        hostClock,
+        schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update: Game.Schedule(Load) }
+      } as never) as unknown as { run(name: string): { readonly data: { readonly ok: boolean } }; report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string; readonly message: string }> } } }
+      expect(session.run("setup").data.ok).toBe(true)
+      expect(session.run("update").data.ok).toBe(true)
+      // setRaw stored the lengths, 4 and 6, and the schema takes only strings back.
+      const saved = runtime.snapshot()
+      if (!saved.ok) throw new Error("the world was not saved")
+      expect(make(false).restore(saved.value)).toMatchObject({ ok: false, error: { _tag: expect.stringMatching(/^Invalid(Component|Resource)$/) } })
+      const messages = session.report().data.warnings.filter((warning) => warning.code === code && warning.message.startsWith("Save/LoadText")).map((warning) => warning.message)
+      expect(messages).toEqual([
+        expect.stringMatching(/^Save\/LoadText left e1 Save\/Value as 4, which its schema rejects \(.*\): runtime\.snapshot\(\) saves it, and runtime\.restore\(\) of that save fails with InvalidComponent/),
+        expect.stringMatching(/^Save\/LoadText left Save\/Kept as 6, which its schema rejects \(.*\): runtime\.snapshot\(\) saves it, and runtime\.restore\(\) of that save fails with InvalidResource/)
+      ])
+      for (const message of messages) {
+        expect(message).toContain("If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form")
+        expect(message).not.toContain("write outside data with setRaw")
+      }
     })
   })
 

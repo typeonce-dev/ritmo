@@ -141,7 +141,7 @@ const CASES: ReadonlyArray<CaseSpec> = [
     status: "enforced",
     layer: "devtools",
     runDevtools: true,
-    fixPattern: /schema-failure-unread Game\/LoadHealth: .*Game\/Health rejects.*fix: read ok of the Result/
+    fixPattern: /schema-failure-unread Game\/LoadHealth: .*Game\/Health rejects.*Game\/Health was not written.*first issue: hp: .*fix: read ok of the Result/
   }
 ]
 

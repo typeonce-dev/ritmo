@@ -1,3 +1,6 @@
+import { Console } from "node:console"
+import { Writable } from "node:stream"
+import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
@@ -9,12 +12,13 @@ const Door = Descriptor.EntityState("Unread/Door", {
   locked: Codecs.struct({ key: Codecs.integer })
 })
 const Score = Descriptor.ConstructedComponent(z.number().int().min(0))("Unread/Score")
+const Body = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Unread/Body")
 const Best = Descriptor.ConstructedResource(z.number().int().min(0))("Unread/Best")
 const Root = Schema.defineRoot("Unread")
-const Game = Schema.bind(Schema.fragment({ components: { Door, Score }, resources: { Best } }), Root)
+const Game = Schema.bind(Schema.fragment({ components: { Door, Score, Body }, resources: { Best } }), Root)
 const Flow = Game.StateMachine("Unread/Flow", { Playing: {}, Menu: {} })
 
-const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Game.Query.write(Score) } })
+const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Game.Query.write(Score), body: Game.Query.write(Body) } })
 /** A staged batch: a `changed` filter hands out copies written back at the end of the run. */
 const ChangedDoors = Game.Query({
   selection: { door: Game.Query.write(Door), score: Game.Query.write(Score) },
@@ -28,8 +32,8 @@ const Read = Game.Inspector("Unread/Read", {
   best: resources.best.get()
 }))
 
-const Seed = Game.System("Unread/Seed", { commands: Game.System.commands(Game.System.spawns(Door, Score)) }, ({ commands }) => {
-  for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Door, { _tag: "open" }], [Score, i]))
+const Seed = Game.System("Unread/Seed", { commands: Game.System.commands(Game.System.spawns(Door, Score, Body)) }, ({ commands }) => {
+  for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Door, { _tag: "open" }], [Score, i], [Body, { hp: 1 }]))
 })
 const Idle = Game.System("Unread/Idle", {}, () => {})
 const idle = Game.Schedule(Idle)
@@ -54,273 +58,290 @@ const makeDebug = () => {
 
 const unreadLints = (runtime: ReturnType<typeof makeDebug>) =>
   runtime.debug.describe().lints
-    .filter((lint) => lint.code === "state-mismatch-unread" || lint.code === "schema-failure-unread")
+    .filter((lint) => lint.code === "schema-failure-unread")
     .map(({ severity, code, subject, message }) => ({ severity, code, subject, message }))
-
-/** Runs `tick` (one tick of the systems under test), then passes the deadline (the next tick) and returns the lints. */
-const lintsAfter = (runtime: ReturnType<typeof makeDebug>, tick: () => unknown): ReturnType<typeof unreadLints> => {
-  tick()
-  runtime.tick(idle)
-  return unreadLints(runtime)
-}
+/** The count each `schema-failure-unread` lint carries. */
+const times = (runtime: ReturnType<typeof makeDebug>) =>
+  unreadLints(runtime).map((lint) => /\((\d+ times|once)\)/.exec(lint.message)?.[1])
 
 type Failed = Result.Result<void, unknown>
 const reads = (result: Failed): boolean => result.ok
+/** A console that formats as Node's does and prints nowhere. */
+const quiet = new Console(new Writable({ write: (_chunk, _encoding, done) => { done() } }))
 
-describe("a failed write Result nobody read", () => {
+/** Every rejected raw write of the batch slot, of the match form, and of a resource: 5 per entity and 2 more, each handed to `look`. */
+const rejecting = (name: string, look: (result: Failed) => void) =>
+  Game.System(name, { queries: { doors: Doors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
+    for (const { count, door, entities } of queries.doors.each()) {
+      for (let i = 0; i < count; i++) {
+        look(door.setRaw(i, { _tag: "ajar" } as never))
+        look(queries.doors.setRaw(entities[i]!, "score", -1))
+        look(queries.doors.setRaw(entities[i]!, "body", { hp: -3 }))
+        const match = queries.doors.get(entities[i]!)
+        if (!match.ok) continue
+        look(queries.doors.updateRaw(match.value, "score", () => 1.5))
+        look(queries.doors.updateRaw(match.value, "body", () => ({ hp: -1 })))
+      }
+    }
+    look(resources.best.setRaw(-1))
+    look(resources.best.updateRaw(() => 0.5))
+  })
+
+describe("a rejected raw write whose Result nobody read", () => {
   describe("stays silent when the Result was read", () => {
-    /** Each shape gets every failing call of the batch slot and of the match form, and reads all of them. */
-    const failing = (look: (result: Failed) => void) =>
-      Game.System("Unread/Looks", { queries: { doors: Doors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
-        for (const { count, door, entities } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) {
-            look(door.transition(i, { from: "closed", to: "open" }))
-            look(door.update(i, { state: "locked", data: (locked) => locked }))
-            look(door.setRaw(i, { _tag: "ajar" } as never))
-            look(queries.doors.setRaw(entities[i]!, "score", -1))
-            const match = queries.doors.get(entities[i]!)
-            if (!match.ok) continue
-            look(queries.doors.transition(match.value, "door", { from: "closed", to: "open" }))
-            look(queries.doors.update(match.value, "door", { state: "locked", data: (locked) => locked }))
-            look(queries.doors.updateRaw(match.value, "score", () => 1.5))
-          }
-        }
-        look(resources.best.setRaw(-1))
-        look(resources.best.updateRaw(() => 0.5))
-      })
-
     const shapes: ReadonlyArray<readonly [string, (result: Failed) => void]> = [
       ["if (!result.ok)", (result) => { if (!result.ok) return }],
       ["result.ok ? … : …", (result) => { void (result.ok ? 1 : 0) }],
       ["const { ok } = result", (result) => { const { ok } = result; void ok }],
+      ["switch (result.ok)", (result) => { switch (result.ok) { case true: return; case false: return } }],
+      ["Result.match", (result) => { Result.match(result, { onSuccess: () => 1, onFailure: () => 0 }) }],
       ["a helper that reads ok", (result) => { reads(result) }],
       ["its error alone", (result) => { void (result as { readonly error?: unknown }).error }],
       ["JSON.stringify", (result) => { JSON.stringify(result) }],
-      ["a spread", (result) => { void { ...result } }]
+      ["a spread", (result) => { void { ...result } }],
+      ["structuredClone", (result) => { structuredClone(result) }],
+      ["Object.entries", (result) => { Object.entries(result) }],
+      ["Object.values", (result) => { Object.values(result) }],
+      ["toEqual", (result) => { expect(result).toEqual({ ok: false, error: expect.anything() }) }],
+      ["toMatchObject", (result) => { expect(result).toMatchObject({ ok: false }) }],
+      ["console.log", (result) => { quiet.log(result) }],
+      ["console.log of an object that holds it", (result) => { quiet.log("written", { result }) }],
+      ["util.inspect", (result) => { inspect(result) }],
+      ["a template string of util.inspect", (result) => { void `${inspect([result], { depth: 0 })}` }]
     ]
     for (const [name, look] of shapes) {
       it(name, () => {
         const runtime = makeDebug()
-        expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(failing(look))))).toEqual([])
+        expect(runtime.tick(Game.Schedule(rejecting("Unread/Looks", look))).ok).toBe(true)
+        expect(unreadLints(runtime)).toEqual([])
+        // And it stays so in the ticks after.
+        runtime.tick(idle)
+        expect(unreadLints(runtime)).toEqual([])
       })
     }
-
-    it("kept in local and read later in the same tick", () => {
-      const runtime = makeDebug()
-      const failures: Array<boolean> = []
-      const Keep = Game.System("Unread/Keep", {
-        queries: { doors: Doors },
-        local: () => ({ kept: [] as Array<Failed> })
-      }, ({ queries, local }) => {
-        for (const { count, door } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) local.kept.push(door.transition(i, { from: "closed", to: "open" }))
-        }
-        for (const result of local.kept) failures.push(!result.ok)
-        local.kept.length = 0
-      })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Keep)))).toEqual([])
-      expect(failures).toEqual([true, true, true])
-    })
 
     it("kept by one system and read by a later one in the same tick", () => {
       const runtime = makeDebug()
       const kept: Array<Failed> = []
-      const Store = Game.System("Unread/Store", { queries: { doors: Doors } }, ({ queries }) => {
-        for (const { count, entities } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
-        }
-      })
+      const Store = rejecting("Unread/Store", (result) => { kept.push(result) })
       let failed = 0
       const Check = Game.System("Unread/Check", {}, () => {
         for (const result of kept) if (!result.ok) failed += 1
       })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Store, Check)))).toEqual([])
-      expect(failed).toBe(3)
+      runtime.tick(Game.Schedule(Store, Check))
+      expect(unreadLints(runtime)).toEqual([])
+      expect(failed).toBe(17)
     })
 
-    it("kept by the system and read by the test after the tick", () => {
+    it("kept in local and read at the start of the system's next run", () => {
       const runtime = makeDebug()
-      const results: Array<unknown> = []
-      const Jump = Game.System("Unread/Jump", { queries: { doors: Doors } }, ({ queries }) => {
-        for (const { count, door } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) results.push(door.transition(i, { from: "closed", to: "open" }))
+      const seen: Array<boolean> = []
+      const Keep = Game.System("Unread/Keep", {
+        queries: { doors: Doors },
+        local: () => ({ kept: [] as Array<Failed> })
+      }, ({ queries, local }) => {
+        for (const result of local.kept) seen.push(result.ok)
+        local.kept.length = 0
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) local.kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
         }
       })
-      runtime.tick(Game.Schedule(Jump))
-      // The deadline is the next tick: reading here, after the tick that made them, is in time.
-      expect(results).toEqual(new Array(3).fill({ ok: false, error: { _tag: "EntityStateMismatch", component: "Unread/Door", expected: "closed", actual: "open" } }))
-      runtime.tick(idle)
+      const keep = Game.Schedule(Keep)
+      for (let frame = 0; frame < 4; frame++) runtime.tick(keep)
+      // The fourth run's three are still in local, and unread: that is what the lint lists.
+      expect(times(runtime)).toEqual(["3 times"])
+      runtime.tick(keep)
+      runtime.tick(Game.Schedule(Game.System("Unread/KeepNoMore", {}, () => {})))
+      expect(times(runtime)).toEqual(["3 times"])
+      expect(seen).toEqual(new Array(12).fill(false))
+    })
+
+    it("collected over three ticks and read by the test afterwards", () => {
+      const runtime = makeDebug()
+      const results: Array<Failed> = []
+      const Collect = rejecting("Unread/Collect", (result) => { results.push(result) })
+      for (let frame = 0; frame < 3; frame++) runtime.tick(Game.Schedule(Collect, Idle))
       runtime.debug.checkIgnoredFailures()
+      expect(results.map((result) => result.ok)).toEqual(new Array(51).fill(false))
       expect(unreadLints(runtime)).toEqual([])
     })
 
-    it("returned from a helper and read by its caller", () => {
+    it("read after a describe() that listed it: the next describe() does not", () => {
       const runtime = makeDebug()
-      const Close = Game.System("Unread/Close", { queries: { doors: Doors } }, ({ queries }) => {
-        const close = (index: number, door: { transition(i: number, move: { from: "closed"; to: "locked"; data: { key: number } }): Failed }) =>
-          door.transition(index, { from: "closed", to: "locked", data: { key: 1 } })
-        for (const { count, door } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) {
-            const closed = close(i, door)
-            if (!closed.ok) continue
-          }
+      const results: Array<Failed> = []
+      const Collect = Game.System("Unread/Late", { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) results.push(queries.doors.setRaw(entities[i]!, "score", -1))
         }
       })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Close)))).toEqual([])
+      runtime.tick(Game.Schedule(Collect))
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["3 times"])
+      expect(results[0]!.ok).toBe(false)
+      expect(times(runtime)).toEqual(["2 times"])
+      // A second read of the same Result changes nothing.
+      expect(results[0]!.ok).toBe(false)
+      expect(JSON.stringify(results[0])).toContain("SchemaIssues")
+      expect(times(runtime)).toEqual(["2 times"])
+      expect(results.map((result) => result.ok)).toEqual([false, false, false])
+      expect(unreadLints(runtime)).toEqual([])
     })
 
-    it("a success that is dropped, and a call that cannot fail with the data passed", () => {
+    it("a success that is dropped", () => {
       const runtime = makeDebug()
       const Fine = Game.System("Unread/Fine", { queries: { doors: Doors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
         for (const { count, door, entities } of queries.doors.each()) {
           for (let i = 0; i < count; i++) {
-            door.transition(i, { from: "open", to: "closed" })
-            door.update(i, { state: "closed", data: (closed) => closed })
-            door.setRaw(i, { _tag: "open" })
+            door.setRaw(i, { _tag: "closed" })
             queries.doors.setRaw(entities[i]!, "score", 7)
             const match = queries.doors.get(entities[i]!)
-            if (!match.ok) continue
-            queries.doors.transition(match.value, "door", { from: "open", to: "closed" })
-            queries.doors.updateRaw(match.value, "score", (score) => score + 1)
+            if (match.ok) queries.doors.updateRaw(match.value, "score", (score) => score + 1)
           }
         }
         resources.best.setRaw(3)
         resources.best.updateRaw((best) => best + 1)
       })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Fine)))).toEqual([])
+      runtime.tick(Game.Schedule(Fine))
+      runtime.tick(idle)
+      expect(unreadLints(runtime)).toEqual([])
       expect(runtime.inspect(Read)).toEqual({ rows: new Array(3).fill({ door: "closed", score: 8 }), best: 4 })
     })
   })
 
-  describe("is reported when nothing read it", () => {
-    it("a state mismatch from a batch slot: one info lint per system, component, and pair of states, with a count", () => {
+  describe("is reported while nothing has read it", () => {
+    it("one warning per system and component or resource, with a count, what was not written, and the first issue", () => {
       const runtime = makeDebug()
-      const Slam = Game.System("Unread/Slam", { queries: { doors: Doors } }, ({ queries }) => {
-        for (const { count, door } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) {
-            door.transition(i, { from: "closed", to: "open" })
-            door.update(i, { state: "locked", data: (locked) => locked })
-          }
-        }
-      })
-      runtime.tick(Game.Schedule(Slam))
-      // Not yet: the Results can still be read until the next tick.
-      expect(unreadLints(runtime)).toEqual([])
-      runtime.tick(Game.Schedule(Slam))
-      expect(unreadLints(runtime)).toEqual([
-        {
-          severity: "info",
-          code: "state-mismatch-unread",
-          subject: "Unread/Slam",
-          message: "Unread/Slam called transition or update on Unread/Door for an entity in closed, the entity was in open, and nothing read the failed Result (3 times): the entity stayed in open"
-        },
-        {
-          severity: "info",
-          code: "state-mismatch-unread",
-          subject: "Unread/Slam",
-          message: "Unread/Slam called transition or update on Unread/Door for an entity in locked, the entity was in open, and nothing read the failed Result (3 times): the entity stayed in open"
-        }
-      ])
-      // The end of a session counts the last tick's.
-      runtime.debug.checkIgnoredFailures()
-      expect(unreadLints(runtime).map((lint) => lint.message.includes("(6 times)"))).toEqual([true, true])
-      // Counted once: asking again adds nothing.
-      runtime.debug.checkIgnoredFailures()
-      runtime.tick(idle)
-      expect(unreadLints(runtime).map((lint) => lint.message.includes("(6 times)"))).toEqual([true, true])
-      const lint = runtime.debug.describe().lints.find((found) => found.code === "state-mismatch-unread")!
-      expect(lint.fix).toContain("move it if it is in this state")
-      expect(lint.fix).toContain("read ok of the Result")
-    })
-
-    it("a state mismatch through a match", () => {
-      const runtime = makeDebug()
-      const Slam = Game.System("Unread/SlamMatch", { queries: { doors: Doors } }, ({ queries }) => {
-        for (const { count, entities } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) {
-            const match = queries.doors.get(entities[i]!)
-            if (!match.ok) continue
-            queries.doors.transition(match.value, "door", { from: "closed", to: "open" })
-            queries.doors.update(match.value, "door", { state: "closed", data: (closed) => closed })
-          }
-        }
-      })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Slam)))).toEqual([{
-        severity: "info",
-        code: "state-mismatch-unread",
-        subject: "Unread/SlamMatch",
-        message: "Unread/SlamMatch called transition or update on Unread/Door for an entity in closed, the entity was in open, and nothing read the failed Result (6 times): the entity stayed in open"
-      }])
-    })
-
-    it("a schema failure from setRaw and updateRaw: one warning per system and component, with the first issue", () => {
-      const runtime = makeDebug()
-      const Raw = Game.System("Unread/Raw", { queries: { doors: Doors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
-        for (const { count, door, entities } of queries.doors.each()) {
-          for (let i = 0; i < count; i++) {
-            door.setRaw(i, { _tag: "ajar" } as never)
-            queries.doors.setRaw(entities[i]!, "score", -1)
-            const match = queries.doors.get(entities[i]!)
-            if (match.ok) queries.doors.updateRaw(match.value, "score", () => 1.5)
-          }
-        }
-        resources.best.setRaw(-1)
-        resources.best.updateRaw(() => 0.5)
-      })
-      const lints = lintsAfter(runtime, () => runtime.tick(Game.Schedule(Raw)))
+      runtime.tick(Game.Schedule(rejecting("Unread/Raw", () => {})))
+      // Listed as soon as it is unread: there is no deadline to wait for.
+      const lints = unreadLints(runtime)
       expect(lints.map(({ severity, code, subject }) => ({ severity, code, subject }))).toEqual(
-        new Array(3).fill({ severity: "warning", code: "schema-failure-unread", subject: "Unread/Raw" })
+        new Array(4).fill({ severity: "warning", code: "schema-failure-unread", subject: "Unread/Raw" })
       )
       expect(lints.map((lint) => lint.message)).toEqual([
-        "Unread/Raw passed setRaw or updateRaw a value the schema of Unread/Door rejects, and nothing read the failed Result (3 times), so nothing was written; first issue: Expected \"open\" | \"closed\" | \"locked\"",
-        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value the schema of Unread\/Score rejects, and nothing read the failed Result \(6 times\), so nothing was written; first issue: .*>=0/),
-        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value the schema of Unread\/Best rejects, and nothing read the failed Result \(2 times\), so nothing was written; first issue: /)
+        "Unread/Raw passed setRaw or updateRaw a value that the schema of Unread/Door rejects (3 times), so Unread/Door was not written, and nothing has read the failed Result; first issue: _tag: Expected \"open\" | \"closed\" | \"locked\"",
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Score rejects \(6 times\), so Unread\/Score was not written, and nothing has read the failed Result; first issue: Too small: expected number to be >=0$/),
+        // The issue of a field carries its path.
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Body rejects \(6 times\), so Unread\/Body was not written, and nothing has read the failed Result; first issue: hp: Too small: expected number to be >=0$/),
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Best rejects \(2 times\), so Unread\/Best was not written, and nothing has read the failed Result; first issue: Too small/)
       ])
       // Nothing was written.
       expect(runtime.inspect(Read)).toEqual({ rows: [0, 1, 2].map((score) => ({ door: "open", score })), best: 0 })
       const lint = runtime.debug.describe().lints.find((found) => found.code === "schema-failure-unread")!
-      expect(lint.fix).toContain("read ok of the Result")
+      expect(lint.fix).toBe(
+        "read ok of the Result that setRaw or updateRaw returns in Unread/Raw, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: \"error\" in written does not"
+      )
+    })
+
+    it("counts every tick, in one entry per system and subject however long the session is", () => {
+      const runtime = makeDebug()
+      const drops = Game.Schedule(rejecting("Unread/Always", () => {}))
+      for (let frame = 0; frame < 500; frame++) runtime.tick(drops)
+      runtime.debug.checkIgnoredFailures()
+      expect(times(runtime)).toEqual(["1500 times", "3000 times", "3000 times", "1000 times"])
     })
 
     it("on a staged batch (a query with a changed filter)", () => {
       const runtime = makeDebug()
-      const Slam = Game.System("Unread/SlamChanged", { queries: { doors: ChangedDoors } }, ({ queries }) => {
+      const Raw = Game.System("Unread/RawChanged", { queries: { doors: ChangedDoors } }, ({ queries }) => {
         for (const { count, door, entities } of queries.doors.each()) {
           for (let i = 0; i < count; i++) {
-            door.transition(i, { from: "closed", to: "open" })
             door.setRaw(i, { _tag: "ajar" } as never)
             queries.doors.setRaw(entities[i]!, "score", -1)
           }
         }
       })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Slam))).map(({ severity, code, message }) => ({ severity, code, times: /\((\d+ times|once)\)/.exec(message)?.[1] }))).toEqual([
-        { severity: "info", code: "state-mismatch-unread", times: "3 times" },
-        { severity: "warning", code: "schema-failure-unread", times: "3 times" },
-        { severity: "warning", code: "schema-failure-unread", times: "3 times" }
-      ])
+      runtime.tick(Game.Schedule(Raw))
+      expect(times(runtime)).toEqual(["3 times", "3 times"])
     })
 
-    it("read by one caller and dropped by another: only the dropped ones count", () => {
+    it("read by one caller and dropped by another: only the dropped ones count, with the issue of the first of them", () => {
       const runtime = makeDebug()
       const Mixed = Game.System("Unread/Mixed", { queries: { doors: Doors } }, ({ queries }) => {
-        for (const { count, door } of queries.doors.each()) {
+        for (const { count, entities } of queries.doors.each()) {
           for (let i = 0; i < count; i++) {
-            const moved = door.transition(i, { from: "closed", to: "open" })
-            if (i === 0 && !moved.ok) continue
+            // Read at once: a fraction.
+            if (!queries.doors.setRaw(entities[i]!, "score", 0.5).ok && i > 0) queries.doors.setRaw(entities[i]!, "score", -1)
           }
         }
       })
-      expect(lintsAfter(runtime, () => runtime.tick(Game.Schedule(Mixed))).map((lint) => /\((.*?)\)/.exec(lint.message)?.[1])).toEqual(["2 times"])
+      runtime.tick(Game.Schedule(Mixed))
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(2 times\).*first issue: Too small: expected number to be >=0$/)
+      ])
+    })
+
+    it("a look that reads neither ok nor error is not seen: \"error\" in result, \"ok\" in result, Object.hasOwn", () => {
+      // Seeing these takes a Proxy, which structuredClone refuses to copy. The limit is deliberate: read ok.
+      const looks: ReadonlyArray<(result: Failed) => unknown> = [
+        (result) => "error" in result,
+        (result) => "ok" in result,
+        (result) => Object.hasOwn(result, "error"),
+        (result) => Object.keys(result),
+        (result) => Object.getOwnPropertyDescriptor(result, "ok")
+      ]
+      for (const look of looks) {
+        const runtime = makeDebug()
+        const seen: Array<unknown> = []
+        runtime.tick(Game.Schedule(rejecting("Unread/In", (result) => { seen.push(look(result)) })))
+        expect(seen.length).toBe(17)
+        expect(times(runtime)).toEqual(["3 times", "6 times", "6 times", "2 times"])
+      }
+    })
+  })
+
+  describe("leaves a failed transition or update of an entity state alone", () => {
+    const moves = (debug: boolean) => {
+      const runtime = make(debug)
+      const results: Array<unknown> = []
+      const Slam = Game.System("Unread/Slam", { queries: { doors: Doors, changed: ChangedDoors } }, ({ queries }) => {
+        for (const { count, door, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) {
+            results.push(
+              door.transition(i, { from: "closed", to: "open" }),
+              door.update(i, { state: "locked", data: (locked) => locked })
+            )
+            const match = queries.doors.get(entities[i]!)
+            if (!match.ok) continue
+            results.push(
+              queries.doors.transition(match.value, "door", { from: "closed", to: "open" }),
+              queries.doors.update(match.value, "door", { state: "locked", data: (locked) => locked })
+            )
+          }
+        }
+        for (const { count, door } of queries.changed.each()) {
+          for (let i = 0; i < count; i++) results.push(door.transition(i, { from: "closed", to: "open" }))
+        }
+      })
+      expect(runtime.tick(Game.Schedule(Slam)).ok).toBe(true)
+      return { runtime, results }
+    }
+
+    it("has no lint: a mismatch nobody reads is how \"move it if it is in this state\" is written", () => {
+      const { runtime, results } = moves(true)
+      expect(results.length).toBe(15)
+      runtime.tick(idle)
+      if (!("debug" in runtime) || runtime.debug === undefined) throw new Error("a debug runtime has a handle")
+      expect(runtime.debug.describe().lints.filter((lint) => /unread/.test(lint.code) && lint.subject === "Unread/Slam")).toEqual([])
+    })
+
+    it("hands out the plain failure on a debug runtime, as a release runtime does", () => {
+      const debug = moves(true).results
+      const release = moves(false).results
+      expect(debug).toStrictEqual(release)
+      expect(debug[0]).toEqual({ ok: false, error: { _tag: "EntityStateMismatch", component: "Unread/Door", expected: "closed", actual: "open" } })
+      for (const result of debug) {
+        const ok = Object.getOwnPropertyDescriptor(result, "ok")!
+        expect(ok.get).toBeUndefined()
+        expect(ok.value).toBe(false)
+        expect(Object.getOwnPropertySymbols(result)).toEqual([])
+      }
     })
   })
 
   describe("is not reported for a run that was undone", () => {
-    const drop = (queries: { readonly doors: { each(): ReadonlyArray<{ readonly count: number; readonly door: { transition(i: number, move: { from: "closed"; to: "open" }): Failed; setRaw(i: number, raw: never): Failed } }> } }) => {
+    const drop = (queries: { readonly doors: { each(): ReadonlyArray<{ readonly count: number; readonly door: { setRaw(i: number, raw: never): Failed } }> } }) => {
       for (const { count, door } of queries.doors.each()) {
-        for (let i = 0; i < count; i++) {
-          door.transition(i, { from: "closed", to: "open" })
-          door.setRaw(i, { _tag: "ajar" } as never)
-        }
+        for (let i = 0; i < count; i++) door.setRaw(i, { _tag: "ajar" } as never)
       }
     }
 
@@ -335,9 +356,33 @@ describe("a failed write Result nobody read", () => {
         throw new Error("boom")
       })
       expect(runtime.tick(Game.Schedule(Fails)).ok).toBe(false)
+      expect(unreadLints(runtime)).toEqual([])
       expect(() => runtime.tick(Game.Schedule(Throws))).toThrow("boom")
+      expect(unreadLints(runtime)).toEqual([])
       runtime.tick(idle)
       runtime.debug.checkIgnoredFailures()
+      expect(unreadLints(runtime)).toEqual([])
+    })
+
+    it("a Result of an undone run that is read later takes nothing from the count of the runs that stayed", () => {
+      const runtime = makeDebug()
+      const kept: Array<Failed> = []
+      let fail = false
+      const Sometimes = Game.System("Unread/Sometimes", { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, door } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) kept.push(door.setRaw(i, { _tag: "ajar" } as never))
+        }
+        return fail ? Result.failure("no") : undefined
+      })
+      const sometimes = Game.Schedule(Sometimes)
+      expect(runtime.tick(sometimes).ok).toBe(true)
+      fail = true
+      expect(runtime.tick(sometimes).ok).toBe(false)
+      expect(times(runtime)).toEqual(["3 times"])
+      // The second run's three were dropped with it: reading them changes nothing.
+      for (const result of kept.slice(3)) expect(result.ok).toBe(false)
+      expect(times(runtime)).toEqual(["3 times"])
+      for (const result of kept.slice(0, 3)) expect(result.ok).toBe(false)
       expect(unreadLints(runtime)).toEqual([])
     })
 
@@ -350,7 +395,7 @@ describe("a failed write Result nobody read", () => {
       })
       expect(runtime.tick(Game.Schedule(Drops, Fails)).ok).toBe(false)
       runtime.tick(idle)
-      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/Drops", "Unread/Drops"])
+      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/Drops"])
     })
 
     it("a transition phase that rolls back takes the Results of the systems it had committed", () => {
@@ -366,49 +411,73 @@ describe("a failed write Result nobody read", () => {
         Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
       )
       expect(runtime.tick(Game.Schedule(Before, ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
-      runtime.tick(idle)
       // Unread/Leaving committed, then the phase undid it.
-      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/BeforePhase", "Unread/BeforePhase"])
+      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/BeforePhase"])
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/BeforePhase"])
     })
 
-    it("a restore and a rewind drop what was pending, and neither brings a counted one back", () => {
+    it("a transition phase that commits keeps them", () => {
+      const runtime = makeDebug()
+      const Leaving = Game.System("Unread/LeavingFine", { queries: { doors: Doors } }, ({ queries }) => { drop(queries) })
+      const ToMenu = Game.System("Unread/ToMenuFine", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
+        nextMachines.flow.set({ _tag: "Menu" })
+      })
+      const transitions = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", [Leaving]))
+      expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(true)
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/LeavingFine"])
+    })
+
+    it("a restore and a rewind forget the Results handed out before them, and the ticks after count again", () => {
       const runtime = makeDebug()
       const Drops = Game.System("Unread/DropsAgain", { queries: { doors: Doors } }, ({ queries }) => { drop(queries) })
       const drops = Game.Schedule(Drops)
-      const times = () => unreadLints(runtime).map((lint) => /\((.*?)\)/.exec(lint.message)?.[1])
 
       runtime.tick(drops)
-      runtime.tick(idle)
-      expect(times()).toEqual(["3 times", "3 times"])
+      expect(times(runtime)).toEqual(["3 times"])
 
-      // Counted Results stay counted once across a snapshot, a restore, a checkpoint, and a rewind.
+      // A restore replaces the world they were made in, and every local that could still hold one.
       const saved = runtime.snapshot()
       if (!saved.ok) throw new Error("the world was not saved")
       const checkpoint = runtime.checkpoint(drops)
       expect(runtime.restore(saved.value).ok).toBe(true)
-      runtime.tick(idle)
-      expect(times()).toEqual(["3 times", "3 times"])
-
-      // Pending at a restore: the world they were made in is replaced.
+      expect(unreadLints(runtime)).toEqual([])
       runtime.tick(drops)
-      expect(runtime.restore(saved.value).ok).toBe(true)
-      runtime.tick(idle)
-      expect(times()).toEqual(["3 times", "3 times"])
+      expect(times(runtime)).toEqual(["3 times"])
 
-      // Pending at a rewind: the tick is undone, and the one run in its place counts.
+      // A rewind undoes the tick, and the one run in its place counts.
       const mark = runtime.checkpoint(drops)
       runtime.tick(drops)
+      expect(times(runtime)).toEqual(["6 times"])
       expect(runtime.rewind(mark).ok).toBe(true)
-      runtime.tick(idle)
-      expect(times()).toEqual(["3 times", "3 times"])
+      expect(unreadLints(runtime)).toEqual([])
       runtime.tick(drops)
       runtime.tick(idle)
-      expect(times()).toEqual(["6 times", "6 times"])
-      // A rejected rewind changes nothing: what is pending is still counted.
-      runtime.tick(drops)
+      expect(times(runtime)).toEqual(["3 times"])
+      // A rejected rewind and a rejected restore change nothing.
       expect(runtime.rewind(checkpoint).ok).toBe(false)
-      runtime.tick(idle)
-      expect(times()).toEqual(["9 times", "9 times"])
+      expect(runtime.restore({ nope: true }).ok).toBe(false)
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("a Result read after the restore that forgot it takes nothing from the count", () => {
+      const runtime = makeDebug()
+      const kept: Array<Failed> = []
+      const Keeps = Game.System("Unread/Keeps", { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, door } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) kept.push(door.setRaw(i, { _tag: "ajar" } as never))
+        }
+      })
+      const keeps = Game.Schedule(Keeps)
+      runtime.tick(keeps)
+      const saved = runtime.snapshot()
+      if (!saved.ok) throw new Error("the world was not saved")
+      expect(runtime.restore(saved.value).ok).toBe(true)
+      runtime.tick(keeps)
+      expect(times(runtime)).toEqual(["3 times"])
+      for (const result of kept.slice(0, 3)) expect(result.ok).toBe(false)
+      expect(times(runtime)).toEqual(["3 times"])
     })
   })
 
@@ -420,25 +489,21 @@ describe("a failed write Result nobody read", () => {
         for (const { count, door, entities } of queries.doors.each()) {
           for (let i = 0; i < count; i++) {
             results.push(
-              door.transition(i, { from: "closed", to: "open" }),
-              door.update(i, { state: "locked", data: (locked) => locked }),
               door.setRaw(i, { _tag: "ajar" } as never),
-              queries.doors.setRaw(entities[i]!, "score", -1)
+              queries.doors.setRaw(entities[i]!, "score", -1),
+              queries.doors.setRaw(entities[i]!, "body", { hp: -3 })
             )
             const match = queries.doors.get(entities[i]!)
             if (!match.ok) continue
             results.push(
-              queries.doors.transition(match.value, "door", { from: "closed", to: "open" }),
-              queries.doors.update(match.value, "door", { state: "locked", data: (locked) => locked }),
               queries.doors.updateRaw(match.value, "score", () => 1.5),
               // Successes are the same values in both.
-              queries.doors.transition(match.value, "door", { from: "open", to: "open" }),
               queries.doors.setRaw(entities[i]!, "score", 4)
             )
           }
         }
         for (const { count, door } of queries.changed.each()) {
-          for (let i = 0; i < count; i++) results.push(door.transition(i, { from: "closed", to: "open" }), door.setRaw(i, { _tag: "ajar" } as never))
+          for (let i = 0; i < count; i++) results.push(door.setRaw(i, { _tag: "ajar" } as never))
         }
         results.push(resources.best.setRaw(-1), resources.best.updateRaw(() => 0.5), resources.best.setRaw(2))
       })
@@ -446,11 +511,11 @@ describe("a failed write Result nobody read", () => {
       return { results, world: runtime.inspect(Read) }
     }
 
-    it("a watched failure equals the release failure for toEqual, toStrictEqual, JSON, a spread, and structuredClone", () => {
+    it("a watched failure equals the release failure for toEqual, toStrictEqual, JSON, a spread, structuredClone, and its keys", () => {
       const release = failures(false)
       const debug = failures(true)
       expect(debug.results.length).toBe(release.results.length)
-      expect(debug.results.length).toBeGreaterThan(30)
+      expect(debug.results.length).toBe(21)
       expect(debug.results).toEqual(release.results)
       expect(debug.results).toStrictEqual(release.results)
       expect(release.results).toStrictEqual(debug.results)
@@ -458,7 +523,25 @@ describe("a failed write Result nobody read", () => {
       expect(debug.results.map((result) => ({ ...(result as object) }))).toStrictEqual(release.results.map((result) => ({ ...(result as object) })))
       expect(structuredClone(debug.results)).toStrictEqual(structuredClone(release.results))
       expect(debug.results.map((result) => Object.keys(result as object))).toEqual(release.results.map((result) => Object.keys(result as object)))
+      expect(debug.results.map((result) => Object.entries(result as object))).toEqual(release.results.map((result) => Object.entries(result as object)))
       expect(debug.world).toEqual(release.world)
+    })
+
+    it("console.log and util.inspect print a watched failure as the release failure", () => {
+      const release = failures(false).results
+      const debug = failures(true).results
+      expect(inspect(debug[0])).toBe("{ ok: false, error: { _tag: 'SchemaIssues', issues: [ [Object] ] } }")
+      expect(inspect(debug[0])).toBe(inspect(release[0]))
+      for (const options of [{}, { depth: 0 }, { depth: 6, compact: true, breakLength: Infinity }, { colors: true }]) {
+        expect(inspect(debug, options)).toBe(inspect(release, options))
+      }
+      const printed = (results: ReadonlyArray<unknown>): string => {
+        let text = ""
+        new Console(new Writable({ write: (chunk, _encoding, done) => { text += String(chunk); done() } })).log("results", results, results[1])
+        return text
+      }
+      expect(printed(debug)).toBe(printed(release))
+      expect(printed(debug)).not.toContain("Getter")
     })
 
     it("a release runtime hands out plain failures and the shared success", () => {
@@ -466,7 +549,34 @@ describe("a failed write Result nobody read", () => {
       for (const result of results) {
         const ok = Object.getOwnPropertyDescriptor(result, "ok")!
         expect(ok.get).toBeUndefined()
+        expect(Object.getOwnPropertySymbols(result)).toEqual([])
       }
+    })
+
+    it("run the same write functions: one entity state column prototype, and one setRaw of a resource", () => {
+      // A call site that sees a debug runtime and then a release one (a test, a page with a session beside the game) stays on one shape and one function.
+      const seen = (debug: boolean) => {
+        const runtime = make(debug)
+        const prototypes: { column?: unknown; staged?: unknown; setRaw?: unknown; updateRaw?: unknown } = {}
+        const Look = Game.System("Unread/Look", { queries: { doors: Doors, changed: ChangedDoors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
+          for (const { door } of queries.doors.each()) prototypes.column = Object.getPrototypeOf(door)
+          for (const { door } of queries.changed.each()) prototypes.staged = Object.getPrototypeOf(door)
+          prototypes.setRaw = resources.best.setRaw
+          prototypes.updateRaw = resources.best.updateRaw
+        })
+        expect(runtime.tick(Game.Schedule(Look)).ok).toBe(true)
+        expect(typeof prototypes.column).toBe("object")
+        expect(typeof prototypes.staged).toBe("object")
+        expect(typeof prototypes.setRaw).toBe("function")
+        return prototypes
+      }
+      const debug = seen(true)
+      const release = seen(false)
+      expect(debug.column).toBe(release.column)
+      expect(debug.staged).toBe(release.column)
+      expect(release.staged).toBe(release.column)
+      expect(debug.setRaw).toBe(release.setRaw)
+      expect(debug.updateRaw).toBe(release.updateRaw)
     })
   })
 })

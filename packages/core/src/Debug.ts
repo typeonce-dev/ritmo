@@ -137,10 +137,6 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * `when: "session-end"`. Call it when a session ends; the start of the
    * next tick checks the same with `when: "next-tick"`. Emits nothing to a
    * console.
-   *
-   * It also counts the failed write Results of the last tick that nobody
-   * read, for the `state-mismatch-unread` and `schema-failure-unread` lints
-   * of `describe()`; the start of the next tick does the same.
    */
   readonly checkIgnoredFailures: () => void
   /**
@@ -155,11 +151,16 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * insert, a resource `set`) stores the value without validating it, so a
    * schema that refines its type without branding it (`z.number().min(0)`)
    * can hold a value it rejects; the save then fails far from the write.
-   * This answers for one value, between ticks or during one. A value that
-   * `setRaw` or `updateRaw` wrote always passes.
+   * This answers for one value, between ticks or during one.
    *
-   * For tools: a devtools session calls it for what each frame wrote and
-   * reports `save-breaking-value`. Games write validated values instead
+   * A value that `setRaw` or `updateRaw` wrote passes when the schema's
+   * output is also an input it accepts, or the schema has a `"~encode"`. A
+   * schema that transforms without one (`z.string().transform((s) =>
+   * s.length)`) stores an output its own validation rejects (`Invalid`):
+   * give it a `"~encode"` that turns the stored value back into its input.
+   *
+   * For tools: a devtools session calls it for what each frame leaves stored
+   * and reports `save-breaking-value`. Games write validated values instead
    * (`setRaw`, or a branded schema output).
    *
    * @example
@@ -449,13 +450,9 @@ export interface ScheduleDescription {
  *   replaced with a different value before the marker (the last wins).
  * - `stale-target`: `despawn` / `remove` commands given a `SpawnedId` kept
  *   from an earlier run (skipped).
- * - `state-mismatch-unread` (`info`): a `transition` or `update` of an entity
- *   state failed because the entity was in another state, and nothing read
- *   the `Result` before the next tick. Intended when the call means "move it
- *   if it is in this state"; see {@link UnreadStateMismatch}.
  * - `schema-failure-unread`: a `setRaw` or `updateRaw` was given a value the
- *   schema rejects, so nothing was written, and nothing read the `Result`
- *   before the next tick; see {@link UnreadSchemaFailure}.
+ *   schema rejects, so nothing was written, and nothing has read the
+ *   `Result`; see {@link UnreadSchemaFailure}.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
@@ -486,7 +483,6 @@ export interface Lint {
     | "requirement-violated"
     | "next-state-replaced"
     | "stale-target"
-    | "state-mismatch-unread"
     | "schema-failure-unread"
     | "stream-loss-unread"
     | "scope-trigger-never-applied"
@@ -760,45 +756,37 @@ export interface StaleTarget {
 }
 
 /**
- * Failed `transition` / `update` Results of one system for one entity state
- * whose `ok` and `error` nothing read: the `state-mismatch-unread` lint
- * (`info`). The call named a state the entity was not in, so it changed
- * nothing. Calling `transition` without a guard is the compare-and-set way
- * to say "move it if it is in this state", so this is never a warning.
+ * Failed `setRaw` / `updateRaw` Results of one system for one component or
+ * resource whose `ok` and `error` nothing has read: the
+ * `schema-failure-unread` lint. The schema rejected the raw value, so nothing
+ * was written, and a call written as a statement goes on as if it was.
  *
  * Counted on a debug runtime only (a release runtime hands out the failure
- * as it is). A Result counts as read once anything reads its `ok` or its
- * `error` before the runtime's next tick (or `checkIgnoredFailures()`): an
- * `if`, a destructuring, a helper, a test's `expect`, a `JSON.stringify`.
+ * as it is). `describe()` lists the Results that are unread when it is
+ * called: one read at any time before that is not listed (an `if`, a
+ * destructuring, `Result.match`, a test's `expect`, `JSON.stringify`, a
+ * spread, `console.log` in Node, a Result kept and read in a later tick),
+ * and one read after it is absent from the next `describe()`. Only a read of
+ * `ok` or `error` counts: `"error" in result` and `Object.hasOwn(result,
+ * "error")` do not read either, so a Result looked at only that way is
+ * listed.
+ *
  * The Results of a system run that failed or threw are not counted (its
- * writes were rolled back), nor those pending when the runtime is restored
- * or rewound. Ticks run again after a rewind count like any other.
- */
-export interface UnreadStateMismatch {
-  readonly system: string
-  /** The entity state component. */
-  readonly component: string
-  /** The state the call named (`from` of `transition`, `state` of `update`). */
-  readonly expected: string
-  /** The state the entity was in. */
-  readonly actual: string
-  /** How many Results went unread this way. */
-  readonly count: number
-}
-
-/**
- * Failed `setRaw` / `updateRaw` Results of one system for one component or
- * resource whose `ok` and `error` nothing read: the `schema-failure-unread`
- * lint. The schema rejected the raw value, so nothing was written. Counted
- * and read as {@link UnreadStateMismatch} describes.
+ * writes were rolled back), nor those of a transition phase that was undone.
+ * A `restore` and a `rewind` forget every Result handed out before them;
+ * ticks run after one count like any other.
+ *
+ * A failed `transition` or `update` of an entity state has no lint: a call
+ * that names a state the entity is not in does nothing, which is how "move
+ * it if it is in this state" is written.
  */
 export interface UnreadSchemaFailure {
   readonly system: string
   /** The component or resource the value was for. */
   readonly subject: string
-  /** The message of the first issue of the first unread failure. */
+  /** The first issue of the first failure counted since every earlier one was read: its path, when it has one, then its message. */
   readonly issue: string
-  /** How many Results went unread this way. */
+  /** How many Results are unread. */
   readonly count: number
 }
 

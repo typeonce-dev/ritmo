@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import type * as Result from "@typeonce/ritmo/Result"
 import { Lint, Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
 
@@ -34,7 +35,7 @@ const make = () => {
 }
 
 describe("failed writes nobody read, in devtools", () => {
-  it("lists a dropped state mismatch as info: it never counts as a lint warning, and never fails a lint check", () => {
+  it("says nothing about a dropped state mismatch: no lint, no warning, in the run, the report, and a lint check", () => {
     const { runtime, hostClock } = make()
     const update = Game.Schedule(OpenClosed)
     const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
@@ -44,18 +45,12 @@ describe("failed writes nobody read, in devtools", () => {
     // The game's one lint warning is its unpinned save schema.
     expect(run.data.lintWarnings).toBe(1)
     expect(run.text).toContain("1 lint warnings (see describe() or report()): save-schema-unpinned")
-    expect(run.text).not.toContain("state-mismatch-unread")
     const report = session.report()
     expect(report.data.warnings).toEqual([])
-    // The door that was open in the first frame, and both doors in the two frames after it.
-    expect(report.text).toContain(
-      "info state-mismatch-unread: UnreadTools/OpenClosed called transition or update on UnreadTools/Door for an entity in closed, the entity was in open, and nothing read the failed Result (5 times): the entity stayed in open"
-    )
+    expect(report.text).not.toContain("unread")
     const lint = Lint.run({ runtime, schedules: { setup, update } })
     expect(lint.data.lints.filter((found) => found.severity === "warning").map((found) => found.code)).toEqual(["save-schema-unpinned"])
-    expect(lint.data.lints.find((found) => found.code === "state-mismatch-unread")?.severity).toBe("info")
-    expect(lint.text).toContain("info state-mismatch-unread UnreadTools/OpenClosed")
-    expect(lint.text).toContain("fix: fine when the call means \"move it if it is in this state\"")
+    expect(lint.text).not.toContain("unread")
   })
 
   it("lists a dropped schema failure as a warning, counted in the run and failing a lint check", () => {
@@ -63,19 +58,36 @@ describe("failed writes nobody read, in devtools", () => {
     const update = Game.Schedule(LoadScores)
     const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
     session.run("setup")
-    // The first frame's Results can be read until the second begins.
-    expect(session.run("update").text).not.toContain("schema-failure-unread")
-    const run = session.run("update")
+    const run = session.run("update", { frames: 2 })
     expect(run.data.ok).toBe(true)
     expect(run.data.lintWarnings).toBe(2)
     expect(run.text).toContain("2 lint warnings (see describe() or report()): schema-failure-unread UnreadTools/LoadScores, save-schema-unpinned")
-    // The report is the session's end: it counts the last frame's too.
     expect(session.report().text).toContain(
-      "warning schema-failure-unread: UnreadTools/LoadScores passed setRaw or updateRaw a value the schema of UnreadTools/Score rejects, and nothing read the failed Result (4 times), so nothing was written; first issue: Too small: expected number to be >=0"
+      "warning schema-failure-unread: UnreadTools/LoadScores passed setRaw or updateRaw a value that the schema of UnreadTools/Score rejects (4 times), so UnreadTools/Score was not written, and nothing has read the failed Result; first issue: Too small: expected number to be >=0"
     )
     const lint = Lint.run({ runtime, schedules: { setup, update } })
     expect(lint.data.ok).toBe(false)
     expect(lint.data.lints.filter((found) => found.severity === "warning").map((found) => found.code)).toEqual(["schema-failure-unread", "save-schema-unpinned"])
     expect(lint.text).toContain("fix: read ok of the Result that setRaw or updateRaw returns in UnreadTools/LoadScores")
+  })
+
+  it("drops from the next report a Result that was read after a report listed it", () => {
+    const { runtime, hostClock } = make()
+    const kept: Array<Result.Result<void, unknown>> = []
+    const Collect = Game.System("UnreadTools/Collect", { queries: { doors: Doors } }, ({ queries }) => {
+      for (const { count, entities } of queries.doors.each()) {
+        for (let i = 0; i < count; i++) kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
+      }
+    })
+    const update = Game.Schedule(Collect)
+    const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
+    session.run("setup")
+    session.run("update", { frames: 3 })
+    const codes = () => session.report().data.lints.filter((lint) => lint.code === "schema-failure-unread").map((lint) => /\((\d+ times|once)\)/.exec(lint.message)?.[1])
+    expect(codes()).toEqual(["6 times"])
+    // A test that collects Results over the run and asserts afterwards has read them.
+    expect(kept.map((result) => result.ok)).toEqual(new Array(6).fill(false))
+    expect(codes()).toEqual([])
+    expect(Lint.run({ runtime, schedules: { setup, update } }).data.lints.map((lint) => lint.code)).not.toContain("schema-failure-unread")
   })
 })

@@ -136,13 +136,7 @@ const compareArch = (a: Archetype, b: Archetype): number =>
 
 export type QueryEngine = ReturnType<typeof makeQueryEngine>
 
-/**
- * `watch` is a debug runtime's watcher of failed writes: with it, the failed
- * `Result` of a `transition`, `update`, `setRaw`, or `updateRaw` goes through
- * it before the caller gets it. Without it (every release runtime) the query
- * functions are the ones below, unwrapped.
- */
-export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
+export const makeQueryEngine = (world: World) => {
   const states = new WeakMap<AnyQuery, QueryState>()
   let nextOrdinal = 0
   const inv = world.invocation
@@ -209,7 +203,7 @@ export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
             fields: world.structFieldsAt(ordinal),
             constructor: constructionOf(access.descriptor),
             entityState: DescriptorModule.isEntityState(access.descriptor)
-              ? Cells.entityStatePlan(access.descriptor.name, access.descriptor.states, watch)
+              ? Cells.entityStatePlan(access.descriptor.name, access.descriptor.states)
               : undefined
           }
           break
@@ -1956,37 +1950,6 @@ export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
     return Cells.validateAndWriteRaw(world, id, plan.ordinal, plan.constructor, raw)
   }
 
-  /**
-   * The write functions of one bound query on a debug runtime: each failed
-   * `Result` goes through `watch` with the name of the component written.
-   */
-  const watchedWrites = (
-    watch: Cells.WatchFailure,
-    state: QueryState,
-    update: (id: number, slot: string, fnOrChange: unknown) => unknown,
-    transition: (id: number, slot: string, move: { readonly from: string; readonly to: string; readonly data?: object }) => Result.Result<void, Cells.EntityStateMismatch>,
-    setRaw: (id: number, slot: string, raw: unknown) => Result.Result<void, unknown>,
-    updateRaw: (id: number, slot: string, fn: (current: unknown) => unknown) => Result.Result<void, unknown>
-  ) => ({
-    update: (id: number, slot: string, fnOrChange: unknown): unknown => {
-      // `undefined` for a plain component; a `Result` for an entity state.
-      const result = update(id, slot, fnOrChange) as Result.Result<void, unknown> | undefined
-      return result === undefined || result.ok ? result : watch(slotDisplayName(state, slot), result)
-    },
-    transition: (id: number, slot: string, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, Cells.EntityStateMismatch> => {
-      const result = transition(id, slot, move)
-      return result.ok ? result : watch(slotDisplayName(state, slot), result) as Result.Failure<Cells.EntityStateMismatch>
-    },
-    setRaw: (id: number, slot: string, raw: unknown): Result.Result<void, unknown> => {
-      const result = setRaw(id, slot, raw)
-      return result.ok ? result : watch(slotDisplayName(state, slot), result)
-    },
-    updateRaw: (id: number, slot: string, fn: (current: unknown) => unknown): Result.Result<void, unknown> => {
-      const result = updateRaw(id, slot, fn)
-      return result.ok ? result : watch(slotDisplayName(state, slot), result)
-    }
-  })
-
   const readRowValues = (state: QueryState, chunk: Chunk, row: number, id: number): Record<string, unknown> => {
     const values: Record<string, unknown> = {}
     const slots = state.slots
@@ -2398,12 +2361,6 @@ export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
     ) => transitionSlot(state, id, slot, move)
     const setRawBound = (id: number, slot: string, raw: unknown) => setRaw(id, state, slot, raw)
     const updateRawBound = (id: number, slot: string, fn: (current: unknown) => unknown) => updateRawSlot(state, id, slot, fn)
-    // A debug runtime hands each failed write to its watcher; a release one binds the functions above as they are.
-    const watched = watch === undefined ? undefined : watchedWrites(watch, state, fastUpdate, transition, setRawBound, updateRawBound)
-    const updateWritten = watched === undefined ? fastUpdate : watched.update
-    const transitionWritten = watched === undefined ? transition : watched.transition
-    const setRawWritten = watched === undefined ? setRawBound : watched.setRaw
-    const updateRawWritten = watched === undefined ? updateRawBound : watched.updateRaw
 
     if (state.isDirect && state.simpleMask) {
       const req0 = state.reqMask0
@@ -2449,10 +2406,10 @@ export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
         },
         read: fastRead,
         write: fastWrite,
-        update: updateWritten,
-        transition: transitionWritten,
-        setRaw: setRawWritten,
-        updateRaw: updateRawWritten
+        update: fastUpdate,
+        transition,
+        setRaw: setRawBound,
+        updateRaw: updateRawBound
       }
     }
     return {
@@ -2463,10 +2420,10 @@ export const makeQueryEngine = (world: World, watch?: Cells.WatchFailure) => {
       singleOptional: (since: number, reverts: Reverts | undefined) => singleOptional(state, since, reverts),
       read: fastRead,
       write: fastWrite,
-      update: updateWritten,
-      transition: transitionWritten,
-      setRaw: setRawWritten,
-      updateRaw: updateRawWritten
+      update: fastUpdate,
+      transition,
+      setRaw: setRawBound,
+      updateRaw: updateRawBound
     }
   }
 

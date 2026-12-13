@@ -24,7 +24,8 @@
  *   pending at the end of a frame, failed transitions, skipped systems that
  *   discarded messages, sent events no system reads, NaN or infinite numbers
  *   written anywhere, numbers written outside a field's declared `range`
- *   (the descriptor's `meta` option), entity counts that keep growing through a run, and
+ *   (the descriptor's `meta` option), values a frame leaves stored that a
+ *   save could not load back, entity counts that keep growing through a run, and
  *   failed tick results nobody read.
  *
  * Everything returns a `Rendered` value that prints as text.
@@ -727,18 +728,29 @@ export const make = <
   /** The names of the saved (constructed) components and resources, read from `describe()` on the first write. */
   let saved: ReturnType<typeof savedOf> | undefined
   /**
-   * Writes of this frame whose value a save would not load back, by entity
-   * and component (or by resource): the last write decides. They are not
-   * warnings yet. A later system can correct the value or despawn the
-   * entity before the frame ends, and `snapshot()` is legal only between
-   * ticks, so `checkSavedAtFrameEnd` judges what the world holds then.
+   * Writes whose value a save would not load back, by entity and component
+   * (or by resource): the last write decides. They are not warnings yet. A
+   * later system can correct the value or despawn the entity before the
+   * frame ends, and `snapshot()` is legal only between ticks, so
+   * `checkSavedAtFrameEnd` judges what the world holds then.
    */
-  const unsaved = new Map<string, { readonly kind: "component" | "resource"; readonly system: string; readonly subject: string; readonly entity: number | undefined }>()
+  const unsaved = new Map<string, {
+    readonly kind: "component" | "resource"
+    readonly system: string
+    readonly subject: string
+    readonly entity: number | undefined
+    readonly frame: number
+    /** The value written and why the save rejects it: the frame end asks the schema again only when the world holds another value. */
+    readonly value: unknown
+    readonly rejected: Rejected
+  }>()
   const unsavedKey = (subject: string, entity: number | undefined): string => entity === undefined ? subject : `${entity}:${subject}`
+  const saveRoundTrip = debug.saveRoundTrip
+  type Rejected = Debug.SaveRoundTripError & { readonly _tag: "Invalid" | "Unencodable" }
   /** `undefined` when the schema threw or validated asynchronously: nothing was decided, so nothing is reported. */
-  const rejectedBySave = (kind: "component" | "resource", subject: string, value: unknown): (Debug.SaveRoundTripError & { readonly _tag: "Invalid" | "Unencodable" }) | "kept" | undefined => {
+  const rejectedBySave = (kind: "component" | "resource", subject: string, value: unknown): Rejected | "kept" | undefined => {
     try {
-      const kept = debug.saveRoundTrip(kind, subject, value)
+      const kept = saveRoundTrip(kind, subject, value)
       if (kept.ok) return "kept"
       return kept.error._tag === "Invalid" || kept.error._tag === "Unencodable" ? kept.error : undefined
     } catch {
@@ -750,7 +762,7 @@ export const make = <
   let lastChecked: string | undefined
   let lastCheckedKind: "component" | "resource" = "component"
   let lastCheckedSaved = false
-  const checkSaved = (kind: "component" | "resource", system: string, subject: string, value: unknown, entity?: number) => {
+  const checkSaved = (kind: "component" | "resource", system: string, subject: string, value: unknown, frame: number, entity?: number) => {
     if (subject !== lastChecked || kind !== lastCheckedKind) {
       saved ??= savedOf(debug.describe())
       lastChecked = subject
@@ -762,31 +774,49 @@ export const make = <
     if (rejected === "kept") {
       if (unsaved.size > 0) unsaved.delete(unsavedKey(subject, entity))
     } else if (rejected !== undefined) {
-      unsaved.set(unsavedKey(subject, entity), { kind, system, subject, entity })
+      unsaved.set(unsavedKey(subject, entity), { kind, system, subject, entity, frame, value, rejected })
     }
   }
   /** At a frame's end: warns for each write the world still holds, when a save of this world would not load back. */
-  const checkSavedAtFrameEnd = (frame: number) => {
+  const checkSavedAtFrameEnd = () => {
     if (unsaved.size === 0) return
-    const written = [...unsaved.values()]
-    unsaved.clear()
-    const world = debug.dump({ entities: written.flatMap((write) => write.entity === undefined ? [] : [write.entity]) })
+    const entities: Array<number> = []
+    for (const write of unsaved.values()) if (write.entity !== undefined) entities.push(write.entity)
+    const world = debug.dump({ entities })
+    // `snapshot()` refuses a world with queued commands (`QueuedCommands`), and the next applyDeferred() can still
+    // despawn the entity or overwrite the value: what is still stored is judged at the next frame end without any.
+    const queued = world.pendingCommands.length > 0
     const components = new Map(world.entities.map((entity) => [entity.id, entity.components] as const))
-    for (const { kind, system, subject, entity } of written) {
-      // A despawned entity, a removed component, and a removed resource are not in a save.
+    for (const [key, write] of unsaved) {
+      const { kind, system, subject, entity, frame } = write
       const holder = entity === undefined ? world.resources : components.get(entity)
-      if (holder === undefined || !Object.hasOwn(holder, subject)) continue
+      // A despawned entity, a removed component, and a removed resource are not in a save.
+      if (holder === undefined || !Object.hasOwn(holder, subject)) {
+        unsaved.delete(key)
+        continue
+      }
       const value = holder[subject]
-      const rejected = rejectedBySave(kind, subject, value)
-      if (rejected === "kept" || rejected === undefined) continue
+      // A NaN or an infinite number already has its `non-finite-value` warning, from the write that stored it: one cause, one report.
+      // The value the write stored (the same number, or the same frozen object) gets the answer the schema gave then.
+      const rejected = nonFinitePath(value) !== undefined ? undefined : Object.is(value, write.value) ? write.rejected : rejectedBySave(kind, subject, value)
+      if (rejected === "kept" || rejected === undefined) {
+        unsaved.delete(key)
+        continue
+      }
+      if (queued) continue
+      unsaved.delete(key)
       const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
       const breaks = rejected._tag === "Invalid"
         ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
         : `runtime.snapshot() fails with ${error}`
+      // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
+      const fix = rejected._tag === "Invalid"
+        ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
+        : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
       warn(
         "save-breaking-value",
         `save:${system}:${subject}`,
-        (labels) => `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${firstIssue(rejected)}): ${breaks} (first at f${frame}). Write a value the schema accepts, or write outside data with setRaw; a schema whose output is branded makes the compiler require a validated value`,
+        (labels) => `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${firstIssue(rejected)}): ${breaks} (first at f${frame}). ${fix}`,
         frame
       )
     }
@@ -794,7 +824,7 @@ export const make = <
   const checkComponent = (system: string, subject: string, value: unknown, frame: number, entity: number) => {
     checkFinite(system, subject, value, frame, entity)
     checkRange("component", system, subject, value, frame, entity)
-    checkSaved("component", system, subject, value, entity)
+    checkSaved("component", system, subject, value, frame, entity)
   }
 
   const record = (event: Debug.TraceEvent) => {
@@ -820,7 +850,7 @@ export const make = <
           for (const write of event.resources) {
             checkFinite(event.system, write.resource, write.after, event.frame)
             checkRange("resource", event.system, write.resource, write.after, event.frame)
-            checkSaved("resource", event.system, write.resource, write.after)
+            checkSaved("resource", event.system, write.resource, write.after, event.frame)
           }
           for (const emit of event.events) checkFinite(event.system, emit.event, emit.values, event.frame)
           for (const next of event.nextStates) {
@@ -922,7 +952,7 @@ export const make = <
   const stopObserving = debug.observe(record)
   // A tick's end is the frame boundary: the world a `snapshot()` taken now would save.
   const stopObservingHost = debug.observeHost((event) => {
-    if (event.type === "tick.end") checkSavedAtFrameEnd(event.frame)
+    if (event.type === "tick.end") checkSavedAtFrameEnd()
   })
 
   const historyRange = (): readonly [number, number] | undefined => {

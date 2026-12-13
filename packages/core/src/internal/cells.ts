@@ -16,6 +16,24 @@ const rawAsyncFailure = Object.freeze(Result.failure({
 // Every successful move returns the same value: a per-entity move in a hot loop allocates no result.
 export const moved: Result.Result<void, never> = Object.freeze(Result.success(undefined))
 
+/**
+ * A debug runtime's watcher of rejected raw writes: handed the failed
+ * `Result` of a `setRaw` or `updateRaw` with the component or resource it was
+ * for, it returns the value the caller gets (the same failure, noting when it
+ * is read), for the `schema-failure-unread` lint. A release runtime has none.
+ */
+export type WatchFailure = (subject: string, failure: Result.Failure<unknown>) => Result.Failure<unknown>
+
+/**
+ * What a raw write that failed returns. Called only after the schema rejected
+ * the value, so a write that succeeds never reads `world.failedWrite`, and
+ * debug and release runtimes run the same write functions.
+ */
+const failedWrite = (world: World, subject: string, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
+  const watch = world.failedWrite
+  return watch === undefined ? failure : watch(subject, failure)
+}
+
 /** Validation behavior shared by every writable cell. */
 abstract class WriteCellBase<T> {
   abstract get(): T
@@ -68,26 +86,16 @@ const withConstructor = <T>(
   })
 }
 
-/**
- * A debug runtime's watcher of failed writes: handed each failed `Result` of
- * `transition`, `update`, `setRaw`, and `updateRaw` with the component or
- * resource it was for, it returns the value the caller gets (the same
- * failure, noting when it is read). A release runtime has none, and hands
- * out the failures as they are made.
- */
-export type WatchFailure = (subject: string, failure: Result.Failure<unknown>) => Result.Failure<unknown>
-
-/**
- * What an entity state write slot needs: its name, the shared value of each
- * data-less state, and the prototype of its batch column (the watched one on
- * a debug runtime).
- */
+/** What an entity state write slot needs: its name, and the shared value of each data-less state. */
 export interface EntityStatePlan {
   readonly component: string
   readonly empty: ReadonlyMap<string, { readonly _tag: string }>
-  readonly column: object
-  readonly watch: WatchFailure | undefined
 }
+
+export const entityStatePlan = (component: string, states: Parameters<typeof emptyStates>[0]): EntityStatePlan => ({
+  component,
+  empty: emptyStates(states)
+})
 
 export type EntityStateMismatch = {
   readonly _tag: "EntityStateMismatch"
@@ -137,9 +145,9 @@ export const validateAndWriteRaw = (
   const outcome = constructor.codec["~standard"].validate(raw)
   if (outcome instanceof Promise) {
     outcome.catch(() => {})
-    return rawAsyncFailure
+    return failedWrite(world, world.nameAt(ordinal), rawAsyncFailure)
   }
-  if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+  if (outcome.issues !== undefined) return failedWrite(world, world.nameAt(ordinal), Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
   world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, outcome.value)
   return moved
 }
@@ -188,9 +196,9 @@ class EntityStateColumn extends Array<unknown> {
     const outcome = m.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
-      return rawAsyncFailure
+      return failedWrite(w, m.plan.component, rawAsyncFailure)
     }
-    if (outcome.issues !== undefined) return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+    if (outcome.issues !== undefined) return failedWrite(w, m.plan.component, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
@@ -244,39 +252,6 @@ class EntityStateColumn extends Array<unknown> {
 }
 
 /**
- * `EntityStateColumn` on a debug runtime: each failed write goes through the
- * runtime's watcher, for the `state-mismatch-unread` and
- * `schema-failure-unread` lints. A release runtime never has this prototype.
- */
-class WatchedEntityStateColumn extends EntityStateColumn {
-  override setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
-    const result = super.setRaw(index, raw)
-    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result)
-  }
-
-  override transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
-    const result = super.transition(index, move)
-    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result) as Result.Failure<EntityStateMismatch>
-  }
-
-  override update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
-    const result = super.update(index, change)
-    return result.ok ? result : this._es.plan.watch!(this._es.plan.component, result) as Result.Failure<EntityStateMismatch>
-  }
-}
-
-export const entityStatePlan = (
-  component: string,
-  states: Parameters<typeof emptyStates>[0],
-  watch: WatchFailure | undefined
-): EntityStatePlan => ({
-  component,
-  empty: emptyStates(states),
-  column: watch === undefined ? EntityStateColumn.prototype : WatchedEntityStateColumn.prototype,
-  watch
-})
-
-/**
  * Binds `EntityStateColumn` prototype and non-enumerable metadata onto a live chunk column array
  * (zero Proxy traps, native V8 FAST_ELEMENTS indexing + monomorphic methods).
  */
@@ -291,7 +266,7 @@ export const bindDirectEntityStateColumn = (
 ): unknown => {
   const es = col as EntityStateArray
   if (es._es === undefined) {
-    Object.setPrototypeOf(col, plan.column)
+    Object.setPrototypeOf(col, EntityStateColumn.prototype)
     Object.defineProperty(col, "_es", {
       value: {
         world,
@@ -325,7 +300,7 @@ export const bindStagedEntityStateColumn = (
 ): unknown => {
   const es = buf as EntityStateArray
   if (es._es === undefined) {
-    Object.setPrototypeOf(buf, plan.column)
+    Object.setPrototypeOf(buf, EntityStateColumn.prototype)
     Object.defineProperty(buf, "_es", {
       value: {
         world,
@@ -488,10 +463,10 @@ class ConstructedSlotWriteCell extends SlotWriteCell {
     const outcome = this.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
-      return rawAsyncFailure
+      return this.failed(rawAsyncFailure)
     }
     if (outcome.issues !== undefined) {
-      return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+      return this.failed(Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
     }
     this.set(outcome.value)
     return moved
@@ -501,13 +476,18 @@ class ConstructedSlotWriteCell extends SlotWriteCell {
     const outcome = this.validateFn(f(this.get()))
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
-      return rawAsyncFailure
+      return this.failed(rawAsyncFailure)
     }
     if (outcome.issues !== undefined) {
-      return Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
+      return this.failed(Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
     }
     this.set(outcome.value)
     return moved
+  }
+
+  /** What a raw write that failed returns: the failure. Called only after the schema rejected the value. */
+  failed(failure: Result.Failure<unknown>): Result.Failure<unknown> {
+    return failure
   }
 }
 
@@ -518,19 +498,11 @@ class FreezingSlotWriteCell extends SlotWriteCell {
   }
 }
 
-class FreezingConstructedSlotWriteCell extends ConstructedSlotWriteCell {
-  override set(value: unknown): void {
-    deepFreeze(value)
-    super.set(value)
-  }
-}
-
 /**
  * The constructed resource cell of a debug runtime: it freezes what it
- * stores, and each failed `setRaw` / `updateRaw` goes through the runtime's
- * watcher, for the `schema-failure-unread` lint.
+ * stores, and a rejected raw write goes through the runtime's watcher.
  */
-class WatchedConstructedSlotWriteCell extends FreezingConstructedSlotWriteCell {
+class DebugConstructedSlotWriteCell extends ConstructedSlotWriteCell {
   readonly subject: string
   readonly watch: WatchFailure
 
@@ -540,35 +512,32 @@ class WatchedConstructedSlotWriteCell extends FreezingConstructedSlotWriteCell {
     this.watch = watch
   }
 
-  override setRaw(raw: unknown): Result.Result<void, unknown> {
-    const result = super.setRaw(raw)
-    return result.ok ? result : this.watch(this.subject, result)
+  override set(value: unknown): void {
+    deepFreeze(value)
+    super.set(value)
   }
 
-  override updateRaw(f: (current: unknown) => unknown): Result.Result<void, unknown> {
-    const result = super.updateRaw(f)
-    return result.ok ? result : this.watch(this.subject, result)
+  override failed(failure: Result.Failure<unknown>): Result.Failure<unknown> {
+    return this.watch(this.subject, failure)
   }
 }
 
 export const slotRead = (store: SlotStore, slot: number): { get(): unknown } =>
   new SlotReadCell(store, slot)
 
-/** `watched` is a debug runtime's resource name and watcher of failed writes; a release runtime passes none. */
+/** `debug` is a debug runtime's name of the resource and watcher of rejected raw writes: its cells freeze what they store. A release runtime passes none. */
 export const slotWrite = (
   store: SlotStore,
   slot: number,
-  freezes: boolean,
-  constructor: Construction | undefined,
-  watched?: { readonly subject: string; readonly watch: WatchFailure }
+  debug: { readonly subject: string; readonly watch: WatchFailure } | undefined,
+  constructor: Construction | undefined
 ): WriteCellBase<unknown> => {
   if (constructor !== undefined) {
-    if (watched !== undefined) return new WatchedConstructedSlotWriteCell(store, slot, constructor, watched.subject, watched.watch)
-    return freezes
-      ? new FreezingConstructedSlotWriteCell(store, slot, constructor)
+    return debug !== undefined
+      ? new DebugConstructedSlotWriteCell(store, slot, constructor, debug.subject, debug.watch)
       : new ConstructedSlotWriteCell(store, slot, constructor)
   }
-  return freezes ? new FreezingSlotWriteCell(store, slot) : new SlotWriteCell(store, slot)
+  return debug !== undefined ? new FreezingSlotWriteCell(store, slot) : new SlotWriteCell(store, slot)
 }
 
 class StoreReadCell {

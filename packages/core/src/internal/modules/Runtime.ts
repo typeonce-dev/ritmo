@@ -896,6 +896,36 @@ const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | 
   return Result.success(current)
 }
 
+/** The unread rejected raw writes of one system for one component or resource, on a debug runtime. */
+interface UnreadFailures {
+  readonly system: string
+  readonly subject: string
+  /** The error of the first failure counted since the count was last zero. */
+  first: unknown
+  count: number
+}
+
+/** One rejected raw write a debug runtime handed out: `settled` once it left its count (read, or its run rolled back). */
+interface WatchedWrite {
+  settled: boolean
+  readonly counted: UnreadFailures
+}
+
+/** The first issue of a rejected raw write on one line: its path, when it has one, then its message. */
+const firstIssueLine = (error: unknown): string => {
+  const issue = (error as Partial<DescriptorModule.SchemaIssues>).issues?.[0]
+  if (issue === undefined) return "the schema rejected the value"
+  const path = (issue.path ?? []).map((segment) => String(typeof segment === "object" && segment !== null ? segment.key : segment)).join(".")
+  return path === "" ? issue.message : `${path}: ${issue.message}`
+}
+
+/** The key Node's `console.log` and `util.inspect` look up on a value they print; a name, not a platform call. */
+const inspectSymbol = Symbol.for("nodejs.util.inspect.custom")
+/** What Node prints for a watched failure: the plain failure. Reading `ok` and `error` here marks it read. */
+function inspectWatchedFailure(this: Result.Failure<unknown>): Result.Failure<unknown> {
+  return { ok: this.ok, error: this.error }
+}
+
 const makeValidatedRuntime = <
   S extends Schema.Any,
   Services extends Record<string, unknown>,
@@ -913,64 +943,82 @@ const makeValidatedRuntime = <
   readonly saves: Snapshot.Migrations | undefined
   readonly checkpoints: number
 }): Runtime<S, Services, Resources, Root, Machines> => {
-  const world = makeWorld(options.schema, streamCapacity, options.debug !== undefined)
   const debugEnabled = options.debug !== undefined
 
   /**
-   * With `debug`, the failed write Results (`transition`, `update`, `setRaw`,
-   * `updateRaw`) handed out since the previous tick, in the order they were
-   * made. Each is a copy of the failure whose `ok` and `error` getters mark
-   * it read; `countUnreadWrites` counts the ones nobody read, for the
-   * `state-mismatch-unread` and `schema-failure-unread` lints. A system that
-   * rolls back, a phase that rolls back, a restore, and a rewind drop theirs
-   * uncounted. A release runtime has no watcher and never wraps a failure.
+   * With `debug`, the rejected raw writes (`setRaw`, `updateRaw`) whose
+   * `Result` nothing has read yet, counted per system and component or
+   * resource for the `schema-failure-unread` lint. `watchWrite` hands the
+   * caller a copy of the failure whose `ok` and `error` getters take it out of
+   * the count the first time either runs, so `describe()` lists what is unread
+   * when it is called, and a Result read late leaves the lint. One entry per
+   * system and subject, however long the session is. A release runtime has no
+   * watcher and hands out each failure as it is made.
    */
-  const unreadWrites: Array<{ read: boolean; readonly system: string; readonly subject: string; readonly error: unknown }> = []
-  const unreadStateMismatches = new Map<string, Debug.UnreadStateMismatch>()
-  const unreadSchemaFailures = new Map<string, Debug.UnreadSchemaFailure>()
+  const unreadSchemaFailures = new Map<string, UnreadFailures>()
+  /**
+   * The watched failures of the system run, or of the phase, that can still
+   * roll back: a rollback takes the unread ones out of the count, since their
+   * run never happened. Emptied when the next run starts.
+   */
+  const undecidedWrites: Array<WatchedWrite> = []
+  let undecidedWritesPhase: object | undefined
+  let undecidedWritesOfRun = 0
+  /** Takes one watched failure out of the count, once: it was read, or its run was rolled back. */
+  const settleWrite = (write: WatchedWrite): void => {
+    if (write.settled) return
+    write.settled = true
+    write.counted.count -= 1
+  }
+  const dropUndecidedWrites = (from: number): void => {
+    for (let index = from; index < undecidedWrites.length; index++) settleWrite(undecidedWrites[index]!)
+    undecidedWrites.length = from
+  }
   const watchWrite: Cells.WatchFailure | undefined = !debugEnabled ? undefined : (subject, failure) => {
     const error = failure.error
-    const entry = { read: false, system: runningSystem, subject, error }
-    unreadWrites.push(entry)
-    return {
+    const key = `${runningSystem}/${subject}`
+    let counted = unreadSchemaFailures.get(key)
+    if (counted === undefined) {
+      counted = { system: runningSystem, subject, first: error, count: 0 }
+      unreadSchemaFailures.set(key, counted)
+    } else if (counted.count === 0) {
+      // Every earlier failure was read: this one is the first unread.
+      counted.first = error
+    }
+    counted.count += 1
+    const write: WatchedWrite = { settled: false, counted }
+    undecidedWrites.push(write)
+    // Own enumerable `ok` and `error`, as the plain failure has: a spread, `JSON.stringify`, `structuredClone`, and `toEqual` see the same value, and each reads both.
+    const watched = {
       get ok() {
-        entry.read = true
+        settleWrite(write)
         return false as const
       },
       get error() {
-        entry.read = true
+        settleWrite(write)
         return error
       }
     }
+    // Node's `console.log` and `util.inspect` print accessors as `[Getter]` without running them: this hands them the plain failure, which is a read.
+    return Object.defineProperty(watched, inspectSymbol, { value: inspectWatchedFailure })
   }
-  const countUnreadWrites = (): void => {
-    for (let index = 0; index < unreadWrites.length; index++) {
-      const { read, system, subject, error } = unreadWrites[index]!
-      if (read) continue
-      const tagged = error as { readonly _tag?: unknown; readonly expected?: unknown; readonly actual?: unknown; readonly issues?: ReadonlyArray<{ readonly message?: unknown }> }
-      if (tagged._tag === "EntityStateMismatch") {
-        const expected = String(tagged.expected)
-        const actual = String(tagged.actual)
-        const key = `${system}/${subject}/${expected}/${actual}`
-        unreadStateMismatches.set(key, { system, component: subject, expected, actual, count: (unreadStateMismatches.get(key)?.count ?? 0) + 1 })
-      } else {
-        const key = `${system}/${subject}`
-        const seen = unreadSchemaFailures.get(key)
-        unreadSchemaFailures.set(key, {
-          system,
-          subject,
-          issue: seen?.issue ?? String(tagged.issues?.[0]?.message ?? "the schema rejected the value"),
-          count: (seen?.count ?? 0) + 1
-        })
-      }
-    }
-    unreadWrites.length = 0
-  }
-  /** With `debug`, the phase whose systems made unread writes, and how many there were before its first one: a rollback of the phase drops the rest. */
-  let unreadWritesPhase: object | undefined
-  let unreadWritesBeforePhase = 0
 
-  const queries = makeQueryEngine(world, watchWrite)
+  /** A restore and a rewind end the wait for every failure handed out so far. */
+  const forgetUnreadWrites = (): void => {
+    undecidedWrites.length = 0
+    unreadSchemaFailures.clear()
+  }
+  const unreadSchemaFailuresNow = (): Array<Debug.UnreadSchemaFailure> => {
+    const unread: Array<Debug.UnreadSchemaFailure> = []
+    for (const { system, subject, first, count } of unreadSchemaFailures.values()) {
+      if (count === 0) continue
+      unread.push({ system, subject, issue: firstIssueLine(first), count })
+    }
+    return unread
+  }
+
+  const world = makeWorld(options.schema, streamCapacity, debugEnabled, watchWrite)
+  const queries = makeQueryEngine(world)
 
   /**
    * Indexed flat-array resource storage (with unboxed numbers in Float64Array)
@@ -1899,8 +1947,8 @@ const makeValidatedRuntime = <
         world.commitPhase()
       } else {
         world.rollbackPhase()
-        // The Results of systems this phase undoes never took effect: none is counted as unread.
-        if (debugEnabled && unreadWritesPhase === opened) unreadWrites.length = unreadWritesBeforePhase
+        // The rejected writes of the systems this phase undoes belong to runs that never happened: none stays counted as unread.
+        if (debugEnabled && undecidedWritesPhase === opened) dropUndecidedWrites(0)
         for (const [slot, [present, value]] of opened.resources) {
           if (present === 0) {
             resourceStore.present[slot] = 0
@@ -1945,9 +1993,8 @@ const makeValidatedRuntime = <
     return Cells.slotWrite(
       resourceStore,
       slot,
-      debugEnabled,
-      constructionOf(descriptor),
-      watchWrite === undefined ? undefined : { subject: descriptor.name, watch: watchWrite }
+      watchWrite === undefined ? undefined : { subject: descriptor.name, watch: watchWrite },
+      constructionOf(descriptor)
     )
   }
 
@@ -2625,16 +2672,16 @@ const makeValidatedRuntime = <
     }
     const { context, commands, reader, queried } = slotOf(system, true)
     queried.accessed = false
-    // Where this run's failed write Results start: a run that rolls back drops them.
-    const unreadBefore = unreadWrites.length
     if (debugEnabled) {
       ranSystems.add(system.name)
       runningSystem = system.name
       noteConsumed(system, schedule, index)
-      if (phase !== undefined && unreadWritesPhase !== phase) {
-        unreadWritesPhase = phase
-        unreadWritesBeforePhase = unreadBefore
+      // The watched failures of earlier runs are decided, unless this run's phase can still undo them.
+      if (phase === undefined || undecidedWritesPhase !== phase) {
+        undecidedWrites.length = 0
+        undecidedWritesPhase = phase
       }
+      undecidedWritesOfRun = undecidedWrites.length
     }
     journalReader(reader)
     // Changes stamped after the previous completed run are visible to this run.
@@ -2654,7 +2701,7 @@ const makeValidatedRuntime = <
         if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
         rollbackSystemTransaction()
         commands.discard()
-        unreadWrites.length = unreadBefore
+        if (debugEnabled) dropUndecidedWrites(undecidedWritesOfRun)
         throw defect
       }
       outcome = Result.failure({ _tag: "EntityIdExhausted" })
@@ -2664,7 +2711,7 @@ const makeValidatedRuntime = <
       if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands.buffer.tags()))
       rollbackSystemTransaction()
       commands.discard()
-      unreadWrites.length = unreadBefore
+      if (debugEnabled) dropUndecidedWrites(undecidedWritesOfRun)
       return Result.failure({ kind: "SystemFailure", system: system.name, error: outcome.error })
     }
     const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
@@ -3424,12 +3471,10 @@ const makeValidatedRuntime = <
 
   /**
    * With debug: the last failed tick result, until its `ok` is read. The
-   * result handed back is a copy whose `ok` getter marks it read. The same
-   * deadline counts the failed write Results nobody read (`unreadWrites`).
+   * result handed back is a copy whose `ok` getter marks it read.
    */
   let unread: { read: boolean; readonly event: Omit<Debug.FailureIgnoredEvent, "type" | "when"> } | undefined
   const reportUnread = (when: Debug.FailureIgnoredEvent["when"]): void => {
-    countUnreadWrites()
     const pending = unread
     unread = undefined
     if (pending === undefined || pending.read) return
@@ -4019,9 +4064,16 @@ const makeValidatedRuntime = <
    * and `validateFn` of `componentsByName`; `encoded` and `validate` for a
    * resource), so the answer cannot drift from a real save.
    */
+  /** The component last asked about: a session asks once per traced write, and a system's writes come in runs of one component. */
+  let roundTripName: string | undefined
+  let roundTripInfo: ComponentRestoreInfo | undefined
   const saveRoundTrip = (kind: "component" | "resource", name: string, value: unknown): Result.Result<void, Debug.SaveRoundTripError> => {
     if (kind === "component") {
-      const info = componentsByName.get(name)
+      if (name !== roundTripName) {
+        roundTripInfo = componentsByName.get(name)
+        roundTripName = name
+      }
+      const info = roundTripInfo
       const validateFn = info?.validateFn
       if (info === undefined || validateFn === undefined) return Result.failure({ _tag: "NotSaved", kind, name })
       let raw = value
@@ -4050,8 +4102,8 @@ const makeValidatedRuntime = <
     if (frameOpen) throw openFrameDefect("runtime.restore")
     if (inTick) throw new Error("runtime.restore was called while a schedule is running: the running systems' queued commands would land on the restored world; restore between ticks")
     const result = restore(data)
-    // The restore rebuilt every system's `local`: a Result kept there can no longer be read, so none is counted as unread.
-    if (debugEnabled && result.ok) unreadWrites.length = 0
+    // The restore rebuilt every system's `local`: a Result kept there can no longer be read, so none stays counted as unread.
+    if (debugEnabled && result.ok) forgetUnreadWrites()
     if (tracing) emit({ type: "restore", frame: frameCount, tick: world.currentTick(), ok: result.ok })
     return result
   }
@@ -4452,8 +4504,8 @@ const makeValidatedRuntime = <
     const from = world.currentTick()
     const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     const result = rewind(value)
-    // The ticks that made them are undone and run again: none is counted as unread.
-    if (result.ok) unreadWrites.length = 0
+    // The ticks it undoes run again and count again, and a Result kept in a `local` it put back can no longer be read: none stays counted as unread.
+    if (result.ok) forgetUnreadWrites()
     if (tracing || hostListeners.size > 0) {
       const event: Debug.RewindEvent = { type: "rewind", frame: frameCount, tick: from, toTick: mark?.owner === checkpointOwner ? mark.world.tick : from, ok: result.ok }
       if (tracing) emit(event)
@@ -4769,8 +4821,7 @@ const makeValidatedRuntime = <
       requirementViolations: [...requirementViolations.values()],
       nextStateReplacements: [...nextStateReplacements.values()],
       staleTargets: [...staleTargets.values()],
-      unreadStateMismatches: [...unreadStateMismatches.values()],
-      unreadSchemaFailures: [...unreadSchemaFailures.values()],
+      unreadSchemaFailures: unreadSchemaFailuresNow(),
       streamLosses: [...streamLosses.values()],
       hasResource: (descriptor) => hasResourceKey(descriptor.key),
       schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
