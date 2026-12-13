@@ -100,6 +100,8 @@ export interface StagedWrite {
   readonly ordinal: number
   /** Writes every row whose value differs from the one last written. */
   flush(): void
+  /** Does the same if the column holds cells of physical column `colIdx` of `arch`. */
+  flushColumn(arch: Archetype, colIdx: number): void
   /** Does the same for the row of entity `id`, if the batch holds it. */
   flushRow(id: number): void
   /** Copies the row of entity `id` from its chunk again, if the batch holds it: the cell was just written there. */
@@ -1393,6 +1395,18 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     const ofOrdinal = stagedByOrdinal[ordinal]
     if (ofOrdinal === undefined) return
     for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flush()
+  }
+
+  /**
+   * Writes the staged rows of one physical column of one archetype that differ. For code about to copy that column's
+   * cells for a staged batch: the other columns of the component (the other fields of a struct, and every column of
+   * the other archetypes) hold none of those cells, and comparing them at every copy would make a batch of F
+   * fields, or a query over F archetypes, compare F times F columns.
+   */
+  const flushStagedColumn = (ordinal: number, arch: Archetype, colIdx: number): void => {
+    const ofOrdinal = stagedByOrdinal[ordinal]
+    if (ofOrdinal === undefined) return
+    for (let i = 0; i < ofOrdinal.length; i++) ofOrdinal[i]!.flushColumn(arch, colIdx)
   }
 
   /** Writes the staged value of one component of one entity, if it differs. For code about to read or write that cell. */
@@ -4600,6 +4614,7 @@ export const makeWorld = <S extends Schema.Any>(schema: S, lifecycleCapacity: nu
     registerStagedWrite,
     flushStagedWrites,
     flushStagedComponent,
+    flushStagedColumn,
     flushStagedRow,
     refreshStagedRow,
     beginTransaction,

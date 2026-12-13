@@ -91,10 +91,16 @@ const makeDosed = () => {
     else if (end === "rollback") world.rollbackTransaction()
   }
   const hpOf = (unit: number): unknown => world.readChunkValue(world.chunkOf(ids[unit]!)!, world.rowOf(ids[unit]!), hp)
+  const pos = world.ordinalOf(Pos)
+  /** The `x` cell of a unit's `Pos` as its chunk holds it: field columns follow the order of the fields. */
+  const xOf = (unit: number): unknown => {
+    const chunk = world.chunkOf(ids[unit]!)!
+    return chunk.cols[chunk.arch.compStartCol[pos]!]![world.rowOf(ids[unit]!)]
+  }
   /** The units a call matched, batch by batch. */
   const unitsOf = (batches: ReadonlyArray<Batch>): Array<Array<number>> =>
     batches.map((batch) => Array.from({ length: batch.count }, (_, row) => ids.indexOf(batch.entities[row]!)))
-  return { world, run, hpOf, unitsOf, dose, ids, poison, sinceFirstDose }
+  return { world, run, hpOf, xOf, unitsOf, dose, ids, poison, sinceFirstDose }
 }
 
 describe("the staged write columns a world holds", () => {
@@ -157,6 +163,37 @@ describe("the staged write columns a world holds", () => {
     }
     // Three assignments in each of the two runs that committed.
     expect([0, 3].map(hpOf)).toEqual([106, 106])
+  })
+})
+
+// A column is copied from its cells when it is taken from a batch, after the staged columns that hold those cells
+// wrote what they were assigned. Those are the columns of the same field in the same archetype. Writing every
+// staged column of the component there instead gives the same values and compares, for a struct of F fields or a
+// query over F archetypes, F columns at each of F takes; so this checks the cells, which is where that shows.
+describe("taking a column from a staged batch", () => {
+  it("writes what the staged columns of its own cells hold, and leaves the other columns of the component for later", () => {
+    const { run, hpOf, xOf, unitsOf } = makeDosed()
+    run((each) => {
+      const batches = each()
+      const units = unitsOf(batches)
+      const plain = batches[units.findIndex((held) => held[0] === 0)]!
+      const elite = batches[units.findIndex((held) => held[0] === 3)]!
+      expect([plain.count, elite.count]).toEqual([2, 2])
+      const x = plain.pos.x
+      const hp = plain.hp
+      x[0] = 7
+      hp[0] = 50
+      // Another field of the same struct, then the same component and the same field in the other archetype.
+      plain.pos.y[0] = 1
+      elite.hp[0] = 60
+      elite.pos.x[0] = 8
+      expect(xOf(0)).toBe(0)
+      expect(hpOf(0)).toBe(100)
+      // The call flushes the components of the query's slots, as before.
+      each()
+      expect([xOf(0), hpOf(0), xOf(3), hpOf(3)]).toEqual([7, 50, 8, 60])
+    })
+    expect([xOf(0), hpOf(0), xOf(3), hpOf(3)]).toEqual([7, 50, 8, 60])
   })
 })
 

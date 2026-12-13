@@ -132,7 +132,7 @@ interface QueryState {
   readonly stagedScratchRows: Array<number>
   readonly stagedScratchIds: Array<number>
   readonly stagedScratchReadBufs: Array<Array<unknown> | Float64Array | undefined>
-  /** The transaction whose first `each()` staged `stagedRunResult` (`hasWriteSlots` only, see `each`). */
+  /** The transaction that was active, or the last one that was, when `each()` staged `stagedRunResult` (`hasWriteSlots` only, see `each`). */
   stagedRunTx: number
   /** The `since` and `reverts` that call was given. */
   stagedRunSince: number
@@ -933,6 +933,10 @@ export const makeQueryEngine = (world: World) => {
       }
     }
 
+    flushColumn(arch: Archetype, colIdx: number): void {
+      if (this.colIdx === colIdx && this.batch._arch === arch) this.flush()
+    }
+
     /** The row of entity `id` in the batch, or -1. */
     rowOf(id: number): number {
       // The ids of a batch strictly ascend, with no entity twice (see `collectFilteredByArch`).
@@ -1000,8 +1004,9 @@ export const makeQueryEngine = (world: World) => {
       if (bufs === undefined) self._bufs = bufs = new Array<unknown>(bufCount)
       let buf = bufs[bufIdx] as Array<unknown> | Float64Array | undefined
       if (buf === undefined) {
-        // The copy is made now, not when `each()` ran: it must show what the system staged for this component since.
-        if (world.hasStagedWrites()) world.flushStagedComponent(ord)
+        // The copy is made now, not when `each()` ran: it must show what the system staged for these cells since.
+        // Only a staged column of this physical column of this archetype can hold them (`flushStagedColumn`).
+        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
@@ -1049,10 +1054,10 @@ export const makeQueryEngine = (world: World) => {
       if (buf === undefined) {
         let writes = self._writes
         if (writes === undefined) self._writes = writes = new Array<StagedWriteCopy | undefined>(bufCount)
-        // As for a read column: a staged column of this component may hold rows not written yet. That includes
-        // this slot's own column when `each()` returned the batch again since it was handed out (`forgetCopies`):
-        // the system may have kept it and assigned into it, and the copy below would overwrite those rows.
-        if (world.hasStagedWrites()) world.flushStagedComponent(ord)
+        // As for a read column: a staged column of these cells may hold rows not written yet. That includes this
+        // slot's own column when `each()` returned the batch again since it was handed out (`forgetCopies`): the
+        // system may have kept it and assigned into it, and the copy below would overwrite those rows.
+        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
