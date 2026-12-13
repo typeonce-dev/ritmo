@@ -87,10 +87,15 @@ export default defineRule({
       return (method === "get" && view === "machines") || (method === "getPending" && view === "nextMachines")
     }
 
-    /** Whether `node` reads an entity state's slot that the same function moves: `data.contact.get(entity)` next to `data.contact.transition(...)`. */
-    const isStateSlotRead = (node: ESTree.Node): boolean =>
-      node.type === "CallExpression" && calledMethod(node) === "get" && node.callee.type === "MemberExpression" &&
-      movedSlots.has(scoped(node, text(unwrap(node.callee.object))))
+    /**
+     * Whether `node` reads an entity state's slot that the same function
+     * moves: `contact.get(i)` or `contact[i]` next to `contact.transition(i, { from, to })`.
+     */
+    const isStateSlotRead = (node: ESTree.Node): boolean => {
+      if (node.type === "MemberExpression") return node.computed && movedSlots.has(scoped(node, text(unwrap(node.object))))
+      return node.type === "CallExpression" && calledMethod(node) === "get" && node.callee.type === "MemberExpression" &&
+        movedSlots.has(scoped(node, text(unwrap(node.callee.object))))
+    }
 
     /** Whether the destructuring that binds `name` takes `_tag` out: `rest` in `const { _tag, ...rest } = ground`. */
     const isTaglessRest = (node: ESTree.Node): boolean => {
@@ -102,8 +107,9 @@ export default defineRule({
 
     /**
      * Whether the file shows that `raw` is a state's value: read from a state
-     * machine or a moved entity state slot (directly or through the variable
-     * it was stored in), or a value whose `_tag` the same function reads
+     * machine or a moved entity state slot (`slot.get(i)`, `slot[i]`, directly
+     * or through the variable it was stored in), or a value whose `_tag` the
+     * same function reads
      * (`if (body._tag === "ground")`, `switch (state._tag)`, `const { _tag } = previous`).
      */
     const isState = (raw: ESTree.Node, at: ESTree.Node): boolean => {
@@ -125,6 +131,37 @@ export default defineRule({
       return init !== undefined && init !== null && (isMachineRead(unwrap(init)) || isStateSlotRead(unwrap(init)))
     }
 
+    /**
+     * Whether the code around `at` has tested that `value` is in state `tag`:
+     * `if (value._tag === "air")`, or `case "air":` of `switch (value._tag)`.
+     * Writing that tag again over a spread of it changes fields of one state.
+     */
+    const isKnownAs = (value: ESTree.Node, tag: string, at: ESTree.Node): boolean => {
+      const name = text(unwrap(value))
+      const isItsTag = (raw: ESTree.Node): boolean => {
+        const read = unwrap(raw)
+        return read.type === "MemberExpression" && propertyName(read) === "_tag" && text(unwrap(read.object)) === name
+      }
+      const says = (raw: ESTree.Node): boolean => {
+        const test = unwrap(raw)
+        if (test.type === "LogicalExpression") return test.operator === "&&" && (says(test.left) || says(test.right))
+        if (test.type !== "BinaryExpression" || (test.operator !== "===" && test.operator !== "==")) return false
+        return (isItsTag(test.left) && stringValue(unwrap(test.right)) === tag) || (isItsTag(test.right) && stringValue(unwrap(test.left)) === tag)
+      }
+      for (let current = at, parent = at.parent; parent !== null; current = parent, parent = parent.parent) {
+        if ((parent.type === "IfStatement" || parent.type === "ConditionalExpression") && parent.consequent === current && says(parent.test)) return true
+        if (parent.type === "LogicalExpression" && parent.operator === "&&" && parent.right === current && says(parent.left)) return true
+        if (parent.type !== "SwitchCase" || parent.test === null || stringValue(unwrap(parent.test)) !== tag) continue
+        const all = parent.parent
+        if (all.type !== "SwitchStatement" || !isItsTag(all.discriminant)) continue
+        // The case before it must not run on into this one.
+        const before = all.cases[all.cases.indexOf(parent) - 1]
+        const last = before?.consequent.at(-1)?.type
+        if (before === undefined || last === "BreakStatement" || last === "ReturnStatement" || last === "ThrowStatement" || last === "ContinueStatement") return true
+      }
+      return false
+    }
+
     const check = (parts: ReadonlyArray<Part>): void => {
       const spreads = parts.flatMap((part, index) => ("spread" in part ? [{ node: part.spread, index }] : []))
       for (const [index, part] of parts.entries()) {
@@ -135,7 +172,11 @@ export default defineRule({
           (stringValue(unwrap(part.tag.value)) === undefined ? undefined : spreads.find((spread) => isTaglessRest(unwrap(spread.node))))
         if (state === undefined) continue
         // `{ ...value, _tag: value._tag }` keeps the state it spreads.
-        if (text(part.tag.value) === `${text(state.node)}._tag`) continue
+        const tag = unwrap(part.tag.value)
+        if (tag.type === "MemberExpression" && propertyName(tag) === "_tag" && text(unwrap(tag.object)) === text(unwrap(state.node))) continue
+        // `if (air._tag === "air") next = { ...air, _tag: "air", vy }` writes the tag it already has.
+        const written = stringValue(tag)
+        if (written !== undefined && isKnownAs(state.node, written, part.tag)) continue
         context.report({ node: part.tag, messageId: "spread", data: { spread: text(state.node) } })
       }
     }
@@ -146,10 +187,12 @@ export default defineRule({
       },
       CallExpression(node) {
         const method = calledMethod(node)
-        // `data.contact.transition(entity, { from, to })`, `data.contact.update(entity, { state, data })`: an entity state's slot.
+        // `contact.transition(i, { from, to })`, `contact.update(i, { state, data })`: an entity state's slot. The keys are
+        // written out, so another object's `transition` (`anim.transition("fade", 200)`) is not taken for one.
         if (node.callee.type === "MemberExpression" && node.arguments.length === 2 && (method === "transition" || method === "update")) {
           const move = node.arguments[1]
-          if (method === "transition" || (move?.type === "ObjectExpression" && move.properties.some((property) => property.type === "Property" && propertyKey(property) === "state"))) {
+          const keys = move?.type === "ObjectExpression" ? move.properties.map((property) => (property.type === "Property" ? propertyKey(property) : undefined)) : []
+          if (method === "transition" ? keys.includes("from") && keys.includes("to") : keys.includes("state")) {
             movedSlots.add(scoped(node, text(unwrap(node.callee.object))))
           }
         }

@@ -3,6 +3,10 @@ import { tester } from "./tester.ts"
 
 const rule = plugin.rules["no-infinity-in-simulation-data"]!
 
+/** A system around `body`, run for each row `i` of the columns `hp`, `position`, and `range`. */
+const system = (body: string) =>
+  `Game.System("Game/S", {}, ({ queries, local }) => { for (const { count, hp, position, range } of queries.x.each()) for (let i = 0; i < count; i++) {\n${body}\n} })`
+
 tester.run("no-infinity-in-simulation-data", rule, {
   valid: [
     "const dash = { since: null, charges: 2 }",
@@ -19,9 +23,33 @@ tester.run("no-infinity-in-simulation-data", rule, {
     "const clamped = { x: Math.min(x, Infinity) }",
     "const value = { x: make(limit) }",
     // A local named Infinity is not the global.
-    "const Infinity = 5; const limit = { max: Infinity }"
+    "const Infinity = 5; const limit = { max: Infinity }",
+    // An array of the search's own, seeded: not a column, and never stored.
+    "function shortest(n) { const dist = []; for (let i = 0; i < n; i++) dist[i] = Infinity; const best = new Float64Array(n); best[0] = -Infinity; const scores = {}; scores[\"none\"] = NaN; return [dist, best, scores] }",
+    "for (const row of grid.each()) row.cost[0] = Infinity",
+    system("local.reach[i] = Infinity"),
+    // Writes to a column that stay finite.
+    system("hp[i] = Math.min(hp[i], Infinity)\nif (hp[i] === Infinity) continue"),
+    system("let nearest = Infinity\nfor (const d of distances) nearest = Math.min(nearest, d)\nrange[i] = Number.isFinite(nearest) ? nearest : null")
   ],
   invalid: [
+    // Written to a column of a query's batch.
+    { code: system("hp[i] = Infinity"), errors: [{ messageId: "nonFinite", data: { text: "hp[i] = Infinity" } }] },
+    { code: system("position.x[i] = NaN"), errors: [{ messageId: "nonFinite", data: { text: "position.x[i] = NaN" } }] },
+    { code: system("range[i] = Number.POSITIVE_INFINITY\nrange[i] = 1 / 0\nhp[i] = -Infinity"), errors: [
+      { messageId: "nonFinite", data: { text: "range[i] = Number.POSITIVE_INFINITY" } },
+      { messageId: "nonFinite", data: { text: "range[i] = 1 / 0" } },
+      { messageId: "nonFinite", data: { text: "hp[i] = -Infinity" } }
+    ] },
+    { code: system("const LIMIT = Infinity\nhp[i] = LIMIT"), errors: [{ messageId: "nonFinite", data: { text: "hp[i] = LIMIT" } }] },
+    {
+      code: system("let nearest = Infinity\nfor (const d of distances) nearest = Math.min(nearest, d)\nrange[i] = nearest"),
+      errors: [{ messageId: "seed", data: { text: "range[i] = nearest", name: "nearest", value: "Infinity" } }]
+    },
+    {
+      code: `Game.System("Game/S", {}, ({ queries }) => { const batches = queries.x.each(); for (const batch of batches) batch.hp[0] = Infinity })`,
+      errors: [{ messageId: "nonFinite", data: { text: "batch.hp[0] = Infinity" } }]
+    },
     {
       // spirit-call src/features/team.ts
       code: "const fresh = () => ({ dash: { remaining: 0, since: Infinity, perfect: false } })",

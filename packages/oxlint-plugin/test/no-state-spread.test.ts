@@ -26,9 +26,44 @@ tester.run("no-state-spread", rule, {
     "const tag = raw[\"_tag\"]\nconst { _tag, ...data } = raw\nreturn { _tag: tag, ...data }",
     // A slot read is a state's only when the same function moves that slot.
     "const contact = data.contact.get(entity)\nnext = { ...contact, _tag: \"air\" }",
-    "Game.System(\"Game/A\", spec, ({ data }) => { data.contact.transition(entity, { from: \"ground\", to: \"air\", data: { vy: 0, coyote: 0 } }) })\nGame.System(\"Game/B\", spec, ({ data }) => { next = { ...data.contact.get(entity), _tag: \"air\" } })"
+    "Game.System(\"Game/A\", spec, ({ data }) => { data.contact.transition(entity, { from: \"ground\", to: \"air\", data: { vy: 0, coyote: 0 } }) })\nGame.System(\"Game/B\", spec, ({ data }) => { next = { ...data.contact.get(entity), _tag: \"air\" } })",
+    // A slot's row by index is a state's only when the same function moves that slot.
+    "for (let i = 0; i < count; i++) next = { ...contact[i], _tag: \"air\" }",
+    "contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\nconst same = { ...contact[i], vy: 1 }\nconst kept = { ...contact[i]!, _tag: contact[i]._tag }\nconst seeded = { ...defaults[i], _tag: \"air\" }\nevents.landed.emit({ _tag: \"Landed\", ...contact[i] })",
+    // Another object's `transition` is not an entity state's move: that one writes `{ from, to }` out.
+    "anim.transition(\"fade\", 200)\nconst frame = { ...anim.get(0), _tag: \"frame\" }",
+    "anim.transition(\"fade\", 200)\nconst frame = { ...anim[0], _tag: \"frame\" }",
+    "anim.transition(0, options)\nconst frame = { ...anim[0], _tag: \"frame\" }",
+    // The tag the value is known to have, written again: fields of the same state.
+    "const current = contact[i]\nif (current._tag === \"air\") contact.set(i, { ...current, _tag: \"air\", vy: 2 })",
+    "const next = body._tag === \"air\" ? { ...body, _tag: \"air\", vy: 0 } : body",
+    "if (ready && \"air\" === body._tag) next = { ...body, _tag: \"air\", vy: 0 }",
+    "switch (state._tag) {\n  case \"idle\":\n    return { ...state, _tag: \"idle\", since: 0 }\n  case \"hurt\":\n    return { ...state, _tag: \"hurt\", stun: 20 }\n}"
   ],
   invalid: [
+    {
+      // An entity state's batch slot, read by index next to its move.
+      code: "if (jump) contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\ncontact.set(i, { ...contact[i]!, _tag: \"air\" })",
+      errors: [{ messageId: "spread", data: { spread: "contact[i]!" } }]
+    },
+    {
+      code: "contact.transition(i, { from: \"ground\", to: \"air\", data: { vy: 2 } })\nconst current = contact[i]!\ncontact.set(i, { ...current, _tag: \"air\", vy: 2 })",
+      errors: [{ messageId: "spread", data: { spread: "current" } }]
+    },
+    {
+      code: "mode.update(i, { state: \"idle\", data: (idle) => ({ ...idle }) })\nmode.set(i, Object.assign({}, mode[i], { _tag: \"run\" }))",
+      errors: [{ messageId: "spread", data: { spread: "mode[i]" } }]
+    },
+    {
+      // Tested for one state, tagged as another.
+      code: "if (body._tag !== \"air\") next = { ...body, _tag: \"air\" }",
+      errors: [{ messageId: "spread", data: { spread: "body" } }]
+    },
+    {
+      // A case reached from the one before it.
+      code: "switch (state._tag) {\n  case \"idle\":\n  case \"hurt\":\n    return { ...state, _tag: \"hurt\", stun: 20 }\n}",
+      errors: [{ messageId: "spread", data: { spread: "state" } }]
+    },
     {
       // shape-brawl src/sim/fighter.ts: the breaker kept `grounded` while moving the body into the air.
       code: "if (body._tag === \"ground\") {\n  const popped = { ...body, _tag: \"air\", vy: 2 }\n}",

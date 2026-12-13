@@ -2,6 +2,7 @@ import { defineRule } from "@oxlint/plugins"
 import type { Context, ESTree } from "@oxlint/plugins"
 
 import { docsUrl, globalMember, globalPath, isGlobalIdentifier } from "../internal/ast.ts"
+import { batchesOf } from "../internal/batches.ts"
 
 /** `node` without the wrappers that keep its value (`x as number`, `x!`, `(x)`). */
 const unwrap = (node: ESTree.Node): ESTree.Node =>
@@ -49,7 +50,7 @@ export default defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: "No Infinity or NaN in simulation data: they cannot be saved and loaded.",
+      description: "No Infinity or NaN in simulation data, in a literal or written to a column: they cannot be saved and loaded.",
       url: docsUrl("no-infinity-in-simulation-data")
     },
     messages: {
@@ -62,6 +63,7 @@ export default defineRule({
   },
   create(context) {
     const text = (node: ESTree.Node): string => context.sourceCode.getText(node)
+    const batches = batchesOf(context)
 
     /** The variable `node` names, if a declaration in the file binds it. */
     const variableOf = (node: ESTree.Node) =>
@@ -130,7 +132,7 @@ export default defineRule({
         return false
       }) ?? false
 
-    /** Reports a value stored in a literal (`at` is the property or the element) that holds Infinity or NaN. */
+    /** Reports a value stored in a literal or written to a column (`at` is the property, the element, or the write) that holds Infinity or NaN. */
     const check = (value: ESTree.Node, at: ESTree.Node): void => {
       const node = unwrap(value)
       if (nonFinite(context, node)) {
@@ -157,6 +159,12 @@ export default defineRule({
       Property(node) {
         if (node.kind !== "init" || node.parent.type !== "ObjectExpression" || isScratch(node.parent)) return
         check(node.value, node)
+      },
+      // `hp[i] = Infinity`, `position.x[i] = NaN`: a write to a column of a query's batch, and to nothing else
+      // (`dist[i] = Infinity` seeds a search's own array).
+      AssignmentExpression(node) {
+        if (node.operator !== "=" || node.left.type !== "MemberExpression" || !node.left.computed) return
+        if (batches.resolve(node.left.object)?.role === "column") check(node.right, node)
       },
       ArrayExpression(node) {
         if (isScratch(node)) return
