@@ -30,7 +30,7 @@ import * as Cells from "./cells.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { Archetype, Chunk, World } from "./world.ts"
-import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, differs } from "./world.ts"
+import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -945,7 +945,8 @@ export const makeQueryEngine = (world: World) => {
             const count = self._ids.length
             for (let i = 0; i < count; i++) {
               const after = curBuf[i]
-              if (differs(curOrig[i], after)) {
+              // Not `differs`: `-0` over `0` is another value to store, though no change to report.
+              if (!Object.is(curOrig[i], after)) {
                 const ch = srcChunks[i]!
                 const row = srcRows[i]!
                 if (kind === COMP_SCALAR) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 
 type V = { readonly x: number; readonly y: number; readonly vx?: number }
 const Vec = Descriptor.TransientComponent<V>()("Repro/Vec")
@@ -35,9 +36,82 @@ const run = (debug: boolean, next: (current: V) => V) => {
   return { changed, values: runtime.inspect(Values) }
 }
 
+// A schema that takes a number and decodes it to a string: its column holds the strings.
+const decodeLabel: StandardSchema<number, string> = {
+  "~standard": {
+    version: 1,
+    vendor: "ritmo-test",
+    validate: (raw) => typeof raw === "number" ? { value: `#${raw}` } : { issues: [{ message: "Expected a number" }] }
+  }
+}
+const encodeLabel: StandardSchema<string, number> = {
+  "~standard": { version: 1, vendor: "ritmo-test", validate: (value) => ({ value: Number(String(value).slice(1)) }) }
+}
+const anyNumber: StandardSchema<number, number> = {
+  "~standard": {
+    version: 1,
+    vendor: "ritmo-test",
+    validate: (raw) => typeof raw === "number" ? { value: raw } : { issues: [{ message: "Expected a number" }] }
+  }
+}
+const Label = Descriptor.ConstructedComponent({ "~standard": decodeLabel["~standard"], "~encode": encodeLabel })("Repro/Label")
+const Zero = Descriptor.ConstructedComponent({ n: anyNumber })("Repro/Zero")
+const Stored = Schema.bind(Schema.fragment({ components: { Label, Zero } }), Schema.defineRoot("ReproStored"))
+
+/** Spawns four entities, changes two of them, and writes those two through a staged batch. */
+const stored = (debug: boolean) => {
+  const runtime = Stored.Runtime.make({
+    services: Stored.Runtime.services(),
+    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  }).value
+  const Write = Stored.Query({ selection: { label: Stored.Query.write(Label), zero: Stored.Query.write(Zero) } })
+  const Changed = Stored.Query({ selection: { zero: Stored.Query.write(Zero) }, filters: [Stored.Query.changed(Zero)] })
+  const Spawn = Stored.System("Repro/SpawnStored", { commands: Stored.System.commands(Stored.System.spawns(Label, Zero)) }, ({ commands }) => {
+    for (let i = 0; i < 4; i++) commands.spawn(Stored.Command.spawn([Label, `#${i}`], [Zero, { n: 1 }]))
+  })
+  // Two systems, away and back: the two entities count as changed, and hold 0 when the staged batch reads them.
+  const Away = Stored.System("Repro/Away", { queries: { q: Write } }, ({ queries }) => {
+    for (const { label, zero } of queries.q.each()) {
+      label[1] = "#12"
+      zero.n[1] = 5
+      zero.n[3] = 6
+    }
+  })
+  const Back = Stored.System("Repro/Back", { queries: { q: Write } }, ({ queries }) => {
+    for (const { zero } of queries.q.each()) {
+      zero.n[1] = 0
+      zero.n[3] = 0
+    }
+  })
+  let staged = 0
+  const Negate = Stored.System("Repro/Negate", { queries: { q: Changed } }, ({ queries }) => {
+    for (const { count, zero } of queries.q.each()) {
+      staged += count
+      for (let i = 0; i < count; i++) zero.n[i] = -0
+    }
+  })
+  const Values = Stored.Inspector("Repro/Stored", { queries: { q: Stored.Query({ selection: { label: Stored.Query.read(Label), zero: Stored.Query.read(Zero) } }) } }, ({ queries }) =>
+    queries.q.rows().map((row) => ({ label: row.values.label, n: row.values.zero.n }))
+  )
+  runtime.tick(Stored.Schedule(Spawn, Stored.Schedule.applyDeferred()))
+  runtime.tick(Stored.Schedule(Negate))
+  staged = 0
+  runtime.tick(Stored.Schedule(Away, Back, Negate))
+  return { staged, values: runtime.inspect(Values), saved: runtime.snapshot() }
+}
+
 describe("debug and release runtimes agree", () => {
   it("a write that adds an optional number field", () => {
     const widen = (c: V): V => ({ x: c.x, y: c.y, vx: 7 })
     expect(run(false, widen).values).toEqual(run(true, widen).values)
+  })
+
+  it("a string a schema decodes from a number, and -0 written over 0 through a staged batch", () => {
+    const release = stored(false)
+    expect(release).toEqual(stored(true))
+    // The staged batch held the two changed entities, and stored -0 over their 0.
+    expect(release.staged).toBe(2)
+    expect(release.values.map((row) => row.label)).toEqual(["#0", "#12", "#2", "#3"])
+    expect(release.values.map((row) => Object.is(row.n, -0))).toEqual([true, true, true, true])
   })
 })

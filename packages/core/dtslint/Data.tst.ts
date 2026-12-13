@@ -128,6 +128,69 @@ describe("numeric and SoA struct descriptors", () => {
     >()
   })
 
+  it("rejects a schema that takes a number and something else, naming the fix", () => {
+    // A schema that decodes a number is stored in a Float64Array column: "ab" written to it reads back NaN, and false reads back 0.
+    // Nothing at runtime tells this schema from z.int(): it rejects "", {}, null, undefined, true, and false.
+    // @ts-expect-error this schema takes a number and something else, but a number component is stored in a Float64Array column, which holds only numbers: give it a schema of numbers alone, with a number that means the other case (such as -1), or make it a field of one object schema: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent(z.union([z.int(), z.string().min(2)]))("Data/IdOrName")
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.number().optional())
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.number().nullable())
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.union([z.number(), z.boolean()]))
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.union([z.literal(1), z.literal(2), z.literal("none")]))
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.union([z.number(), z.object({ hp: z.number() })]))
+    // @ts-expect-error this schema takes a number and something else
+    Descriptor.ConstructedComponent(z.union([z.number(), z.array(z.number())]))
+  })
+
+  it("rejects a field schema that takes a number and something else, naming the fix", () => {
+    // @ts-expect-error hp takes a number and something else, but a number field is stored in a Float64Array column, which holds only numbers: give it a schema of numbers alone, with a number that means absent (such as -1), or declare the component with one schema of the whole object: Descriptor.ConstructedComponent(objectSchema)(name)
+    Descriptor.ConstructedComponent({ hp: z.union([z.int(), z.literal("none")]), at: z.number() })("Data/FieldUnion")
+    // @ts-expect-error target takes a number and something else
+    Descriptor.ConstructedComponent({ target: z.number().optional() })
+    // Each such field gets its own message.
+    // @ts-expect-error takes a number and something else, but a number field is stored in a Float64Array column
+    Descriptor.ConstructedComponent({ target: z.number().optional(), kind: z.number().nullable() })
+    // A field its own schema check rejects keeps that message.
+    // @ts-expect-error this schema decodes to unknown
+    Descriptor.ConstructedComponent({ data: z.custom((value) => value !== 1) })
+  })
+
+  it("keeps number schemas, schemas of other types, and one object schema that holds a number or something else", () => {
+    const Numbers = Descriptor.ConstructedComponent({ x: z.number(), kind: z.union([z.literal(1), z.literal(2)]), level: z.int().min(0) })("Data/SavedNumbers")
+    expect<Descriptor.Descriptor.Value<typeof Numbers>>().type.toBe<{ readonly x: number; readonly kind: 1 | 2; readonly level: number }>()
+    const Loose = Descriptor.ConstructedComponent({
+      name: z.string().optional(),
+      flag: z.boolean().nullable(),
+      tags: z.array(z.string()),
+      size: z.object({ width: z.number().optional() })
+    })("Data/SavedLoose")
+    expect<Descriptor.Descriptor.Value<typeof Loose>>().type.toBe<{
+      readonly name: string | undefined
+      readonly flag: boolean | null
+      readonly tags: Array<string>
+      readonly size: { width?: number | undefined }
+    }>()
+    // An object type that a number would also fit is not a number: an empty object, and one with only optional fields.
+    expect(Descriptor.ConstructedComponent(z.object({}))("Data/Empty").name).type.toBe<"Data/Empty">()
+    expect(Descriptor.ConstructedComponent(z.object({ vx: z.number().optional() }))("Data/AllOptional").name).type.toBe<"Data/AllOptional">()
+    expect(Descriptor.ConstructedComponent({ at: z.object({ vx: z.number().optional() }) })("Data/AllOptionalField").name).type.toBe<"Data/AllOptionalField">()
+    // The two fixes the messages name.
+    const Sentinel = Descriptor.ConstructedComponent(z.int().min(-1))("Data/SavedSentinel")
+    expect<Descriptor.Descriptor.Value<typeof Sentinel>>().type.toBe<number>()
+    const IdOrName = Descriptor.ConstructedComponent(z.object({ value: z.union([z.int(), z.string().min(2)]) }))("Data/IdOrNameObject")
+    expect<Descriptor.Descriptor.Value<typeof IdOrName>>().type.toBe<{ value: string | number }>()
+    const Target = Descriptor.ConstructedComponent(z.object({ target: z.number().optional(), at: z.number() }))("Data/TargetObject")
+    expect<Descriptor.Descriptor.Value<typeof Target>>().type.toBe<{ at: number; target?: number | undefined }>()
+    // A resource and a state's data are not columns: they keep every schema.
+    expect(Descriptor.ConstructedResource(z.number().nullable())("Data/NullableResource").name).type.toBe<"Data/NullableResource">()
+    expect(Descriptor.EntityState("Data/Hit", { idle: {}, hit: z.object({ by: z.union([z.int(), z.string().min(2)]) }) }).name).type.toBe<"Data/Hit">()
+  })
+
   it("names the fix for a first argument that is neither 0 nor field defaults", () => {
     // @ts-expect-error the name goes in the second call: Descriptor.TransientComponent(0)(name), Descriptor.TransientComponent({ x: 0, y: 0 })(name), or Descriptor.TransientComponent<Value>()(name)
     Descriptor.TransientComponent("Data/NameFirst")

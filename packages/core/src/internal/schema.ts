@@ -105,21 +105,36 @@ export const structFieldNumericKey: unique symbol = Symbol("ritmo/StructFieldNum
 export const structFieldNumericOf = (descriptor: object): ReadonlyArray<boolean> | undefined =>
   (descriptor as { readonly [structFieldNumericKey]?: ReadonlyArray<boolean> })[structFieldNumericKey]
 
-/** Probes a Standard Schema codec once to determine if it strictly accepts only numbers. */
+/**
+ * Whether a column of this schema's values is a `Float64Array`: it decodes a
+ * number to a number, and rejects a sample of every kind of value that has
+ * few enough members to try.
+ *
+ * A probe cannot prove that a schema takes only numbers: `number | string`
+ * with a minimum length rejects every sample here. The proof is the type:
+ * `Descriptor.ConstructedComponent` does not compile for a schema whose value
+ * takes a number and something else, so a schema that decodes `0` to a number
+ * decodes only numbers. The decoded value is checked because a schema can
+ * take a number and decode it to something else (a string, a `Date`), which
+ * the type allows.
+ */
 export const isProvenNumericCodec = (validate: (raw: unknown) => unknown): boolean => {
-  const probe = (v: unknown): boolean => {
+  const decode = (v: unknown): { readonly value?: unknown } | undefined => {
     try {
-      const r = validate(v) as { readonly issues?: unknown } | Promise<unknown>
+      const r = validate(v) as { readonly issues?: unknown; readonly value?: unknown } | Promise<unknown>
       if (r instanceof Promise) {
         r.catch(() => {})
-        return false
+        return undefined
       }
-      return r !== null && typeof r === "object" && r.issues === undefined
+      return r !== null && typeof r === "object" && r.issues === undefined ? r : undefined
     } catch {
-      return false
+      return undefined
     }
   }
-  return probe(0) && !probe("") && !probe({}) && !probe(null) && !probe(undefined) && !probe(true)
+  const zero = decode(0)
+  return zero !== undefined && typeof zero.value === "number"
+    && decode("") === undefined && decode({}) === undefined && decode(null) === undefined
+    && decode(undefined) === undefined && decode(true) === undefined && decode(false) === undefined
 }
 
 /**
