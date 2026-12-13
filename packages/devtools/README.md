@@ -267,6 +267,14 @@ Reading `ok` (or `error`) is what counts, at any time:
 `const written = queries.x.setRaw(...)` and `if (!written.ok) return written`
 stay silent.
 
+Two more come from what the session ran, and are about column writes the
+types let through:
+
+| Code | Meaning |
+|---|---|
+| `write-past-count` | A system assigned a row of a batch column at or past the batch's `count` (`for (let i = 0; i <= count; i++)`). The row is no entity's: nothing throws, and no save, checksum, or query sees the value. Found when the run commits, so a failed system reports nothing. Not every such write can be seen: `Debug.WritePastCount` lists the ones that are not (a number column whose storage is full has no such row and drops the write, and so does the copy a filtered query's batch hands out). |
+| `non-number-written` | A system gave `null`, `undefined`, a boolean, or a string to a component stored as numbers, with `queries.x.write`, `update`, a spawn, or an insert. The column stored a number instead: 0 for `null`, 1 for `true`. A write that one of the warnings above already names is left to it, so one write has one report: `non-finite-value` when `write` or `update` stored NaN, `out-of-range` when they stored a number outside the declared range, and `save-breaking-value` when the save refuses the number stored. `Debug.NonNumberWrite` has the full rule. |
+
 ## Lint from the command line
 
 `ritmo-devtools lint <entry>` is the pass/fail check for a game's `check`

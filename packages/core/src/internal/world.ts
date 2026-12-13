@@ -1527,10 +1527,11 @@ export const makeWorld = <S extends Schema.Any>(
   /**
    * `saveChunkColumn`, for a generic (array) column a system is about to be handed: a debug runtime also notes how
    * long the array is. A row past `count` assigned in an earlier run, or through a column kept from one, left it
-   * longer than the chunk's rows, and that is not the doing of the run that saves it now.
+   * longer than the chunk's rows, and that is not the doing of the run that saves it now. Every caller asks first
+   * whether the transaction has saved the column, so the column takes the next place in `dirtyCols`.
    */
   const saveGenericColumn = columnWatch === undefined ? saveChunkColumn : (chunk: Chunk, colIdx: number): void => {
-    if (chunk.colSavedIn[colIdx] !== transaction && chunk.arch.colRepr[colIdx] !== REPR_F64) {
+    if (chunk.arch.colRepr[colIdx] !== REPR_F64) {
       savedLengths[dirtyColCount] = chunk.cols[colIdx]!.length
       savedLengthTx[dirtyColCount] = transaction
     }
@@ -1559,6 +1560,9 @@ export const makeWorld = <S extends Schema.Any>(
    * Both rest on the chunk having the rows, and the column the storage, it had when the column was saved. A run
    * makes no structural change (commands apply between runs, and `restore` and `rewind` are refused during a
    * tick), and this function still checks nothing when the world's structure moved since `watchTransaction`.
+   * Behind that, a column is skipped when its chunk is no longer live, when its copy is not as long as its
+   * storage, or when its array was shorter than its rows when it was saved: each would be a report about a row
+   * the system did not assign.
    *
    * Not seen: a row past `count` assigned the value it already held; an index at or past a `Float64Array`'s
    * capacity, or one that is not a whole number, which a typed array drops; and a negative or fractional index
@@ -1566,12 +1570,9 @@ export const makeWorld = <S extends Schema.Any>(
    */
   const reportWritesPastCount = (): void => {
     const watch = columnWatch
-    if (watch === undefined || !inTransaction) return
-    if (stagedWrites.length > 0) {
-      // What the copies hold is written first: a staged row can save a chunk column, which is then checked below.
-      flushStagedWrites()
-      for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.reportPastCount(watch)
-    }
+    if (watch === undefined) return
+    // A staged copy answers for itself: writing it back touches the rows of its entities only.
+    for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.reportPastCount(watch)
     if (dirtyColCount === 0) return
     if (watchedTransaction !== transaction || watchedStructEpoch !== structEpoch || watchedTimeline !== timeline) return
     const tx = transaction

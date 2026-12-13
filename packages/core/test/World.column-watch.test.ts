@@ -114,7 +114,7 @@ describe("a world with a column watch", () => {
     ])
   })
 
-  it("tells it nothing for a run that writes its rows, and nothing outside a transaction", () => {
+  it("tells it nothing for a run that writes its rows, and nothing once the run has committed", () => {
     const { world, run, seen } = make(true)
     run(writeRows)
     world.reportWritesPastCount()

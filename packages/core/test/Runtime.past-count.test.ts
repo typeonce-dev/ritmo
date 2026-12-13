@@ -347,6 +347,17 @@ describe("a row past count in a direct batch column", () => {
       "Past/BeforePhase assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 2, in 2 runs)",
       "Past/Leaving assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 3, in one run)"
     ])
+    // Back to Playing, and a second leave that is undone: it takes its own run, and leaves the committed one counted.
+    const ToPlaying = Game.System("Past/ToPlaying", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
+      nextMachines.flow.set({ _tag: "Playing" })
+    })
+    expect(runtime.tick(Game.Schedule(ToPlaying, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(true)
+    busy = true
+    expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
+    expect(past(runtime)).toEqual([
+      "Past/BeforePhase assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 2, in 2 runs)",
+      "Past/Leaving assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 3, in one run)"
+    ])
   })
 
   it("keeps what it counted across a restore and a rewind", () => {

@@ -278,10 +278,19 @@ describe("a value that is not a number, written to a component stored as numbers
     expect(lintsOf(runtime).map((lint) => lint.subject)).toEqual(["NonNumber/BeforePhase"])
     busy = false
     expect(runtime.tick(leave).ok).toBe(true)
-    expect(messages(runtime)).toEqual([
+    const committed = [
       "NonNumber/BeforePhase wrote null to NonNumber/Maybe with queries.x.write or update (2 times): NonNumber/Maybe is stored as numbers, so 0 was stored instead",
       "NonNumber/Leaving wrote null to NonNumber/Maybe with queries.x.write or update (once): NonNumber/Maybe is stored as numbers, so 0 was stored instead"
-    ])
+    ]
+    expect(messages(runtime)).toEqual(committed)
+    // Back to Playing, and a second leave that is undone: it takes its own run, and leaves the committed one counted.
+    const ToPlaying = Game.System("NonNumber/ToPlaying", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
+      nextMachines.flow.set({ _tag: "Playing" })
+    })
+    expect(runtime.tick(Game.Schedule(ToPlaying, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(true)
+    busy = true
+    expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
+    expect(messages(runtime)).toEqual(committed)
   })
 
   it("holds one entry for a system, a component and a kind of value, however many it writes", () => {
@@ -394,6 +403,30 @@ describe("what the lint leaves alone", () => {
         expect(runtime.debug.describe().lints.filter((lint) => lint.code === "non-number-written")).toEqual([])
       }
     }
+  })
+
+  it("a struct given an object in another number field: what the component then holds is not known", () => {
+    const Vec = Descriptor.TransientComponent({ x: 0, y: 0 })("NonNumber/Vec")
+    const Vecs = Schema.bind(Schema.fragment({ components: { Vec } }), Schema.defineRoot("NonNumber/Vecs"))
+    const All = Vecs.Query({ selection: { vec: Vecs.Query.write(Vec) } })
+    const made = Vecs.Runtime.make({ services: Vecs.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const SpawnVec = Vecs.System("NonNumber/SpawnVec", { commands: Vecs.System.commands(Vecs.System.spawns(Vec)) }, ({ commands }) => {
+      commands.spawn(Vecs.Command.spawn([Vec, { x: 1, y: 1 }]))
+    })
+    let other: unknown = [4]
+    const Break = Vecs.System("NonNumber/BreakVec", { queries: { all: All } }, ({ queries }) => {
+      const one = queries.all.single()
+      if (one.ok) queries.all.write(one.value, "vec", { x: null as never, y: other as never })
+    })
+    const found = () => made.debug.describe().lints.filter((lint) => lint.code === "non-number-written").map((lint) => lint.message)
+    expect(made.tick(Vecs.Schedule(SpawnVec, Vecs.Schedule.applyDeferred())).ok).toBe(true)
+    expect(made.tick(Vecs.Schedule(Break)).ok).toBe(true)
+    expect(found()).toEqual([])
+    other = 4
+    expect(made.tick(Vecs.Schedule(Break)).ok).toBe(true)
+    expect(found()).toEqual([
+      "NonNumber/BreakVec wrote null to NonNumber/Vec.x with queries.x.write or update (once): NonNumber/Vec.x is stored as numbers, so 0 was stored instead"
+    ])
   })
 
   it("a bigint, which a number column refuses with a TypeError, in a release runtime as in a debug one", () => {
