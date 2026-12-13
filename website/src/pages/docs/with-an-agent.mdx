@@ -23,7 +23,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Noise = Descriptor.TransientComponent(0)("Arena/Noise")

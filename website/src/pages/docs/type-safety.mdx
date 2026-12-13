@@ -64,7 +64,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
@@ -110,7 +110,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Noise = Descriptor.TransientComponent(0)("Arena/Noise")
@@ -148,7 +148,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position } }), Root)
 // ---cut---
@@ -162,7 +162,7 @@ Game.System("Arena/Move", { queries: { moving: Moving } }, ({ queries }) => {
   for (const { count, position } of queries.moving.each()) {
     for (let i = 0; i < count; i++) {
       // ...so writing to it does not compile
-      position[i] = { x: 1, y: 1 }
+      position.x[i] = 1
     }
   }
 })
@@ -187,7 +187,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
@@ -223,7 +223,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
@@ -299,7 +299,7 @@ const codec = <T extends S.Top & { readonly DecodingServices: never; readonly En
   const json = S.toCodecJson(schema)
   return { "~standard": S.toStandardSchemaV1(json)["~standard"], "~encode": S.toStandardSchemaV1(S.flip(json)) }
 }
-const Position = Descriptor.ConstructedComponent(codec(S.Struct({ x: S.Finite, y: S.Finite })))("Arena/Position")
+const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(S.Finite) })("Arena/Position")
 // ---cut---
 // Copied from Position, and the name was never changed
 const Speed = Descriptor.TransientComponent(0)("Arena/Position") // [!code error]
@@ -388,7 +388,7 @@ import { Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
-const vec = codec(S.Struct({ x: S.Finite, y: S.Finite }))
+const vec = { x: codec(S.Finite), y: codec(S.Finite) }
 const Position = Descriptor.ConstructedComponent(vec)("Arena/Position")
 const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")

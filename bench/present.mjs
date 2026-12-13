@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import { build, preview } from "vite"
 import { chromium, firefox, webkit } from "../packages/devtools/node_modules/playwright/index.mjs"
 
-const [engine = "chromium", frames = "120", ports = "ritmo1,direct1,tuned", seed = "41717"] = process.argv.slice(2)
+const [engine = "chromium", frames = "120", ports = "ritmo,direct,tuned", seed = "41717"] = process.argv.slice(2)
 const config = {
   configFile: false, root: resolve("bench/games"), logLevel: "error",
   build: { outDir: resolve(".bench/present"), emptyOutDir: true, target: "es2022" },
