@@ -457,8 +457,8 @@ export interface ScheduleDescription {
  *   the batch's `count`, which is no entity's value; {@link WritePastCount}
  *   says which writes are seen.
  * - `non-number-written`: a system wrote a value that is not a number
- *   (`null`, `undefined`, a boolean) to a component stored as numbers, which
- *   stored another value; {@link NonNumberWrite} says which writes are seen.
+ *   (`null`, `undefined`, a boolean, a string) to a component stored as
+ *   numbers, which stored a number in its place; {@link NonNumberWrite} says which writes are seen.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through

@@ -1223,7 +1223,7 @@ const makeValidatedRuntime = <
     ): void => {
       if (!converts(value)) return
       numberStore[0] = value as number
-      const stored = numberStore[0]!
+      const stored = numberStore[0]
       const component = world.nameAt(ordinal)
       const fieldName = fieldNameAt(ordinal, field)
       if (Number.isFinite(stored)) {

@@ -69,7 +69,7 @@ type Reporter = "non-number-written" | "non-finite-value" | "save-breaking-value
 const storedOf = (value: unknown): number => {
   const store = new Float64Array(1)
   store[0] = value as number
-  return store[0]!
+  return store[0]
 }
 
 /** Which report a case has: the rule the lint's JSDoc states. */

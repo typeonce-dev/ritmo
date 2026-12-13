@@ -820,10 +820,10 @@ const queuedWithParents = (machine: Machine.StateMachine.Any, nextStates: Readon
   return false
 }
 
-/** The fix each lint names, by code. */
 /** A written value's kind as the message names it: `null`, `undefined`, `a boolean`, or `a string`. */
 const withArticle = (kind: string): string => kind === "null" || kind === "undefined" ? kind : `a ${kind}`
 
+/** The fix each lint names, by code. */
 const fixFor = (code: Debug.Lint["code"], subject: string): string => {
   switch (code) {
     case "event-never-read":

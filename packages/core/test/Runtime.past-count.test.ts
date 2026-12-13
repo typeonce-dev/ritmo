@@ -78,9 +78,6 @@ const seed = (name: string, count: number, from = 0, owned = 0) => Game.System(`
   }
 })
 
-const Idle = Game.System("Past/Idle", {}, () => {})
-const idle = Game.Schedule(Idle)
-
 const make = (debug: boolean, units = 3, owned = 0) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),

@@ -92,7 +92,18 @@ const allowed: ReadonlyArray<Allowed> = [
   { rule: "no-infinity-in-simulation-data", file: "packages/core/test/Runtime.data.test.ts", line: "for (let i = 0; i < count; i++) health[i] = NaN", why: "Writes NaN to a column so that the update fails and its chunks are restored." },
   { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Labels.test.ts", line: "for (let i = 0; i < count; i++) position[i] = { x: Number.NaN }", why: "Writes NaN to a component so that the session's `non-finite-value` warning names the entity." },
   { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/SaveBreakingValue.test.ts", line: "for (let i = 0; i < count; i++) health[i] = Number.NaN", why: "Writes NaN to a saved component to check that the session reports it once, as `non-finite-value` and not also as `save-breaking-value`." },
-  { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Session.test.ts", line: "for (let i = 0; i < count; i++) velocity[i] = { x: 0 / 0 }", why: "Writes NaN to a component to count the session's `non-finite-value` warnings." }
+  { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Session.test.ts", line: "for (let i = 0; i < count; i++) velocity[i] = { x: 0 / 0 }", why: "Writes NaN to a component to count the session's `non-finite-value` warnings." },
+
+  // Tests of the debug runtime's `write-past-count` lint and of the entity state index defect: the row past `count`
+  // is the subject of each. The loops written the way this rule reads are the ones the lint must also find when run.
+  { rule: "no-row-index-past-count", file: "packages/core/test/Runtime.past-count.test.ts", line: "for (let i = 0; i <= count; i++) hp[i] = hp[i]! + 10", why: "Assigns row `count` of a number column to check that the debug runtime lists the system." },
+  { rule: "no-row-index-past-count", file: "packages/core/test/Runtime.past-count.test.ts", line: "for (let i = 0; i <= count; i++) y[i] = 5", why: "Assigns row `count` of a struct field's column to check that the lint names the field." },
+  { rule: "no-row-index-past-count", file: "packages/core/test/Runtime.past-count.test.ts", line: "for (let i = 0; i <= count; i++) note[i] = { hits: pass }", why: "Assigns row `count` of an array column in a filtered query's copy, three times in one run, to check that the lint lists it once." },
+  { rule: "no-row-index-past-count", file: "packages/core/test/Runtime.past-count.test.ts", line: "for (let i = 0; i <= count; i++) hp[i] = 7", why: "Assigns row `count` of a number column whose storage is full, which the typed array drops: a write the lint is documented not to see." },
+  { rule: "no-row-index-past-count", file: "packages/devtools/test/ColumnWrites.test.ts", line: "for (let i = 0; i <= count; i++) hp[i] = hp[i]! + 1", why: "Assigns row `count` so that a session's report and `Lint.run` carry the `write-past-count` lint." },
+  { rule: "no-infinity-in-simulation-data", file: "packages/core/test/Runtime.past-count.test.ts", line: "for (const { count, hp } of queries.units.each()) hp[count] = Number.NaN", why: "Writes NaN to row `count` to check that the lint tells a NaN that was written from one that was there." },
+  { rule: "no-kept-query-values", file: "packages/core/test/Runtime.past-count.test.ts", line: "kept = note", why: "Keeps a column so that a later run writes past `count` through it, which the lint must not blame on the next system that takes the column." },
+  { rule: "no-kept-query-values", file: "packages/core/test/Runtime.entity-state-rows.test.ts", line: "for (const { mode } of queries.direct.each()) kept = mode", why: "Keeps an entity state column to check that the stale-run defect comes before the one for an index outside the rows." }
 ]
 
 interface Diagnostic {
