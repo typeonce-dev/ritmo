@@ -110,9 +110,10 @@ export const structFieldNumericOf = (descriptor: object): ReadonlyArray<boolean>
  * `"async"` for a promise (Ritmo validates synchronously, so the answer is
  * not known), and `undefined` when it refuses or throws.
  */
-const answerOf = (validate: (raw: unknown) => unknown, value: unknown): { readonly value?: unknown } | "async" | undefined => {
+const answerOf = (schema: StandardSchema<unknown, unknown>, value: unknown): { readonly value?: unknown } | "async" | undefined => {
   try {
-    const answer = validate(value) as { readonly issues?: unknown; readonly value?: unknown } | Promise<unknown>
+    // Called as the runtime calls it, on its object: a `validate` may read `this`.
+    const answer = schema["~standard"].validate(value) as { readonly issues?: unknown; readonly value?: unknown } | Promise<unknown>
     if (answer instanceof Promise) {
       // Avoid an unhandled rejection from the discarded promise.
       answer.catch(() => {})
@@ -129,8 +130,8 @@ const besideNumber: ReadonlyArray<unknown> = [null, undefined, true, false]
 
 /**
  * Whether a column of this schema's values is a `Float64Array`, which holds
- * only numbers: it turns `null` and `false` into `0`, `undefined` and a
- * string into `NaN`.
+ * only numbers: it turns `null` and `false` into `0`, and `undefined` and a
+ * string that is not a number into `NaN`.
  *
  * It is one when the schema decodes `0` to a number, refuses `""` and `{}`,
  * and refuses `null`, `undefined`, `true`, and `false` both as saved input
@@ -155,14 +156,13 @@ const besideNumber: ReadonlyArray<unknown> = [null, undefined, true, false]
  * `null` is stored as `0`.
  */
 export const isProvenNumericCodec = (codec: Codec<unknown, unknown>): boolean => {
-  const decode = codec["~standard"].validate
-  const zero = answerOf(decode, 0)
+  const zero = answerOf(codec, 0)
   if (zero === undefined || zero === "async" || typeof zero.value !== "number") return false
-  if (answerOf(decode, "") !== undefined || answerOf(decode, {}) !== undefined) return false
-  const encode = codec["~encode"]?.["~standard"].validate
+  if (answerOf(codec, "") !== undefined || answerOf(codec, {}) !== undefined) return false
+  const encode = codec["~encode"]
   for (let i = 0; i < besideNumber.length; i++) {
     const value = besideNumber[i]
-    if (answerOf(decode, value) !== undefined) return false
+    if (answerOf(codec, value) !== undefined) return false
     if (encode !== undefined && answerOf(encode, value) !== undefined) return false
   }
   return true

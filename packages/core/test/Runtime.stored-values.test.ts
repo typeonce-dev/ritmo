@@ -626,6 +626,25 @@ describe("which columns are numeric", () => {
     expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": throwing })).toBe(true)
   })
 
+  it("asks a validate that reads `this` as the runtime does, on its object", () => {
+    // Called off its object it threw, which counted as refusing: a `null` only "~encode" takes was stored as 0.
+    const reading = (takes: (value: unknown) => boolean) => ({
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        takes,
+        validate(this: { takes: (value: unknown) => boolean }, value: unknown) {
+          return this.takes(value) ? { value } : refuse("a number")
+        }
+      }
+    })
+    const isNumber = (value: unknown): boolean => typeof value === "number"
+    expect(isProvenNumericCodec(reading(isNumber))).toBe(true)
+    expect(isProvenNumericCodec(reading((value) => isNumber(value) || value === null))).toBe(false)
+    expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": reading(isNumber) })).toBe(true)
+    expect(isProvenNumericCodec({ "~standard": anyNumber["~standard"], "~encode": reading((value) => isNumber(value) || value === null) })).toBe(false)
+  })
+
   it("cannot tell a number or a name from a number, which is why the type rejects that schema", () => {
     // The schema of the report: no sample finds the string it takes, so nothing at runtime can
     // keep it out of a Float64Array. `Descriptor.ConstructedComponent(idOrName)` does not compile.
