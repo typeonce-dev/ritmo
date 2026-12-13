@@ -208,6 +208,31 @@ describe("a row past count in a direct batch column", () => {
     expect(pastLints(runtime)[0]!.message).toContain("in one run")
   })
 
+  it("reports a row past count in a run that also wrote the component one entity at a time, or moved an entity state through its methods", () => {
+    const runtime = makeDebug()
+    const Mixed = Game.System("Past/Mixed", { queries: { units: Units, modes: Modes } }, ({ queries }) => {
+      const batches = queries.units.each()
+      const match = queries.units.get(batches[0]!.entities[0]!)
+      if (match.ok) queries.units.write(match.value, "note", { hits: 5 })
+      for (const batch of batches) {
+        batch.note[batch.count] = { hits: 1 }
+        batch.hp[batch.count] = batch.hp[batch.count]! + 1
+      }
+      for (const { count, mode } of queries.modes.each()) {
+        mode.set(0, { _tag: "Charging", charge: 1 })
+        // The type refuses an assignment by index to an entity state column: only a cast writes one.
+        ;(mode as unknown as Array<unknown>)[count] = { _tag: "Idle" }
+      }
+    })
+    expect(runtime.tick(Game.Schedule(Mixed)).ok).toBe(true)
+    // In the order the run first saved each column.
+    expect(past(runtime).sort()).toEqual([
+      "Past/Mixed assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 2, in one run)",
+      "Past/Mixed assigned row 3 of a Past/Mode column in a batch of 3 rows (first in frame 2, in one run)",
+      "Past/Mixed assigned row 3 of a Past/Note column in a batch of 3 rows (first in frame 2, in one run)"
+    ])
+  })
+
   it("names the system that did it among several that write the column", () => {
     const runtime = makeDebug()
     const Before = Game.System("Past/Before", { queries: { units: Units } }, ({ queries }) => {

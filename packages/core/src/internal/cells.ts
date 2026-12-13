@@ -204,7 +204,7 @@ class EntityStateColumn extends Array<unknown> {
     if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
     }
     if (w.freezesValues) deepFreeze(value)
     this[index] = value
@@ -230,7 +230,7 @@ class EntityStateColumn extends Array<unknown> {
     }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
     }
     if (w.freezesValues) deepFreeze(outcome.value)
     this[index] = outcome.value
@@ -249,7 +249,7 @@ class EntityStateColumn extends Array<unknown> {
     const next = move.data === undefined ? m.plan.empty.get(move.to) ?? { _tag: move.to } : { _tag: move.to, ...move.data }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
     }
     if (w.freezesValues) deepFreeze(next)
     this[index] = next
@@ -268,7 +268,7 @@ class EntityStateColumn extends Array<unknown> {
     const next = { _tag: change.state, ...change.data(current) }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
     }
     if (w.freezesValues) deepFreeze(next)
     this[index] = next
