@@ -12,8 +12,9 @@
  * - **Staged batch path** (queries with `added`/`changed`/`anyOf` filters or
  *   relation filters/slots): filters per archetype so `optional(...)` columns
  *   remain homogeneous (`ReadonlyColumn<T> | undefined`). Writable staged
- *   columns scatter back to live chunk storage via sparse undo on flush/commit
- *   and are discarded on rollback.
+ *   columns are copies, compared with what they last wrote and written back
+ *   to chunk storage before anything else reads or writes the same values and
+ *   at commit (`StagedWriteColumn`), and are discarded on rollback.
  * - **Deterministic order:** within every archetype, entities are strictly in
  *   ascending entity id order; across archetypes, batches are ordered by
  *   canonical component-name key (`arch.canonicalNameKey`), completely
@@ -27,9 +28,10 @@ import * as Query from "./modules/Query.ts"
 import type * as Relation from "./modules/Relation.ts"
 import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
+import { deepFreeze } from "./freeze.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { Archetype, Chunk, World } from "./world.ts"
+import type { Archetype, Chunk, StagedWrite, World } from "./world.ts"
 import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, differs } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
@@ -95,6 +97,10 @@ interface QueryState {
   readonly singleFilter: LifecycleFilterPlan | undefined
   readonly slots: ReadonlyArray<SlotPlan>
   readonly slotByName: ReadonlyMap<string, SlotPlan>
+  /** The components whose columns a batch of this query shows: its staged writes are flushed before `each()` hands batches out. */
+  readonly slotOrdinals: ReadonlyArray<number>
+  /** Whether the query has a write slot: `each()` then keeps the batches it stages for the transaction (see `each`). */
+  readonly hasWriteSlots: boolean
   readonly firstSlotName: string
   /** Archetypes matching `(reqMask, withoutMask)`, sorted by `canonicalNameKey`. */
   matchingArchetypes: Array<Archetype>
@@ -126,6 +132,34 @@ interface QueryState {
   readonly stagedScratchRows: Array<number>
   readonly stagedScratchIds: Array<number>
   readonly stagedScratchReadBufs: Array<Array<unknown> | Float64Array | undefined>
+  /** The transaction that was active, or the last one that was, when `each()` staged `stagedRunResult` (`hasWriteSlots` only, see `each`). */
+  stagedRunTx: number
+  /** The `since` and `reverts` that call was given. */
+  stagedRunSince: number
+  stagedRunReverts: Reverts | undefined
+  /** What that call returned, for the later calls of the transaction to return again. */
+  stagedRunResult: ReadonlyArray<Record<string, unknown>>
+}
+
+/** A registered write column as its batch keeps it (see `StagedWriteColumn`). */
+interface StagedWriteCopy {
+  readonly buf: Array<unknown> | Float64Array
+  readonly orig: Array<unknown> | Float64Array
+}
+
+/** The own fields of a staged batch. Its slot getters are on the prototype `getStagedFactory` builds. */
+interface StagedBatchSelf {
+  _arch: Archetype
+  _srcChunks: ReadonlyArray<Chunk>
+  _srcRows: ReadonlyArray<number>
+  _ids: ReadonlyArray<number>
+  _serial: number
+  _reuseRead: boolean
+  /** The copies handed out since the last `each()` that returned this batch, by buffer index. */
+  _bufs: Array<unknown> | undefined
+  /** The write columns handed out since the batch was made, by buffer index: each stays registered with the world. */
+  _writes: Array<StagedWriteCopy | undefined> | undefined
+  _structs: Array<unknown> | undefined
 }
 
 const unique = <T>(values: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(values)]
@@ -321,6 +355,8 @@ export const makeQueryEngine = (world: World) => {
       singleFilter,
       slots,
       slotByName,
+      slotOrdinals: unique(slots.flatMap((s) => "relation" in s ? [] : [s.ordinal])),
+      hasWriteSlots: slots.some((s) => s.mode === "write"),
       firstSlotName,
       matchingArchetypes: [],
       seenArchetypeEpoch: -1,
@@ -339,7 +375,11 @@ export const makeQueryEngine = (world: World) => {
       stagedScratchChunks: [],
       stagedScratchRows: [],
       stagedScratchIds: [],
-      stagedScratchReadBufs: []
+      stagedScratchReadBufs: [],
+      stagedRunTx: -1,
+      stagedRunSince: -1,
+      stagedRunReverts: undefined,
+      stagedRunResult: emptyBatches
     }
   }
 
@@ -806,22 +846,130 @@ export const makeQueryEngine = (world: World) => {
 
   // --- Staged batch path (lifecycle filters / relations) ---
 
-  interface StagedBatchSelf {
-    _arch: Archetype
-    _srcChunks: ReadonlyArray<Chunk>
-    _srcRows: ReadonlyArray<number>
-    _ids: ReadonlyArray<number>
-    _serial: number
-    _reuseRead: boolean
-    _bufs: Array<unknown> | undefined
-    _origs: Array<unknown> | undefined
-    _reg: Uint8Array | undefined
-    _structs: Array<unknown> | undefined
-  }
-
   interface StagedStructSelf {
     _batch: StagedBatchSelf
     _startCol: number
+  }
+
+  /**
+   * How many rows one staged column writes through the world's single-row log before it saves the chunk column
+   * and writes into it, as a direct batch does. The log suits a few rows of a large chunk, but commit compares
+   * every entry with every earlier one, so a column with many assigned rows must not fill it.
+   */
+  const STAGED_SPARSE_ROWS = 16
+
+  /**
+   * One write column of a staged batch. `buf` is the copy the system assigns into, and `orig` is what each row
+   * held when it was last copied from its chunk or written to it, so a row where the two differ was assigned
+   * since. The world keeps the column until the transaction ends (see `stagedWrites` there).
+   */
+  class StagedWriteColumn implements StagedWrite {
+    readonly batch: StagedBatchSelf
+    readonly buf: Array<unknown> | Float64Array
+    readonly orig: Array<unknown> | Float64Array
+    readonly colIdx: number
+    readonly ordinal: number
+    readonly kind: number
+    /** Rows written so far through the single-row log (see `STAGED_SPARSE_ROWS`). */
+    sparse: number
+    /** The row `rowOf` found last: a system mostly looks entities up in the order of the batch's rows. */
+    near: number
+
+    constructor(
+      batch: StagedBatchSelf,
+      buf: Array<unknown> | Float64Array,
+      orig: Array<unknown> | Float64Array,
+      colIdx: number,
+      ordinal: number,
+      kind: number
+    ) {
+      this.batch = batch
+      this.buf = buf
+      this.orig = orig
+      this.colIdx = colIdx
+      this.ordinal = ordinal
+      this.kind = kind
+      this.sparse = 0
+      this.near = 0
+    }
+
+    writeRow(i: number, after: unknown): void {
+      const ch = this.batch._srcChunks[i]!
+      const row = this.batch._srcRows[i]!
+      if (this.kind === COMP_SCALAR && (this.sparse < STAGED_SPARSE_ROWS || !tx.active)) {
+        this.sparse += 1
+        world.writeChunkValueInTx(ch, row, this.ordinal, after)
+      } else {
+        const colIdx = this.colIdx
+        if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveChunkColumn(ch, colIdx)
+        // A debug runtime freezes a value as it enters the world, as `writeChunkValueInTx` does for the rows above.
+        if (world.freezesValues) deepFreeze(after)
+        ;(ch.cols[colIdx] as Array<unknown>)[row] = after
+      }
+      this.orig[i] = after
+    }
+
+    flush(): void {
+      const count = this.batch._ids.length
+      if (this.buf instanceof Float64Array) {
+        // The same comparison as `differs`, on numbers only: a held column is compared again at every flush.
+        // Like `differs` it takes `0` and `-0` for equal, so one assigned over the other is not a write, while
+        // `queries.x.write` stores it. Telling them apart here (a second test on equal rows) made this loop
+        // about 5% slower, and no change tick would follow either: commit compares the same way.
+        const buf = this.buf
+        const orig = this.orig as Float64Array
+        for (let i = 0; i < count; i++) {
+          const after = buf[i]!
+          const before = orig[i]!
+          if (before !== after && (before === before || after === after)) this.writeRow(i, after)
+        }
+        return
+      }
+      const buf = this.buf
+      const orig = this.orig
+      for (let i = 0; i < count; i++) {
+        const after = buf[i]
+        if (differs(orig[i], after)) this.writeRow(i, after)
+      }
+    }
+
+    flushColumn(arch: Archetype, colIdx: number): void {
+      if (this.colIdx === colIdx && this.batch._arch === arch) this.flush()
+    }
+
+    /** The row of entity `id` in the batch, or -1. */
+    rowOf(id: number): number {
+      // The ids of a batch strictly ascend, with no entity twice (see `collectFilteredByArch`).
+      const ids = this.batch._ids
+      const near = this.near
+      if (ids[near] === id) return near
+      let hi = ids.length - 1
+      if (near < hi && ids[near + 1] === id) return this.near = near + 1
+      let lo = 0
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        const at = ids[mid]!
+        if (at < id) lo = mid + 1
+        else if (at > id) hi = mid - 1
+        else return this.near = mid
+      }
+      return -1
+    }
+
+    flushRow(id: number): void {
+      const i = this.rowOf(id)
+      if (i < 0) return
+      const after = this.buf[i]
+      if (differs(this.orig[i], after)) this.writeRow(i, after)
+    }
+
+    refreshRow(id: number): void {
+      const i = this.rowOf(id)
+      if (i < 0) return
+      const value = this.batch._srcChunks[i]!.cols[this.colIdx]![this.batch._srcRows[i]!]
+      ;(this.buf as Array<unknown>)[i] = value
+      ;(this.orig as Array<unknown>)[i] = value
+    }
   }
 
   const getStagedFactory = (
@@ -832,7 +980,6 @@ export const makeQueryEngine = (world: World) => {
     const proto: Record<string, unknown> = {}
     const firstName = state.firstSlotName
     let bufCount = 0
-    let writeBufCount = 0
     let structCount = 0
 
     Object.defineProperty(proto, "count", {
@@ -852,11 +999,14 @@ export const makeQueryEngine = (world: World) => {
       }
     })
 
-    const readPhysicalCol = (self: StagedBatchSelf, bufIdx: number, colIdx: number): Array<unknown> | Float64Array => {
+    const readPhysicalCol = (self: StagedBatchSelf, bufIdx: number, colIdx: number, ord: number): Array<unknown> | Float64Array => {
       let bufs = self._bufs
       if (bufs === undefined) self._bufs = bufs = new Array<unknown>(bufCount)
       let buf = bufs[bufIdx] as Array<unknown> | Float64Array | undefined
       if (buf === undefined) {
+        // The copy is made now, not when `each()` ran: it must show what the system staged for these cells since.
+        // Only a staged column of this physical column of this archetype can hold them (`flushStagedColumn`).
+        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
@@ -891,80 +1041,60 @@ export const makeQueryEngine = (world: World) => {
       return buf
     }
 
-    const ensureWritePhysicalCol = (
+    const writePhysicalCol = (
       self: StagedBatchSelf,
       bufIdx: number,
-      wIdx: number,
       colIdx: number,
       ord: number,
       kind: number
     ): Array<unknown> | Float64Array => {
       let bufs = self._bufs
       if (bufs === undefined) self._bufs = bufs = new Array<unknown>(bufCount)
-      let origs = self._origs
-      if (origs === undefined) self._origs = origs = new Array<unknown>(writeBufCount)
-      let reg = self._reg
-      if (reg === undefined) self._reg = reg = new Uint8Array(writeBufCount)
       let buf = bufs[bufIdx] as Array<unknown> | Float64Array | undefined
       if (buf === undefined) {
+        let writes = self._writes
+        if (writes === undefined) self._writes = writes = new Array<StagedWriteCopy | undefined>(bufCount)
+        // As for a read column: a staged column of these cells may hold rows not written yet. That includes this
+        // slot's own column when `each()` returned the batch again since it was handed out (`forgetCopies`): the
+        // system may have kept it and assigned into it, and the copy below would overwrite those rows.
+        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
+        // The column the slot registered earlier is filled again, not replaced: the world then compares one
+        // column for the slot however many times the system calls `each()`, and a column the system kept is this
+        // one. Its rows take the cells' values as written, so a later flush writes none of them back.
+        const earlier = writes[bufIdx]
+        let orig: Array<unknown> | Float64Array
         if (self._arch.colRepr[colIdx] === REPR_F64) {
-          const fa = new Float64Array(count)
-          const oa = new Float64Array(count)
+          const fa = earlier === undefined ? new Float64Array(count) : earlier.buf as Float64Array
+          const oa = earlier === undefined ? new Float64Array(count) : earlier.orig as Float64Array
           for (let i = 0; i < count; i++) {
             const v = srcChunks[i]!.cols[colIdx]![srcRows[i]!] as number
             fa[i] = v
             oa[i] = v
           }
           buf = fa
-          origs[wIdx] = oa
+          orig = oa
         } else {
-          const a = new Array<unknown>(count)
-          const oa = new Array<unknown>(count)
+          const a = earlier === undefined ? new Array<unknown>(count) : earlier.buf as Array<unknown>
+          const oa = earlier === undefined ? new Array<unknown>(count) : earlier.orig as Array<unknown>
           for (let i = 0; i < count; i++) {
             const v = srcChunks[i]!.cols[colIdx]![srcRows[i]!]
             a[i] = v
             oa[i] = v
           }
           buf = a
-          origs[wIdx] = oa
+          orig = oa
         }
         bufs[bufIdx] = buf
-      }
-      if (reg[wIdx] === 0) {
-        reg[wIdx] = 1
-        world.registerDirtyStaging(
-          () => {
-            const curBuf = self._bufs?.[bufIdx] as Array<unknown> | Float64Array | undefined
-            const curOrig = self._origs?.[wIdx] as Array<unknown> | Float64Array | undefined
-            if (curBuf === undefined || curOrig === undefined) return
-            const srcChunks = self._srcChunks
-            const srcRows = self._srcRows
-            const count = self._ids.length
-            for (let i = 0; i < count; i++) {
-              const after = curBuf[i]
-              if (differs(curOrig[i], after)) {
-                const ch = srcChunks[i]!
-                const row = srcRows[i]!
-                if (kind === COMP_SCALAR) {
-                  world.writeChunkValueInTx(ch, row, ord, after)
-                } else {
-                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveChunkColumn(ch, colIdx)
-                  ;(ch.cols[colIdx] as Array<unknown>)[row] = after
-                }
-                curOrig[i] = after
-              }
-            }
-            if (self._reg !== undefined) self._reg[wIdx] = 0
-          },
-          () => {
-            if (self._bufs !== undefined) self._bufs[bufIdx] = undefined
-            if (self._origs !== undefined) self._origs[wIdx] = undefined
-            if (self._reg !== undefined) self._reg[wIdx] = 0
-          }
-        )
+        if (earlier === undefined) {
+          // Registered once, for the rest of the transaction: the system may keep `buf` and assign into it at any
+          // point of its run, and no later access goes through this getter to say so.
+          const column = new StagedWriteColumn(self, buf, orig, colIdx, ord, kind)
+          writes[bufIdx] = column
+          world.registerStagedWrite(column)
+        }
       }
       return buf
     }
@@ -992,7 +1122,7 @@ export const makeQueryEngine = (world: World) => {
               if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
               if (startCol < 0) return undefined
-              return readPhysicalCol(this, bufIdx, startCol)
+              return readPhysicalCol(this, bufIdx, startCol, ord)
             }
           })
         } else {
@@ -1006,7 +1136,7 @@ export const makeQueryEngine = (world: World) => {
               get(this: StagedStructSelf) {
                 const b = this._batch
                 if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
-                return readPhysicalCol(b, bufIdx, this._startCol + fieldOffset)
+                return readPhysicalCol(b, bufIdx, this._startCol + fieldOffset, ord)
               }
             })
           }
@@ -1035,7 +1165,6 @@ export const makeQueryEngine = (world: World) => {
         const compName = world.nameAt(ord)
         if (plan.entityState !== undefined && plan.constructor !== undefined) {
           const bufIdx = bufCount++
-          const wIdx = writeBufCount++
           const ctor = plan.constructor
           const esPlan = plan.entityState
           Object.defineProperty(proto, slotName, {
@@ -1043,25 +1172,17 @@ export const makeQueryEngine = (world: World) => {
             get(this: StagedBatchSelf) {
               if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
-              const buf = ensureWritePhysicalCol(this, bufIdx, wIdx, startCol, ord, COMP_SCALAR) as Array<unknown>
-              return Cells.bindStagedEntityStateColumn(
-                buf,
-                world,
-                () => { ensureWritePhysicalCol(this, bufIdx, wIdx, startCol, ord, COMP_SCALAR) },
-                this._serial,
-                ctor,
-                esPlan
-              )
+              const buf = writePhysicalCol(this, bufIdx, startCol, ord, COMP_SCALAR) as Array<unknown>
+              return Cells.bindStagedEntityStateColumn(buf, world, this._serial, ctor, esPlan)
             }
           })
         } else if (plan.kind === COMP_SCALAR) {
           const bufIdx = bufCount++
-          const wIdx = writeBufCount++
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
               if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
-              return ensureWritePhysicalCol(this, bufIdx, wIdx, this._arch.compStartCol[ord]!, ord, COMP_SCALAR)
+              return writePhysicalCol(this, bufIdx, this._arch.compStartCol[ord]!, ord, COMP_SCALAR)
             }
           })
         } else if (plan.kind === COMP_STRUCT) {
@@ -1070,13 +1191,12 @@ export const makeQueryEngine = (world: World) => {
           for (let f = 0; f < fields.length; f++) {
             const fieldOffset = f
             const bufIdx = bufCount++
-            const wIdx = writeBufCount++
             Object.defineProperty(sProto, fields[f]!, {
               enumerable: true,
               get(this: StagedStructSelf) {
                 const b = this._batch
                 if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
-                return ensureWritePhysicalCol(b, bufIdx, wIdx, this._startCol + fieldOffset, ord, COMP_STRUCT)
+                return writePhysicalCol(b, bufIdx, this._startCol + fieldOffset, ord, COMP_STRUCT)
               }
             })
           }
@@ -1157,8 +1277,7 @@ export const makeQueryEngine = (world: World) => {
       batch._serial = serial
       batch._reuseRead = reuseRead
       batch._bufs = undefined
-      batch._origs = undefined
-      batch._reg = undefined
+      batch._writes = undefined
       batch._structs = undefined
       return batch as unknown as Record<string, unknown>
     }
@@ -1166,7 +1285,14 @@ export const makeQueryEngine = (world: World) => {
     return factory
   }
 
-  /** Collects matching rows from a single candidate view with zero `Set`/`Map` allocation when IDs are ascending and 1 archetype matches. */
+  /**
+   * Collects matching rows from a single candidate view with zero `Set`/`Map` allocation when IDs are ascending and 1 archetype matches.
+   *
+   * A candidate log holds an entity once per system run that changed it, in the order the runs wrote, so an id can
+   * repeat and ids need not ascend. Each id is taken once: while the ids ascend none can repeat, and from the first
+   * id that does not, `seen` holds every id visited so far, the ascending ones after it included. `countFiltered`
+   * walks a log the same way, so `count()` agrees with the rows of `each()`.
+   */
   const collectSingleViewCandidates = (
     state: QueryState,
     archs: ReadonlyArray<Archetype>,
@@ -1198,6 +1324,7 @@ export const makeQueryEngine = (world: World) => {
         const id = vIds[i]!
         if (id > prevId) {
           prevId = id
+          if (seen !== undefined) seen.add(id)
         } else {
           if (seen === undefined) {
             seen = new Set<number>()
@@ -1241,6 +1368,7 @@ export const makeQueryEngine = (world: World) => {
       const id = vIds[i]!
       if (id > prevId) {
         prevId = id
+        if (seen !== undefined) seen.add(id)
       } else {
         if (seen === undefined) {
           seen = new Set<number>()
@@ -1269,7 +1397,14 @@ export const makeQueryEngine = (world: World) => {
     return finalizeArchBuckets(archs, byArch)
   }
 
-  /** Collects matching rows grouped by archetype (preserving canonical archetype order and ascending id order). */
+  /**
+   * Collects matching rows grouped by archetype (preserving canonical archetype order and ascending id order).
+   *
+   * Every matching entity is in exactly one group, once, and the ids of a group strictly ascend, whichever path
+   * below finds them (a chunk scan visits each row once; the candidate-log paths drop repeats and sort). A staged
+   * batch is built from one group, and `StagedWriteColumn.flushRow` finds an entity's row by binary search over
+   * these ids: a repeated id would leave a second copy of the row that is written later, over newer values.
+   */
   const collectFilteredByArch = (
     state: QueryState,
     since: number,
@@ -1459,6 +1594,7 @@ export const makeQueryEngine = (world: World) => {
               const id = vIds[i]!
               if (id > prevId) {
                 prevId = id
+                if (seen !== undefined) seen.add(id)
               } else {
                 if (seen === undefined) {
                   seen = new Set<number>()
@@ -1575,6 +1711,38 @@ export const makeQueryEngine = (world: World) => {
   }
 
   // --- Public QueryEngine methods ---
+  //
+  // Staged writes (see `stagedWrites` in world.ts) are written to their chunks before anything else reads or writes
+  // the same values, so each method flushes what it is about to touch: `each()` the components of its slots, since
+  // a batch shows their whole columns; a slot method (`read`, `write`, `update`, ...) the one cell it names; `rows()`
+  // everything. `get`, `single` and `count` flush nothing: they answer from the archetype, relations and change
+  // ticks, which a flush inside a transaction does not move (ticks are stamped at commit). A method that writes a
+  // cell (`write`, `update`, `transition`, `setRaw`, `updateRaw`) then copies it back into the staged columns that
+  // hold it (`refreshStagedRow`), so a held column reads the new value and a later assignment of any value differs.
+  // `write` and `setRaw` replace the cell without reading it, so they flush nothing first: the copy-back replaces
+  // what a staged column held for the cell, and commit compares the cell with what it held before the run either way.
+
+  /**
+   * Makes a staged batch copy its rows again: `each()` is returning it a second time, and its cells may hold other
+   * values than when its columns were handed out. Nothing is copied here. The next access to a slot through the
+   * batch copies that one column (a read or relation column into a new array, a write column into the registered
+   * one, see `writePhysicalCol`), so a call pays for no column the system does not ask for again. A column the
+   * system kept from before the call is left as it was until then, and a write column among them stays registered.
+   * A batch that is a whole chunk has no `_bufs`: its columns are the storage, and there is nothing to forget.
+   */
+  const forgetCopies = (batch: { _bufs?: Array<unknown> | undefined; _reuseRead?: boolean }): void => {
+    const bufs = batch._bufs
+    if (bufs === undefined) return
+    for (let b = 0; b < bufs.length; b++) bufs[b] = undefined
+    // The first call's read copies are in buffers the query keeps across runs: a new copy must not fill the same
+    // buffer, which the system may hold.
+    batch._reuseRead = false
+  }
+
+  const flushStagedSlots = (state: QueryState): void => {
+    const ordinals = state.slotOrdinals
+    for (let i = 0; i < ordinals.length; i++) world.flushStagedComponent(ordinals[i]!)
+  }
 
   const each = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<Record<string, unknown>> => {
     const serial = inv.serial
@@ -1582,7 +1750,7 @@ export const makeQueryEngine = (world: World) => {
 
     // Ultra-fast steady-state path: unfiltered direct query, no structural change, depth 1.
     if (state.isDirect && inv.depth === 1) {
-      if (world.hasDirtyStaging()) world.flushDirtyStaging()
+      if (world.hasStagedWrites()) flushStagedSlots(state)
       if (state.seenStructEpoch !== world.structEpoch()) {
         refreshDirectBatches(state)
       }
@@ -1591,7 +1759,7 @@ export const makeQueryEngine = (world: World) => {
       return state.directBatches
     }
 
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    if (world.hasStagedWrites()) flushStagedSlots(state)
 
     // Cached pure-relation query path (e.g. RenderSync hierarchy `parented` query): zero allocations when unchanged!
     if (state.isPureRelation && inv.depth === 1) {
@@ -1647,6 +1815,32 @@ export const makeQueryEngine = (world: World) => {
       return nested
     }
 
+    // A system may call `each()` on one query many times in a run, and keep a write column from any of those
+    // calls. Every write column is registered with the world until the transaction ends, so were each call to
+    // stage new copies, the k-th call would leave k sets of columns to compare at every later flush. A query with
+    // a write slot therefore returns, at every later call of a transaction, what its first call returned: the
+    // same batches, whose write columns are registered once. A query with none keeps nothing, and every call
+    // stages new batches.
+    //
+    // The later call matches the rows of the first with no row compared. What a query matches follows from the
+    // world and from `since` and `reverts`. The two are compared, and the world is the same: both calls run in
+    // the one active transaction, which is one run of one system (`enterStep`, `beginSystemTransaction`), and a
+    // run moves no entity and stamps no tick (commands and relation edits apply between runs, change ticks are
+    // stamped at commit). A run with no transaction never takes this path: an inspector can tick a schedule
+    // between two calls, and its second call then matches other rows.
+    const keeps = state.hasWriteSlots
+    if (
+      keeps
+      && tx.active
+      && state.stagedRunTx === tx.id
+      && state.stagedRunSince === since
+      && state.stagedRunReverts === reverts
+    ) {
+      const again = state.stagedRunResult
+      for (let i = 0; i < again.length; i++) forgetCopies(again[i]!)
+      return again
+    }
+
     const canUseScratch = inv.depth === 1 && state.stagedScratchSerial !== serial
     if (canUseScratch) state.stagedScratchSerial = serial
     const groups = collectFilteredByArch(state, since, reverts, canUseScratch)
@@ -1675,11 +1869,16 @@ export const makeQueryEngine = (world: World) => {
       stagedFactory ??= getStagedFactory(state)
       batches[i] = stagedFactory(g.arch, g.chunks, g.rows, g.ids, serial, reuseRead)
     }
+    if (keeps) {
+      state.stagedRunTx = tx.id
+      state.stagedRunSince = since
+      state.stagedRunReverts = reverts
+      state.stagedRunResult = batches
+    }
     return batches
   }
 
   const count = (state: QueryState, since: number, reverts: Reverts | undefined): number => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
     refreshArchetypes(state)
     const archs = state.matchingArchetypes
     if (archs.length === 0) return 0
@@ -1739,12 +1938,18 @@ export const makeQueryEngine = (world: World) => {
     Cells.staleMatch(slotDisplayName(state, slotName))
   }
 
-  const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+  /** The chunk that holds component `ordinal` of entity `id`, for a method that replaces the cell without reading it. */
+  const slotChunkOf = (id: number, ordinal: number): Chunk => {
     const chunk = world.chunkOf(id)
     if (chunk === undefined) return Cells.staleEntity(world.nameAt(ordinal), false)
     if (chunk.arch.ordToLocal[ordinal] === -1) return Cells.staleEntity(world.nameAt(ordinal), true)
     return chunk
+  }
+
+  /** The same, for a method that reads the cell: what a staged column holds for it is written first. */
+  const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
+    if (world.hasStagedWrites()) world.flushStagedRow(ordinal, id)
+    return slotChunkOf(id, ordinal)
   }
 
   const readSlot = (state: QueryState, id: number, slotName: string): unknown => {
@@ -1756,7 +1961,7 @@ export const makeQueryEngine = (world: World) => {
       return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
     }
     if (plan.mode === "optional") {
-      if (world.hasDirtyStaging()) world.flushDirtyStaging()
+      if (world.hasStagedWrites()) world.flushStagedRow(plan.ordinal, id)
       const chunk = world.chunkOf(id)
       if (chunk === undefined) return Cells.staleEntity(world.nameAt(plan.ordinal), false)
       if (chunk.arch.ordToLocal[plan.ordinal] === -1) return undefined
@@ -1783,8 +1988,9 @@ export const makeQueryEngine = (world: World) => {
     if (plan === undefined || plan.mode !== "write") {
       throw new Error(`write requires a writable slot on this query (got ${slotName})`)
     }
-    const chunk = resolveSlotChunk(id, plan.ordinal)
+    const chunk = slotChunkOf(id, plan.ordinal)
     world.writeChunkValueInTx(chunk, world.rowOf(id), plan.ordinal, value)
+    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
   }
 
   const updateSlot = (state: QueryState, id: number, slotName: string, fnOrChange: unknown): unknown => {
@@ -1807,11 +2013,13 @@ export const makeQueryEngine = (world: World) => {
         })
       }
       world.writeChunkValueInTx(chunk, row, plan.ordinal, { _tag: req.state, ...req.data(current) })
+      if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
       return moved
     }
     const current = world.readChunkValue(chunk, row, plan.ordinal)
     const next = (fnOrChange as (cur: unknown) => unknown)(current)
     world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
     return undefined
   }
 
@@ -1841,6 +2049,7 @@ export const makeQueryEngine = (world: World) => {
       ? plan.entityState.empty.get(move.to) ?? { _tag: move.to }
       : { _tag: move.to, ...move.data }
     world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
+    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
     return moved
   }
 
@@ -1866,7 +2075,6 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Result.Result<number, Query.Query.LookupError> => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
     const chunk = world.chunkOf(id)
     if (chunk === undefined) return Result.failure(Query.missingEntityError(id))
     if (!archMatchesMask(state, chunk.arch)) return Result.failure(Query.queryMismatchError(id))
@@ -1886,7 +2094,6 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Result.Result<number, Query.Query.SingleError> => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
     refreshArchetypes(state)
     const serial = inv.serial
     if (serial === 0) throw new Error("Query data requires a running system or inspector")
@@ -2115,7 +2322,7 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
+    if (world.hasStagedWrites()) world.flushStagedWrites()
     const state = stateOf(query)
     if (state.filters.length === 0 && !state.hasRelationFilters) {
       refreshArchetypes(state)
@@ -2260,7 +2467,6 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const findSingleChunk = (state: QueryState): Chunk | number => {
-    if (world.hasDirtyStaging()) world.flushDirtyStaging()
     refreshArchetypes(state)
     const archs = state.matchingArchetypes
     let total = 0
@@ -2301,8 +2507,61 @@ export const makeQueryEngine = (world: World) => {
     const p1Scalar = p1 !== undefined && !("relation" in p1) && p1.kind === COMP_SCALAR
     const p1Opt = p1 !== undefined && p1.mode === "optional"
 
+    // The three fast paths below, for a run that has staged writes. Each does what its fast path does under the
+    // same conditions, around the staged copies of the one cell: written to the chunk first, and after a write
+    // copied back from it (see the note above `flushStagedSlots`).
+    const fastWhileStaged = (): boolean => inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial
+
+    const stagedRead = (id: number, slot: string): unknown => {
+      if (fastWhileStaged()) {
+        const first = slot === k0 && p0Scalar
+        if (first || (slot === k1 && p1Scalar)) {
+          const ord = first ? ord0 : ord1
+          world.flushStagedRow(ord, id)
+          const ch = world.chunkOf(id)
+          if (ch !== undefined) {
+            const colIdx = ch.arch.compStartCol[ord]!
+            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (first ? p0Opt : p1Opt) return undefined
+          }
+        }
+      }
+      return readSlot(state, id, slot)
+    }
+
+    const stagedWrite = (id: number, slot: string, value: unknown): void => {
+      if (fastWhileStaged() && slot === k0 && p0WriteScalar) {
+        const ch = world.chunkOf(id)
+        if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
+          world.writeChunkValueInTx(ch, world.rowOf(id), ord0, value)
+          world.refreshStagedRow(ord0, id)
+          return
+        }
+      }
+      writeSlot(state, id, slot, value)
+    }
+
+    const stagedUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
+      if (fastWhileStaged() && slot === k0 && p0WriteScalar) {
+        world.flushStagedRow(ord0, id)
+        const ch = world.chunkOf(id)
+        if (ch !== undefined) {
+          const colIdx = ch.arch.compStartCol[ord0]!
+          if (colIdx >= 0) {
+            const row = world.rowOf(id)
+            const cur = ch.cols[colIdx]![row]
+            const next = (fnOrChange as (v: unknown) => unknown)(cur)
+            world.writeChunkValueInTx(ch, row, ord0, next)
+            world.refreshStagedRow(ord0, id)
+            return undefined
+          }
+        }
+      }
+      return updateSlot(state, id, slot, fnOrChange)
+    }
+
     const fastRead = (id: number, slot: string): unknown => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
         if (slot === k0 && p0Scalar) {
           const ch = world.chunkOf(id)
           if (ch !== undefined) {
@@ -2319,11 +2578,12 @@ export const makeQueryEngine = (world: World) => {
           }
         }
       }
+      if (world.hasStagedWrites()) return stagedRead(id, slot)
       return readSlot(state, id, slot)
     }
 
     const fastWrite = (id: number, slot: string, value: unknown): void => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
         if (slot === k0 && p0WriteScalar) {
           const ch = world.chunkOf(id)
           if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
@@ -2332,11 +2592,12 @@ export const makeQueryEngine = (world: World) => {
           }
         }
       }
+      if (world.hasStagedWrites()) return stagedWrite(id, slot, value)
       writeSlot(state, id, slot, value)
     }
 
     const fastUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasDirtyStaging()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
         if (slot === k0 && p0WriteScalar) {
           const ch = world.chunkOf(id)
           if (ch !== undefined) {
@@ -2351,6 +2612,7 @@ export const makeQueryEngine = (world: World) => {
           }
         }
       }
+      if (world.hasStagedWrites()) return stagedUpdate(id, slot, fnOrChange)
       return updateSlot(state, id, slot, fnOrChange)
     }
 
@@ -2366,7 +2628,6 @@ export const makeQueryEngine = (world: World) => {
       const req0 = state.reqMask0
       const wo0 = state.withoutMask0
       const fastGet = (id: number): Result.Result<number, Query.Query.LookupError> => {
-        if (world.hasDirtyStaging()) world.flushDirtyStaging()
         const chunk = world.chunkOf(id)
         if (chunk === undefined) return failGetMissing(id)
         const m0 = chunk.arch.mask0
