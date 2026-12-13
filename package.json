@@ -13,7 +13,7 @@
     "check-examples": "node --import tsx scripts/check-examples.ts",
     "check-breaking": "node --import tsx scripts/check-breaking-changesets.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm test-types && pnpm check-examples && pnpm check-breaking && pnpm test",
-    "bench": "node --expose-gc --import tsx scripts/bench.ts",
+    "bench": "node --expose-gc --no-allocation-site-pretenuring --import tsx scripts/bench.ts",
     "bench:check": "node --expose-gc --import tsx scripts/bench.ts --check",
     "bench:update": "node --expose-gc --import tsx scripts/bench.ts --update",
     "bench:compare": "node --import tsx bench/compare/src/run.ts",
