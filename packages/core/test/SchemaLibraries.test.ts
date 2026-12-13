@@ -6,7 +6,7 @@
  * written by hand as the reverse schema with Valibot and ArkType.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { type } from "arktype"
 import { Schema as S } from "effect"
 import * as v from "valibot"
@@ -201,6 +201,29 @@ describe("a schema that is a function, as every ArkType type is", () => {
     const other = makeFunctions(9)
     expect(other.restore(JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
     expect(other.inspect(Look)).toEqual(expected)
+  })
+
+  it("is described in the save schema, as the same game with Zod schemas is", () => {
+    const saveLints = (description: { readonly lints: ReadonlyArray<{ readonly code: string }> }) =>
+      description.lints.map((lint) => lint.code).filter((code) => code.startsWith("save-schema"))
+    const ArkGame = Schema.bind(Schema.fragment({
+      components: {
+        Fast: Descriptor.ConstructedComponent(type("number"))("Described/Speed"),
+        Gate: Descriptor.EntityState("Described/Door", { open: {}, locked: type({ key: "number" }) })
+      }
+    }), Schema.defineRoot("Described"))
+    const ZodGame = Schema.bind(Schema.fragment({
+      components: {
+        Fast: Descriptor.ConstructedComponent(z.number())("Described/Speed"),
+        Gate: Descriptor.EntityState("Described/Door", { open: {}, locked: z.object({ key: z.number() }) })
+      }
+    }), Schema.defineRoot("Described"))
+    const arktype = ArkGame.Runtime.make({ services: ArkGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+    const zod = ZodGame.Runtime.make({ services: ZodGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+    // Both describe their data: neither is listed as a schema the save cannot describe.
+    expect(arktype.saveSchema).toMatch(/^[0-9a-f]{16}$/)
+    expect(saveLints(arktype)).toEqual(saveLints(zod))
+    expect(saveLints(arktype)).not.toContain("save-schema-undescribable")
   })
 
   it("validates a state's data: a raw write and a save with data the schema refuses are rejected", () => {
