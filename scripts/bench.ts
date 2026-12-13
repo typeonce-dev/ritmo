@@ -8,7 +8,8 @@
  *   (each exports `cases`). Every score is `minMs / calibrationMs`: the
  *   fastest observed sample of the case divided by the fastest run of plain-JS
  *   calibration work, measured in the runner and briefly in every case's
- *   process (each case runs in a fresh process). Minimums are far less sensitive to other load on the machine
+ *   process (each case runs in a fresh process, with the V8 flags the case names in `v8Flags`).
+ *   Minimums are far less sensitive to other load on the machine
  *   than medians, and the ratio normalizes most machine-speed differences.
  *   Regressions are still allowed a tolerance because wall-clock time is
  *   noisy.
@@ -184,9 +185,12 @@ interface CaseRun {
 const benchArgs = (dir: string, args: ReadonlyArray<string>, flags: ReadonlyArray<string> = []): Array<string> =>
   [...process.execArgv, ...flags, `${dir}/scripts/bench.ts`, ...args]
 
+// A case's V8 flags come from this checkout's cases, so both sides of a comparison get the same ones.
+const v8FlagsOf = (name: string): ReadonlyArray<string> => cases.find((bench) => bench.name === name)?.v8Flags ?? []
+
 const measureCase = (name: string, dir = root): CaseRun => JSON.parse(execFileSync(
   process.execPath,
-  benchArgs(dir, ["--case", name]),
+  benchArgs(dir, ["--case", name], v8FlagsOf(name)),
   { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }
 )) as CaseRun
 
@@ -205,7 +209,7 @@ const measureAllocationsIn = async (
     for (let job = queue.shift(); job !== undefined; job = queue.shift()) {
       const { stdout } = await execFileAsync(
         process.execPath,
-        benchArgs(job.dir, ["--case", job.name, "--allocations"], ["--single-threaded"]),
+        benchArgs(job.dir, ["--case", job.name, "--allocations"], ["--single-threaded", ...v8FlagsOf(job.name)]),
         { cwd: job.dir, encoding: "utf8", maxBuffer: 1024 * 1024 }
       )
       counts[job.index]![job.name] = (JSON.parse(stdout) as AllocationSample).bytesPerRun

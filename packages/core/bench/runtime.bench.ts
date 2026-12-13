@@ -17,6 +17,10 @@ import { worldOf } from "../test/saved.ts"
 
 const N = 10_000
 
+// For a case that allocates an object per row: V8 decides per process whether to pretenure the literal, and
+// the case runs at one of two speeds. With pretenuring off every process takes the same one.
+const steadyAllocation = ["--no-allocation-site-pretenuring"] as const
+
 // Validators exist so snapshots can be restored; the round-trip case measures them.
 const vec = Codecs.struct({ x: Codecs.number, y: Codecs.number })
 
@@ -204,8 +208,11 @@ const iterateWrite: BenchCase = {
   name: "query/iterate-write-10k",
   description: "Integrate velocity into position on 10k entities",
   critical: true,
-  // Identical code settles on speeds up to about 70% apart here, and differently per CPU.
-  timeTolerance: 1,
+  // Without the flag a process settles on one of two speeds up to about 90% apart here, on identical code
+  // (0.060 or 0.105 ms on an M1 with Node 22): the system writes a new `{ x, y }` per row, and V8 pretenures
+  // that literal in some processes and not in others. How often depends on the checkout, so one side of a
+  // comparison can stay on the slow speed in every process.
+  v8Flags: steadyAllocation,
   setup: () => {
     const runtime = makeRuntime()
     populate(runtime, N, 0)
@@ -971,6 +978,9 @@ const rollback: BenchCase = {
   name: "checkpoint/rollback-8-of-5k",
   description: "Tick 8 times with a checkpoint each, rewind to the first, and tick the 8 again: 5k movers among 5k statics",
   critical: true,
+  // Two speeds without the flag, for the reason `query/iterate-write-10k` gives: on the CI runner two trees read
+  // +27% and +39% apart without it and 0.78 against 0.79 ms with it.
+  v8Flags: steadyAllocation,
   setup: () => {
     const runtime = makeRuntime()
     populate(runtime, N / 2, N / 2)
