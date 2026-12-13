@@ -25,13 +25,15 @@ export const moved: Result.Result<void, never> = Object.freeze(Result.success(un
 export type WatchFailure = (subject: string, failure: Result.Failure<unknown>) => Result.Failure<unknown>
 
 /**
- * What a raw write that failed returns. Called only after the schema rejected
- * the value, so a write that succeeds never reads `world.failedWrite`, and
- * debug and release runtimes run the same write functions.
+ * What a rejected raw write of the component at `ordinal` returns. Called
+ * only after the schema rejected the value, so a write that succeeds never
+ * reads `world.failedWrite`, and debug and release runtimes run the same
+ * write functions. A release runtime tests the watcher and returns the
+ * failure it was given: the component's name is resolved for a watcher only.
  */
-const failedWrite = (world: World, subject: string, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
+const failedComponentWrite = (world: World, ordinal: number, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
   const watch = world.failedWrite
-  return watch === undefined ? failure : watch(subject, failure)
+  return watch === undefined ? failure : watch(world.nameAt(ordinal), failure)
 }
 
 /** Validation behavior shared by every writable cell. */
@@ -145,9 +147,9 @@ export const validateAndWriteRaw = (
   const outcome = constructor.codec["~standard"].validate(raw)
   if (outcome instanceof Promise) {
     outcome.catch(() => {})
-    return failedWrite(world, world.nameAt(ordinal), rawAsyncFailure)
+    return failedComponentWrite(world, ordinal, rawAsyncFailure)
   }
-  if (outcome.issues !== undefined) return failedWrite(world, world.nameAt(ordinal), Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
+  if (outcome.issues !== undefined) return failedComponentWrite(world, ordinal, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
   world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, outcome.value)
   return moved
 }
@@ -160,6 +162,12 @@ interface EntityStateMeta {
   readonly markWritable: (() => void) | undefined
   readonly validateFn: Construction["codec"]["~standard"]["validate"]
   readonly plan: EntityStatePlan
+}
+
+/** {@link failedComponentWrite} for an entity state column: its component's name is read for a watcher only. */
+const failedStateWrite = (meta: EntityStateMeta, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
+  const watch = meta.world.failedWrite
+  return watch === undefined ? failure : watch(meta.plan.component, failure)
 }
 
 interface EntityStateArray extends Array<unknown> {
@@ -196,9 +204,9 @@ class EntityStateColumn extends Array<unknown> {
     const outcome = m.validateFn(raw)
     if (outcome instanceof Promise) {
       outcome.catch(() => {})
-      return failedWrite(w, m.plan.component, rawAsyncFailure)
+      return failedStateWrite(m, rawAsyncFailure)
     }
-    if (outcome.issues !== undefined) return failedWrite(w, m.plan.component, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
+    if (outcome.issues !== undefined) return failedStateWrite(m, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
     if (m.chunk !== undefined) {
       const tx = w.transactionState
       if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveChunkColumn(m.chunk, m.colIdx)

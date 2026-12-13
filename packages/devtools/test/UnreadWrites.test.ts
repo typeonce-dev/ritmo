@@ -58,7 +58,7 @@ describe("failed writes nobody read, in devtools", () => {
     const update = Game.Schedule(LoadScores)
     const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
     session.run("setup")
-    // A Result of the last frame is not listed yet: the code that holds it can read it in the next one.
+    // Not listed yet: the system has not run again, and no later tick has ended.
     expect(session.run("update").text).not.toContain("schema-failure-unread")
     const run = session.run("update", { frames: 2 })
     expect(run.data.ok).toBe(true)
@@ -66,7 +66,7 @@ describe("failed writes nobody read, in devtools", () => {
     expect(run.text).toContain("2 lint warnings (see describe() or report()): schema-failure-unread UnreadTools/LoadScores, save-schema-unpinned")
     // Two entities in each of the first two frames.
     expect(session.report().text).toContain(
-      "warning schema-failure-unread: UnreadTools/LoadScores passed setRaw or updateRaw a value that the schema of UnreadTools/Score rejects (4 times), so UnreadTools/Score was not written, and nothing has read the failed Result; first issue: Too small: expected number to be >=0"
+      "warning schema-failure-unread: UnreadTools/LoadScores passed setRaw or updateRaw a value that the schema of UnreadTools/Score rejects (4 times), so UnreadTools/Score was not written, and nothing has read the failed Result; the first issue of one of them: Too small: expected number to be >=0"
     )
     const lint = Lint.run({ runtime, schedules: { setup, update } })
     expect(lint.data.ok).toBe(false)
@@ -87,11 +87,35 @@ describe("failed writes nobody read, in devtools", () => {
     session.run("setup")
     session.run("update", { frames: 3 })
     const codes = () => session.report().data.lints.filter((lint) => lint.code === "schema-failure-unread").map((lint) => /\((\d+ times|once)\)/.exec(lint.message)?.[1])
-    // The first two frames' Results: the third frame's are not listed yet.
+    // The first two frames' Results: the system has not run again since the third.
     expect(codes()).toEqual(["4 times"])
     // A test that collects Results over the run and asserts afterwards has read them.
     expect(kept.map((result) => result.ok)).toEqual(new Array(6).fill(false))
     expect(codes()).toEqual([])
     expect(Lint.run({ runtime, schedules: { setup, update } }).data.lints.map((lint) => lint.code)).not.toContain("schema-failure-unread")
+  })
+
+  it("says nothing about a system that keeps its Results in local and reads them in its next run, with a render schedule run in between", () => {
+    const { runtime, hostClock } = make()
+    const Keep = Game.System("UnreadTools/Keep", {
+      queries: { doors: Doors },
+      local: () => ({ kept: [] as Array<Result.Result<void, unknown>> })
+    }, ({ queries, local }) => {
+      for (const result of local.kept) if (!result.ok) continue
+      local.kept.length = 0
+      for (const { count, entities } of queries.doors.each()) {
+        for (let i = 0; i < count; i++) local.kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
+      }
+    })
+    const update = Game.Schedule(Keep)
+    const render = Game.Schedule(Game.System("UnreadTools/Render", {}, () => {}))
+    const session = Session.make(runtime, { hostClock, schedules: { setup, update, render } })
+    session.run("setup")
+    for (let loop = 0; loop < 5; loop++) {
+      expect(session.run("update").text).not.toContain("schema-failure-unread")
+      expect(session.run("render").text).not.toContain("schema-failure-unread")
+    }
+    expect(session.report().data.lints.map((lint) => lint.code)).not.toContain("schema-failure-unread")
+    expect(Lint.run({ runtime, schedules: { setup, update, render } }).data.lints.map((lint) => lint.code)).not.toContain("schema-failure-unread")
   })
 })

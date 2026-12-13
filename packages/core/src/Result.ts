@@ -130,7 +130,9 @@ export const match: <Value, Error, SuccessReturn, FailureReturn>(
  * Record input preserves the original keys.
  *
  * The first failure stays explicit in the returned error structure rather than
- * throwing or silently dropping invalid entries.
+ * throwing or silently dropping invalid entries. Every Result given counts as
+ * read, the ones after the first failure too: a debug runtime does not list
+ * them as unread (`schema-failure-unread`).
  *
  * @example
  * ```ts

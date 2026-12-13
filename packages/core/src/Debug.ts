@@ -452,7 +452,7 @@ export interface ScheduleDescription {
  *   from an earlier run (skipped).
  * - `schema-failure-unread`: a `setRaw` or `updateRaw` was given a value the
  *   schema rejects, so nothing was written, and nothing has read the
- *   `Result` a tick later; see {@link UnreadSchemaFailure}.
+ *   `Result`; {@link UnreadSchemaFailure} says when one is listed.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
@@ -762,16 +762,26 @@ export interface StaleTarget {
  * was written, and a call written as a statement goes on as if it was.
  *
  * Counted on a debug runtime only (a release runtime hands out the failure
- * as it is). `describe()` lists the Results that are unread when it is
- * called: one read at any time before that is not listed (an `if`, a
- * destructuring, `Result.match`, a test's `expect`, `JSON.stringify`, a
- * spread, `console.log` in Node, a Result kept and read in a later tick),
- * and one read after it is absent from the next `describe()`. A Result of
- * the last tick is not listed yet, since the code that holds it can still
- * read it (a system that kept it in `local` reads it in its next run): it
- * is listed once a later tick has ended. Only a read of `ok` or `error`
- * counts: `"error" in result` and `Object.hasOwn(result, "error")` do not
- * read either, so a Result looked at only that way is listed.
+ * as it is). An unread Result is listed when either is true:
+ * - the system that made it has completed a later run (one that returned
+ *   without failing);
+ * - that system declares no `local` state, and a later tick has ended.
+ *
+ * So a system that keeps a Result in `local` and reads it in its next run is
+ * not listed, however many ticks pass between its runs. A system that
+ * declares `local`, runs once, and drops a failed Result is not listed
+ * either: it never completes a later run.
+ *
+ * A read at any time takes a Result off the list, also after a `describe()`
+ * that listed it: an `if`, a destructuring, `Result.match`, `Result.all`
+ * (which reads each Result it is given), a test's `expect`,
+ * `JSON.stringify`, a spread, `console.log` in Node. Only a read of `ok` or
+ * `error` counts: `"error" in result` and `Object.hasOwn(result, "error")`
+ * read neither, so a Result looked at only that way is listed, and
+ * `console.dir(result)` and `inspect(result, { customInspect: false })`
+ * print the two as getters without reading them. A failed Result stored in a
+ * resource or sent as an event counts as read: a debug runtime freezes what
+ * it stores, which reads it.
  *
  * The Results of a system run that failed or threw are not counted (its
  * writes were rolled back), nor those of a transition phase that was undone.
@@ -786,9 +796,14 @@ export interface UnreadSchemaFailure {
   readonly system: string
   /** The component or resource the value was for. */
   readonly subject: string
-  /** The first issue of the first failure counted since every earlier one was read: its path, when it has one, then its message. */
-  readonly issue: string
-  /** How many Results are unread, without the last tick's. */
+  /**
+   * The first issue of one of the listed Results: its path, when it has one,
+   * then its message. `undefined` when the runtime remembers the issue of
+   * none of them: it keeps the issue of at most three Results per system and
+   * subject, not of each.
+   */
+  readonly issue: string | undefined
+  /** How many Results are listed. */
   readonly count: number
 }
 

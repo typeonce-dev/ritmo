@@ -77,7 +77,7 @@ import type { SystemDefinition } from "@typeonce/ritmo/System"
 import * as Format from "./Format.ts"
 import type { Invariant } from "./Invariant.ts"
 import * as Rendered from "./Rendered.ts"
-import { firstIssue, nonFinitePath, rangesOf, savedOf } from "./internal/values.ts"
+import { cannotChange, issueBesidesNonFinite, issueLine, nonFinitePath, rangesOf, savedOf } from "./internal/values.ts"
 
 /**
  * What a session needs from a runtime: its debug handle, the dynamic
@@ -740,7 +740,7 @@ export const make = <
     readonly subject: string
     readonly entity: number | undefined
     readonly frame: number
-    /** The value written and why the save rejects it: the frame end asks the schema again only when the world holds another value. */
+    /** The value written and why the save rejects it: the frame end asks the schema again when the world holds another value, or one that can change in place. */
     readonly value: unknown
     readonly rejected: Rejected
   }>()
@@ -784,9 +784,9 @@ export const make = <
     }
     if (!lastCheckedSaved) return
     const rejected = rejectedBySave(kind, subject, value)
-    if (rejected === "kept") {
-      if (unsaved.size > 0) unsaved.delete(unsavedKey(subject, entity))
-    } else if (rejected !== undefined) {
+    // A value the save keeps takes no earlier write of the same place off the list: a transition phase that rolls back undoes
+    // this write and leaves that one, so the frame's end asks about what the world holds then.
+    if (rejected !== "kept" && rejected !== undefined) {
       unsaved.set(unsavedKey(subject, entity), { kind, system, subject, entity, frame, value, rejected })
     }
   }
@@ -813,10 +813,18 @@ export const make = <
         continue
       }
       const value = holder[subject]
-      // A NaN or an infinite number already has its `non-finite-value` warning, from the write that stored it: one cause, one report.
-      // The value the write stored (the same number, or the same frozen object) gets the answer the schema gave then.
-      const rejected = nonFinitePath(value) !== undefined ? undefined : Object.is(value, write.value) ? write.rejected : rejectedBySave(kind, subject, value)
+      // The value the write stored gets the answer the schema gave then, when it cannot have changed since: a `Map`, a `Set`,
+      // a `Date`, and a typed array stay writable in a debug runtime, so the schema is asked again about those.
+      const rejected = Object.is(value, write.value) && cannotChange(value) ? write.rejected : rejectedBySave(kind, subject, value)
       if (rejected === "kept" || rejected === undefined) {
+        unsaved.delete(key)
+        continue
+      }
+      // A NaN or an infinite number already has its `non-finite-value` warning, from the write that stored it: one cause, one
+      // report. An issue about anything else in the value is another cause, and is the one this warning names.
+      const holdsNonFinite = nonFinitePath(value) !== undefined
+      const issue = holdsNonFinite ? issueBesidesNonFinite(value, rejected.error.issues) : rejected.error.issues[0]
+      if (holdsNonFinite && issue === undefined) {
         unsaved.delete(key)
         continue
       }
@@ -837,7 +845,7 @@ export const make = <
         const fix = rejected._tag === "Invalid"
           ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
           : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
-        return `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${firstIssue(rejected)}): ${breaks} (first at f${frame}). ${fix}`
+        return `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${issueLine(issue)}): ${breaks} (first at f${frame}). ${fix}`
       }, frame)
     }
   }

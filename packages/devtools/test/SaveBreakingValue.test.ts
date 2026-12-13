@@ -376,6 +376,24 @@ describe("save-breaking-value", () => {
       ])
     })
 
+    it("warns for each of two components one system left broken on the same entity", () => {
+      const Wreck = Game.System("Save/Wreck", { queries: { living: Living } }, ({ queries }) => {
+        for (const { count, health, armor } of queries.living.each()) {
+          for (let i = 0; i < count; i++) {
+            health[i] = -3
+            armor[i] = -1
+          }
+        }
+      })
+      const { session, loads, warned } = sessionOf(Game.Schedule(Wreck))
+      expect(session.run("update").data.ok).toBe(true)
+      expect(loads()).toBe(false)
+      expect(warned().map(({ count, message }) => ({ count, left: /left e1 (\S+) as (\S+),/.exec(message)?.slice(1) }))).toEqual([
+        { count: 3, left: ["Save/Health", "-3"] },
+        { count: 3, left: ["Save/Armor", "-1"] }
+      ])
+    })
+
     it("waits while commands are queued at the frame's end: no save can be taken there, and the next applyDeferred() despawns the entity", () => {
       const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), Damage, Death))
       expect(session.run("update").data.ok).toBe(true)
@@ -460,6 +478,269 @@ describe("save-breaking-value", () => {
       session.close()
       expect(runtime.tick(Game.Schedule(Damage)).ok).toBe(true)
       expect(warned()).toEqual([])
+    })
+  })
+
+  describe("a later write that a transition phase rolled back", () => {
+    const Health = Descriptor.ConstructedComponent(z.number().min(0))("Phase/Health")
+    const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
+    const Flow = Game.StateMachine("Phase/Flow", { Playing: {}, Menu: {} })
+    const Living = Game.Query({ selection: { health: Game.Query.write(Health) } })
+    const Spawn = Game.System("Phase/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+      for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Health, 2]))
+    })
+    const Damage = Game.System("Phase/Damage", { queries: { living: Living } }, ({ queries }) => {
+      for (const { count, health } of queries.living.each()) {
+        for (let i = 0; i < count; i++) health[i] = -3
+      }
+    })
+    const Clamp = Game.System("Phase/Clamp", { queries: { living: Living } }, ({ queries }) => {
+      for (const { count, health } of queries.living.each()) {
+        for (let i = 0; i < count; i++) if (health[i]! < 0) health[i] = 0
+      }
+    })
+    const ToMenu = Game.System("Phase/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
+      nextMachines.flow.set({ _tag: "Menu" })
+    })
+    const Busy = Game.System("Phase/Busy", {}, () => Result.failure("busy"))
+    const make = (debug: boolean) => {
+      const made = Game.Runtime.make({
+        services: Game.Runtime.services(),
+        machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
+        ...(debug ? { debug: { hostClock } } : {})
+      })
+      if (!made.ok) throw new Error("the runtime was not made")
+      return made.value
+    }
+    const play = (leaving: ReadonlyArray<typeof Clamp | typeof Busy>) => {
+      const runtime = make(true)
+      const update = Game.Schedule(Damage, ToMenu, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", leaving))))
+      const session = Session.make(runtime as never, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update } } as never) as unknown as {
+        run(name: string): { readonly data: { readonly ok: boolean } }
+        report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string; readonly count: number; readonly message: string }> } }
+      }
+      expect(session.run("setup").data.ok).toBe(true)
+      const ok = session.run("update").data.ok
+      const saved = runtime.snapshot()
+      if (!saved.ok) throw new Error("the world was not saved")
+      const loaded = make(false).restore(saved.value)
+      return { ok, loaded, warned: session.report().data.warnings.filter((warning) => warning.code === code) }
+    }
+
+    it("leaves the earlier value in the world, and the warning with it", () => {
+      // Clamp corrects the three values and commits; Busy fails, and the phase undoes Clamp's writes.
+      const { ok, loaded, warned } = play([Clamp, Busy])
+      expect(ok).toBe(false)
+      expect(loaded).toMatchObject({ ok: false, error: { _tag: "InvalidComponent" } })
+      expect(warned.map(({ count, message }) => ({ count, start: message.slice(0, message.indexOf(",")) }))).toEqual([
+        { count: 3, start: "Phase/Damage left e1 Phase/Health as -3" }
+      ])
+    })
+
+    it("stays silent when the phase commits the correction", () => {
+      const { ok, loaded, warned } = play([Clamp])
+      expect(ok).toBe(true)
+      expect(loaded.ok).toBe(true)
+      expect(warned).toEqual([])
+    })
+  })
+
+  describe("a stored value that changes in place", () => {
+    // A debug runtime freezes what it stores, and these four stay writable: a system can change one with no write.
+    const kinds: ReadonlyArray<{
+      readonly name: string
+      readonly schema: Codec<any, any>
+      readonly fine: () => unknown
+      readonly broken: () => unknown
+      readonly mend: (value: unknown) => void
+    }> = [
+      {
+        name: "a Map",
+        schema: z.map(z.string(), z.number().min(0)),
+        fine: () => new Map([["gold", 1]]),
+        broken: () => new Map([["gold", -5]]),
+        mend: (value) => { (value as Map<string, number>).set("gold", 0) }
+      },
+      {
+        name: "a Set",
+        schema: z.set(z.number().min(0)),
+        fine: () => new Set([1]),
+        broken: () => new Set([-5]),
+        mend: (value) => {
+          (value as Set<number>).delete(-5)
+          ;(value as Set<number>).add(5)
+        }
+      },
+      {
+        name: "a Date",
+        schema: z.date().min(new Date(0)),
+        fine: () => new Date(1000),
+        broken: () => new Date(-1000),
+        mend: (value) => { (value as Date).setTime(1000) }
+      },
+      {
+        name: "a typed array",
+        schema: z.instanceof(Float32Array).refine((array) => array[0]! >= 0, "Expected a first number of 0 or more"),
+        fine: () => new Float32Array([1]),
+        broken: () => new Float32Array([-5]),
+        mend: (value) => { (value as Float32Array)[0] = 5 }
+      }
+    ]
+    const play = (kind: typeof kinds[number], where: "component" | "resource", mends: boolean) => {
+      const { Value, Kept, Game } = makeGame(kind.schema)
+      const make = (debug: boolean) => {
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: kind.fine() as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        if (!made.ok) throw new Error(`${kind.name}: the runtime was not made: ${JSON.stringify(made.error)}`)
+        return made.value
+      }
+      const Spawn = Game.System("Save/SpawnHeld", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+        commands.spawn(Game.Command.spawn([Value, kind.fine() as never]))
+      })
+      const Break = Game.System("Save/BreakHeld", {
+        queries: { values: Game.Query({ selection: { value: Game.Query.write(Value) } }) },
+        resources: { kept: Game.System.writeResource(Kept) }
+      }, ({ queries, resources }) => {
+        if (where === "resource") {
+          resources.kept.set(kind.broken())
+          return
+        }
+        for (const batch of queries.values.each()) {
+          for (let i = 0; i < batch.count; i++) (batch.value as Array<unknown>)[i] = kind.broken()
+        }
+      })
+      // No write: it reads the stored value and changes it in place.
+      const Mend = Game.System("Save/MendHeld", {
+        queries: { values: Game.Query({ selection: { value: Game.Query.read(Value) } }) },
+        resources: { kept: Game.System.readResource(Kept) }
+      }, ({ queries, resources }) => {
+        if (where === "resource") {
+          kind.mend(resources.kept.get())
+          return
+        }
+        for (const batch of queries.values.each()) {
+          for (let i = 0; i < batch.count; i++) kind.mend((batch.value as ReadonlyArray<unknown>)[i])
+        }
+      })
+      const runtime = make(true)
+      const update = mends ? Game.Schedule(Break, Mend) : Game.Schedule(Break)
+      const session = Session.make(runtime as never, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update } } as never) as unknown as {
+        run(name: string): { readonly data: { readonly ok: boolean } }
+        report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string; readonly count: number; readonly message: string }> } }
+      }
+      expect(session.run("setup").data.ok).toBe(true)
+      expect(session.run("update").data.ok).toBe(true)
+      const saved = runtime.snapshot()
+      if (!saved.ok) throw new Error(`${kind.name}: the world was not saved`)
+      return { loads: make(false).restore(saved.value).ok, warned: session.report().data.warnings.filter((warning) => warning.code === code) }
+    }
+
+    for (const kind of kinds) {
+      for (const where of ["component", "resource"] as const) {
+        it(`${kind.name} in a ${where}: asks the schema again at the frame's end, and stays silent once the value was mended`, () => {
+          const broken = play(kind, where, false)
+          expect(broken.loads).toBe(false)
+          expect(broken.warned.map((warning) => warning.count)).toEqual([1])
+          const mended = play(kind, where, true)
+          // The real save loads: the value the world holds at the frame's end is one the schema accepts.
+          expect(mended.loads).toBe(true)
+          expect(mended.warned.map((warning) => warning.message)).toEqual([])
+        })
+      }
+    }
+  })
+
+  describe("a value with a NaN and another reason the save rejects it", () => {
+    const play = (schema: Codec<any, any>, value: unknown) => {
+      const { Value, Game } = makeGame(schema)
+      const make = (debug: boolean) => {
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: { at: 0, hp: 1 } as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        if (!made.ok) throw new Error("the runtime was not made")
+        return made.value
+      }
+      const Spawn = Game.System("Save/SpawnBoth", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+        commands.spawn(Game.Command.spawn([Value, { at: 0, hp: 1 } as never]))
+      })
+      const Write = Game.System("Save/WriteBoth", { queries: { values: Game.Query({ selection: { value: Game.Query.write(Value) } }) } }, ({ queries }) => {
+        for (const batch of queries.values.each()) {
+          for (let i = 0; i < batch.count; i++) (batch.value as Array<unknown>)[i] = value
+        }
+      })
+      const runtime = make(true)
+      const session = Session.make(runtime as never, {
+        hostClock,
+        schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update: Game.Schedule(Write) }
+      } as never) as unknown as {
+        run(name: string): { readonly data: { readonly ok: boolean } }
+        report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string; readonly count: number; readonly message: string }> } }
+      }
+      expect(session.run("setup").data.ok).toBe(true)
+      expect(session.run("update").data.ok).toBe(true)
+      const saved = runtime.snapshot()
+      if (!saved.ok) throw new Error("the world was not saved")
+      const warnings = session.report().data.warnings.filter((warning) => warning.code === code || warning.code === "non-finite-value")
+      return { loads: make(false).restore(saved.value).ok, warnings: warnings.map((warning) => [warning.code, warning.message] as const) }
+    }
+    const strict = z.object({ at: z.number(), hp: z.number().min(0) })
+    // This schema takes a NaN: the save of one loads back.
+    const lenient = z.object({ at: z.any(), hp: z.number().min(0) })
+
+    it("reports the NaN once when every issue of the schema is about it", () => {
+      const { loads, warnings } = play(strict, { at: Number.NaN, hp: 3 })
+      expect(loads).toBe(false)
+      expect(warnings).toEqual([["non-finite-value", expect.stringContaining("Save/Value.at")]])
+    })
+
+    it("also reports the save, naming the issue that is not about the NaN", () => {
+      const { loads, warnings } = play(strict, { at: Number.NaN, hp: -3 })
+      expect(loads).toBe(false)
+      expect(warnings).toEqual([
+        ["non-finite-value", expect.stringContaining("Save/Value.at")],
+        [code, expect.stringMatching(/^Save\/WriteBoth left e1 Save\/Value as .*, which its schema rejects \(hp: Too small: expected number to be >=0\): /)]
+      ])
+    })
+
+    it("reports the save when the schema takes the NaN and rejects another field", () => {
+      const { loads, warnings } = play(lenient, { at: Number.NaN, hp: -3 })
+      expect(loads).toBe(false)
+      expect(warnings).toEqual([
+        ["non-finite-value", expect.stringContaining("Save/Value.at")],
+        [code, expect.stringMatching(/which its schema rejects \(hp: Too small: expected number to be >=0\): /)]
+      ])
+    })
+
+    it("reports only the NaN when the schema takes it and the save loads", () => {
+      const { loads, warnings } = play(lenient, { at: Number.NaN, hp: 3 })
+      expect(loads).toBe(true)
+      expect(warnings).toEqual([["non-finite-value", expect.stringContaining("Save/Value.at")]])
+    })
+  })
+
+  describe("a component and a resource with one name", () => {
+    it("are told apart: a transient component does not hide the saved resource of its name", () => {
+      const Same = Descriptor.TransientComponent(0)("Save/Same")
+      const SameKept = Descriptor.ConstructedResource(z.number().min(0))("Save/Same")
+      const Game = Schema.bind(Schema.fragment({ components: { Same }, resources: { SameKept } }), Root)
+      const Spawn = Game.System("Save/SpawnSame", { commands: Game.System.commands(Game.System.spawns(Same)) }, ({ commands }) => {
+        commands.spawn(Game.Command.spawn([Same, 0]))
+      })
+      // One system writes the component, then the resource: the session checks them one after the other.
+      const Write = Game.System("Save/WriteSame", {
+        queries: { same: Game.Query({ selection: { same: Game.Query.write(Same) } }) },
+        resources: { kept: Game.System.writeResource(SameKept) }
+      }, ({ queries, resources }) => {
+        for (const { count, same } of queries.same.each()) {
+          for (let i = 0; i < count; i++) same[i] = -1
+        }
+        resources.kept.set(-2)
+      })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { SameKept: 0 }, debug: { hostClock } })
+      if (!made.ok) throw new Error("the runtime was not made")
+      const session = Session.make(made.value, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update: Game.Schedule(Write) } })
+      expect(session.run("setup").data.ok).toBe(true)
+      expect(session.run("update").data.ok).toBe(true)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code).map(({ count, message }) => ({ count, start: message.slice(0, message.indexOf(",")) }))).toEqual([
+        { count: 1, start: "Save/WriteSame left Save/Same as -2" }
+      ])
     })
   })
 

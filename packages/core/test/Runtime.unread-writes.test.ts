@@ -3,6 +3,7 @@ import { Writable } from "node:stream"
 import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
 import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
 
@@ -14,8 +15,11 @@ const Door = Descriptor.EntityState("Unread/Door", {
 const Score = Descriptor.ConstructedComponent(z.number().int().min(0))("Unread/Score")
 const Body = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Unread/Body")
 const Best = Descriptor.ConstructedResource(z.number().int().min(0))("Unread/Best")
+/** A place a system can put a failed Result in: a debug runtime freezes what it stores. */
+const Held = Descriptor.TransientResource<unknown>()("Unread/Held")
+const Rejected = Descriptor.Event<unknown>()("Unread/Rejected")
 const Root = Schema.defineRoot("Unread")
-const Game = Schema.bind(Schema.fragment({ components: { Door, Score, Body }, resources: { Best } }), Root)
+const Game = Schema.bind(Schema.fragment({ components: { Door, Score, Body }, resources: { Best, Held }, events: { Rejected } }), Root)
 const Flow = Game.StateMachine("Unread/Flow", { Playing: {}, Menu: {} })
 
 const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Game.Query.write(Score), body: Game.Query.write(Body) } })
@@ -41,7 +45,7 @@ const idle = Game.Schedule(Idle)
 const make = (debug = true) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
-    resources: { Best: 0 },
+    resources: { Best: 0, Held: undefined },
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
     ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
   })
@@ -120,6 +124,28 @@ describe("a rejected raw write whose Result nobody read", () => {
       })
     }
 
+    it("Result.all of several: it stops at the first failure, and has taken every one of them", () => {
+      for (const form of ["array", "record"] as const) {
+        const runtime = makeDebug()
+        let failed = 0
+        const All = Game.System(`Unread/All/${form}`, { queries: { doors: Doors }, resources: { best: Game.System.writeResource(Best) } }, ({ queries, resources }) => {
+          for (const { count, entities } of queries.doors.each()) {
+            for (let i = 0; i < count; i++) {
+              const score = queries.doors.setRaw(entities[i]!, "score", -1)
+              const body = queries.doors.setRaw(entities[i]!, "body", { hp: -3 })
+              const best = resources.best.setRaw(-1)
+              const written = form === "array" ? Result.all([score, body, best]) : Result.all({ score, body, best })
+              if (!written.ok) failed += 1
+            }
+          }
+        })
+        runtime.tick(Game.Schedule(All))
+        runtime.tick(idle)
+        expect(failed).toBe(3)
+        expect(unreadLints(runtime)).toEqual([])
+      }
+    })
+
     it("kept by one system and read by a later one in the same tick", () => {
       const runtime = makeDebug()
       const kept: Array<Failed> = []
@@ -149,15 +175,15 @@ describe("a rejected raw write whose Result nobody read", () => {
       const keep = Game.Schedule(Keep)
       for (let frame = 0; frame < 4; frame++) {
         runtime.tick(keep)
-        // The run's three are in local, unread until the next run: a Result of the last tick is not listed yet.
+        // The run's three are in local, unread until the system's next run.
         expect(unreadLints(runtime)).toEqual([])
       }
       runtime.debug.checkIgnoredFailures()
       expect(unreadLints(runtime)).toEqual([])
       expect(seen).toEqual(new Array(9).fill(false))
-      // The system stops running with three still in local: a tick later, nothing has read them.
-      runtime.tick(idle)
-      expect(times(runtime)).toEqual(["3 times"])
+      // The system stops running with three still in local: it completes no later run, so they are never listed.
+      for (let frame = 0; frame < 3; frame++) runtime.tick(idle)
+      expect(unreadLints(runtime)).toEqual([])
     })
 
     it("collected over three ticks and read by the test afterwards", () => {
@@ -213,10 +239,10 @@ describe("a rejected raw write whose Result nobody read", () => {
   })
 
   describe("is reported while nothing has read it", () => {
-    it("one warning per system and component or resource, with a count, what was not written, and the first issue", () => {
+    it("one warning per system and component or resource, with a count, what was not written, and the first issue of one of them", () => {
       const runtime = makeDebug()
       runtime.tick(Game.Schedule(rejecting("Unread/Raw", () => {})))
-      // Not yet: the code that holds a Result of the last tick can still read it in the next one.
+      // Not yet: the system has not run again, and no later tick has ended.
       expect(unreadLints(runtime)).toEqual([])
       runtime.debug.checkIgnoredFailures()
       expect(unreadLints(runtime)).toEqual([])
@@ -226,17 +252,17 @@ describe("a rejected raw write whose Result nobody read", () => {
         new Array(4).fill({ severity: "warning", code: "schema-failure-unread", subject: "Unread/Raw" })
       )
       expect(lints.map((lint) => lint.message)).toEqual([
-        "Unread/Raw passed setRaw or updateRaw a value that the schema of Unread/Door rejects (3 times), so Unread/Door was not written, and nothing has read the failed Result; first issue: _tag: Expected \"open\" | \"closed\" | \"locked\"",
-        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Score rejects \(6 times\), so Unread\/Score was not written, and nothing has read the failed Result; first issue: Too small: expected number to be >=0$/),
+        "Unread/Raw passed setRaw or updateRaw a value that the schema of Unread/Door rejects (3 times), so Unread/Door was not written, and nothing has read the failed Result; the first issue of one of them: _tag: Expected \"open\" | \"closed\" | \"locked\"",
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Score rejects \(6 times\), so Unread\/Score was not written, and nothing has read the failed Result; the first issue of one of them: Too small: expected number to be >=0$/),
         // The issue of a field carries its path.
-        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Body rejects \(6 times\), so Unread\/Body was not written, and nothing has read the failed Result; first issue: hp: Too small: expected number to be >=0$/),
-        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Best rejects \(2 times\), so Unread\/Best was not written, and nothing has read the failed Result; first issue: Too small/)
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Body rejects \(6 times\), so Unread\/Body was not written, and nothing has read the failed Result; the first issue of one of them: hp: Too small: expected number to be >=0$/),
+        expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Best rejects \(2 times\), so Unread\/Best was not written, and nothing has read the failed Result; the first issue of one of them: Too small/)
       ])
       // Nothing was written.
       expect(runtime.inspect(Read)).toEqual({ rows: [0, 1, 2].map((score) => ({ door: "open", score })), best: 0 })
       const lint = runtime.debug.describe().lints.find((found) => found.code === "schema-failure-unread")!
       expect(lint.fix).toBe(
-        "read ok of the Result that setRaw or updateRaw returns in Unread/Raw, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: \"error\" in written does not"
+        "read ok of the Result that setRaw or updateRaw returns in Unread/Raw, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: \"error\" in written does not. A Result the system reads in its next run is kept in its local state"
       )
     })
 
@@ -265,7 +291,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       expect(times(runtime)).toEqual(["3 times", "3 times"])
     })
 
-    it("read by one caller and dropped by another: only the dropped ones count, with the issue of the first of them", () => {
+    it("read by one caller and dropped by another: only the dropped ones count, with the issue of one of them", () => {
       const runtime = makeDebug()
       const Mixed = Game.System("Unread/Mixed", { queries: { doors: Doors } }, ({ queries }) => {
         for (const { count, entities } of queries.doors.each()) {
@@ -278,7 +304,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       runtime.tick(Game.Schedule(Mixed))
       runtime.tick(idle)
       expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
-        expect.stringMatching(/rejects \(2 times\).*first issue: Too small: expected number to be >=0$/)
+        expect.stringMatching(/rejects \(2 times\).*; the first issue of one of them: Too small: expected number to be >=0$/)
       ])
     })
 
@@ -289,7 +315,10 @@ describe("a rejected raw write whose Result nobody read", () => {
         (result) => "ok" in result,
         (result) => Object.hasOwn(result, "error"),
         (result) => Object.keys(result),
-        (result) => Object.getOwnPropertyDescriptor(result, "ok")
+        (result) => Object.getOwnPropertyDescriptor(result, "ok"),
+        // These print ok and error as getters, and run neither.
+        (result) => inspect(result, { customInspect: false }),
+        (result) => { quiet.dir(result) }
       ]
       for (const look of looks) {
         const runtime = makeDebug()
@@ -298,6 +327,316 @@ describe("a rejected raw write whose Result nobody read", () => {
         runtime.tick(idle)
         expect(seen.length).toBe(17)
         expect(times(runtime)).toEqual(["3 times", "6 times", "6 times", "2 times"])
+      }
+    })
+  })
+
+  describe("is listed once the code that holds it had its chance to read it", () => {
+    /** Keeps each run's three failed Results in `local`, and reads them at the start of its next run. */
+    const keeper = (name: string, seen: Array<boolean> = []) => Game.System(name, {
+      queries: { doors: Doors },
+      local: () => ({ kept: [] as Array<Failed> })
+    }, ({ queries, local }) => {
+      for (const result of local.kept) seen.push(result.ok)
+      local.kept.length = 0
+      for (const { count, entities } of queries.doors.each()) {
+        for (let i = 0; i < count; i++) local.kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
+      }
+    })
+    /** Makes three failed Results a run, hands each to `made`, and reads none; then calls `inside`. It declares no `local` state. */
+    const dropper = (name: string, made: (result: Failed) => void = () => {}, inside: () => unknown = () => {}) =>
+      Game.System(name, { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) made(queries.doors.setRaw(entities[i]!, "score", -1))
+        }
+        const outcome = inside()
+        return outcome === "fail" ? Result.failure("no") : undefined
+      })
+    /** The same, for a system that declares `local` state and keeps nothing in it. */
+    const localDropper = (name: string, inside: () => unknown = () => {}) =>
+      Game.System(name, { queries: { doors: Doors }, local: () => ({ runs: 0 }) }, ({ queries, local }) => {
+        local.runs += 1
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) queries.doors.setRaw(entities[i]!, "score", -1)
+        }
+        return inside() === "fail" ? Result.failure("no") : undefined
+      })
+
+    it("kept in local and read in the next run, with another schedule ticked in between", () => {
+      const runtime = makeDebug()
+      const seen: Array<boolean> = []
+      const update = Game.Schedule(keeper("Listed/Keep", seen))
+      // A game ticks its update and its render schedules as separate ticks.
+      const render = Game.Schedule(Idle)
+      const listed: Array<number> = []
+      for (let loop = 0; loop < 4; loop++) {
+        runtime.tick(update)
+        runtime.tick(render)
+        listed.push(unreadLints(runtime).length)
+      }
+      expect(listed).toEqual([0, 0, 0, 0])
+      expect(seen).toEqual(new Array(9).fill(false))
+    })
+
+    it("kept in local by a system that runs every third frame", () => {
+      const runtime = makeDebug()
+      const slow = Game.Schedule(keeper("Listed/Slow"))
+      const listed: Array<number> = []
+      for (let frame = 0; frame < 9; frame++) {
+        if (frame % 3 === 0) runtime.tick(slow)
+        runtime.tick(idle)
+        listed.push(unreadLints(runtime).length)
+      }
+      expect(listed).toEqual(new Array(9).fill(0))
+    })
+
+    it("dropped by a system without local that runs once: listed when the next tick has ended, not before", () => {
+      const runtime = makeDebug()
+      runtime.tick(Game.Schedule(dropper("Listed/Once")))
+      expect(unreadLints(runtime)).toEqual([])
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("dropped by a system with local that runs once: not listed, since it completes no later run", () => {
+      const runtime = makeDebug()
+      const once = Game.Schedule(localDropper("Listed/OnceLocal"))
+      runtime.tick(once)
+      for (let frame = 0; frame < 3; frame++) runtime.tick(idle)
+      // The limit of the rule: the Results are unread, and nothing lists them.
+      expect(unreadLints(runtime)).toEqual([])
+      // Its next run is the later one: the first run's three are listed, and this run's are not.
+      runtime.tick(once)
+      expect(times(runtime)).toEqual(["3 times"])
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("two systems sharing a subject are counted apart, each by its own runs", () => {
+      const runtime = makeDebug()
+      const Keep = keeper("Listed/KeepShared")
+      const Drop = dropper("Listed/DropShared")
+      const subjects = () => unreadLints(runtime).map((lint) => [lint.subject, /\((\d+ times|once)\)/.exec(lint.message)?.[1]])
+      runtime.tick(Game.Schedule(Keep, Drop))
+      expect(subjects()).toEqual([])
+      // The dropper has no local and a tick has ended; the keeper holds its three for its next run.
+      runtime.tick(idle)
+      expect(subjects()).toEqual([["Listed/DropShared", "3 times"]])
+      runtime.tick(Game.Schedule(Keep))
+      runtime.tick(idle)
+      expect(subjects()).toEqual([["Listed/DropShared", "3 times"]])
+    })
+
+    it("a system that runs twice in one tick: the second run is the later one", () => {
+      const keeping = makeDebug()
+      const seen: Array<boolean> = []
+      const keep = Game.Schedule(keeper("Listed/KeepTwice", seen))
+      keeping.tick(keep, keep)
+      expect(unreadLints(keeping)).toEqual([])
+      expect(seen).toEqual([false, false, false])
+
+      // A dropped Result of the first run is listed as soon as the second has completed, for a system with local and for one without.
+      for (const drops of [Game.Schedule(localDropper("Listed/DropTwiceLocal")), Game.Schedule(dropper("Listed/DropTwice"))]) {
+        const runtime = makeDebug()
+        runtime.tick(drops, drops)
+        expect(times(runtime)).toEqual(["3 times"])
+        runtime.tick(drops, drops)
+        expect(times(runtime)).toEqual(["9 times"])
+      }
+    })
+
+    it("a run that failed is not a later run", () => {
+      const runtime = makeDebug()
+      let outcome: "ok" | "fail" = "ok"
+      const drops = Game.Schedule(localDropper("Listed/FailsBetween", () => outcome))
+      expect(runtime.tick(drops).ok).toBe(true)
+      outcome = "fail"
+      // The second run made three more and failed: they are dropped with it, and the first run's wait for a run that completes.
+      expect(runtime.tick(drops).ok).toBe(false)
+      expect(unreadLints(runtime)).toEqual([])
+      runtime.tick(idle)
+      expect(unreadLints(runtime)).toEqual([])
+      outcome = "ok"
+      expect(runtime.tick(drops).ok).toBe(true)
+      expect(times(runtime)).toEqual(["3 times"])
+      expect(runtime.tick(drops).ok).toBe(true)
+      expect(times(runtime)).toEqual(["6 times"])
+    })
+
+    it("a system without local whose next run failed: the tick that ended lists its first run's", () => {
+      const runtime = makeDebug()
+      let outcome: "ok" | "fail" = "ok"
+      const drops = Game.Schedule(dropper("Listed/FailsBetweenPlain", () => {}, () => outcome))
+      expect(runtime.tick(drops).ok).toBe(true)
+      outcome = "fail"
+      expect(runtime.tick(drops).ok).toBe(false)
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("describe() from a system of the next tick: that tick has not ended, so nothing is listed yet", () => {
+      const runtime = makeDebug()
+      const inside: Array<unknown> = []
+      const Peek = Game.System("Listed/Peek", {}, () => { inside.push(times(runtime)) })
+      runtime.tick(Game.Schedule(dropper("Listed/BeforePeek")))
+      runtime.tick(Game.Schedule(Peek))
+      expect(inside).toEqual([[]])
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("describe() between the steps of a stepped frame: the frame has not ended, so nothing is listed yet", () => {
+      const runtime = makeDebug()
+      runtime.tick(Game.Schedule(dropper("Listed/BeforeSteps")))
+      const frame = runtime.debug.beginFrame(Game.Schedule(Idle, Game.Schedule.applyDeferred()))
+      if (!frame.ok) throw new Error("the frame did not begin")
+      expect(unreadLints(runtime)).toEqual([])
+      expect(frame.value.next()).toMatchObject({ ok: true, value: { ended: false } })
+      expect(unreadLints(runtime)).toEqual([])
+      expect(frame.value.next()).toMatchObject({ ok: true, value: { ended: true } })
+      expect(times(runtime)).toEqual(["3 times"])
+    })
+
+    it("describe() from inside the system's own later run lists the runs before the last completed one, and a read there leaves the others as they were", () => {
+      for (const withLocal of [false, true]) {
+        const runtime = makeDebug()
+        const results: Array<Failed> = []
+        const inside: Array<unknown> = []
+        let look = false
+        const peek = () => {
+          if (!look) return
+          inside.push(times(runtime))
+          // One of the second run's three is read: the first run's three stay listed, and none of the others is.
+          void results[3]!.ok
+          inside.push(times(runtime))
+        }
+        const Gen = withLocal
+          ? Game.System("Listed/GenLocal", { queries: { doors: Doors }, local: () => ({}) }, ({ queries }) => {
+              for (const { count, entities } of queries.doors.each()) {
+                for (let i = 0; i < count; i++) results.push(queries.doors.setRaw(entities[i]!, "score", -1))
+              }
+              peek()
+            })
+          : dropper("Listed/Gen", (result) => { results.push(result) }, peek)
+        const gen = Game.Schedule(Gen)
+        runtime.tick(gen)
+        runtime.tick(gen)
+        look = true
+        // Three runs: the first is before a completed later run, the second is not (the third is still running).
+        runtime.tick(gen)
+        expect(inside).toEqual([["3 times"], ["3 times"]])
+        expect(times(runtime)).toEqual(["5 times"])
+      }
+    })
+  })
+
+  describe("names the issue of a Result that is still unread", () => {
+    it("of the dropped one, not of one made before it and handled after it", () => {
+      const runtime = makeDebug()
+      const Two = Game.System("Issue/Two", { queries: { doors: Doors } }, ({ queries }) => {
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) {
+            const first = queries.doors.setRaw(entities[i]!, "score", -1) // handled below
+            queries.doors.setRaw(entities[i]!, "score", 1.5) // dropped
+            if (!first.ok) continue
+          }
+        }
+      })
+      runtime.tick(Game.Schedule(Two))
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        "Issue/Two passed setRaw or updateRaw a value that the schema of Unread/Score rejects (3 times), so Unread/Score was not written, and nothing has read the failed Result; the first issue of one of them: Invalid input: expected int, received number"
+      ])
+    })
+
+    it("of the dropped one, when one made after it was handled", () => {
+      const runtime = makeDebug()
+      const Then = Game.System("Issue/Then", { resources: { best: Game.System.writeResource(Best) } }, ({ resources }) => {
+        resources.best.setRaw(0.5) // dropped
+        const second = resources.best.setRaw(-1)
+        if (!second.ok) return
+      })
+      runtime.tick(Game.Schedule(Then))
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(once\).*; its first issue: Invalid input: expected int, received number$/)
+      ])
+    })
+
+    it("of the one unread Result, when there is one", () => {
+      const runtime = makeDebug()
+      const One = Game.System("Issue/One", { resources: { best: Game.System.writeResource(Best) } }, ({ resources }) => {
+        if (!resources.best.setRaw(0.5).ok) resources.best.setRaw(-1)
+      })
+      runtime.tick(Game.Schedule(One))
+      runtime.tick(idle)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(once\), so Unread\/Best was not written, and nothing has read the failed Result; its first issue: Too small: expected number to be >=0$/)
+      ])
+    })
+
+    it("of a run before, while the last run's Results are not listed yet", () => {
+      const runtime = makeDebug()
+      // Each run keeps one Result per entity (a negative) for its next run, and drops one (a fraction).
+      const Both = Game.System("Issue/Both", {
+        queries: { doors: Doors },
+        local: () => ({ kept: [] as Array<Failed> })
+      }, ({ queries, local }) => {
+        for (const result of local.kept) if (!result.ok) continue
+        local.kept.length = 0
+        for (const { count, entities } of queries.doors.each()) {
+          for (let i = 0; i < count; i++) {
+            local.kept.push(queries.doors.setRaw(entities[i]!, "score", -1))
+            queries.doors.setRaw(entities[i]!, "score", 1.5)
+          }
+        }
+      })
+      const both = Game.Schedule(Both)
+      for (let frame = 0; frame < 3; frame++) runtime.tick(both)
+      // The last run's six (three kept, three dropped) are not listed, so neither of their issues is shown: the issue is of a dropped one of a run before.
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        expect.stringMatching(/rejects \(6 times\).*; the first issue of one of them: Invalid input: expected int, received number$/)
+      ])
+    })
+
+    it("and leaves the issue out when the runtime remembers none of an unread Result", () => {
+      const runtime = makeDebug()
+      const kept: Array<Failed> = []
+      const Around = Game.System("Issue/Around", { resources: { best: Game.System.writeResource(Best) } }, ({ resources }) => {
+        kept.push(resources.best.setRaw(-1))
+        resources.best.setRaw(0.5) // dropped
+        kept.push(resources.best.setRaw(-2))
+      })
+      runtime.tick(Game.Schedule(Around))
+      runtime.tick(idle)
+      expect(times(runtime)).toEqual(["3 times"])
+      // The first and the last of the run are the two remembered: once both are read, the dropped one is counted without an issue.
+      for (const result of kept) expect(result.ok).toBe(false)
+      expect(unreadLints(runtime).map((lint) => lint.message)).toEqual([
+        "Issue/Around passed setRaw or updateRaw a value that the schema of Unread/Best rejects (once), so Unread/Best was not written, and nothing has read the failed Result"
+      ])
+    })
+  })
+
+  describe("counts a Result handed to the world as read", () => {
+    it("stored in a resource or sent as an event: a debug runtime freezes what it stores, which reads it", () => {
+      for (const where of ["resource", "event"] as const) {
+        const runtime = makeDebug()
+        const Hand = Game.System(`Stored/${where}`, {
+          queries: { doors: Doors },
+          resources: { held: Game.System.writeResource(Held) },
+          events: { rejected: Game.System.writeEvent(Rejected) }
+        }, ({ queries, resources, events }) => {
+          for (const { count, entities } of queries.doors.each()) {
+            for (let i = 0; i < count; i++) {
+              const written = queries.doors.setRaw(entities[i]!, "score", -1)
+              if (where === "resource") resources.held.set(written)
+              else events.rejected.emit(written)
+            }
+          }
+        })
+        runtime.tick(Game.Schedule(Hand))
+        runtime.tick(idle)
+        // The limit: nothing looked at these, and they are not listed.
+        expect(unreadLints(runtime)).toEqual([])
       }
     })
   })
@@ -594,5 +933,71 @@ describe("a rejected raw write whose Result nobody read", () => {
       expect(debug.setRaw).toBe(release.setRaw)
       expect(debug.updateRaw).toBe(release.updateRaw)
     })
+  })
+})
+
+describe("a rejected raw write of a schema that validates asynchronously", () => {
+  // Ritmo validates synchronously: a raw write the schema answers with a promise is rejected. This one does for 5 and more, so a runtime can be made with a smaller value.
+  const later: StandardSchema<number, number> = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (raw) => (raw as number) >= 5 ? Promise.resolve({ value: raw as number }) : { value: raw as number }
+    }
+  }
+  const laterKey: StandardSchema<{ readonly key: number }, { readonly key: number }> = {
+    "~standard": { version: 1, vendor: "test", validate: (raw) => Promise.resolve({ value: raw as { readonly key: number } }) }
+  }
+  const Slow = Descriptor.ConstructedComponent(later)("Async/Slow")
+  const Gate = Descriptor.EntityState("Async/Gate", { open: {}, locked: laterKey })
+  const SlowBest = Descriptor.ConstructedResource(later)("Async/Best")
+  const AsyncRoot = Schema.defineRoot("Async")
+  const Later = Schema.bind(Schema.fragment({ components: { Slow, Gate }, resources: { SlowBest } }), AsyncRoot)
+  const Gates = Later.Query({ selection: { slow: Later.Query.write(Slow), gate: Later.Query.write(Gate) } })
+  const Seed = Later.System("Async/Seed", { commands: Later.System.commands(Later.System.spawns(Slow, Gate)) }, ({ commands }) => {
+    for (let i = 0; i < 2; i++) commands.spawn(Later.Command.spawn([Slow, i], [Gate, { _tag: "open" }]))
+  })
+  const run = (debug: boolean) => {
+    const made = Later.Runtime.make({
+      services: Later.Runtime.services(),
+      resources: { SlowBest: 0 },
+      ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    })
+    if (!made.ok) throw new Error("the runtime was not made")
+    const runtime = made.value
+    expect(runtime.tick(Later.Schedule(Seed, Later.Schedule.applyDeferred())).ok).toBe(true)
+    const results: Array<unknown> = []
+    const Raw = Later.System("Async/Raw", { queries: { gates: Gates }, resources: { best: Later.System.writeResource(SlowBest) } }, ({ queries, resources }) => {
+      for (const { count, gate, entities } of queries.gates.each()) {
+        for (let i = 0; i < count; i++) {
+          results.push(queries.gates.setRaw(entities[i]!, "slow", 7), gate.setRaw(i, { _tag: "locked", key: 1 }))
+          const match = queries.gates.get(entities[i]!)
+          if (match.ok) results.push(queries.gates.updateRaw(match.value, "slow", () => 8))
+        }
+      }
+      results.push(resources.best.setRaw(7), resources.best.updateRaw(() => 8))
+    })
+    expect(runtime.tick(Later.Schedule(Raw)).ok).toBe(true)
+    expect(runtime.tick(Later.Schedule(Later.System("Async/Idle", {}, () => {}))).ok).toBe(true)
+    return { runtime, results }
+  }
+
+  it("is watched for a query's setRaw and updateRaw, an entity state slot's setRaw, and a resource's setRaw and updateRaw", () => {
+    const { runtime, results } = run(true)
+    if (!("debug" in runtime) || runtime.debug === undefined) throw new Error("a debug runtime has a handle")
+    expect(results.length).toBe(8)
+    const lints = runtime.debug.describe().lints.filter((lint) => lint.code === "schema-failure-unread").map((lint) => lint.message)
+    expect(lints).toEqual([
+      expect.stringMatching(/^Async\/Raw passed setRaw or updateRaw a value that the schema of Async\/Slow rejects \(4 times\).*; the first issue of one of them: Asynchronous validation is not supported/),
+      expect.stringMatching(/^Async\/Raw passed setRaw or updateRaw a value that the schema of Async\/Gate rejects \(2 times\).*; the first issue of one of them: Asynchronous validation is not supported/),
+      expect.stringMatching(/^Async\/Raw passed setRaw or updateRaw a value that the schema of Async\/Best rejects \(2 times\).*; the first issue of one of them: Asynchronous validation is not supported/)
+    ])
+    // Each of the eight is a watched failure: reading them empties the list.
+    for (const result of results) expect((result as Failed).ok).toBe(false)
+    expect(runtime.debug.describe().lints.filter((lint) => lint.code === "schema-failure-unread")).toEqual([])
+  })
+
+  it("is the failure a release runtime returns", () => {
+    expect(run(true).results).toStrictEqual(run(false).results)
   })
 })

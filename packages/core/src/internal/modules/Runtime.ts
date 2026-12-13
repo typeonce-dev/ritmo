@@ -896,24 +896,52 @@ const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | 
   return Result.success(current)
 }
 
+/**
+ * One system's runs, as the `schema-failure-unread` lint counts them on a
+ * debug runtime; made at the system's first rejected raw write.
+ */
+interface WatchedSystem {
+  /** How many of its runs returned without failing since then: a failure carries the value its run started with. */
+  completed: number
+  /** Whether it declares `local` state, the place where a Result can wait for the system's next run. */
+  readonly keepsLocal: boolean
+}
+
 /** The unread rejected raw writes of one system for one component or resource, on a debug runtime. */
 interface UnreadFailures {
   readonly system: string
   readonly subject: string
-  /** The error of the first failure counted since the count was last zero. */
-  first: unknown
+  readonly runs: WatchedSystem
   count: number
-  /** The last frame a failure was made in and how many of that frame's are unread, then the same for the frame with failures before it: `describe()` leaves out the ones too recent to list. */
+  /**
+   * The last run of the system that made a failure here (`runs.completed`
+   * as it ran), the frame it ran in, and how many of its failures are unread;
+   * then the same for the run with failures before it. `describe()` leaves
+   * out the ones too recent to list, and no older run can be too recent.
+   */
+  run: number
   frame: number
-  inFrame: number
+  inRun: number
+  earlierRun: number
   earlierFrame: number
-  inEarlierFrame: number
+  inEarlierRun: number
+  /**
+   * The failures whose issue the lint can show, since it must be the issue of
+   * one that is unread and listed: of the last run, the first made after the
+   * one remembered before it was read, and the last made; and one of an
+   * earlier run. Three at most, however many failures there are.
+   */
+  first: WatchedWrite | undefined
+  last: WatchedWrite | undefined
+  older: WatchedWrite | undefined
 }
 
 /** One rejected raw write a debug runtime handed out: `settled` once it left its count (read, or its run rolled back). */
 interface WatchedWrite {
   settled: boolean
+  readonly run: number
   readonly frame: number
+  readonly error: unknown
   readonly counted: UnreadFailures
 }
 
@@ -957,12 +985,20 @@ const makeValidatedRuntime = <
    * resource for the `schema-failure-unread` lint. `watchWrite` hands the
    * caller a copy of the failure whose `ok` and `error` getters take it out of
    * the count the first time either runs, so `describe()` lists what is unread
-   * when it is called (and older than the last frame), and a Result read late
-   * leaves the lint. One entry per system and subject, however long the
-   * session is. A release runtime has no watcher and hands out each failure
-   * as it is made.
+   * when it is called, and a Result read late leaves the lint. One entry per
+   * system and subject, however long the session is. A release runtime has no
+   * watcher and hands out each failure as it is made.
+   *
+   * An unread failure is listed once the code that holds it had its chance to
+   * read it (`isListed`): the system that made it has completed a later run,
+   * or, for a system without `local` state, a later tick has ended.
    */
   const unreadSchemaFailures = new Map<string, UnreadFailures>()
+  /** The systems that made a rejected raw write, by name: their completed runs are counted from then on. */
+  const watchedSystems = new Map<string, WatchedSystem>()
+  /** The running system's entry of `watchedSystems`, when it has one, and whether it declares `local` state. */
+  let runningRuns: WatchedSystem | undefined
+  let runningKeepsLocal = false
   /**
    * The watched failures of the system run, or of the phase, that can still
    * roll back: a rollback takes the unread ones out of the count, since their
@@ -977,8 +1013,8 @@ const makeValidatedRuntime = <
     write.settled = true
     const counted = write.counted
     counted.count -= 1
-    if (write.frame === counted.frame) counted.inFrame -= 1
-    else if (write.frame === counted.earlierFrame) counted.inEarlierFrame -= 1
+    if (write.run === counted.run) counted.inRun -= 1
+    else if (write.run === counted.earlierRun) counted.inEarlierRun -= 1
   }
   const dropUndecidedWrites = (from: number): void => {
     for (let index = from; index < undecidedWrites.length; index++) settleWrite(undecidedWrites[index]!)
@@ -986,24 +1022,49 @@ const makeValidatedRuntime = <
   }
   const watchWrite: Cells.WatchFailure | undefined = !debugEnabled ? undefined : (subject, failure) => {
     const error = failure.error
+    let runs = runningRuns
+    if (runs === undefined) {
+      runs = { completed: 0, keepsLocal: runningKeepsLocal }
+      watchedSystems.set(runningSystem, runs)
+      runningRuns = runs
+    }
+    const run = runs.completed
     const key = `${runningSystem}/${subject}`
     let counted = unreadSchemaFailures.get(key)
     if (counted === undefined) {
-      counted = { system: runningSystem, subject, first: error, count: 0, frame: frameCount, inFrame: 0, earlierFrame: -1, inEarlierFrame: 0 }
+      counted = {
+        system: runningSystem,
+        subject,
+        runs,
+        count: 0,
+        run,
+        frame: frameCount,
+        inRun: 0,
+        earlierRun: -1,
+        earlierFrame: -1,
+        inEarlierRun: 0,
+        first: undefined,
+        last: undefined,
+        older: undefined
+      }
       unreadSchemaFailures.set(key, counted)
-    } else if (counted.count === 0) {
-      // Every earlier failure was read: this one is the first unread.
-      counted.first = error
-    }
-    if (counted.frame !== frameCount) {
+    } else if (counted.run !== run) {
+      counted.earlierRun = counted.run
       counted.earlierFrame = counted.frame
-      counted.inEarlierFrame = counted.inFrame
+      counted.inEarlierRun = counted.inRun
+      counted.run = run
       counted.frame = frameCount
-      counted.inFrame = 0
+      counted.inRun = 0
+      // The run before leaves one failure whose issue can be shown: an unread one, when it has one.
+      if (counted.first?.settled === false) counted.older = counted.first
+      else if (counted.last?.settled === false) counted.older = counted.last
+      counted.first = undefined
     }
     counted.count += 1
-    counted.inFrame += 1
-    const write: WatchedWrite = { settled: false, frame: frameCount, counted }
+    counted.inRun += 1
+    const write: WatchedWrite = { settled: false, run, frame: frameCount, error, counted }
+    if (counted.first === undefined || counted.first.settled) counted.first = write
+    counted.last = write
     undecidedWrites.push(write)
     // Own enumerable `ok` and `error`, as the plain failure has: a spread, `JSON.stringify`, `structuredClone`, and `toEqual` see the same value, and each reads both.
     const watched = {
@@ -1020,22 +1081,39 @@ const makeValidatedRuntime = <
     return Object.defineProperty(watched, inspectSymbol, { value: inspectWatchedFailure })
   }
 
-  /** A restore and a rewind end the wait for every failure handed out so far. */
+  /** A restore and a rewind end the wait for every failure handed out so far. The systems' run counts go on: only their differences matter. */
   const forgetUnreadWrites = (): void => {
     undecidedWrites.length = 0
     unreadSchemaFailures.clear()
   }
   /**
-   * The unread failures old enough to list: those made before the last frame
-   * that ended. A Result of the last frame can still be read by the code that
-   * holds it (a system that kept it in `local` reads it in its next run).
+   * Whether an unread failure of run `run` of a system, made in frame
+   * `frame`, is listed, when `ended` frames have ended:
+   * - the system has completed a later run: the run that made it and one
+   *   more, where a system that kept the Result in `local` reads it;
+   * - or the system declares no `local` state, so it has no place to keep a
+   *   Result for its next run, and a later tick has ended. This is what
+   *   lists the failure of a system that runs once.
    */
+  const isListed = (runs: WatchedSystem, run: number, frame: number, ended: number): boolean =>
+    runs.completed >= run + 2 || (!runs.keepsLocal && frame < ended)
+  /** The unread failures that are listed, each with the first issue of one of them, when one of the three remembered is among them. */
   const unreadSchemaFailuresNow = (): Array<Debug.UnreadSchemaFailure> => {
     const ended = inTick || frameOpen ? frameCount - 1 : frameCount
     const unread: Array<Debug.UnreadSchemaFailure> = []
-    for (const { system, subject, first, count, frame, inFrame, earlierFrame, inEarlierFrame } of unreadSchemaFailures.values()) {
-      const listed = count - (frame >= ended ? inFrame : 0) - (earlierFrame >= ended ? inEarlierFrame : 0)
-      if (listed > 0) unread.push({ system, subject, issue: firstIssueLine(first), count: listed })
+    for (const counted of unreadSchemaFailures.values()) {
+      const { runs } = counted
+      let listed = counted.count
+      if (!isListed(runs, counted.run, counted.frame, ended)) listed -= counted.inRun
+      if (!isListed(runs, counted.earlierRun, counted.earlierFrame, ended)) listed -= counted.inEarlierRun
+      if (listed <= 0) continue
+      let issue: string | undefined
+      for (const write of [counted.first, counted.last, counted.older]) {
+        if (write === undefined || write.settled || !isListed(runs, write.run, write.frame, ended)) continue
+        issue = firstIssueLine(write.error)
+        break
+      }
+      unread.push({ system: counted.system, subject: counted.subject, issue, count: listed })
     }
     return unread
   }
@@ -2705,6 +2783,8 @@ const makeValidatedRuntime = <
         undecidedWritesPhase = phase
       }
       undecidedWritesOfRun = undecidedWrites.length
+      runningRuns = watchedSystems.size === 0 ? undefined : watchedSystems.get(system.name)
+      runningKeepsLocal = system.spec.local !== undefined
     }
     journalReader(reader)
     // Changes stamped after the previous completed run are visible to this run.
@@ -2739,6 +2819,8 @@ const makeValidatedRuntime = <
     }
     const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
     commitSystemTransaction()
+    // A completed run: the unread failures of the system's runs before this one are now listed.
+    if (runningRuns !== undefined) runningRuns.completed += 1
     // A failed run leaves `lastRun` unchanged, so the next run sees the same changes again.
     reader.lastRun = thisRun
     reader.streamLastRun = thisRun
@@ -4084,8 +4166,9 @@ const makeValidatedRuntime = <
   /**
    * `debug.saveRoundTrip`: what a save does to one stored value, with the
    * functions `snapshot` and `restore` themselves call for it (the `encode`
-   * and `validateFn` of `componentsByName`; `encoded` and `validate` for a
-   * resource), so the answer cannot drift from a real save.
+   * and `validateFn` of `componentsByName`; `encoded` and the schema's
+   * `decode`, which `validate` runs, for a resource), so the answer cannot
+   * drift from a real save.
    */
   /** The component last asked about: a session asks once per traced write, and a system's writes come in runs of one component. */
   let roundTripName: string | undefined
@@ -4113,11 +4196,12 @@ const makeValidatedRuntime = <
       return outcome.issues === undefined ? succeeded : roundTripRejected("Invalid", kind, name, { _tag: "SchemaIssues", issues: outcome.issues })
     }
     const descriptor = resourcesByName.get(name)?.descriptor
-    if (descriptor === undefined || DescriptorModule.isTransient(descriptor)) return Result.failure({ _tag: "NotSaved", kind, name })
-    const saved = encoded(constructionOf(descriptor), value)
+    const schema = descriptor === undefined ? undefined : constructionOf(descriptor)
+    // No resource has that name, or a transient one: it has no schema, and a save leaves it out.
+    if (schema === undefined) return Result.failure({ _tag: "NotSaved", kind, name })
+    const saved = encoded(schema, value)
     if (!saved.ok) return roundTripRejected("Unencodable", kind, name, saved.error)
-    const loaded = validate(saved.value, descriptor)
-    if (loaded === undefined) return Result.failure({ _tag: "NotSaved", kind, name })
+    const loaded = schema.decode(saved.value)
     return loaded.ok ? succeeded : roundTripRejected("Invalid", kind, name, loaded.error)
   }
 

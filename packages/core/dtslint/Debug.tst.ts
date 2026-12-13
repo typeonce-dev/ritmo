@@ -141,7 +141,7 @@ describe("A rejected raw write nobody read", () => {
     expect<Debug.UnreadSchemaFailure>().type.toBe<{
       readonly system: string
       readonly subject: string
-      readonly issue: string
+      readonly issue: string | undefined
       readonly count: number
     }>()
     // A failed transition or update of an entity state has no lint: it is how "move it if it is in this state" is written.
