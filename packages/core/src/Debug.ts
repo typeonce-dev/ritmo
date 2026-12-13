@@ -66,7 +66,7 @@
  * stop()
  * ```
  */
-import type { FieldMeta } from "./Descriptor.ts"
+import type { FieldMeta, SchemaIssues } from "./Descriptor.ts"
 import type { HostClock } from "./HostClock.ts"
 import type * as Machine from "./internal/modules/Machine.ts"
 import type * as Result from "./Result.ts"
@@ -139,6 +139,39 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    * console.
    */
   readonly checkIgnoredFailures: () => void
+  /**
+   * Whether a save gives `value` back as the value of the constructed
+   * component or resource named `name` (a descriptor name, as traces and
+   * dumps print it): the two steps `runtime.snapshot()` and then
+   * `runtime.restore(...)` apply to that one value, run with the same
+   * functions. The value is encoded when the schema has a `"~encode"`, and
+   * the saved form is validated by the schema.
+   *
+   * A typed write (`slot[i] = value`, `queries.x.write(...)`, a spawn, an
+   * insert, a resource `set`) stores the value without validating it, so a
+   * schema that refines its type without branding it (`z.number().min(0)`)
+   * can hold a value it rejects; the save then fails far from the write.
+   * This answers for one value, between ticks or during one.
+   *
+   * A value that `setRaw` or `updateRaw` wrote passes when the schema's
+   * output is also an input it accepts, or the schema has a `"~encode"`. A
+   * schema that transforms without one (`z.string().transform((s) =>
+   * s.length)`) stores an output its own validation rejects (`Invalid`):
+   * give it a `"~encode"` that turns the stored value back into its input.
+   *
+   * For tools: a devtools session calls it for what each frame leaves stored
+   * and reports `save-breaking-value`. Games write validated values instead
+   * (`setRaw`, or a branded schema output).
+   *
+   * @example
+   * ```ts
+   * const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+   * // ---cut---
+   * const kept = runtime.debug.saveRoundTrip("component", "Game/Health", -3)
+   * if (!kept.ok && kept.error._tag === "Invalid") console.log(kept.error.error.issues[0]?.message)
+   * ```
+   */
+  readonly saveRoundTrip: (kind: "component" | "resource", name: string, value: unknown) => Result.Result<void, SaveRoundTripError>
   /** Retention and reader state of every stream that has readers or entries. */
   readonly streams: () => ReadonlyArray<StreamStatus>
   /** Live entity count and, per component, how many entities have it. Cheap enough to sample every frame. */
@@ -176,6 +209,27 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
     schedule: Selected
   ) => Result.Result<FrameCursor<FailureOf<Selected>>, MissingRuntimeRequirements | TickOrderViolation>
 }
+
+/**
+ * Why `debug.saveRoundTrip` did not accept a value:
+ * - `Invalid`: the schema rejects the saved form, so `runtime.snapshot()`
+ *   succeeds and `runtime.restore(...)` of it fails with `InvalidComponent`
+ *   or `InvalidResource`, carrying these issues.
+ * - `Unencodable`: the schema's `"~encode"` rejects the value, so
+ *   `runtime.snapshot()` fails with `UnencodableComponent` or
+ *   `UnencodableResource`, carrying these issues.
+ * - `NotSaved`: no constructed component or resource has that name. A
+ *   transient one is not saved and has no schema, so there is nothing to
+ *   check.
+ * - `AsyncSchema`: the schema validated asynchronously, which Ritmo does not
+ *   support (`setRaw` fails the same way): nothing was decided about the
+ *   value.
+ */
+export type SaveRoundTripError =
+  | { readonly _tag: "Invalid"; readonly kind: "component" | "resource"; readonly name: string; readonly error: SchemaIssues }
+  | { readonly _tag: "Unencodable"; readonly kind: "component" | "resource"; readonly name: string; readonly error: SchemaIssues }
+  | { readonly _tag: "NotSaved"; readonly kind: "component" | "resource"; readonly name: string }
+  | { readonly _tag: "AsyncSchema"; readonly kind: "component" | "resource"; readonly name: string }
 
 /**
  * One frame of a schedule begun with `debug.beginFrame`, run one step at a
@@ -396,6 +450,9 @@ export interface ScheduleDescription {
  *   replaced with a different value before the marker (the last wins).
  * - `stale-target`: `despawn` / `remove` commands given a `SpawnedId` kept
  *   from an earlier run (skipped).
+ * - `schema-failure-unread`: a `setRaw` or `updateRaw` was given a value the
+ *   schema rejects, so nothing was written, and nothing has read the
+ *   `Result`; {@link UnreadSchemaFailure} says when one is listed.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
@@ -426,6 +483,7 @@ export interface Lint {
     | "requirement-violated"
     | "next-state-replaced"
     | "stale-target"
+    | "schema-failure-unread"
     | "stream-loss-unread"
     | "scope-trigger-never-applied"
     | "service-consumed-twice"
@@ -694,6 +752,58 @@ export interface StaleTarget {
   /** The last entity id it happened to. */
   readonly entity: number
   /** How many commands were skipped this way. */
+  readonly count: number
+}
+
+/**
+ * Failed `setRaw` / `updateRaw` Results of one system for one component or
+ * resource whose `ok` and `error` nothing has read: the
+ * `schema-failure-unread` lint. The schema rejected the raw value, so nothing
+ * was written, and a call written as a statement goes on as if it was.
+ *
+ * Counted on a debug runtime only (a release runtime hands out the failure
+ * as it is). An unread Result is listed when either is true:
+ * - the system that made it has completed a later run (one that returned
+ *   without failing);
+ * - that system declares no `local` state, and a later tick has ended.
+ *
+ * So a system that keeps a Result in `local` and reads it in its next run is
+ * not listed, however many ticks pass between its runs. A system that
+ * declares `local`, runs once, and drops a failed Result is not listed
+ * either: it never completes a later run.
+ *
+ * A read at any time takes a Result off the list, also after a `describe()`
+ * that listed it: an `if`, a destructuring, `Result.match`, `Result.all`
+ * (which reads each Result it is given), a test's `expect`,
+ * `JSON.stringify`, a spread, `console.log` in Node. Only a read of `ok` or
+ * `error` counts: `"error" in result` and `Object.hasOwn(result, "error")`
+ * read neither, so a Result looked at only that way is listed, and
+ * `console.dir(result)` and `inspect(result, { customInspect: false })`
+ * print the two as getters without reading them. A failed Result stored in a
+ * resource or sent as an event counts as read: a debug runtime freezes what
+ * it stores, which reads it.
+ *
+ * The Results of a system run that failed or threw are not counted (its
+ * writes were rolled back), nor those of a transition phase that was undone.
+ * A `restore` and a `rewind` forget every Result handed out before them;
+ * ticks run after one count like any other.
+ *
+ * A failed `transition` or `update` of an entity state has no lint: a call
+ * that names a state the entity is not in does nothing, which is how "move
+ * it if it is in this state" is written.
+ */
+export interface UnreadSchemaFailure {
+  readonly system: string
+  /** The component or resource the value was for. */
+  readonly subject: string
+  /**
+   * The first issue of one of the listed Results: its path, when it has one,
+   * then its message. `undefined` when the runtime remembers the issue of
+   * none of them: it keeps the issue of at most three Results per system and
+   * subject, not of each.
+   */
+  readonly issue: string | undefined
+  /** How many Results are listed. */
   readonly count: number
 }
 

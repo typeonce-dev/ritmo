@@ -254,9 +254,18 @@ f181 update  Game/ApplyDamage  write e12 Game/Health 70 -> 40
 | `ignored-failure` | A `tick` / `tryTick` result failed and nobody read its `ok` before the next tick (or the session's `report()`): the failure went unnoticed and later systems did not run. `run` stops on it with `reason: "ignored-failure"`. |
 | `non-finite-value` | A system wrote NaN or an infinity into a component, resource, event, or spawned entity. The message names the entity and path; `why()` shows the history. |
 | `out-of-range` | A system wrote a number outside the `range` its descriptor declares for that field (`meta: { hp: { range: [0, 100] } }`), in a write, a resource, or a spawned or inserted component. One count per write; the message names the entity, field, value, range, system, and first frame. The range is advisory: the schema decides what is valid. |
+| `save-breaking-value` | A system left a value in a constructed component or resource that the save cannot load back: `runtime.snapshot()` saves it and `runtime.restore()` of that save fails (`InvalidComponent`, `InvalidResource`), or `snapshot()` itself fails (`UnencodableComponent`). A typed write stores what the type allows, and the schema's own rules (a minimum, an integer, a refinement) are checked only by `setRaw`, `updateRaw`, and `restore`. Checked at the end of each tick on the value that is stored then, with the save's own round trip (`debug.saveRoundTrip`), so a value corrected later in the frame, a despawned entity, and a removed component report nothing; while commands are still queued at the tick's end, it waits for the first tick that ends without any. Only written places are checked: a stored `Map`, `Set`, `Date`, or typed array that a system changes in place, with no write, into a value the save rejects is not reported. A value with a NaN or an infinity has its `non-finite-value` warning, and gets this one too only when the schema also has an issue about something else in it, which the message then names. One warning per system and component, with a count; the message names the entity, the value, the schema's first issue, the frame of the write, and the fix (a value `setRaw` wrote is rejected only when the schema transforms without a `"~encode"`). |
 | `population-growing` | A component's count rose through every quarter of a run of 60+ frames: its lowest count in each quarter was higher than in the quarter before. Bursts that are cleaned up do not trigger it; entities that are never despawned do. `run()` returns the counts in `growing`. |
 
-The report also starts with the static lints from `describe()`.
+The report also starts with the static lints from `describe()`. One of them comes from
+what the session ran, not from the schedule: `schema-failure-unread`
+counts the rejected `setRaw` and `updateRaw` calls whose `Result` nothing
+has read when the report is made. An unread one is listed once the system
+that made it has completed a later run, or, for a system that declares no
+`local` state, once a later frame has ended.
+Reading `ok` (or `error`) is what counts, at any time:
+`const written = queries.x.setRaw(...)` and `if (!written.ok) return written`
+stay silent.
 
 ## Lint from the command line
 

@@ -22,10 +22,12 @@ export const PlanPlayerVelocitySystem = Game.System(
 
       // Length at most 1: keys and the d-pad give a unit direction, the stick keeps its tilt.
       const direction = resources.input.get().vectors.move
-      queries.player.setRaw(player.value, "velocity", {
+      const written = queries.player.setRaw(player.value, "velocity", {
         x: direction.x * PLAYER_SPEED,
         y: direction.y * PLAYER_SPEED
       })
+      // A velocity the schema rejects fails the system with the schema's issues.
+      if (!written.ok) return written
     }
 )
 
@@ -59,9 +61,11 @@ export const MovePlayerSystem = Game.System(
       const nextX = resolveHorizontalMovement(position, velocity.x * dt, collider, walls)
       const nextY = resolveVerticalMovement({ x: nextX, y: position.y }, velocity.y * dt, collider, walls)
 
-      queries.player.setRaw(player.value, "position", {
+      const written = queries.player.setRaw(player.value, "position", {
         x: nextX,
         y: nextY
       })
+      // A position the schema rejects fails the system with the schema's issues.
+      if (!written.ok) return written
     }
 )

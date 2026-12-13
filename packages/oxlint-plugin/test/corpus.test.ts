@@ -91,6 +91,7 @@ const allowed: ReadonlyArray<Allowed> = [
   // Tests that write NaN to a column on purpose: to see the transaction restore it, and to see devtools warn of it.
   { rule: "no-infinity-in-simulation-data", file: "packages/core/test/Runtime.data.test.ts", line: "for (let i = 0; i < count; i++) health[i] = NaN", why: "Writes NaN to a column so that the update fails and its chunks are restored." },
   { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Labels.test.ts", line: "for (let i = 0; i < count; i++) position[i] = { x: Number.NaN }", why: "Writes NaN to a component so that the session's `non-finite-value` warning names the entity." },
+  { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/SaveBreakingValue.test.ts", line: "for (let i = 0; i < count; i++) health[i] = Number.NaN", why: "Writes NaN to a saved component to check that the session reports it once, as `non-finite-value` and not also as `save-breaking-value`." },
   { rule: "no-infinity-in-simulation-data", file: "packages/devtools/test/Session.test.ts", line: "for (let i = 0; i < count; i++) velocity[i] = { x: 0 / 0 }", why: "Writes NaN to a component to count the session's `non-finite-value` warnings." }
 ]
 
