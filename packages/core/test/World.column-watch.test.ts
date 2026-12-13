@@ -97,6 +97,79 @@ const writeRows = (batches: ReadonlyArray<Batch>): void => {
 }
 
 describe("a world with a column watch", () => {
+  it("finds a row past count wherever it is in the storage, alone or with others, with any number of rows before it", () => {
+    // The number column is compared four rows a turn, then row by row: every start and every row of the storage.
+    for (const units of [1, 2, 3, 4, 5, 6, 7, 8, 13, 15]) {
+      const capacity = 16
+      for (let row = units; row < capacity; row++) {
+        const { run, seen } = make(true, units)
+        run((batches) => {
+          expect(batches[0]!.hp.length).toBe(capacity)
+          batches[0]!.hp[row] = 9
+        })
+        expect(seen, `${units} units, row ${row}`).toEqual([{ component: Hp.name, field: -1, index: row, rows: units, written: 1 }])
+        // And with every later row written too: the first is still this one, and each is counted once.
+        const both = make(true, units)
+        both.run((batches) => {
+          for (let i = row; i < capacity; i++) batches[0]!.hp[i] = 9
+        })
+        expect(both.seen, `${units} units, rows from ${row}`).toEqual([{ component: Hp.name, field: -1, index: row, rows: units, written: capacity - row }])
+        // And with only this row and the last one: the rows between them are not counted.
+        if (row < capacity - 1) {
+          const ends = make(true, units)
+          ends.run((batches) => {
+            batches[0]!.hp[row] = 9
+            batches[0]!.hp[capacity - 1] = Number.NaN
+          })
+          expect(ends.seen, `${units} units, rows ${row} and ${capacity - 1}`).toEqual([{ component: Hp.name, field: -1, index: row, rows: units, written: 2 }])
+        }
+      }
+      // A run that writes every row and none past them is silent, for every number of rows.
+      const clean = make(true, units)
+      clean.run(writeRows)
+      clean.run((batches) => {
+        // The values a row past count can hold without having been written: the same number, NaN over NaN, the same zero.
+        for (const { count, hp } of batches) hp[count] = hp[count]!
+      })
+      expect(clean.seen, `${units} units`).toEqual([])
+    }
+  })
+
+  it("counts the rows after the first one by the same rule: the other zero is written, NaN over NaN is not", () => {
+    const { run, seen } = make(true)
+    run((batches) => { batches[0]!.hp[15] = Number.NaN })
+    run((batches) => {
+      batches[0]!.hp[9] = 1
+      batches[0]!.hp[12] = -0
+    })
+    run((batches) => {
+      batches[0]!.hp[10] = 1
+      batches[0]!.hp[15] = Number.NaN
+    })
+    expect(seen).toEqual([
+      { component: Hp.name, field: -1, index: 15, rows: 5, written: 1 },
+      { component: Hp.name, field: -1, index: 9, rows: 5, written: 2 },
+      { component: Hp.name, field: -1, index: 10, rows: 5, written: 1 }
+    ])
+  })
+
+  it("counts -0 over 0 and 0 over -0 as written, and NaN over NaN as not, in any row past count", () => {
+    for (let row = 5; row < 16; row++) {
+      const { run, seen } = make(true)
+      run((batches) => { batches[0]!.hp[row] = -0 })
+      expect(seen, `row ${row}`).toEqual([{ component: Hp.name, field: -1, index: row, rows: 5, written: 1 }])
+      run((batches) => { batches[0]!.hp[row] = -0 })
+      expect(seen, `row ${row}, the same zero again`).toHaveLength(1)
+      run((batches) => { batches[0]!.hp[row] = 0 })
+      expect(seen, `row ${row}, the other zero`).toHaveLength(2)
+      run((batches) => { batches[0]!.hp[row] = Number.NaN })
+      expect(seen, `row ${row}, NaN`).toHaveLength(3)
+      run((batches) => { batches[0]!.hp[row] = Number.NaN })
+      run((batches) => { batches[0]!.hp[row] = 0 / 0 })
+      expect(seen, `row ${row}, NaN again`).toHaveLength(3)
+    }
+  })
+
   it("tells it the first row past count, the rows of the chunk and how many were written, for each column", () => {
     const { run, seen } = make(true)
     run((batches) => {

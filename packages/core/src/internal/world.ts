@@ -636,6 +636,26 @@ const copyIds = (src: Int32Array | Float64Array, wide: boolean, len: number, cap
 }
 
 /**
+ * The first row from `from` up to `end` where two number columns hold different values, or `-1`. Different as
+ * `Object.is` has it: `-0` over `0` is another value, and NaN over NaN is the value it held. Four rows a turn until one
+ * differs, because nearly every column a debug runtime asks about was written inside its rows only: a row costs
+ * under half of what one comparison a turn does.
+ */
+const firstRowChanged = (before: Float64Array, after: Float64Array, from: number, end: number): number => {
+  let i = from
+  for (; i + 4 <= end; i += 4) {
+    if (
+      !Object.is(before[i], after[i]) || !Object.is(before[i + 1], after[i + 1])
+      || !Object.is(before[i + 2], after[i + 2]) || !Object.is(before[i + 3], after[i + 3])
+    ) break
+  }
+  for (; i < end; i++) {
+    if (!Object.is(before[i], after[i])) return i
+  }
+  return -1
+}
+
+/**
  * Creates a new chunked ordered archetype world for `schema`.
  */
 export const makeWorld = <S extends Schema.Any>(
@@ -1583,18 +1603,13 @@ export const makeWorld = <S extends Schema.Any>(
         const before = chunk.before[c] as Float64Array
         const end = col.length
         const after = col as Float64Array
-        let written = 0
-        let first = -1
-        for (let i = rows; i < end; i++) {
-          const a = before[i]!
-          const b = after[i]!
-          // Another value, or the other zero: `-0` over `0` is an assignment too.
-          if (a !== b ? (a === a || b === b) : (b === 0 && !Object.is(a, b))) {
-            if (written === 0) first = i
-            written += 1
-          }
+        const first = firstRowChanged(before, after, rows, end)
+        if (first === -1) continue
+        let written = 1
+        for (let i = first + 1; i < end; i++) {
+          if (!Object.is(before[i], after[i])) written += 1
         }
-        if (written > 0) watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
+        watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
       } else {
         if (savedLengthTx[d] !== tx) continue
         const from = savedLengths[d]!
