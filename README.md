@@ -7,7 +7,7 @@
 
 # Ritmo
 
-**TypeScript game toolkit that guides your agent in making your game.**
+**The game framework that keeps your agent on track.**
 
 The fastest type-safe TypeScript ECS runtime. Made for AI games that are meant to
 ship, not just look cool.
