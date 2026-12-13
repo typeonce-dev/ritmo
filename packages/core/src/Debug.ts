@@ -852,6 +852,11 @@ export interface UnreadSchemaFailure {
  * - an index passed to an entity state column's methods, which throw for
  *   one outside the rows instead.
  *
+ * A debug frame pays for the check, a release frame does not: when a run
+ * commits, each number column it wrote through a batch has its rows from
+ * `count` to the end of the storage (at most 4,095 in a chunk) compared with
+ * the run's copy.
+ *
  * The fix is to loop `for (let i = 0; i < count; i++)` with the `count` of
  * the batch the column came from. The lint rule
  * `ritmo/no-row-index-past-count` finds the loops it can read in the source.
