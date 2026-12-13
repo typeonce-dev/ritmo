@@ -749,6 +749,51 @@ describe("a value is stored exactly", () => {
     }
   })
 
+  it("reads -0 assigned over 0 to a kept staged column through another query, in the same run", () => {
+    // Before `queries.x.read` reads a cell it writes what a staged column was assigned for it: one row, compared on
+    // its own. With `!==` there the read gave the older zero, though commit stored the new one.
+    const Hp = Descriptor.TransientComponent(0)("Zero/Hp")
+    const Dose = Descriptor.TransientComponent(0)("Zero/Dose")
+    const Zero = Schema.bind(Schema.fragment({ components: { Hp, Dose } }), Schema.defineRoot("Zero"))
+    const Dosed = Zero.Query({ selection: { hp: Zero.Query.write(Hp) }, filters: [Zero.Query.changed(Dose)] })
+    const All = Zero.Query({ selection: { hp: Zero.Query.read(Hp), dose: Zero.Query.write(Dose) } })
+    for (const debug of [false, true]) {
+      for (const [before, value] of [[0, -0], [-0, 0]] as const) {
+        const read: Array<unknown> = []
+        let armed = false
+        const Spawn = Zero.System("Zero/Spawn", { commands: Zero.System.commands(Zero.System.spawns(Hp, Dose)) }, ({ commands }) => {
+          for (let unit = 0; unit < 4; unit++) commands.spawn(Zero.Command.spawn([Hp, before], [Dose, 0]))
+        })
+        // Two of the four rows change, so the batch of `Dosed` is a copy.
+        const Stir = Zero.System("Zero/Stir", { queries: { all: All } }, ({ queries }) => {
+          if (!armed) return
+          for (const { dose } of queries.all.each()) {
+            dose[0] = dose[0]! + 1
+            dose[2] = dose[2]! + 1
+          }
+        })
+        const Apply = Zero.System("Zero/Apply", { queries: { dosed: Dosed, all: All } }, ({ queries }) => {
+          // Its first run sees all four rows as changed, since they were spawned: it only reads them off.
+          if (!armed) return
+          for (const { count, entities, hp } of queries.dosed.each()) {
+            expect(hp).toBeInstanceOf(Float64Array)
+            for (let row = 0; row < count; row++) {
+              hp[row] = value
+              const found = queries.all.get(entities[row]!)
+              if (found.ok) read.push(queries.all.read(found.value, "hp"))
+            }
+          }
+        })
+        const runtime = Zero.Runtime.make({ services: Zero.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+        expectOk("spawn", runtime.tick(Zero.Schedule(Spawn, Zero.Schedule.applyDeferred())))
+        expectOk("seen", runtime.tick(Zero.Schedule(Stir, Apply)))
+        armed = true
+        expectOk("write", runtime.tick(Zero.Schedule(Stir, Apply)))
+        expect(read.map((each) => Object.is(each, value))).toEqual([true, true])
+      }
+    }
+  })
+
   it("keeps a string in a component that held a number", () => {
     for (const debug of [false, true]) {
       for (const path of paths) {
