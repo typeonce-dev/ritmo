@@ -762,6 +762,9 @@ export type UncheckedEntityStateBatchWrite<States extends StateDefinitions, Tran
  * a query batch (`query.each()`). Index with `0 <= index < count`: like every
  * column, it has no `length`. Reading is by index or `get(index)`; a write
  * goes through `transition`, `update`, `set`, or `setRaw`, never `slot[i] =`.
+ * The four that write throw a defect for an index that is not a row of the
+ * batch, naming the component, the index, and the rows. A read outside the
+ * rows gives `undefined`, by index and through `get`.
  */
 export interface EntityStateBatchSlot<States extends StateDefinitions, Transitions> {
   readonly [index: number]: ReadonlyValue<StateValueOf<States, StateName<States>>>

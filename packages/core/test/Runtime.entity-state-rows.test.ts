@@ -1,11 +1,12 @@
 /**
  * An index outside the rows of an entity state batch column.
  *
- * `mode.get(i)`, `set`, `setRaw`, `transition` and `update` take the row as a
- * number, so `i <= count` compiles. It used to read `undefined`, grow the
- * column, add a property named `-1` to it, or throw a `TypeError` about
- * `_tag`. It is a defect that names the component, the index and the rows,
- * in a release runtime as in a debug one.
+ * `mode.set(i)`, `setRaw`, `transition` and `update` take the row as a
+ * number, so `i <= count` compiles. It used to grow the column, add a
+ * property named `-1` to it, or throw a `TypeError` about `_tag`. It is a
+ * defect that names the component, the index and the rows, in a release
+ * runtime as in a debug one. `mode.get(i)` writes nothing and is not tested:
+ * outside the rows it gives `undefined`, as `mode[i]` does.
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
@@ -96,8 +97,20 @@ for (const debug of [false, true]) {
         return { runtime, schedule, counts }
       }
 
+      it(`get on a ${staged ? "staged" : "direct"} batch gives undefined outside the rows, and changes nothing`, () => {
+        const read: Array<unknown> = []
+        const { runtime, schedule, counts } = arm((mode, count) => {
+          for (const index of outside(count)) read.push(mode.get(index))
+        })
+        const before = worldOf(runtime.snapshot())
+        expect(runtime.tick(schedule).ok).toBe(true)
+        expect(counts).toEqual([rows])
+        expect(read).toEqual(outside(rows).map(() => undefined))
+        expect(worldOf(runtime.snapshot()).entities.map((entity) => entity.components["Rows/Mode"])).toEqual(before.entities.map((entity) => entity.components["Rows/Mode"]))
+      })
+
       for (const [name, call] of methods) {
-        it(`${name} on a ${staged ? "staged" : "direct"} batch throws a defect that names the component, the index and the rows`, () => {
+        if (name !== "get") it(`${name} on a ${staged ? "staged" : "direct"} batch throws a defect that names the component, the index and the rows`, () => {
           for (const index of outside(rows)) {
             const { runtime, schedule, counts } = arm((mode) => { call(mode, index) })
             const before = worldOf(runtime.snapshot())
@@ -168,7 +181,7 @@ for (const debug of [false, true]) {
           counts.push(count)
           for (let i = 0; i < count; i++) mode.get(i)
           try {
-            mode.get(count)
+            mode.set(count, { _tag: "Idle" })
           } catch (error) {
             thrown.push(String((error as Error).message).split(": ")[0]!)
           }

@@ -193,7 +193,9 @@ class EntityStateColumn extends Array<unknown> {
   get(index: number): unknown {
     const m = this._es
     if (m.world.invocation.serial !== m.serial && !m.world.isRunActive(m.serial)) staleRun(m.plan.component)
-    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
+    // No test of the index here, unlike the methods that write: a second cold call in this method made a loop of
+    // `get` up to three times slower on Node 24, and a read outside the rows changes nothing (it gives `undefined`,
+    // as `column[index]` does).
     return this[index]
   }
 

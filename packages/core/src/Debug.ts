@@ -845,12 +845,14 @@ export interface UnreadSchemaFailure {
  * - a row assigned the value it already held;
  * - a row of an array column that an earlier write past `count` left the
  *   array long enough to hold;
- * - a write through a column kept from an earlier run, in a run that does
- *   not take that column from its query again (`ritmo/no-kept-query-values`
- *   finds a kept column in the source);
+ * - a write through a column kept from an earlier run, unless the run took
+ *   that column from its query again before the write
+ *   (`ritmo/no-kept-query-values` finds a kept column in the source);
  * - a negative or fractional index;
- * - an index passed to an entity state column's methods, which throw for
- *   one outside the rows instead.
+ * - an index passed to an entity state column's `set`, `setRaw`,
+ *   `transition`, or `update`, which throw for one outside the rows instead;
+ * - an assignment by index into an entity state column, which its type
+ *   refuses, in a run where none of those four wrote the column first.
  *
  * A debug frame pays for the check, a release frame does not: when a run
  * commits, each number column it wrote through a batch has its rows from
