@@ -10,7 +10,7 @@
  * the rows say which.
  */
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
@@ -51,10 +51,10 @@ const Units = Game.Query({
     odd: Game.Query.write(Odd)
   }
 })
-const all = Game.System.spawns(Any, Low, Speed, Gear, Charm, Odd)
+const all = Command.spawns(Any, Low, Speed, Gear, Charm, Odd)
 const valid = () => Game.Command.spawn([Any, 0.25], [Low, 0.25], [Speed, 0.25], [Gear, { armor: 5, name: "a" }], [Charm, { luck: 0.25, name: "a" }], [Odd, 0.25])
 
-const Spawn = Game.System("NonNumberTools/Spawn", { commands: Game.System.commands(all) }, ({ commands }) => { commands.spawn(valid()) })
+const Spawn = Game.System("NonNumberTools/Spawn", { commands: Command.allow(all) }, ({ commands }) => { commands.spawn(valid()) })
 const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 
 const targets = ["any", "low", "speed", "gear.armor", "charm.luck", "odd"] as const
@@ -91,7 +91,7 @@ const play = (target: Target, way: Way, value: unknown) => {
   const given = value as never
   const Break = Game.System("NonNumberTools/Break", {
     queries: { units: Units },
-    commands: Game.System.commands(all, Game.System.inserts(Any, Low, Speed, Gear, Charm, Odd))
+    commands: Command.allow(all, Command.inserts(Any, Low, Speed, Gear, Charm, Odd))
   }, ({ queries, commands }) => {
     if (!armed) return
     armed = false

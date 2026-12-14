@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -74,12 +74,12 @@ const setup = () => {
   let queued: (edit: Edit) => void = () => {}
   const editor = Game.System("Hierarchy/Edit", {
     queries: { bodies: Game.Query({ selection: { body: Game.Query.read(Body) } }) },
-    commands: Game.System.commands(
-      Game.System.spawns(Position, Body, Heavy),
-      Game.System.inserts(Body),
-      Game.System.removes(Body),
-      Game.System.despawns(Body),
-      Game.System.relates(Attached)
+    commands: Command.allow(
+      Command.spawns(Position, Body, Heavy),
+      Command.inserts(Body),
+      Command.removes(Body),
+      Command.despawns(Body),
+      Command.relates(Attached)
     )
   }, ({ queries, commands }) => {
     queued({

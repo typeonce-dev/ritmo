@@ -9,7 +9,7 @@ tester.run("prefix-descriptor-and-system-names", rule, {
     "const Player = Descriptor.Tag(\"Shooter/Player\")",
     "const ChildOf = Descriptor.Hierarchy(\"Town/ChildOf\", \"Town/Children\")",
     "const Move = Game.System(\"Shooter/Move\", {}, () => {})",
-    "const Phase = Game.StateMachine(\"Town/Phase\", [\"Menu\", \"Playing\"] as const)",
+    "const Phase = Machine.make(Game, \"Town/Phase\", { Menu: {}, Playing: {} })",
     "const Time = Clock.resource(\"Town/Time\", step)",
     "const render = RenderSync.system(Game, { name: \"Town/Render\", registry })",
     // Names built at runtime are not checked.
@@ -24,8 +24,8 @@ tester.run("prefix-descriptor-and-system-names", rule, {
       errors: [{ messageId: "unprefixed", data: { name: "ChildOf" } }, { messageId: "unprefixed", data: { name: "Children" } }]
     },
     { code: "const Move = Game.System(\"Move\", {}, () => {})", errors: [{ messageId: "unprefixed", data: { name: "Move" } }] },
-    { code: "const Phase = Sim.StateMachine(\"Phase\", states)", errors: [{ messageId: "unprefixed", data: { name: "Phase" } }] },
-    { code: "const Round = Game.EntityScope(\"Round\")", errors: [{ messageId: "unprefixed", data: { name: "Round" } }] },
+    { code: "const Phase = Machine.make(Sim, \"Phase\", states)", errors: [{ messageId: "unprefixed", data: { name: "Phase" } }] },
+    { code: "const Round = EntityScope.make(Game, \"Round\")", errors: [{ messageId: "unprefixed", data: { name: "Round" } }] },
     { code: "const Time = Clock.resource(\"Time\", step)", errors: [{ messageId: "unprefixed", data: { name: "Time" } }] },
     { code: "const tick = Clock.system(Game, { name: \"AdvanceTime\", resource: Time })", errors: [{ messageId: "unprefixed", data: { name: "AdvanceTime" } }] },
     { code: "const bad = Game.System(\"/Move\", {}, () => {})", errors: [{ messageId: "unprefixed", data: { name: "/Move" } }] }

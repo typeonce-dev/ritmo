@@ -2,7 +2,7 @@ import { Console } from "node:console"
 import { Writable } from "node:stream"
 import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
@@ -20,7 +20,7 @@ const Held = Descriptor.TransientResource<unknown>()("Unread/Held")
 const Rejected = Descriptor.Event<unknown>()("Unread/Rejected")
 const Root = Schema.defineRoot("Unread")
 const Game = Schema.bind(Schema.fragment({ components: { Door, Score, Body }, resources: { Best, Held }, events: { Rejected } }), Root)
-const Flow = Game.StateMachine("Unread/Flow", { Playing: {}, Menu: {} })
+const Flow = Machine.make(Game, "Unread/Flow", { Playing: {}, Menu: {} })
 
 const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Game.Query.write(Score), body: Game.Query.write(Body) } })
 /** A staged batch: a `changed` filter hands out copies written back at the end of the run. */
@@ -36,7 +36,7 @@ const Read = Game.Inspector("Unread/Read", {
   best: resources.best.get()
 }))
 
-const Seed = Game.System("Unread/Seed", { commands: Game.System.commands(Game.System.spawns(Door, Score, Body)) }, ({ commands }) => {
+const Seed = Game.System("Unread/Seed", { commands: Command.allow(Command.spawns(Door, Score, Body)) }, ({ commands }) => {
   for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Door, { _tag: "open" }], [Score, i], [Body, { hp: 1 }]))
 })
 const Idle = Game.System("Unread/Idle", {}, () => {})
@@ -234,7 +234,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       runtime.tick(Game.Schedule(Fine))
       runtime.tick(idle)
       expect(unreadLints(runtime)).toEqual([])
-      expect(runtime.inspect(Read)).toEqual({ rows: new Array(3).fill({ door: "closed", score: 8 }), best: 4 })
+      expect(Inspector.run(runtime, Read)).toEqual({ rows: new Array(3).fill({ door: "closed", score: 8 }), best: 4 })
     })
   })
 
@@ -259,7 +259,7 @@ describe("a rejected raw write whose Result nobody read", () => {
         expect.stringMatching(/^Unread\/Raw passed setRaw or updateRaw a value that the schema of Unread\/Best rejects \(2 times\), so Unread\/Best was not written, and nothing has read the failed Result; the first issue of one of them: Too small/)
       ])
       // Nothing was written.
-      expect(runtime.inspect(Read)).toEqual({ rows: [0, 1, 2].map((score) => ({ door: "open", score })), best: 0 })
+      expect(Inspector.run(runtime, Read)).toEqual({ rows: [0, 1, 2].map((score) => ({ door: "open", score })), best: 0 })
       const lint = runtime.debug.describe().lints.find((found) => found.code === "schema-failure-unread")!
       expect(lint.fix).toBe(
         "read ok of the Result that setRaw or updateRaw returns in Unread/Raw, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: \"error\" in written does not. A Result the system reads in its next run is kept in its local state"
@@ -847,9 +847,9 @@ describe("a rejected raw write whose Result nobody read", () => {
       const ToMenu = Game.System("Unread/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
         nextMachines.flow.set({ _tag: "Menu" })
       })
-      const transitions = Game.Schedule.transitions(
-        Game.Schedule.onExit(Flow, "Playing", [Leaving]),
-        Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
+      const transitions = Machine.transitions(
+        Machine.onExit(Game, Flow, "Playing", [Leaving]),
+        Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Busy])
       )
       expect(runtime.tick(Game.Schedule(Before, ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
       runtime.tick(idle)
@@ -863,7 +863,7 @@ describe("a rejected raw write whose Result nobody read", () => {
       const ToMenu = Game.System("Unread/ToMenuFine", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
         nextMachines.flow.set({ _tag: "Menu" })
       })
-      const transitions = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", [Leaving]))
+      const transitions = Machine.transitions(Machine.onExit(Game, Flow, "Playing", [Leaving]))
       expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(true)
       runtime.tick(idle)
       expect(unreadLints(runtime).map((lint) => lint.subject)).toEqual(["Unread/LeavingFine"])
@@ -953,7 +953,7 @@ describe("a rejected raw write whose Result nobody read", () => {
         results.push(resources.best.setRaw(-1), resources.best.updateRaw(() => 0.5), resources.best.setRaw(2))
       })
       expect(runtime.tick(Game.Schedule(Collect)).ok).toBe(true)
-      return { results, world: runtime.inspect(Read) }
+      return { results, world: Inspector.run(runtime, Read) }
     }
 
     it("a watched failure equals the release failure for toEqual, toStrictEqual, JSON, a spread, structuredClone, and its keys", () => {
@@ -1044,7 +1044,7 @@ describe("a rejected raw write of a schema that validates asynchronously", () =>
   const AsyncRoot = Schema.defineRoot("Async")
   const Later = Schema.bind(Schema.fragment({ components: { Slow, Gate }, resources: { SlowBest } }), AsyncRoot)
   const Gates = Later.Query({ selection: { slow: Later.Query.write(Slow), gate: Later.Query.write(Gate) } })
-  const Seed = Later.System("Async/Seed", { commands: Later.System.commands(Later.System.spawns(Slow, Gate)) }, ({ commands }) => {
+  const Seed = Later.System("Async/Seed", { commands: Command.allow(Command.spawns(Slow, Gate)) }, ({ commands }) => {
     for (let i = 0; i < 2; i++) commands.spawn(Later.Command.spawn([Slow, i], [Gate, { _tag: "open" }]))
   })
   const run = (debug: boolean) => {

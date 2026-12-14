@@ -33,15 +33,18 @@
  *   outer run lifetimes cleanly.
  */
 import type { Descriptor } from "../Descriptor.ts"
-import * as Entity from "./modules/Entity.ts"
+import type * as Entity from "./modules/Entity.ts"
 import { makeEntityId } from "./entity.ts"
-import * as Relation from "./modules/Relation.ts"
-import * as RelationErrors from "./relations.ts"
-import * as Result from "../Result.ts"
+import type * as Relation from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
 import type { WatchFailure } from "./cells.ts"
+import { relationAttachSymbol } from "./featureSymbols.ts"
 import type { WorldCheckpointController } from "./worldCheckpoints.ts"
 import type { WorldDebugConfig, WorldDebugController } from "./debugWorld.ts"
+import type { WorldLifecycle } from "./worldLifecycle.ts"
+import type { WorldPhase } from "./worldPhase.ts"
+import type { RelationAttachFn, WorldRelations } from "./worldRelations.ts"
+import type { WorldScopes } from "./worldScopes.ts"
 import { isProvenNumeric, isTag, structFieldNumericOf, structFieldsOf } from "./schema.ts"
 
 /** Marks a component slot that an entity does not hold. */
@@ -234,7 +237,7 @@ export interface Grave {
   end: number
 }
 
-const makeLog = (): TickLog => ({
+export const makeLog = (): TickLog => ({
   ids: [],
   head: 0,
   runTicks: [],
@@ -259,7 +262,7 @@ export const appendLog = (log: TickLog, id: number, tick: number): void => {
   }
 }
 
-const appendLogBatch = (log: TickLog, ids: ReadonlyArray<number>, count: number, tick: number): void => {
+export const appendLogBatch = (log: TickLog, ids: ReadonlyArray<number>, count: number, tick: number): void => {
   if (count === 0) return
   const out = log.ids
   let base = out.length
@@ -366,7 +369,7 @@ export interface LifecycleCursor {
   readonly lastRun: number
 }
 
-const trimHeldLog = (
+export const trimHeldLog = (
   log: TickLog,
   windowBoundary: number,
   readers: ReadonlySet<LifecycleCursor> | undefined,
@@ -441,7 +444,6 @@ export interface WorldRewind {
 }
 
 const emptyArray: ReadonlyArray<never> = []
-const noSources: ReadonlyArray<number> = /*#__PURE__*/ Object.freeze([])
 
 export const addTo = (map: Map<number, Set<number>>, ordinal: number, id: number): void => {
   let set = map.get(ordinal)
@@ -596,29 +598,15 @@ export class WorldState {
   readonly spareF64ByCap: Array<Array<Float64Array>> = [[], [], [], [], [], [], [], [], []]
   readonly spareArrCols: Array<Array<unknown>> = []
 
-  // === CHANGE & LIFECYCLE LOGS ===
+  // === CHANGE LOGS ===
   readonly changedLogs: Array<TickLog | undefined> = []
   readonly changedLogFrom: Array<number | undefined> = []
   anyChangedLog = false
   anyChangedArray = false
-  anyRemovedLog = false
-  readonly removedLogs: Array<TickLog | undefined> = []
-  readonly despawnedLog: TickLog = makeLog()
-  readonly removedReaders: Array<Set<LifecycleCursor> | undefined> = []
-  readonly despawnedReaders = new Set<LifecycleCursor>()
   replacedAt = 0
   recording = true
   retainedAfter = 0
   frameStart = 0
-
-  // === RELATIONS & SCOPES ===
-  readonly relationTargets = new Map<symbol, Map<number, number>>()
-  readonly relatedSources = new Map<symbol, Map<number, Array<number>>>()
-  readonly relationVersions = new Map<symbol, number>()
-  readonly relationDefinitions: ReadonlyArray<Relation.Relation.Any>
-  activeRelations = 0
-  readonly scopeByEntity = new Map<number, symbol>()
-  readonly scopeMembers = new Map<symbol, Set<number>>()
 
   // === RUN STACK, SPARSE LOG, STAGED WRITES, SCRATCH ===
   nextRunSerial = 1
@@ -636,14 +624,8 @@ export class WorldState {
   readonly scratchTouchedArchs: Array<Archetype> = []
   readonly singleDeadRow: Array<number> = [0]
 
-  // === EXIT PHASES ===
-  phase = 0
+  // === RESERVATION ===
   inPhase = false
-  readonly phaseChunks: Array<Chunk> = []
-  readonly phaseColSnapshots: Array<Array<Float64Array | Array<unknown>>> = []
-  readonly phaseReprSnapshots: Array<Uint8Array> = []
-  readonly phaseChangedSnapshots: Array<Array<Float64Array | undefined>> = []
-  phaseReservationStart = 1
   reservationStart = 1
 
   // === OPTIONAL HOOKS (all initialized to undefined in constructor) ===
@@ -652,7 +634,10 @@ export class WorldState {
   freezeValue: ((value: unknown) => void) | undefined = undefined
   failedWrite: WatchFailure | undefined = undefined
   hooks: WorldHooks | undefined = undefined
-  droppedEdge: ((sourceId: number, relation: Relation.Relation.Any, targetId: number) => void) | undefined = undefined
+  relations: WorldRelations | undefined = undefined
+  scopes: WorldScopes | undefined = undefined
+  lifecycle: WorldLifecycle | undefined = undefined
+  phaseCtrl: WorldPhase | undefined = undefined
   hookDepth = 0
   exhausted: object | undefined = undefined
 
@@ -666,7 +651,11 @@ export class WorldState {
     this.freezesValues = debugConfig?.freezesValues === true
     if (this.freezesValues) this.slowCommitMask |= SLOW_FREEZE
     this.failedWrite = failedWrite
-    this.relationDefinitions = Object.values(schema.relations) as ReadonlyArray<Relation.Relation.Any>
+    const relDefs = Object.values(schema.relations) as ReadonlyArray<Relation.Relation.Any>
+    if (relDefs.length > 0) {
+      const attach = (relDefs[0] as unknown as Record<symbol, RelationAttachFn | undefined>)[relationAttachSymbol]
+      if (attach !== undefined) this.relations = attach(this, relDefs)
+    }
     for (const descriptor of Object.values(schema.components) as ReadonlyArray<ComponentDescriptor>) {
       ordinalOf(this, descriptor)
     }
@@ -1197,16 +1186,13 @@ export const widenChunkIds = (w: WorldState, chunk: Chunk): void => {
   chunk.wideIds = true
 }
 
-export const logFor = (w: WorldState, logs: Array<TickLog | undefined>, ordinal: number, isRemoved: boolean): TickLog => {
+export const logFor = (w: WorldState, logs: Array<TickLog | undefined>, ordinal: number): TickLog => {
   let log = logs[ordinal]
   if (log === undefined) {
     log = makeLog()
     logs[ordinal] = log
-    if (isRemoved) w.anyRemovedLog = true
-    else {
-      w.anyChangedLog = true
-      w.slowCommitMask |= SLOW_CHANGED_LOG
-    }
+    w.anyChangedLog = true
+    w.slowCommitMask |= SLOW_CHANGED_LOG
   }
   return log
 }
@@ -1278,11 +1264,7 @@ export const stampChangedRow = (w: WorldState, chunk: Chunk, localComp: number, 
   const ch = ensureChangedArray(w, chunk, localComp)
   if (ch[row] === w.tick) return
   ch[row] = w.tick
-  if (logged) appendLog(logFor(w, w.changedLogs, ord, false), chunk.ids[row]!, w.tick)
-}
-
-export const bumpRelation = (w: WorldState, key: symbol): void => {
-  w.relationVersions.set(key, (w.relationVersions.get(key) ?? 0) + 1)
+  if (logged) appendLog(logFor(w, w.changedLogs, ord), chunk.ids[row]!, w.tick)
 }
 
 export const beginRun = (w: WorldState): number => {
@@ -1483,75 +1465,6 @@ export const writeChunkValueInTx = (w: WorldState, chunk: Chunk, row: number, or
   }
 }
 
-export const savePhaseChunkFromTx = (w: WorldState, chunk: Chunk): void => {
-  if (chunk.phaseIn === w.phase) return
-  chunk.phaseIn = w.phase
-  const arch = chunk.arch
-  const colCount = arch.colCount
-  const len = chunk.len
-  const cap = chunk.cap
-  const tx = w.transaction
-  const colsSnap = new Array<Float64Array | Array<unknown>>(colCount)
-  for (let c = 0; c < colCount; c++) {
-    const src = chunk.colSavedIn[c] === tx && chunk.before[c] !== undefined ? chunk.before[c]! : chunk.cols[c]!
-    colsSnap[c] = copyColumn(src, arch.colRepr[c]!, len, cap)
-  }
-  if (w.sparseCount > 0) {
-    for (let i = w.sparseCount - 1; i >= 0; i--) {
-      if (w.sparseChunks[i] === chunk) {
-        const c = w.sparseCols[i]!
-        if (chunk.colSavedIn[c] !== tx) {
-          ;(colsSnap[c] as Array<unknown>)[w.sparseRows[i]!] = w.sparseOlds[i]
-        }
-      }
-    }
-  }
-  const chSnap = new Array<Float64Array | undefined>(arch.ordinals.length)
-  for (let k = 0; k < arch.ordinals.length; k++) {
-    const ch = chunk.changed[k]
-    chSnap[k] = ch === undefined ? undefined : ch.slice()
-  }
-  w.phaseChunks.push(chunk)
-  w.phaseColSnapshots.push(colsSnap)
-  w.phaseReprSnapshots.push(arch.colRepr.slice())
-  w.phaseChangedSnapshots.push(chSnap)
-}
-
-export const beginPhase = (w: WorldState): void => {
-  w.phaseReservationStart = w.nextEntity
-  w.phase += 1
-  w.inPhase = true
-  w.slowCommitMask |= SLOW_PHASE
-}
-
-export const clearPhase = (w: WorldState): void => {
-  w.inPhase = false
-  w.slowCommitMask &= ~SLOW_PHASE
-  w.phaseChunks.length = 0
-  w.phaseColSnapshots.length = 0
-  w.phaseReprSnapshots.length = 0
-  w.phaseChangedSnapshots.length = 0
-}
-
-export const rollbackPhase = (w: WorldState): void => {
-  w.nextEntity = w.phaseReservationStart
-  for (let i = 0; i < w.phaseChunks.length; i++) {
-    const chunk = w.phaseChunks[i]!
-    const colsSnap = w.phaseColSnapshots[i]!
-    const chSnap = w.phaseChangedSnapshots[i]!
-    for (let c = 0; c < colsSnap.length; c++) {
-      chunk.cols[c] = copyColumn(colsSnap[c]!, chunk.arch.colRepr[c]!, chunk.len, chunk.cap, chunk.cols[c])
-    }
-    for (let k = 0; k < chSnap.length; k++) {
-      const saved = chSnap[k]
-      if (saved === undefined) chunk.changed[k] = undefined
-      else ensureChangedArray(w, chunk, k).set(saved)
-    }
-  }
-  clearPhase(w)
-  w.timeline += 1
-}
-
 export const allocateEntity = (w: WorldState): Entity.EntityId<any> => {
   if (w.nextEntity >= Number.MAX_SAFE_INTEGER) {
     throw (w.exhausted ??= Object.freeze({ _tag: "EntityIdExhausted" }))
@@ -1594,7 +1507,7 @@ export const commitTransaction = (w: WorldState): void => {
         const localComp = arch.colLocalComp[c]!
         const col = chunk.cols[c]!
         const before = chunk.before[c]!
-        if (trackingPhase && chunk.phaseIn !== w.phase) savePhaseChunkFromTx(w, chunk)
+        if (trackingPhase) w.phaseCtrl!.saveChunkFromTx(chunk)
         if (hasMark) w.cp!.keepChunkColumnValue(chunk, c, true)
         const len = chunk.len
         if (w.freezesValues && repr === REPR_OBJ) {
@@ -1606,7 +1519,7 @@ export const commitTransaction = (w: WorldState): void => {
         const logged = w.changedLogFrom[ord] !== undefined
         if (logged || trackingPhase || chunk.changed[localComp] !== undefined) {
           const changed = ensureChangedArray(w, chunk, localComp)
-          const log = logged ? logFor(w, w.changedLogs, ord, false) : undefined
+          const log = logged ? logFor(w, w.changedLogs, ord) : undefined
           const ids = chunk.ids
           if (repr === REPR_F64) {
             const a = before as Float64Array
@@ -1674,7 +1587,7 @@ export const commitTransaction = (w: WorldState): void => {
         }
         if (dup) continue
       }
-      if (trackingPhase && chunk.phaseIn !== w.phase) savePhaseChunkFromTx(w, chunk)
+      if (trackingPhase) w.phaseCtrl!.saveChunkFromTx(chunk)
       if (hasMark) w.cp!.keepChunkColumnValue(chunk, c, true)
       const before = w.sparseOlds[i]
       const after = chunk.cols[c]![row]
@@ -2209,7 +2122,7 @@ export const spawnSorted = (w: WorldState, id: number): void => {
     writeInitComponent(w, chunk, row, ord, val)
     setAddedTick(w, chunk, i, row, w.tick)
     if (w.changedLogFrom[ord] !== undefined) {
-      appendLog(logFor(w, w.changedLogs, ord, false), id, w.tick)
+      appendLog(logFor(w, w.changedLogs, ord), id, w.tick)
     }
     w.memberCounts[ord] = w.memberCounts[ord]! + 1
     w.componentVersions[ord] = w.componentVersions[ord]! + 1
@@ -2517,7 +2430,7 @@ export const spawnBatch = (
         const chg = ch.changed[k]
         if (chg !== undefined) chg.fill(now, baseRow, endRow)
         if (anyLogged && w.changedLogFrom[ord] !== undefined) {
-          const log = logFor(w, w.changedLogs, ord, false)
+          const log = logFor(w, w.changedLogs, ord)
           for (let b = 0; b < batchLen; b++) appendLog(log, ids[pos + b]!, now)
         }
       }
@@ -2594,7 +2507,7 @@ export const insertComponents = (w: WorldState, id: number, entries: ReadonlyArr
     if (!wasHeld && !newlyAdded.has(ord)) {
       newlyAdded.add(ord)
       setAddedTick(w, dstChunk, local, dstRow, w.tick)
-      if (w.changedLogFrom[ord] !== undefined) appendLog(logFor(w, w.changedLogs, ord, false), id, w.tick)
+      if (w.changedLogFrom[ord] !== undefined) appendLog(logFor(w, w.changedLogs, ord), id, w.tick)
       w.memberCounts[ord] = w.memberCounts[ord]! + 1
       w.componentVersions[ord] = w.componentVersions[ord]! + 1
       if (w.hooks !== undefined && w.hookDepth === 0) w.hooks.inserted(id, ord, val)
@@ -2630,152 +2543,18 @@ export const removeComponents = (w: WorldState, id: number, toRemove: ReadonlyAr
   copySharedRow(w, srcChunk, srcRow, dstChunk, dstRow)
   removeRowFromChunk(w, srcChunk, srcRow)
 
+  const lc = w.recording ? w.lifecycle : undefined
   for (let i = 0; i < actuallyRemoved.length; i++) {
     const ord = actuallyRemoved[i]!
     w.memberCounts[ord] = w.memberCounts[ord]! - 1
     w.componentVersions[ord] = w.componentVersions[ord]! + 1
-    if (w.recording) appendLog(logFor(w, w.removedLogs, ord, true), id, w.tick)
+    if (lc !== undefined) lc.recordRemoved(ord, id, w.tick)
     if (w.hooks !== undefined && w.hookDepth === 0) w.hooks.removed(id, ord)
   }
 }
 
 export const removeComponent = (w: WorldState, id: number, descriptor: ComponentDescriptor): void => {
   removeComponents(w, id, [descriptor])
-}
-
-export const clearEntityScope = (w: WorldState, id: number): void => {
-  if (w.scopeByEntity.size === 0) return
-  const scopeKey = w.scopeByEntity.get(id)
-  if (scopeKey === undefined) return
-  if (w.newestMark !== undefined) w.cp!.keepScope(id, scopeKey)
-  w.scopeByEntity.delete(id)
-  const members = w.scopeMembers.get(scopeKey)
-  members?.delete(id)
-  if (members?.size === 0) w.scopeMembers.delete(scopeKey)
-}
-
-export const assignEntityScope = (w: WorldState, id: number, scopeKey: symbol): void => {
-  if (!isLive(w, id)) return
-  clearEntityScope(w, id)
-  if (w.newestMark !== undefined) w.cp!.keepScope(id, scopeKey)
-  let members = w.scopeMembers.get(scopeKey)
-  if (members === undefined) {
-    members = new Set()
-    w.scopeMembers.set(scopeKey, members)
-  }
-  members.add(id)
-  w.scopeByEntity.set(id, scopeKey)
-}
-
-export const destroyEntityScope = (w: WorldState, scopeKey: symbol): void => {
-  const members = w.scopeMembers.get(scopeKey)
-  if (members === undefined) return
-  for (const id of [...members]) destroyEntity(w, id)
-}
-
-export const relatedSourceIds = (w: WorldState, relation: Relation.Relation.Any, targetId: number): ReadonlyArray<number> =>
-  w.relatedSources.get(relation.key)?.get(targetId) ?? noSources
-
-export const relatedSourcesMap = (w: WorldState, relation: Relation.Relation.Any): ReadonlyMap<number, ReadonlyArray<number>> | undefined =>
-  w.relatedSources.get(relation.key)
-
-export const relationTarget = (w: WorldState, relation: Relation.Relation.Any, sourceId: number): number | undefined =>
-  w.relationTargets.get(relation.key)?.get(sourceId)
-
-export const addRelatedSource = (w: WorldState, relation: Relation.Relation.Any, targetId: number, sourceId: number): void => {
-  if (w.newestMark !== undefined) w.cp!.keepSources(relation.key, targetId)
-  let store = w.relatedSources.get(relation.key)
-  if (store === undefined) w.relatedSources.set(relation.key, store = new Map())
-  const entries = store.get(targetId)
-  if (entries === undefined) store.set(targetId, [sourceId])
-  else entries.push(sourceId)
-}
-
-export const removeRelatedSource = (w: WorldState, relation: Relation.Relation.Any, targetId: number, sourceId: number): void => {
-  if (w.newestMark !== undefined) w.cp!.keepSources(relation.key, targetId)
-  const store = w.relatedSources.get(relation.key)
-  const entries = store?.get(targetId)
-  if (store === undefined || entries === undefined) return
-  const next = entries.filter((entry) => entry !== sourceId)
-  if (next.length === 0) store.delete(targetId)
-  else store.set(targetId, next)
-}
-
-export const unrelate = (w: WorldState, sourceId: number, relation: Relation.Relation.Any): void => {
-  const targets = w.relationTargets.get(relation.key)
-  const previousTarget = targets?.get(sourceId)
-  if (previousTarget === undefined) return
-  if (w.newestMark !== undefined) w.cp!.keepTarget(relation.key, sourceId)
-  targets!.delete(sourceId)
-  w.activeRelations -= 1
-  removeRelatedSource(w, relation, previousTarget, sourceId)
-  bumpRelation(w, relation.key)
-  if (w.hooks !== undefined && w.hookDepth === 0) w.hooks.unrelated(sourceId, relation)
-}
-
-export const wouldCreateHierarchyCycle = (w: WorldState, relation: Relation.Relation.Any, sourceId: number, targetId: number): boolean => {
-  let current: number | undefined = targetId
-  while (current !== undefined) {
-    if (current === sourceId) return true
-    current = relationTarget(w, relation, current)
-  }
-  return false
-}
-
-export const tryRelate = (
-  w: WorldState, sourceId: number,
-  relation: Relation.Relation.Any,
-  targetId: number
-): Result.Result<void, Relation.Relation.MutationError> => {
-  if (!isLive(w, sourceId)) return Result.failure(RelationErrors.missingEntityError(sourceId))
-  if (!isLive(w, targetId)) return Result.failure(RelationErrors.missingTargetEntityError(sourceId, targetId, relation.name))
-  if (!relation.allowSelf && sourceId === targetId) {
-    return Result.failure(RelationErrors.selfRelationNotAllowedError(sourceId, relation.name))
-  }
-  if (relation.relationKind === "hierarchy" && wouldCreateHierarchyCycle(w, relation, sourceId, targetId)) {
-    return Result.failure(RelationErrors.hierarchyCycleError(sourceId, targetId, relation.name))
-  }
-  let targets = w.relationTargets.get(relation.key)
-  if (targets === undefined) w.relationTargets.set(relation.key, targets = new Map())
-  const previousTarget = targets.get(sourceId)
-  if (previousTarget !== undefined && previousTarget !== targetId) {
-    removeRelatedSource(w, relation, previousTarget, sourceId)
-  }
-  if (w.newestMark !== undefined) w.cp!.keepTarget(relation.key, sourceId)
-  if (previousTarget === undefined) w.activeRelations += 1
-  targets.set(sourceId, targetId)
-  if (previousTarget !== targetId) addRelatedSource(w, relation, targetId, sourceId)
-  bumpRelation(w, relation.key)
-  if (w.hooks !== undefined) w.hooks.related(sourceId, relation, targetId)
-  return Result.success(undefined)
-}
-
-export const reorderChildren = (
-  w: WorldState, parentId: number,
-  relation: Relation.Relation.Any,
-  childIds: ReadonlyArray<number>
-): Result.Result<void, Relation.Relation.MutationError> => {
-  if (!isLive(w, parentId)) return Result.failure(RelationErrors.missingEntityError(parentId))
-  const currentChildren = relatedSourceIds(w, relation, parentId)
-  const seenChildren = new Set<number>()
-  for (const childId of childIds) {
-    if (!isLive(w, childId)) return Result.failure(RelationErrors.missingChildEntityError(parentId, childId, relation.name))
-    if (seenChildren.has(childId)) return Result.failure(RelationErrors.duplicateChildError(parentId, childId, relation.name))
-    seenChildren.add(childId)
-    if (relationTarget(w, relation, childId) !== parentId) {
-      return Result.failure(RelationErrors.childNotRelatedToParentError(parentId, childId, relation.name))
-    }
-  }
-  if (currentChildren.length !== childIds.length) return Result.failure(RelationErrors.childSetMismatchError(parentId, relation.name))
-  for (const childId of currentChildren) {
-    if (!seenChildren.has(childId)) return Result.failure(RelationErrors.childSetMismatchError(parentId, relation.name))
-  }
-  if (childIds.length > 0) {
-    if (w.newestMark !== undefined) w.cp!.keepSources(relation.key, parentId)
-    w.relatedSources.get(relation.key)!.set(parentId, [...childIds])
-    bumpRelation(w, relation.key)
-  }
-  return Result.success(undefined)
 }
 
 export const destroyEntity = (w: WorldState, id: number): void => {
@@ -2785,25 +2564,8 @@ export const destroyEntity = (w: WorldState, id: number): void => {
     w.hooks.despawned(id)
     w.hookDepth += 1
   }
-  if (w.activeRelations > 0) {
-    for (let i = 0; i < w.relationDefinitions.length; i++) {
-      const relation = w.relationDefinitions[i]!
-      const sources = relatedSourceIds(w, relation, id)
-      if (sources.length > 0) {
-        if (w.newestMark !== undefined) w.cp!.keepSources(relation.key, id)
-        w.relatedSources.get(relation.key)!.delete(id)
-      }
-      if (relation.linkedDespawn) {
-        for (let s = 0; s < sources.length; s++) destroyEntity(w, sources[s]!)
-      } else {
-        for (let s = 0; s < sources.length; s++) {
-          const sourceId = sources[s]!
-          unrelate(w, sourceId, relation)
-          if (w.droppedEdge !== undefined) w.droppedEdge(sourceId, relation, id)
-        }
-      }
-      unrelate(w, id, relation)
-    }
+  if (w.relations !== undefined && w.relations.active > 0) {
+    w.relations.cleanupEntity(id, destroyEntity)
   }
   // Re-lookup row in case linkedDespawn shifted this chunk!
   const curChunk = chunkOf(w, id)
@@ -2815,14 +2577,15 @@ export const destroyEntity = (w: WorldState, id: number): void => {
   const ords = curChunk.arch.ordinals
   removeRowFromChunk(w, curChunk, row)
   clearLoc(w, id)
+  const lc = w.recording ? w.lifecycle : undefined
   for (let k = 0; k < ords.length; k++) {
     const ord = ords[k]!
     w.memberCounts[ord] = w.memberCounts[ord]! - 1
     w.componentVersions[ord] = w.componentVersions[ord]! + 1
-    if (w.recording) appendLog(logFor(w, w.removedLogs, ord, true), id, w.tick)
+    if (lc !== undefined) lc.recordRemoved(ord, id, w.tick)
   }
-  if (w.scopeByEntity.size > 0) clearEntityScope(w, id)
-  if (w.recording) appendLog(w.despawnedLog, id, w.tick)
+  if (w.scopes !== undefined && w.scopes.size > 0) w.scopes.clearEntity(id)
+  if (lc !== undefined) lc.recordDespawned(id, w.tick)
   w.entitiesVersion += 1
   if (w.hooks !== undefined) w.hookDepth -= 1
 }
@@ -2930,13 +2693,14 @@ export const coalesceArchetypeChunks = (w: WorldState, arch: Archetype): void =>
 export const flushDestroyRun = (w: WorldState, chunk: Chunk, count: number, sorted: boolean, now: number, rec: boolean): void => {
   const arch = chunk.arch
   const ords = arch.ordinals
+  const lc = rec ? w.lifecycle : undefined
   for (let k = 0; k < ords.length; k++) {
     const ord = ords[k]!
     w.memberCounts[ord] = w.memberCounts[ord]! - count
     w.componentVersions[ord] = w.componentVersions[ord]! + count
-    if (rec) appendLogBatch(logFor(w, w.removedLogs, ord, true), w.scratchDeadIds, count, now)
+    if (lc !== undefined) lc.recordRemovedBatch(ord, w.scratchDeadIds, count, now)
   }
-  if (rec) appendLogBatch(w.despawnedLog, w.scratchDeadIds, count, now)
+  if (lc !== undefined) lc.recordDespawnedBatch(w.scratchDeadIds, count, now)
   w.entitiesVersion += count
   if (!sorted) {
     const copy = w.scratchDeadRows.slice(0, count).sort((a, b) => a - b)
@@ -2950,13 +2714,13 @@ export const flushDestroyRun = (w: WorldState, chunk: Chunk, count: number, sort
 }
 
 export const destroyBatch = (w: WorldState, ids: ReadonlyArray<number>, start: number, end: number): void => {
-  if (w.activeRelations > 0 || w.hooks !== undefined || end - start <= 1) {
+  if ((w.relations !== undefined && w.relations.active > 0) || w.hooks !== undefined || end - start <= 1) {
     for (let i = start; i < end; i++) destroyEntity(w, ids[i]!)
     return
   }
   const now = w.tick
   const rec = w.recording
-  const hasScopes = w.scopeByEntity.size > 0
+  const scopes = w.scopes !== undefined && w.scopes.size > 0 ? w.scopes : undefined
   w.scratchTouchedArchs.length = 0
 
   let curChunk: Chunk | undefined
@@ -3015,7 +2779,7 @@ export const destroyBatch = (w: WorldState, ids: ReadonlyArray<number>, start: n
         : getRow(w, id)
       clearLoc(w, id)
     }
-    if (hasScopes) clearEntityScope(w, id)
+    if (scopes !== undefined) scopes.clearEntity(id)
 
     if (ch === curChunk) {
       if (row < prevRow) runSorted = false
@@ -3167,9 +2931,9 @@ export const removeSingleBatch = (
       const len = dstChunk.len
       w.memberCounts[ord] = w.memberCounts[ord]! - len
       w.componentVersions[ord] = w.componentVersions[ord]! + len
-      if (w.recording) {
-        const log = logFor(w, w.removedLogs, ord, true)
-        for (let r = 0; r < len; r++) appendLog(log, dstChunk.ids[r]!, w.tick)
+      if (w.recording && w.lifecycle !== undefined) {
+        const lc = w.lifecycle
+        for (let r = 0; r < len; r++) lc.recordRemoved(ord, dstChunk.ids[r]!, w.tick)
       }
       i += len
       continue
@@ -3219,7 +2983,7 @@ export const insertSingleBatch = (
         writeInitComponent(w, dstChunk, r, ord, vals[i + r])
       }
       if (w.changedLogFrom[ord] !== undefined) {
-        const log = logFor(w, w.changedLogs, ord, false)
+        const log = logFor(w, w.changedLogs, ord)
         for (let r = 0; r < len; r++) appendLog(log, dstChunk.ids[r]!, w.tick)
       }
       w.memberCounts[ord] = w.memberCounts[ord]! + len
@@ -3247,15 +3011,7 @@ export const advanceFrame = (w: WorldState): number => {
         if (log !== undefined) trimLog(log, w.frameStart)
       }
     }
-    if (w.anyRemovedLog) {
-      for (let ordinal = 0; ordinal < w.removedLogs.length; ordinal++) {
-        const log = w.removedLogs[ordinal]
-        if (log !== undefined) trimHeldLog(log, w.frameStart, w.removedReaders[ordinal], w.lifecycleCapacity)
-      }
-    }
-    if (w.despawnedLog.base !== w.despawnedLog.tailPos) {
-      trimHeldLog(w.despawnedLog, w.frameStart, w.despawnedReaders, w.lifecycleCapacity)
-    }
+    w.lifecycle?.trim(w.frameStart, w.lifecycleCapacity)
     w.retainedAfter = Math.max(w.retainedAfter, w.frameStart)
   }
   w.frameStart = w.tick
@@ -3263,9 +3019,9 @@ export const advanceFrame = (w: WorldState): number => {
 }
 
 export const entriesSince = (log: TickLog | undefined, since: number): ReadonlyArray<number> => {
-  if (log === undefined || log.base === log.tailPos) return noSources
+  if (log === undefined || log.base === log.tailPos) return emptyArray
   const startPos = firstAfterPos(log, since)
-  if (startPos >= log.tailPos) return noSources
+  if (startPos >= log.tailPos) return emptyArray
   const startIdx = log.head + (startPos - log.base)
   return log.ids.slice(startIdx)
 }
@@ -3383,8 +3139,6 @@ export const saveGenericColumn = (w: WorldState, chunk: Chunk, colIdx: number): 
 export const isColumnF64 = (w: WorldState, ordinal: number, fieldIdx = -1): boolean =>
   fieldIdx < 0 ? w.compProvenNumeric[ordinal] === true : w.compStructFieldNumeric[ordinal]?.[fieldIdx] === true
 
-export const relationVersion = (w: WorldState, key: symbol): number => w.relationVersions.get(key) ?? 0
-
 export const changedCandidatesView = (w: WorldState, ordinal: number, since: number): CandidateSlice | undefined => {
   const from = w.changedLogFrom[ordinal]
   if (from === undefined || since < from || since < w.retainedAfter) return undefined
@@ -3408,26 +3162,5 @@ export const matchInterval = (w: WorldState, ordinal: number, since: number, ran
   ranges[at + 2] = version
   return false
 }
-
-export const removedSince = (w: WorldState, ordinal: number, since: number): ReadonlyArray<number> => entriesSince(w.removedLogs[ordinal], since)
-export const despawnedSince = (w: WorldState, since: number): ReadonlyArray<number> => entriesSince(w.despawnedLog, since)
-export const registerRemovedReader = (w: WorldState, ordinal: number, reader: LifecycleCursor): void => {
-  let readers = w.removedReaders[ordinal]
-  if (readers === undefined) w.removedReaders[ordinal] = readers = new Set()
-  readers.add(reader)
-}
-export const registerDespawnedReader = (w: WorldState, reader: LifecycleCursor): void => {
-  w.despawnedReaders.add(reader)
-}
-export const unregisterLifecycleReader = (w: WorldState, reader: LifecycleCursor): void => {
-  for (const readers of w.removedReaders) readers?.delete(reader)
-  w.despawnedReaders.delete(reader)
-}
-export const removedLagged = (w: WorldState, ordinal: number, since: number, registeredAt: number): boolean => {
-  const log = w.removedLogs[ordinal]
-  return Math.max(log?.droppedThrough ?? 0, w.replacedAt) > Math.max(since, registeredAt)
-}
-export const despawnedLagged = (w: WorldState, since: number, registeredAt: number): boolean =>
-  Math.max(w.despawnedLog.droppedThrough, w.replacedAt) > Math.max(since, registeredAt)
 
 export type World = WorldState

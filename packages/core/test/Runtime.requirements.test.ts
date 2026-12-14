@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Machine, Schema } from "@typeonce/ritmo"
 
 const Root = Schema.defineRoot("RuntimeRequirements")
 
@@ -8,7 +8,7 @@ describe("Runtime dynamic requirements", () => {
     const Counter = Descriptor.TransientResource<number>()("RuntimeRequirements/Counter")
     const Logger = Descriptor.Service<{ readonly log: (value: number) => void }>()("RuntimeRequirements/Logger")
     const Game = Schema.bind(Schema.fragment({ resources: { Counter } }), Root)
-    const Phase = Game.StateMachine("RuntimeRequirements/Phase", { Ready: {}, Running: {} })
+    const Phase = Machine.make(Game, "RuntimeRequirements/Phase", { Ready: {}, Running: {} })
 
     const run = Game.System("RuntimeRequirements/Run", {
       resources: { counter: Game.System.writeResource(Counter) },

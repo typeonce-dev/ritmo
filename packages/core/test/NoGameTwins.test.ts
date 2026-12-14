@@ -27,7 +27,7 @@ describe("public core modules export no value that Game.* also exposes", () => {
     expect(twins).toEqual([])
   })
 
-  it.each(["Command", "Condition", "Entity", "EntityScope", "Inspector", "Machine", "Query", "Relation", "Runtime", "Schedule", "System"])(
+  it.each(["Command", "Condition", "Entity", "Inspector", "Query", "Relation", "Runtime", "Schedule", "System"])(
     "%s exports no value named like a Game.* member (the wrappers that bind the schema)",
     async (name) => {
       const module = (await import(`@typeonce/ritmo/${name}`)) as Record<string, unknown>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import { Determinism } from "@typeonce/ritmo-devtools"
 
 const Count = Descriptor.TransientResource<number>()("Repeat/Count")
@@ -36,7 +36,7 @@ describe("Determinism.check", () => {
     let counter = 0
     const result = Determinism.check(({ hostClock }) => {
       const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
-      const Spawn = Game.System("Repeat/Spawn", { commands: Game.System.commands(Game.System.spawns(Scratch)) }, ({ commands }) => {
+      const Spawn = Game.System("Repeat/Spawn", { commands: Command.allow(Command.spawns(Scratch)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Scratch, { value: ++counter }]))
       })
       return { runtime, schedules: { update: Game.Schedule(Spawn, Game.Schedule.applyDeferred()) } }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -21,7 +21,7 @@ const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(),
 const Movers = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Velocity], without: [Player] })
 
 const SpawnMover = Game.System("Requires/SpawnMover", {
-  commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+  commands: Command.allow(Command.spawns(Position, Velocity))
 }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 1 }], [Velocity, { x: 0 }]))
 })
@@ -29,7 +29,7 @@ const SpawnMover = Game.System("Requires/SpawnMover", {
 /** Turns every mover into a player: complete, because the query proves Position and Velocity. */
 const Promote = Game.System("Requires/Promote", {
   queries: { movers: Movers },
-  commands: Game.System.commands(Game.System.inserts(Player))
+  commands: Command.allow(Command.inserts(Player))
 }, ({ queries, commands }) => {
   for (const batch of queries.movers.each()) {
     for (let i = 0; i < batch.count; i++) commands.insert(batch.entities[i]!, [Player, {}])
@@ -39,7 +39,7 @@ const Promote = Game.System("Requires/Promote", {
 /** Stops every mover: fine for its proof (`without: [Player]`), stale once Promote's insert is applied first. */
 const Stop = Game.System("Requires/Stop", {
   queries: { movers: Movers },
-  commands: Game.System.commands(Game.System.removes(Velocity))
+  commands: Command.allow(Command.removes(Velocity))
 }, ({ queries, commands }) => {
   for (const batch of queries.movers.each()) {
     for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Velocity)
@@ -74,7 +74,7 @@ describe("Schema.requires at runtime", () => {
     const runtime = makeRuntime()
     const Demote = Game.System("Requires/Demote", {
       queries: { players: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) },
-      commands: Game.System.commands(Game.System.removes(Player, Velocity))
+      commands: Command.allow(Command.removes(Player, Velocity))
     }, ({ queries, commands }) => {
       for (const batch of queries.players.each()) {
         for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Player, Velocity)
@@ -89,7 +89,7 @@ describe("Schema.requires at runtime", () => {
     const runtime = makeRuntime()
     const Erased = Game.System("Requires/Erased", {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
-      commands: Game.System.commands(Game.System.spawns(Player), Game.System.inserts(Player))
+      commands: Command.allow(Command.spawns(Player), Command.inserts(Player))
     }, ({ queries, commands }) => {
       const erased = commands as unknown as {
         spawn: (draft: unknown) => unknown
@@ -101,7 +101,7 @@ describe("Schema.requires at runtime", () => {
       }
     })
     const Place = Game.System("Requires/Place", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 1 }]))
     })
@@ -137,7 +137,7 @@ describe("Schema.requires at runtime", () => {
   it("restores without a transient requirer and what it requires", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(Game.System("Requires/SpawnGhost", {
-      commands: Game.System.commands(Game.System.spawns(Ghost))
+      commands: Command.allow(Command.spawns(Ghost))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Ghost, {}], [Trail, 0]))
     }), Game.Schedule.applyDeferred()))
@@ -157,7 +157,7 @@ describe("Schema.requires at runtime", () => {
   it("applies despawn-first interleaved spawn batches under Schema.requires and skips invalid spawns", () => {
     const runtime = makeRuntime()
     const Seed = Game.System("Requires/SeedBatch", {
-      commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+      commands: Command.allow(Command.spawns(Position, Velocity))
     }, ({ commands }) => {
       for (let i = 0; i < 6; i++) {
         commands.spawn(Game.Command.spawn([Position, { x: i }], [Velocity, { x: 1 }]))
@@ -165,7 +165,7 @@ describe("Schema.requires at runtime", () => {
     })
     const Churn = Game.System("Requires/ChurnBatch", {
       queries: { movers: Movers },
-      commands: Game.System.commands(Game.System.despawns(Position), Game.System.spawns(Position, Velocity, Player))
+      commands: Command.allow(Command.despawns(Position), Command.spawns(Position, Velocity, Player))
     }, ({ queries, commands }) => {
       const erased = commands as unknown as { spawn: (draft: unknown) => unknown }
       for (const { count, entities, position } of queries.movers.each()) {
@@ -194,7 +194,7 @@ describe("Schema.requires at runtime", () => {
       }
       return out
     })
-    expect(runtime.inspect(ReadMovers)).toEqual([10, 11, 13, 14, 15])
+    expect(Inspector.run(runtime, ReadMovers)).toEqual([10, 11, 13, 14, 15])
   })
 })
 

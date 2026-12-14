@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
 import type { Snapshot } from "@typeonce/ritmo"
 import { Desync, Determinism, Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -12,7 +12,7 @@ const Slime = Descriptor.Tag("Labels/Slime")
 const Root = Schema.defineRoot("Labels")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Player, Slime } }), Root)
 
-const Spawn = Game.System("Labels/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Health, Player, Slime)) }, ({ commands }) => {
+const Spawn = Game.System("Labels/Spawn", { commands: Command.allow(Command.spawns(Position, Health, Player, Slime)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 0 }], [Health, 3], [Player, {}]))
   commands.spawn(Game.Command.spawn([Position, { x: 10 }], [Slime, {}]))
   commands.spawn(Game.Command.spawn([Position, { x: 20 }]))
@@ -33,7 +33,7 @@ const Hurt = Game.System("Labels/Hurt", {
 })
 const Squash = Game.System("Labels/Squash", {
   queries: { slimes: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Slime] }) },
-  commands: Game.System.commands(Game.System.despawns(Slime))
+  commands: Command.allow(Command.despawns(Slime))
 }, ({ queries, commands }) => {
   for (const { count, entities, position } of queries.slimes.each()) {
     for (let i = 0; i < count; i++) if (position[i]!.x >= 12) commands.despawn(entities[i]!)
@@ -172,7 +172,7 @@ describe("labels in diffs", () => {
     })
     const runtime = makeRuntime()
     runtime.tick(setup)
-    const compared = Desync.compare(save(1), save(2), { labels: runtime.inspect(Labels) })
+    const compared = Desync.compare(save(1), save(2), { labels: Inspector.run(runtime, Labels) })
     expect(compared.data.map((difference) => [difference.path, difference.entity])).toEqual([
       ["entity 1 Labels/Position.x", 1],
       ["entity 2 Labels/Position.x", 2]

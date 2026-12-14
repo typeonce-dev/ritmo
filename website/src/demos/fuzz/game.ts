@@ -3,7 +3,7 @@
 // until the rule breaks, the page replays that run fast, then the fuzzer
 // shrinks it and the page replays the few frames that are left. Everything
 // runs in this tab, headless, with the same code a test runs in Node.
-import { HostClock } from "@typeonce/ritmo"
+import { HostClock, Inspector } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 
@@ -84,10 +84,10 @@ const pathOf = (file: Replay.ReplayFile) => {
   if (!opened.ok || runtime === undefined) return []
   const first = file.ticks[0]?.tick ?? file.start.tick
   const last = file.ticks.at(-1)?.tick ?? file.start.tick
-  const path = [runtime.inspect(ReadLab).position]
+  const path = [Inspector.run(runtime, ReadLab).position]
   for (let tick = first; tick <= last; tick++) {
     opened.value.play({ to: tick })
-    path.push(runtime.inspect(ReadLab).position)
+    path.push(Inspector.run(runtime, ReadLab).position)
   }
   return path
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -12,14 +12,14 @@ const Game = Schema.bind(Schema.fragment({ components: { Name }, relations: { Ta
 const Named = Game.Query({ selection: { name: Game.Query.read(Name) } })
 
 const Spawn = Game.System("Game/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting))
+  commands: Command.allow(Command.spawns(Name), Command.relates(Targeting))
 }, ({ commands }) => {
   const target = commands.spawn(Game.Command.spawn([Name, "target"]))
   commands.spawn(Game.Command.relate(Game.Command.spawn([Name, "chaser"]), Targeting, target))
 })
 const Kill = Game.System("Game/Kill", {
   queries: { named: Named },
-  commands: Game.System.commands(Game.System.despawns(Name))
+  commands: Command.allow(Command.despawns(Name))
 }, ({ queries, commands }) => {
   for (const { count, entities, name } of queries.named.each()) {
     for (let i = 0; i < count; i++) if (name[i] === "target") commands.despawn(entities[i]!)

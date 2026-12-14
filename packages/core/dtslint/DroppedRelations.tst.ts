@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Relation from "@typeonce/ritmo/Relation"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -23,7 +23,7 @@ describe("Game.System.readDroppedRelations", () => {
   it("reads typed { relation, source, target } records and lagged()", () => {
     Game.System("Dropped/DropTargets", {
       droppedRelations: { lost: Game.System.readDroppedRelations(Targeting) },
-      commands: Game.System.commands(Game.System.inserts(Idle), Game.System.relates(Targeting))
+      commands: Command.allow(Command.inserts(Idle), Command.relates(Targeting))
     }, ({ droppedRelations, commands }) => {
       expect(droppedRelations.lost.all()).type.toBe<ReadonlyArray<Relation.Relation.Dropped<typeof Targeting, typeof Root>>>()
       expect(droppedRelations.lost.lagged()).type.toBe<boolean>()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 
 // A transient component set only at spawn is gone for good after a load:
 // restored entities keep their saved components and have none of it.
@@ -11,7 +11,7 @@ const Hero = Descriptor.Tag("Lost/Hero")
 const Root = Schema.defineRoot("Lost")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Position, Spark, Hero } }), Root)
 
-const Spawn = Game.System("Lost/Spawn", { commands: Game.System.commands(Game.System.spawns(Health, Position)) }, ({ commands }) => {
+const Spawn = Game.System("Lost/Spawn", { commands: Command.allow(Command.spawns(Health, Position)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Health, { hp: 3 }], [Position, { x: 0 }]))
 })
 const Move = Game.System("Lost/Move", {
@@ -25,14 +25,14 @@ const Move = Game.System("Lost/Move", {
 // Puts Position back on every entity that gains Health, a restored one included.
 const Place = Game.System("Lost/Place", {
   queries: { placed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)], without: [Position] }) },
-  commands: Game.System.commands(Game.System.inserts(Position))
+  commands: Command.allow(Command.inserts(Position))
 }, ({ queries, commands }) => {
   for (const batch of queries.placed.each()) {
     for (let i = 0; i < batch.count; i++) commands.insert(batch.entities[i]!, [Position, { x: 0 }])
   }
 })
 // Effects are transient throughout: nothing of them is saved.
-const Emit = Game.System("Lost/Emit", { commands: Game.System.commands(Game.System.spawns(Spark)) }, ({ commands }) => {
+const Emit = Game.System("Lost/Emit", { commands: Command.allow(Command.spawns(Spark)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Spark, { life: 10 }]))
 })
 const Fade = Game.System("Lost/Fade", {
@@ -84,7 +84,7 @@ describe("transient-component-never-inserted", () => {
 
   it("needs a game that saves entity data: a tag, a clock, or a random state alone is not one", () => {
     const Tagged = Schema.bind(Schema.fragment({ components: { Position, Hero } }), Schema.defineRoot("LostTags"))
-    const SpawnHero = Tagged.System("Lost/SpawnHero", { commands: Tagged.System.commands(Tagged.System.spawns(Position, Hero)) }, ({ commands }) => {
+    const SpawnHero = Tagged.System("Lost/SpawnHero", { commands: Command.allow(Command.spawns(Position, Hero)) }, ({ commands }) => {
       commands.spawn(Tagged.Command.spawn([Position, { x: 0 }], [Hero, {}]))
     })
     const Walk = Tagged.System("Lost/Walk", {
@@ -115,8 +115,8 @@ describe("transient-component-never-inserted", () => {
     const saved = Snapshot.save(runtime)
     if (!saved.ok) throw new Error("the world saves")
     expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
-    expect(runtime.inspect(Movers)).toBe(0)
+    expect(Inspector.run(runtime, Movers)).toBe(0)
     runtime.tick(Game.Schedule(Place, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(Movers)).toBe(1)
+    expect(Inspector.run(runtime, Movers)).toBe(1)
   })
 })

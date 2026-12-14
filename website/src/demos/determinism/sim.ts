@@ -3,7 +3,7 @@
 // so the smallest difference grows. The exact pair draws every gust from a
 // seeded `Random` kept in the world and turns angles with `Ops`; it stays the
 // same bit for bit. The drifting pair splits at its first gust.
-import { Descriptor, Ops, Random, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Ops, Random, Schema } from "@typeonce/ritmo"
 
 export const BOX = 400
 export const BALLS = 22
@@ -33,7 +33,7 @@ const Spawn = Game.System(
   "Drift/Spawn",
   {
     resources: { rng: Game.System.writeResource(Rng) },
-    commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+    commands: Command.allow(Command.spawns(Position, Velocity))
   },
   ({ resources, commands }) => {
     const rng = Random.draw(resources.rng)
@@ -187,7 +187,7 @@ export const makeWorld = (kind: Kind) => {
       if (!ticked.ok) throw new Error("The determinism demo failed a tick.")
     },
     read: () => {
-      const balls = runtime.inspect(ReadBalls)
+      const balls = Inspector.run(runtime, ReadBalls)
       return { balls, checksum: hash(balls) }
     }
   }

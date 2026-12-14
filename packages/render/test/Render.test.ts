@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -71,7 +71,7 @@ describe("@typeonce/ritmo-render", () => {
     })
 
     const ids: Array<Id> = []
-    const Spawn = Game.System("RenderTest/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Sprite)) }, ({ commands }) => {
+    const Spawn = Game.System("RenderTest/Spawn", { commands: Command.allow(Command.spawns(Position, Sprite)) }, ({ commands }) => {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Sprite, { label: "hero" }])))
       commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }]))
     })
@@ -87,7 +87,7 @@ describe("@typeonce/ritmo-render", () => {
     })
     const Despawn = Game.System("RenderTest/Despawn", {
       queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) },
-      commands: Game.System.commands(Game.System.despawns(Sprite))
+      commands: Command.allow(Command.despawns(Sprite))
     }, ({ queries, commands }) => {
       const hero = queries.sprites.get(ids[0]!)
       if (hero.ok) commands.despawn(hero.value)
@@ -129,7 +129,7 @@ describe("@typeonce/ritmo-render", () => {
         node.x = transform.x * resources.zoom.get()
       }
     })
-    const Spawn = Zoomed.System("RenderTest/SpawnZoomed", { commands: Zoomed.System.commands(Zoomed.System.spawns(Position, Sprite)) }, ({ commands }) => {
+    const Spawn = Zoomed.System("RenderTest/SpawnZoomed", { commands: Command.allow(Command.spawns(Position, Sprite)) }, ({ commands }) => {
       commands.spawn(Zoomed.Command.spawn([Position, { x: 3, y: 0 }], [Sprite, { label: "hero" }]))
       commands.spawn(Zoomed.Command.spawn([Position, { x: 1, y: 0 }]))
     })
@@ -164,7 +164,7 @@ describe("@typeonce/ritmo-render", () => {
         applied.push(`${node.label}:${node.x}:${node.y}`)
       }
     })
-    const Spawn = Animated.System("RenderTest/SpawnAnimated", { commands: Animated.System.commands(Animated.System.spawns(Position, Sprite, Frame)) }, ({ commands }) => {
+    const Spawn = Animated.System("RenderTest/SpawnAnimated", { commands: Command.allow(Command.spawns(Position, Sprite, Frame)) }, ({ commands }) => {
       commands.spawn(Animated.Command.spawn([Position, { x: 0, y: 0 }], [Sprite, { label: "hero" }], [Frame, 0]))
     })
     const step = (moves: boolean) => Animated.System(`RenderTest/Step${moves}`, {
@@ -202,18 +202,18 @@ describe("@typeonce/ritmo-render", () => {
       apply: () => {}
     })
     const ids: Array<Id> = []
-    const Spawn = Game.System("RenderTest/SpawnReadd", { commands: Game.System.commands(Game.System.spawns(Position, Sprite)) }, ({ commands }) => {
+    const Spawn = Game.System("RenderTest/SpawnReadd", { commands: Command.allow(Command.spawns(Position, Sprite)) }, ({ commands }) => {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }], [Sprite, { label: "old" }])))
     })
     const Swap = Game.System("RenderTest/Swap", {
       queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) },
-      commands: Game.System.commands(Game.System.removes(Sprite))
+      commands: Command.allow(Command.removes(Sprite))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.sprites.each()) {
         for (let i = 0; i < count; i++) commands.remove(entities[i]!, Sprite)
       }
     })
-    const Readd = Game.System("RenderTest/ReaddSprite", { commands: Game.System.commands(Game.System.inserts(Sprite)) }, ({ commands }) => {
+    const Readd = Game.System("RenderTest/ReaddSprite", { commands: Command.allow(Command.inserts(Sprite)) }, ({ commands }) => {
       commands.insert(ids[0]!, [Sprite, { label: "new" }])
     })
     const runtime = Game.Runtime.make({
@@ -227,20 +227,20 @@ describe("@typeonce/ritmo-render", () => {
   })
 
   it("creates, updates, and destroys nothing while its run conditions fail, and catches up after", () => {
-    const Mode = Game.StateMachine("RenderTest/Mode", { Visible: {}, Hidden: {} })
+    const Mode = Machine.make(Game, "RenderTest/Mode", { Visible: {}, Hidden: {} })
     const layer = new FakeLayer()
     const render = RenderSync.system(Game, {
       name: "RenderTest/Gated",
       renderable: Sprite,
       transform: Position,
       registry: Nodes,
-      when: [Game.Condition.inState(Mode, "Visible")],
+      when: [Condition.inState(Mode, "Visible")],
       create: ({ renderable }) => new FakeNode(renderable.label),
       apply: (node, { transform }) => {
         node.x = transform.x
       }
     })
-    const Spawn = Game.System("RenderTest/SpawnGated", { commands: Game.System.commands(Game.System.spawns(Position, Sprite)) }, ({ commands }) => {
+    const Spawn = Game.System("RenderTest/SpawnGated", { commands: Command.allow(Command.spawns(Position, Sprite)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 4, y: 0 }], [Sprite, { label: "late" }]))
     })
     const Show = Game.System("RenderTest/Show", { nextMachines: { mode: Game.System.nextState(Mode) } }, ({ nextMachines }) => {
@@ -270,7 +270,7 @@ describe("@typeonce/ritmo-render", () => {
       }
     })
     const ids: Array<Id> = []
-    const Spawn = Game.System("RenderTest/SpawnNoTransform", { commands: Game.System.commands(Game.System.spawns(Position, Sprite)) }, ({ commands }) => {
+    const Spawn = Game.System("RenderTest/SpawnNoTransform", { commands: Command.allow(Command.spawns(Position, Sprite)) }, ({ commands }) => {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }], [Sprite, { label: "a" }])))
     })
     const Move = Game.System("RenderTest/MoveNoTransform", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, ({ queries }) => {
@@ -317,7 +317,7 @@ describe("@typeonce/ritmo-render", () => {
         node.y = y
       }
     })
-    const Spawn = Moving.System("RenderTest/SpawnMoving", { commands: Moving.System.commands(Moving.System.spawns(Position, Previous, Sprite)) }, ({ commands }) => {
+    const Spawn = Moving.System("RenderTest/SpawnMoving", { commands: Command.allow(Command.spawns(Position, Previous, Sprite)) }, ({ commands }) => {
       commands.spawn(Moving.Command.spawn([Position, { x: 10, y: 20 }], [Previous, { x: 0, y: 0 }], [Sprite, { label: "moving" }]))
       // No node: has both positions but no renderable.
       commands.spawn(Moving.Command.spawn([Position, { x: 1, y: 1 }], [Previous, { x: 0, y: 0 }]))
@@ -361,7 +361,7 @@ describe("@typeonce/ritmo-render", () => {
         placed.push([x, y, z])
       }
     })
-    const Spawn = Space.System("RenderTest/SpawnSpatial", { commands: Space.System.commands(Space.System.spawns(Spatial, PreviousSpatial, Sprite)) }, ({ commands }) => {
+    const Spawn = Space.System("RenderTest/SpawnSpatial", { commands: Command.allow(Command.spawns(Spatial, PreviousSpatial, Sprite)) }, ({ commands }) => {
       commands.spawn(Space.Command.spawn([Spatial, { x: 10, y: 20, z: 40 }], [PreviousSpatial, { x: 0, y: 0, z: 0 }], [Sprite, { label: "spatial" }]))
     })
     const runtime = Space.Runtime.make({

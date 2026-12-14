@@ -29,7 +29,7 @@
  * @docGroup devtools
  */
 import type { Debug, HostClock } from "@typeonce/ritmo"
-import type * as Inspector from "@typeonce/ritmo/Inspector"
+import * as Inspector from "@typeonce/ritmo/Inspector"
 import type { Schema } from "@typeonce/ritmo/Schema"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 import type { LabelsInspector, Target as SessionTarget, ValidateLabels } from "./Session.ts"
@@ -184,7 +184,7 @@ export const check = <
         const labels = options.labels as LabelsInspector | undefined
         const label = entity === undefined || labels === undefined
           ? undefined
-          : (first.runtime.inspect as (inspector: Inspector.Inspector.Any) => ReadonlyMap<number, string>)(labels).get(entity)
+          : (Inspector.run(first.runtime as never, labels as never) as ReadonlyMap<number, string>).get(entity)
         const after = frame === 0 ? undefined : locate(make, context, options.schedule, frame)
         return { ok: false, frame, reason: "difference", difference: found.path, first: found.first, second: found.second, after, entity, label }
       }

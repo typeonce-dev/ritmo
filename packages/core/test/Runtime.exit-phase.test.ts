@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Name = Descriptor.ConstructedComponent(Codecs.string)("ExitPhase/Name")
@@ -7,8 +7,8 @@ const Saved = Descriptor.TransientResource<number>()("ExitPhase/Saved")
 const Left = Descriptor.Event<string>()("ExitPhase/Left")
 const Root = Schema.defineRoot("ExitPhase")
 const Game = Schema.bind(Schema.fragment({ components: { Name }, resources: { Saved }, events: { Left } }), Root)
-const Flow = Game.StateMachine("ExitPhase/Flow", { Playing: {}, Menu: {} })
-const Music = Game.StateMachine("ExitPhase/Music", { Loud: {}, Quiet: {} })
+const Flow = Machine.make(Game, "ExitPhase/Flow", { Playing: {}, Menu: {} })
+const Music = Machine.make(Game, "ExitPhase/Music", { Loud: {}, Quiet: {} })
 
 const State = Game.Inspector("ExitPhase/State", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) },
@@ -36,7 +36,7 @@ describe("the exit phase of a transition", () => {
       resources: { saved: Game.System.writeResource(Saved) },
       events: { left: Game.System.writeEvent(Left) },
       nextMachines: { music: Game.System.nextState(Music) },
-      commands: Game.System.commands(Game.System.spawns(Name))
+      commands: Command.allow(Command.spawns(Name))
     }, ({ resources, events, nextMachines, commands }) => {
       resources.saved.update((saved) => saved + 1)
       events.left.emit("score saved")
@@ -55,9 +55,9 @@ describe("the exit phase of a transition", () => {
       }
       return Result.success(undefined)
     })
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [SaveScore, ReadLeft]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [CloseSockets])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [SaveScore, ReadLeft]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [CloseSockets])
     )
     const ToMenu = Game.System("ExitPhase/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
@@ -66,30 +66,30 @@ describe("the exit phase of a transition", () => {
 
     const failed = runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions), Game.Schedule.applyDeferred()))
     expect(failed).toEqual({ ok: false, error: { kind: "SystemFailure", system: "ExitPhase/CloseSockets", error: "socket busy" } })
-    expect(runtime.inspect(State)).toEqual({ flow: { _tag: "Playing" }, music: { _tag: "Loud" }, saved: 0, names: 0 })
+    expect(Inspector.run(runtime, State)).toEqual({ flow: { _tag: "Playing" }, music: { _tag: "Loud" }, saved: 0, names: 0 })
     expect(seen).toEqual([["score saved"]])
 
     // The retry: the queued transition runs the phase once more, from the same state.
     const retried = runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(transitions), Game.Schedule.applyDeferred()))
     expect(retried.ok).toBe(true)
     expect(reservations).toEqual([1, 1])
-    expect(runtime.inspect(State)).toEqual({ flow: { _tag: "Menu" }, music: { _tag: "Loud" }, saved: 1, names: 1 })
+    expect(Inspector.run(runtime, State)).toEqual({ flow: { _tag: "Menu" }, music: { _tag: "Loud" }, saved: 1, names: 1 })
     // The rolled-back event was retracted: the reader sees the new one, once.
     expect(seen).toEqual([["score saved"], ["score saved"]])
     // The next state queued in the phase was kept by the successful attempt only.
     runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(transitions)))
-    expect(runtime.inspect(State)).toEqual({ flow: { _tag: "Menu" }, music: { _tag: "Quiet" }, saved: 1, names: 1 })
+    expect(Inspector.run(runtime, State)).toEqual({ flow: { _tag: "Menu" }, music: { _tag: "Quiet" }, saved: 1, names: 1 })
   })
 
   it("cannot contain applyDeferred()", () => {
     const Noop = Game.System("ExitPhase/Noop", {}, () => {})
     const nested = Game.Schedule(Noop, Game.Schedule.applyDeferred())
-    const onExitErased = Game.Schedule.onExit as (...args: ReadonlyArray<unknown>) => unknown
-    const onTransitionErased = Game.Schedule.onTransition as (...args: ReadonlyArray<unknown>) => unknown
-    expect(() => onExitErased(Flow, "Playing", [nested])).toThrow(
+    const onExitErased = Machine.onExit as (...args: ReadonlyArray<unknown>) => unknown
+    const onTransitionErased = Machine.onTransition as (...args: ReadonlyArray<unknown>) => unknown
+    expect(() => onExitErased(Game, Flow, "Playing", [nested])).toThrow(
       "onExit and onTransition schedules cannot contain applyDeferred()"
     )
-    expect(() => onTransitionErased(Flow, ["Playing", "Menu"], [nested])).toThrow("cannot contain applyDeferred()")
-    expect(() => Game.Schedule.onEnter(Flow, "Menu", [nested])).not.toThrow()
+    expect(() => onTransitionErased(Game, Flow, ["Playing", "Menu"], [nested])).toThrow("cannot contain applyDeferred()")
+    expect(() => Machine.onEnter(Game, Flow, "Menu", [nested])).not.toThrow()
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 
 type V = { readonly x: number; readonly y: number; readonly vx?: number }
@@ -16,7 +16,7 @@ const run = (debug: boolean, next: (current: V) => V) => {
     ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   }).value
   let changed = -1
-  const Spawn = Game.System("Repro/Spawn", { commands: Game.System.commands(Game.System.spawns(Vec)) }, ({ commands }) => {
+  const Spawn = Game.System("Repro/Spawn", { commands: Command.allow(Command.spawns(Vec)) }, ({ commands }) => {
     for (let i = 0; i < 4; i++) commands.spawn(Game.Command.spawn([Vec, { x: i, y: i }]))
   })
   const Set = Game.System("Repro/Set", { queries: { q: Write } }, ({ queries }) => {
@@ -33,7 +33,7 @@ const run = (debug: boolean, next: (current: V) => V) => {
   runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
   runtime.tick(Game.Schedule(Watch))
   runtime.tick(Game.Schedule(Set, Watch))
-  return { changed, values: runtime.inspect(Values) }
+  return { changed, values: Inspector.run(runtime, Values) }
 }
 
 // A schema that takes a number and decodes it to a string: its column holds the strings.
@@ -66,7 +66,7 @@ const stored = (debug: boolean) => {
   }).value
   const Write = Stored.Query({ selection: { label: Stored.Query.write(Label), zero: Stored.Query.write(Zero) } })
   const Changed = Stored.Query({ selection: { zero: Stored.Query.write(Zero) }, filters: [Stored.Query.changed(Zero)] })
-  const Spawn = Stored.System("Repro/SpawnStored", { commands: Stored.System.commands(Stored.System.spawns(Label, Zero)) }, ({ commands }) => {
+  const Spawn = Stored.System("Repro/SpawnStored", { commands: Command.allow(Command.spawns(Label, Zero)) }, ({ commands }) => {
     for (let i = 0; i < 4; i++) commands.spawn(Stored.Command.spawn([Label, `#${i}`], [Zero, { n: 1 }]))
   })
   // Two systems, away and back: the two entities count as changed, and hold 0 when the staged batch reads them.
@@ -97,7 +97,7 @@ const stored = (debug: boolean) => {
   runtime.tick(Stored.Schedule(Negate))
   staged = 0
   runtime.tick(Stored.Schedule(Away, Back, Negate))
-  return { staged, values: runtime.inspect(Values), saved: Snapshot.save(runtime) }
+  return { staged, values: Inspector.run(runtime, Values), saved: Snapshot.save(runtime) }
 }
 
 describe("debug and release runtimes agree", () => {

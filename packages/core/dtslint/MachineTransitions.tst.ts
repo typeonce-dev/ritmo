@@ -1,6 +1,6 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
-import type * as Machine from "@typeonce/ritmo/Machine"
+import * as Machine from "@typeonce/ritmo/Machine"
 import type * as Result from "@typeonce/ritmo/Result"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import { describe, expect, it } from "tstyche"
@@ -11,7 +11,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position } }), Root)
 const OtherRoot = Schema.defineRoot("MachineMoves/Other")
 const OtherGame = Schema.bind(Schema.fragment({ resources: {} }), OtherRoot)
 
-const Round = Game.StateMachine("MachineMoves/Round", {
+const Round = Machine.make(Game, "MachineMoves/Round", {
   Lobby: {},
   Countdown: Codecs.struct({ until: Codecs.integer }),
   Playing: Codecs.struct({ round: Codecs.integer }),
@@ -19,12 +19,12 @@ const Round = Game.StateMachine("MachineMoves/Round", {
 }, {
   transitions: { Lobby: ["Countdown"], Countdown: ["Playing", "Lobby"], Playing: ["Over"], Over: ["Lobby", "Over"] }
 })
-const Free = Game.StateMachine("MachineMoves/Free", { A: {}, B: Codecs.struct({ n: Codecs.number }) })
-const Phase = Game.StateMachine("MachineMoves/Phase", { Setup: {}, Battle: Codecs.struct({ wave: Codecs.integer }) }, {
+const Free = Machine.make(Game, "MachineMoves/Free", { A: {}, B: Codecs.struct({ n: Codecs.number }) })
+const Phase = Machine.make(Game, "MachineMoves/Phase", { Setup: {}, Battle: Codecs.struct({ wave: Codecs.integer }) }, {
   within: [Round, "Playing"],
   transitions: { Setup: ["Battle"], Battle: [] }
 })
-const OtherFlow = OtherGame.StateMachine("MachineMoves/OtherFlow", { Idle: {} })
+const OtherFlow = Machine.make(OtherGame, "MachineMoves/OtherFlow", { Idle: {} })
 
 type RoundState = "Lobby" | "Countdown" | "Playing" | "Over"
 
@@ -57,8 +57,8 @@ describe("Game.StateMachine transitions", () => {
     expect<typeof Round>().type.toBeAssignableTo<Machine.StateMachine.Any>()
     expect<typeof Phase>().type.toBeAssignableTo<Machine.StateMachine.Any>()
     expect<typeof Round>().type.toBeAssignableTo<SchemaTypes.Schema.BoundStateMachine<typeof Root>>()
-    expect(Game.Schedule.onEnter(Round, "Playing", [])).type.toBeAssignableTo<Machine.StateMachine.AnyTransitionSchedule<typeof Game.schema, typeof Root>>()
-    expect(Game.Condition.inState(Round, "Over")).type.toBe<Machine.InStateCondition<typeof Round>>()
+    expect(Machine.onEnter(Game, Round, "Playing", [])).type.toBeAssignableTo<Machine.StateMachine.AnyTransitionSchedule<typeof Game.schema, typeof Root>>()
+    expect(Condition.inState(Round, "Over")).type.toBe<Machine.InStateCondition<typeof Round>>()
     Game.Runtime.machine(Round, { _tag: "Lobby" })
   })
 
@@ -155,40 +155,40 @@ describe("Game.StateMachine transitions", () => {
 
   it("requires a graph listing exactly the states", () => {
     // Every state is listed.
-    expect(Game.StateMachine("MachineMoves/Terminal", { A: {}, B: {} }, { transitions: { A: ["B"], B: [] } })).type.not.toRaiseError()
+    expect(Machine.make(Game, "MachineMoves/Terminal", { A: {}, B: {} }, { transitions: { A: ["B"], B: [] } })).type.not.toRaiseError()
     // @ts-expect-error Property 'B' is missing in type '{ A: "B"[]; }' but required in type 'StateTransitions<{ readonly A: {}; readonly B: {}; }>'.
-    Game.StateMachine("MachineMoves/Missing", { A: {}, B: {} }, { transitions: { A: ["B"] } })
+    Machine.make(Game, "MachineMoves/Missing", { A: {}, B: {} }, { transitions: { A: ["B"] } })
     // Unknown target.
     // @ts-expect-error Type '"C"' is not assignable to type '"A" | "B"'.
-    Game.StateMachine("MachineMoves/Target", { A: {}, B: {} }, { transitions: { A: ["C"], B: [] } })
+    Machine.make(Game, "MachineMoves/Target", { A: {}, B: {} }, { transitions: { A: ["C"], B: [] } })
     // Unknown key.
     // @ts-expect-error this key is not a state: `transitions` lists the moves of the declared states only
-    Game.StateMachine("MachineMoves/Source", { A: {}, B: {} }, { transitions: { A: ["B"], B: [], C: ["A"] } })
+    Machine.make(Game, "MachineMoves/Source", { A: {}, B: {} }, { transitions: { A: ["B"], B: [], C: ["A"] } })
     // The same rules next to `within`.
-    expect(Game.StateMachine("MachineMoves/SubTerminal", { A: {}, B: {} }, { within: [Round, "Over"], transitions: { A: ["B"], B: [] } })).type.not.toRaiseError()
+    expect(Machine.make(Game, "MachineMoves/SubTerminal", { A: {}, B: {} }, { within: [Round, "Over"], transitions: { A: ["B"], B: [] } })).type.not.toRaiseError()
     // @ts-expect-error Property 'B' is missing in type '{ A: "B"[]; }' but required in type 'StateTransitions<{ readonly A: {}; readonly B: {}; }>'.
-    Game.StateMachine("MachineMoves/SubMissing", { A: {}, B: {} }, { within: [Round, "Over"], transitions: { A: ["B"] } })
+    Machine.make(Game, "MachineMoves/SubMissing", { A: {}, B: {} }, { within: [Round, "Over"], transitions: { A: ["B"] } })
     // A parent from another game is still rejected, naming the fix.
-    // @ts-expect-error MachineMoves/OtherFlow is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)
-    Game.StateMachine("MachineMoves/Foreign", { A: {}, B: {} }, { within: [OtherFlow, "Idle"], transitions: { A: ["B"], B: [] } })
+    // @ts-expect-error MachineMoves/OtherFlow is a state machine of another game: use a machine defined with Machine.make(Game, ...)
+    Machine.make(Game, "MachineMoves/Foreign", { A: {}, B: {} }, { within: [OtherFlow, "Idle"], transitions: { A: ["B"], B: [] } })
   })
 
   it("checks Game.Schedule.onTransition against the machine's transition graph", () => {
-    expect(Game.Schedule.onTransition(Round, ["Lobby", "Countdown"], [])).type.toBeAssignableTo<
+    expect(Machine.onTransition(Game, Round, ["Lobby", "Countdown"], [])).type.toBeAssignableTo<
       Machine.StateMachine.AnyTransitionSchedule<typeof Game.schema, typeof Root>
     >()
-    expect(Game.Schedule.onTransition(Round, ["Over", "Over"], [])).type.not.toRaiseError()
-    expect(Game.Schedule.onTransition(Free, ["A", "B"], [])).type.not.toRaiseError()
-    expect(Game.Schedule.onTransition(Free, ["B", "B"], [])).type.not.toRaiseError()
+    expect(Machine.onTransition(Game, Round, ["Over", "Over"], [])).type.not.toRaiseError()
+    expect(Machine.onTransition(Game, Free, ["A", "B"], [])).type.not.toRaiseError()
+    expect(Machine.onTransition(Game, Free, ["B", "B"], [])).type.not.toRaiseError()
     // Disallowed edge on a machine with transitions.
     // @ts-expect-error Type '"Over"' is not assignable to type '"Countdown"'.
-    Game.Schedule.onTransition(Round, ["Lobby", "Over"], [])
+    Machine.onTransition(Game, Round, ["Lobby", "Over"], [])
     // Terminal state with no outgoing edges.
     // @ts-expect-error Type 'string' is not assignable to type 'never'.
-    Game.Schedule.onTransition(Phase, ["Battle", "Setup"], [])
+    Machine.onTransition(Game, Phase, ["Battle", "Setup"], [])
     // Unknown source or target state.
-    expect(Game.Schedule.onTransition).type.not.toBeCallableWith(Round, ["Paused", "Lobby"], [])
+    expect(Machine.onTransition).type.not.toBeCallableWith(Game, Round, ["Paused", "Lobby"], [])
     // @ts-expect-error Type '"C"' is not assignable to type '"A" | "B"'.
-    Game.Schedule.onTransition(Free, ["A", "C"], [])
+    Machine.onTransition(Game, Free, ["A", "C"], [])
   })
 })

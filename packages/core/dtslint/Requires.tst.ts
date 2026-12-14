@@ -1,5 +1,5 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
-import type * as Command from "@typeonce/ritmo/Command"
+import { Descriptor, EntityScope, Schema } from "@typeonce/ritmo"
+import * as Command from "@typeonce/ritmo/Command"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import { describe, expect, it } from "tstyche"
 
@@ -61,19 +61,23 @@ describe("Schema.requires", () => {
     expect<Schema.Schema.Requires<typeof Shades.schema>>().type.toBe<readonly ["Req/Shade", "Req/Trail"]>()
   })
 
-  it("expands spawns(...) to the transitive required set", () => {
-    expect(Game.System.spawns(Player)).type.toBe<
-      Command.Permission<"spawns", typeof Player | typeof Body | typeof Velocity | typeof Position>
-    >()
-    expect(Game.System.spawns(Noise)).type.toBe<Command.Permission<"spawns", typeof Noise>>()
+  it("expands spawns(...) to the transitive required set in a system", () => {
+    Game.System("Req/Expanded", { commands: Command.allow(Command.spawns(Player)) }, ({ commands }) => {
+      commands.spawn(Game.Command.spawn([Player, {}], [Body, {}], [Velocity, { x: 0 }], [Position, { x: 0 }]))
+    })
+    Game.System("Req/ExpandedNoise", { commands: Command.allow(Command.spawns(Noise)) }, ({ commands }) => {
+      commands.spawn(Game.Command.spawn([Noise, 1]))
+    })
     // a cycle terminates
-    expect(Game.System.spawns(A)).type.toBe<Command.Permission<"spawns", typeof A | typeof B>>()
+    Game.System("Req/ExpandedCycle", { commands: Command.allow(Command.spawns(A)) }, ({ commands }) => {
+      commands.spawn(Game.Command.spawn([A, {}], [B, {}]))
+    })
   })
 
   it("reports a missing import next to a requiring component as only that missing name", () => {
     // The expansion must not recurse on the unresolved name: an excessive-depth error
     // would be reported on the call's first line, which nothing here suppresses.
-    Game.System.spawns(
+    Command.spawns(
       Player,
       // @ts-expect-error Cannot find name 'Missing'
       Missing
@@ -83,7 +87,7 @@ describe("Schema.requires", () => {
 
 describe("commands.spawn with requirements", () => {
   it("checks drafts at commands.spawn, not while they are built", () => {
-    Game.System("Req/Spawn", { commands: Game.System.commands(Game.System.spawns(Player, Noise, A)) }, ({ commands }) => {
+    Game.System("Req/Spawn", { commands: Command.allow(Command.spawns(Player, Noise, A)) }, ({ commands }) => {
       // A partial draft is a legal value.
       const partial = Game.Command.spawn([Player, {}])
       commands.spawn(Game.Command.extend(partial, [Body, {}], [Velocity, { x: 0 }], [Position, { x: 0 }]))
@@ -91,7 +95,7 @@ describe("commands.spawn with requirements", () => {
       commands.spawn(Game.Command.spawn([Player, {}], [Body, {}], [Position, { x: 0 }]))
       // transitive: Body is present but its own requirement is not
       // @ts-expect-error Req/Body requires Req/Position
-      commands.spawnIn(Game.EntityScope("Req/Level"), Game.Command.spawn([Player, {}], [Body, {}], [Velocity, { x: 0 }]))
+      commands.spawnIn(EntityScope.make(Game, "Req/Level"), Game.Command.spawn([Player, {}], [Body, {}], [Velocity, { x: 0 }]))
       // a cycle means both or neither
       commands.spawn(Game.Command.spawn([A, {}], [B, {}]))
       // @ts-expect-error Req/A requires Req/B
@@ -102,7 +106,7 @@ describe("commands.spawn with requirements", () => {
   })
 
   it("treats a conditional required entry as missing", () => {
-    Game.System("Req/SpawnMaybe", { commands: Game.System.commands(Game.System.spawns(Player, Noise)) }, ({ commands }) => {
+    Game.System("Req/SpawnMaybe", { commands: Command.allow(Command.spawns(Player, Noise)) }, ({ commands }) => {
       const maybe = Math.random() > 0.5
       // @ts-expect-error Req/Player requires Req/Velocity
       commands.spawn(Game.Command.spawn([Player, {}], [Body, {}], [Position, { x: 0 }], maybe ? [Velocity, { x: 0 }] : [Noise, 1]))
@@ -110,7 +114,7 @@ describe("commands.spawn with requirements", () => {
   })
 
   it("checks a component the draft may hold, conditional or spread, against what it surely holds", () => {
-    Game.System("Req/SpawnMaybeRequirer", { commands: Game.System.commands(Game.System.spawns(Player, Noise, A)) }, ({ commands }) => {
+    Game.System("Req/SpawnMaybeRequirer", { commands: Command.allow(Command.spawns(Player, Noise, A)) }, ({ commands }) => {
       const maybe = Math.random() > 0.5
       // A conditional requirer whose requirements are all there.
       commands.spawn(Game.Command.spawn([Body, {}], [Velocity, { x: 0 }], [Position, { x: 0 }], maybe ? [Player, {}] : [Noise, 1]))
@@ -128,7 +132,7 @@ describe("commands.spawn with requirements", () => {
   })
 
   it("returns the id with what the draft holds", () => {
-    Game.System("Req/SpawnId", { commands: Game.System.commands(Game.System.spawns(Player)) }, ({ commands }) => {
+    Game.System("Req/SpawnId", { commands: Command.allow(Command.spawns(Player)) }, ({ commands }) => {
       const id = commands.spawn(Game.Command.spawn([Player, {}], [Body, {}], [Velocity, { x: 0 }], [Position, { x: 0 }]))
       expect(id).type.toBe<Command.SpawnedId<typeof Root, "Req/Player" | "Req/Body" | "Req/Velocity" | "Req/Position">>()
     })
@@ -143,7 +147,7 @@ describe("commands.insert with requirements", () => {
   it("checks inserts against the target's proof plus the inserted entries", () => {
     Game.System("Req/Insert", {
       queries: { bodies: Bodies, maybe: MaybeBody },
-      commands: Game.System.commands(Game.System.inserts(Player, Velocity, Noise))
+      commands: Command.allow(Command.inserts(Player, Velocity, Noise))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.bodies.each()) {
         for (let i = 0; i < count; i++) {
@@ -172,7 +176,7 @@ describe("commands.insert with requirements", () => {
   it("counts spread entries as maybe inserted", () => {
     Game.System("Req/InsertSpread", {
       queries: { bodies: Bodies },
-      commands: Game.System.commands(Game.System.inserts(Player, Velocity, Noise))
+      commands: Command.allow(Command.inserts(Player, Velocity, Noise))
     }, ({ queries, commands }) => {
       const parts: Array<readonly [typeof Player, {}] | readonly [typeof Velocity, { readonly x: number }]> = [[Player, {}]]
       const noises: Array<readonly [typeof Noise, number]> = [[Noise, 1]]
@@ -192,7 +196,7 @@ describe("commands.insert with requirements", () => {
 
   it("lets the id spawn returned prove its draft", () => {
     Game.System("Req/InsertSpawned", {
-      commands: Game.System.commands(Game.System.spawns(Body), Game.System.inserts(Player, Velocity))
+      commands: Command.allow(Command.spawns(Body), Command.inserts(Player, Velocity))
     }, ({ commands }) => {
       const body = commands.spawn(Game.Command.spawn([Body, {}], [Position, { x: 0 }]))
       commands.insert(body, [Player, {}], [Velocity, { x: 0 }])
@@ -208,7 +212,7 @@ describe("commands.remove with requirements", () => {
         moving: Game.Query({ selection: { velocity: Game.Query.read(Velocity) } }),
         notPlayers: Game.Query({ selection: { velocity: Game.Query.read(Velocity) }, without: [Player] })
       },
-      commands: Game.System.commands(Game.System.removes(Velocity, Noise, Player))
+      commands: Command.allow(Command.removes(Velocity, Noise, Player))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.players.each()) {
         for (let i = 0; i < count; i++) {
@@ -238,7 +242,7 @@ describe("commands.remove with requirements", () => {
 
   it("removes from the id spawn returned, as from a match", () => {
     Game.System("Req/RemoveSpawned", {
-      commands: Game.System.commands(Game.System.spawns(Noise, Velocity), Game.System.removes(Noise, Velocity))
+      commands: Command.allow(Command.spawns(Noise, Velocity), Command.removes(Noise, Velocity))
     }, ({ commands }) => {
       const spawned = commands.spawn(Game.Command.spawn([Noise, 1], [Velocity, { x: 0 }]))
       commands.remove(spawned, Noise)
@@ -263,7 +267,7 @@ describe("command targets chosen from several queries", () => {
         noisy: Game.Query({ selection: { noise: Game.Query.read(Noise) } }),
         alsoNoisy: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Noise] })
       },
-      commands: Game.System.commands(Game.System.inserts(Player, Velocity), Game.System.removes(Velocity), Game.System.despawns(Noise))
+      commands: Command.allow(Command.inserts(Player, Velocity), Command.removes(Velocity), Command.despawns(Noise))
     }, ({ queries, commands }) => {
       const body = queries.bodies.each()[0]!.entities[0]!
       const player = queries.players.each()[0]!.entities[0]!

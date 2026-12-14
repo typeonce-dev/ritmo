@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Checkpoint, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Condition, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
@@ -56,7 +56,7 @@ const Step = Game.System("RecreateRender/Step", {
     bodies: Game.Query({ selection: { body: Game.Query.write(Body), position: Game.Query.write(Position) } }),
     curtains: Game.Query({ selection: { curtain: Game.Query.read(Curtain) } })
   },
-  commands: Game.System.commands(Game.System.spawns(Position, Body, Curtain), Game.System.despawns(Curtain), Game.System.relates(Attached))
+  commands: Command.allow(Command.spawns(Position, Body, Curtain), Command.despawns(Curtain), Command.relates(Attached))
 }, ({ services, queries, commands }) => {
   const plan = services.plans.snapshot()
   if (plan._tag === "Spawn") {
@@ -87,7 +87,7 @@ const Step = Game.System("RecreateRender/Step", {
 const simulate = Game.Schedule(Step, Game.Schedule.applyDeferred())
 
 // The render system waits while a curtain is down.
-const open = Game.Condition.check("RecreateRender/Open", {
+const open = Condition.check(Game, "RecreateRender/Open", {
   queries: { curtains: Game.Query({ selection: { curtain: Game.Query.read(Curtain) } }) }
 }, ({ queries }) => queries.curtains.count() === 0)
 

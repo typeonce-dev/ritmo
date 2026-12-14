@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { Clock, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, Events, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Invariant, Replay } from "@typeonce/ritmo-devtools"
@@ -16,7 +16,7 @@ const Config = Descriptor.Service<{ readonly scale: number }>()("Replay/Config")
 const Root = Schema.defineRoot("Replay")
 const Game = Schema.bind(Schema.fragment({ components: { Position }, resources: { Steps }, events: { Bump } }), Root)
 
-const Spawn = Game.System("Replay/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+const Spawn = Game.System("Replay/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
   const draft = Game.Command.spawn(Game.Command.entryRaw(Position, { x: 0 }))
   if (draft.ok) commands.spawn(draft.value)
 })
@@ -81,7 +81,7 @@ describe("Replay", () => {
   it("records the window and replays it to the same world", () => {
     const { runtime, recorder } = record([1, 2, 3, 0, 0, 5])
     for (let step = 0; step < 6; step++) runtime.tick(update)
-    runtime.send(Bump, 10)
+    Events.send(runtime, Bump, 10)
     runtime.tick(update)
     const file = recorder.save("test")
     expect(file).toMatchObject({ format: "ritmo-replay", version: 1, library: Replay.version, schedule: "update", reason: "test", savedAt: 1_000, constants: { "Replay/Config": { scale: 2 } } })
@@ -196,7 +196,7 @@ describe("Replay", () => {
     const runtime = live([1, 2])
     const sink = Replay.memorySink()
     const recorder = Replay.recorder(runtime, { schedule: update, name: "update", keep: 10, step: Clock.hz(1), sink, hostClock })
-    runtime.send(Bump, 7)
+    Events.send(runtime, Bump, 7)
     runtime.tick(update)
     const file = recorder.save("typed")
     expect(Replay.sent(file.ticks[0]!, Bump)).toEqual([7])
@@ -211,7 +211,7 @@ describe("Replay", () => {
     if (opened.ok) {
       opened.value.play()
       const stepsInspector = Game.Inspector("Replay/StepsRead", { resources: { steps: Game.System.readResource(Steps) } }, ({ resources }) => resources.steps.get())
-      expect(opened.value.runtime.inspect(stepsInspector)).toBe(1)
+      expect(Inspector.run(opened.value.runtime, stepsInspector)).toBe(1)
     }
   })
 

@@ -571,7 +571,7 @@ export interface ExecutableScheduleDefinition<
    * names the fix. No schedule has it. Declared first, so the compiler
    * reports it before any other property.
    */
-  readonly transition?: "onEnter, onExit, and onTransition schedules run when their machine changes state: bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...) in a schedule you tick"
+  readonly transition?: "onEnter, onExit, and onTransition schedules run when their machine changes state: bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...) in a schedule you tick"
   readonly kind: "schedule"
   readonly steps: ReadonlyArray<ScheduleStep>
   readonly systems: ReadonlyArray<AnySystem>
@@ -888,13 +888,13 @@ export const when = <
  *
  * @example
  * ```ts
- * const HitStop = Game.StateMachine("Game/HitStop", { Running: {}, Frozen: {} })
+ * const HitStop = Machine.make(Game, "Game/HitStop", { Running: {}, Frozen: {} })
  * const ApplyHits = Game.System("Game/ApplyHits", { events: { hits: Game.System.readEvent(Hit) } }, ({ events }) => {
  *   for (const hit of events.hits.all()) console.log(hit.amount)
  * })
  * // ---cut---
- * const frozen = Game.Condition.inState(HitStop, "Frozen")
- * const gameplay = Game.Schedule.when([Game.Condition.inState(GameFlow, "Playing")],
+ * const frozen = Condition.inState(HitStop, "Frozen")
+ * const gameplay = Game.Schedule.when([Condition.inState(GameFlow, "Playing")],
  *   Game.Schedule.pauseWhile([frozen], Move, ApplyHits)
  * )
  * ```

@@ -1,4 +1,4 @@
-import { Checkpoint, Debug, Descriptor, Entity, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Condition, Debug, Descriptor, Entity, HostClock, Machine, Result, Schema } from "@typeonce/ritmo"
 import type { RuntimeServices, ValidateScheduleArray } from "@typeonce/ritmo/Runtime"
 import type { SystemAccessSpec } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -22,11 +22,11 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Score, Lives },
   relations: { ChildOf: ChildOf.relation, Targets: Targets.relation }
 }), Root)
-const Flow = Game.StateMachine("Fix/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Fix/Flow", { Menu: {}, Playing: {} })
 
 describe("system bodies", () => {
   it("return nothing or Result.failure, and are synchronous", () => {
-    const spawns = Game.System.commands(Game.System.spawns(Position))
+    const spawns = Command.allow(Command.spawns(Position))
     Game.System("Fix/Spawn", { commands: spawns }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 1, y: 1 }]))
     })
@@ -51,9 +51,9 @@ describe("relation pairs", () => {
     Schema.fragment({ relations: { ChildOf } })
     // @ts-expect-error Targets is the pair Descriptor.Relation(...) returns: register its relation, Targets.relation
     Schema.fragment({ relations: { Targets } })
-    expect(Game.System.relates).type.toBeCallableWith(Targets.relation, ChildOf.relation)
+    expect(Command.relates).type.toBeCallableWith(Targets.relation, ChildOf.relation)
     // @ts-expect-error Fix/Targets is passed as the pair Descriptor.Hierarchy/Relation(...) returns: pass the relation itself, the pair's .relation
-    Game.System.relates(Targets)
+    Command.relates(Targets)
   })
 })
 
@@ -65,14 +65,14 @@ describe("spec keys", () => {
   })
 
   it("name pauseWhile, which takes the conditions that pause, for pauseWhen", () => {
-    const playing = Game.Condition.inState(Flow, "Playing")
+    const playing = Condition.inState(Flow, "Playing")
     const Read = Game.System("Fix/Read", { resources: { score: Game.System.readResource(Score) } }, () => {})
     // @ts-expect-error pauseWhen is not a system spec key: use pauseWhile, which takes the conditions that pause the system, not the ones it runs under
     Game.System("Fix/PauseWhen", { resources: { score: Game.System.readResource(Score) }, pauseWhen: [playing] }, () => {})
-    Game.System("Fix/PauseWhile", { resources: { score: Game.System.readResource(Score) }, pauseWhile: [Game.Condition.not(playing)] }, () => {})
+    Game.System("Fix/PauseWhile", { resources: { score: Game.System.readResource(Score) }, pauseWhile: [Condition.not(playing)] }, () => {})
     // @ts-expect-error Did you mean 'pauseWhile'?
     Game.Schedule.pauseWhen([playing], Read)
-    Game.Schedule.pauseWhile([Game.Condition.not(playing)], Read)
+    Game.Schedule.pauseWhile([Condition.not(playing)], Read)
   })
 
   it("list every category of SystemAccessSpec", () => {
@@ -89,7 +89,7 @@ describe("inspectors", () => {
     Game.Inspector("Fix/Positions", { queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) } }, () => 1)
     // @ts-expect-error an inspector only reads: select with Game.Query.read (or optional) instead of Game.Query.write
     Game.Inspector("Fix/Writes", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, () => 1)
-    const systemSpec = { resources: { score: Game.System.readResource(Score) }, commands: Game.System.commands(Game.System.spawns(Position)) }
+    const systemSpec = { resources: { score: Game.System.readResource(Score) }, commands: Command.allow(Command.spawns(Position)) }
     // @ts-expect-error commands is not an inspector spec key: an inspector only reads and accepts queries, resources, events, services, machines, transitionEvents, removed, despawned, relationFailures, or droppedRelations
     Game.Inspector("Fix/SystemSpec", systemSpec, () => 1)
   })
@@ -231,7 +231,7 @@ describe("value descriptors", () => {
 describe("ids", () => {
   it("take batch entities and QueryMatch directly as ids", () => {
     const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
-    const relates = Game.System.commands(Game.System.relates(ChildOf.relation))
+    const relates = Command.allow(Command.relates(ChildOf.relation))
     Game.System("Fix/Ids", { queries: { positions: Positions }, commands: relates }, ({ queries, commands, lookup }) => {
       for (const { count, entities } of queries.positions.each()) {
         for (let i = 0; i < count; i++) {
@@ -255,9 +255,9 @@ describe("ids", () => {
 
   it("name Entity.isHandle(Root) when a plain number is passed where an id or handle is expected", () => {
     const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
-    const cmds = Game.System.commands(
-      Game.System.inserts(Health),
-      Game.System.relates(ChildOf.relation)
+    const cmds = Command.allow(
+      Command.inserts(Health),
+      Command.relates(ChildOf.relation)
     )
     const isEntity = Entity.isHandle(Root)
     const plain = 42 as number
@@ -339,7 +339,7 @@ describe("ids", () => {
 
     Game.System("Fix/CompareIds", {
       queries: { positions: Positions, healths: Healths, noPosition: NoPosition, cared: Cared },
-      commands: Game.System.commands(Game.System.spawns(Position, Health))
+      commands: Command.allow(Command.spawns(Position, Health))
     }, ({ queries, commands }) => {
       const caredRows = byId(queries.cared.each())
       const idOf = ({ batch, i }: (typeof caredRows)[number]) => batch.entities[i]!
@@ -388,23 +388,23 @@ describe("ids", () => {
 
 describe("transition schedules", () => {
   it("run from applyStateTransitions, not on their own", () => {
-    const EnterPlaying = Game.Schedule.onEnter(Flow, "Playing", [])
+    const EnterPlaying = Machine.onEnter(Game, Flow, "Playing", [])
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),
       debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     const checkpoints = Checkpoint.make(runtime)
-    runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(Game.Schedule.transitions(EnterPlaying))))
-    // @ts-expect-error onEnter, onExit, and onTransition schedules run when their machine changes state: bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
+    runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(Machine.transitions(EnterPlaying))))
+    // @ts-expect-error onEnter, onExit, and onTransition schedules run when their machine changes state: bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.tick(EnterPlaying)
-    // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
+    // @ts-expect-error bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.tryTick(EnterPlaying)
-    // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
+    // @ts-expect-error bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     checkpoints.take(EnterPlaying)
-    // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
+    // @ts-expect-error bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.debug.beginFrame(EnterPlaying)
-    // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
+    // @ts-expect-error bundle them with Machine.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     Game.Schedule(EnterPlaying)
   })
 })

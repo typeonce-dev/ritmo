@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import { Box2 } from "@typeonce/ritmo-math"
 import { makeSimulation, ReadWorld, room } from "../simulation.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 const run = (seed: number, steps: number) => {
   const simulation = makeSimulation(seed)
   const frames = []
   for (let step = 0; step < steps; step++) {
     simulation.step(1 / 60)
-    frames.push(simulation.runtime.inspect(ReadWorld))
+    frames.push(Inspector.run(simulation.runtime, ReadWorld))
   }
   return { simulation, frames }
 }
@@ -39,10 +40,10 @@ describe("algorithms simulation", () => {
     simulation.fire({ x: 20, y: 10 }, { x: 4000, y: 0 })
     simulation.fire({ x: 20, y: 380 }, { x: 4000, y: 0 })
     // At a chaser, from straight above it.
-    const target = simulation.runtime.inspect(ReadWorld).chasers[0]!
+    const target = Inspector.run(simulation.runtime, ReadWorld).chasers[0]!
     simulation.fire({ x: target.x, y: 10 }, { x: 0, y: 4000 })
     for (let step = 0; step < 30; step++) simulation.step(1 / 60)
-    const hits = simulation.runtime.inspect(ReadWorld).hits
+    const hits = Inspector.run(simulation.runtime, ReadWorld).hits
     expect(hits.map((hit) => hit.kind).sort()).toEqual(["chaser", "wall", "wall"])
     expect(hits.every((hit) => hit.time >= 0 && hit.time <= 1)).toBe(true)
   })

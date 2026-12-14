@@ -1,6 +1,6 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
-import type * as Machine from "@typeonce/ritmo/Machine"
+import * as Machine from "@typeonce/ritmo/Machine"
 import type * as Result from "@typeonce/ritmo/Result"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
@@ -33,10 +33,10 @@ const otherSchema = Schema.fragment({
 const OtherRoot = Schema.defineRoot("StateMachine/Other")
 const OtherGame = Schema.bind(otherSchema, OtherRoot)
 
-const AppState = Game.StateMachine("AppState", { Menu: {}, Playing: {}, Paused: {} })
-const RoundState = Game.StateMachine("RoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
-const OtherState = OtherGame.StateMachine("OtherState", { Idle: {}, Running: {} })
-const Mode = Game.StateMachine("StateMachine/Mode", {
+const AppState = Machine.make(Game, "AppState", { Menu: {}, Playing: {}, Paused: {} })
+const RoundState = Machine.make(Game, "RoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
+const OtherState = Machine.make(OtherGame, "OtherState", { Idle: {}, Running: {} })
+const Mode = Machine.make(Game, "StateMachine/Mode", {
   Exploring: {},
   Talking: Codecs.struct({ speaker: Codecs.string, pages: Codecs.array(Codecs.string), page: Codecs.integer })
 })
@@ -96,7 +96,7 @@ const TransitionEventSystem = Game.System(
   "StateMachine/TransitionEventReader",
   {
     transitionEvents: {
-      app: Game.System.readTransitionEvent(AppState)
+      app: Machine.readTransitionEvent(AppState)
     }
   },
   ({ transitionEvents }) =>
@@ -109,7 +109,7 @@ const TransitionEventSystem = Game.System(
 const PlayingOnlySystem = Game.System(
   "StateMachine/PlayingOnly",
   {
-    when: [Game.Condition.inState(AppState, "Playing")]
+    when: [Condition.inState(AppState, "Playing")]
   },
   () => {}
 )
@@ -117,9 +117,9 @@ const PlayingOnlySystem = Game.System(
 
 const MachineSchedule = Game.Schedule(ReaderSystem, WriterSystem)
 
-const EnterPlaying = Game.Schedule.onEnter(AppState, "Playing", [TransitionSystem])
+const EnterPlaying = Machine.onEnter(Game, AppState, "Playing", [TransitionSystem])
 
-const TransitionBundle = Game.Schedule.transitions(EnterPlaying)
+const TransitionBundle = Machine.transitions(EnterPlaying)
 
 describe("StateMachine", () => {
   it("keeps the machine value union exact across readers and writers", () => {
@@ -155,7 +155,7 @@ describe("StateMachine", () => {
   })
 
   it("rejects invalid machine values in conditions and queued writes", () => {
-    Game.Condition.inState(
+    Condition.inState(
       AppState,
       // @ts-expect-error Argument of type '"GameOver"' is not assignable to parameter of type
       "GameOver"
@@ -193,17 +193,17 @@ describe("StateMachine", () => {
       {
         transitionEvents: {
           // @ts-expect-error Type 'RootToken<"StateMachine/Other">' is not assignable to type 'RootToken<"StateMachine">'
-          other: Game.System.readTransitionEvent(OtherState)
+          other: Machine.readTransitionEvent(OtherState)
         }
       },
       () => {}
     )
 
     // @ts-expect-error Type 'RootToken<"StateMachine/Other">' is not assignable to type 'RootToken<"StateMachine">'
-    Game.Schedule.onEnter(OtherState, "Idle", [ReaderSystem])
+    Machine.onEnter(Game, OtherState, "Idle", [ReaderSystem])
 
-    const OtherBundle = OtherGame.Schedule.transitions(
-      OtherGame.Schedule.onEnter(OtherState, "Idle", [])
+    const OtherBundle = Machine.transitions(
+      Machine.onEnter(OtherGame, OtherState, "Idle", [])
     )
 
     Game.Schedule(
@@ -244,9 +244,9 @@ describe("StateMachine", () => {
       "StateMachine/InlineRunSchedule",
       {
         when: [
-          Game.Condition.or(
-            Game.Condition.inState(AppState, "Menu"),
-            Game.Condition.inState(RoundState, "Live")
+          Condition.or(
+            Condition.inState(AppState, "Menu"),
+            Condition.inState(RoundState, "Live")
           )
         ],
         resources: {
@@ -300,24 +300,20 @@ describe("StateMachine", () => {
   })
 
   it("keeps transition schedules tied to the machine union", () => {
-    Game.Schedule.onTransition(
-      AppState,
+    Machine.onTransition(Game, AppState,
       ["Menu", "Playing"] as const,
-      [TransitionSystem]
-    )
+      [TransitionSystem])
 
-    Game.Schedule.onExit(
-      AppState,
+    Machine.onExit(Game, AppState,
       // @ts-expect-error Argument of type '"GameOver"' is not assignable to parameter of type
       "GameOver",
-      [TransitionSystem]
-    )
+      [TransitionSystem])
   })
 
   it("includes transition bundle requirements in the parent schedule", () => {
     const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("StateMachine/Logger")
 
-    const TransitionWithService = Game.Schedule.onEnter(AppState, "Playing", [
+    const TransitionWithService = Machine.onEnter(Game, AppState, "Playing", [
       Game.System(
         "StateMachine/TransitionServiceRequirement",
         {
@@ -335,22 +331,22 @@ describe("StateMachine", () => {
       )
     ])
 
-    const bundle = Game.Schedule.transitions(TransitionWithService)
+    const bundle = Machine.transitions(TransitionWithService)
 
     expect(bundle).type.toBeAssignableTo<SchemaTypes.Schema.BoundTransitionBundle<typeof schema, typeof Root>>()
   })
 
   it("keeps transition event unions exact across bundled transition schedules", () => {
-    const bundle = Game.Schedule.transitions(
-      Game.Schedule.onEnter(AppState, "Playing", [TransitionSystem]),
-      Game.Schedule.onExit(AppState, "Paused", [TransitionSystem])
+    const bundle = Machine.transitions(
+      Machine.onEnter(Game, AppState, "Playing", [TransitionSystem]),
+      Machine.onExit(Game, AppState, "Paused", [TransitionSystem])
     )
 
     expect(bundle).type.toBeAssignableTo<SchemaTypes.Schema.BoundTransitionBundle<typeof schema, typeof Root>>()
   })
 
   it("rejects nested transition-application markers in transition schedules", () => {
-    Game.Schedule.onEnter(AppState, "Playing", [
+    Machine.onEnter(Game, AppState, "Playing", [
       TransitionSystem,
       // @ts-expect-error Type 'ApplyStateTransitionsStep<undefined, RootToken<"StateMachine">>' is not assignable to type 'BoundTransitionEntry<
       Game.Schedule.applyStateTransitions()
@@ -359,14 +355,14 @@ describe("StateMachine", () => {
 
   it("rejects applyDeferred() in an exit phase, and allows it on enter", () => {
     // @ts-expect-error onExit and onTransition schedules cannot contain applyDeferred()
-    Game.Schedule.onExit(AppState, "Paused", [TransitionSystem, Game.Schedule.applyDeferred()])
+    Machine.onExit(Game, AppState, "Paused", [TransitionSystem, Game.Schedule.applyDeferred()])
     // @ts-expect-error onExit and onTransition schedules cannot contain applyDeferred()
-    Game.Schedule.onTransition(AppState, ["Menu", "Playing"], [TransitionSystem, Game.Schedule.applyDeferred()])
-    Game.Schedule.onEnter(AppState, "Playing", [TransitionSystem, Game.Schedule.applyDeferred()])
+    Machine.onTransition(Game, AppState, ["Menu", "Playing"], [TransitionSystem, Game.Schedule.applyDeferred()])
+    Machine.onEnter(Game, AppState, "Playing", [TransitionSystem, Game.Schedule.applyDeferred()])
   })
 
   it("requires the machine of every transition schedule in an applied bundle", () => {
-    const bundle = Game.Schedule.transitions(Game.Schedule.onEnter(RoundState, "Live", []))
+    const bundle = Machine.transitions(Machine.onEnter(Game, RoundState, "Live", []))
     const withMachine = Game.Runtime.make({
       services: RuntimeValues.services(),
       resources: { Counter: 0 },
@@ -386,7 +382,7 @@ describe("StateMachine", () => {
     const Increment = Game.System("StateMachine/WhenIncrement", { resources: { counter: SystemValues.writeResource(Counter) } }, ({ resources }) => {
       resources.counter.update((value) => value + 1)
     })
-    const gated = Game.Schedule.when([Game.Condition.inState(AppState, "Playing")], Increment, Game.Schedule.applyDeferred())
+    const gated = Game.Schedule.when([Condition.inState(AppState, "Playing")], Increment, Game.Schedule.applyDeferred())
 
     const withMachine = Game.Runtime.make({
       services: RuntimeValues.services(),
@@ -399,19 +395,19 @@ describe("StateMachine", () => {
     // @ts-expect-error the runtime is missing machine AppState
     withoutMachine.tick(gated)
 
-    // A machine of another game is rejected where the condition is built, naming the fix.
-    // @ts-expect-error OtherState is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)
-    Game.Condition.inState(OtherState, "Idle")
-    // @ts-expect-error OtherState is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)
-    Game.Condition.stateChanged(OtherState)
-    expect(Game.Condition.inState(AppState, "Menu")).type.toBe<Machine.InStateCondition<typeof AppState>>()
-    expect(Game.Condition.stateChanged(AppState)).type.toBe<Machine.StateChangedCondition<typeof AppState>>()
+    // Conditions carry their machine's root and type.
+    expect(Condition.inState(AppState, "Menu")).type.toBe<Machine.InStateCondition<typeof AppState>>()
+    expect(Condition.stateChanged(AppState)).type.toBe<Machine.StateChangedCondition<typeof AppState>>()
+    Game.System("StateMachine/ForeignWhen", {
+      // @ts-expect-error Type 'RootToken<"StateMachine/Other">' is not assignable to type 'RootToken<"StateMachine">'
+      when: [Condition.stateChanged(OtherState)]
+    }, () => {})
 
     // Conditions from another game do not fit.
     Game.Schedule.when(
       [
         // @ts-expect-error Type 'RootToken<"StateMachine/Other">' is not assignable to type 'RootToken<"StateMachine">'
-        OtherGame.Condition.inState(OtherState, "Idle")
+        Condition.inState(OtherState, "Idle")
       ],
       Increment
     )
@@ -436,11 +432,11 @@ describe("per-state data", () => {
 
   it("rejects a machine without states, and a field named _tag", () => {
     // @ts-expect-error a state machine needs at least one state
-    Game.StateMachine("StateMachine/Empty", {})
+    Machine.make(Game, "StateMachine/Empty", {})
     // @ts-expect-error `_tag` holds the state's name: give this field another name
-    Game.StateMachine("StateMachine/Tagged", { Idle: Codecs.struct({ _tag: Codecs.string }) })
+    Machine.make(Game, "StateMachine/Tagged", { Idle: Codecs.struct({ _tag: Codecs.string }) })
     // @ts-expect-error Type 'string' is not assignable to type 'object'.
-    Game.StateMachine("StateMachine/Array", ["Menu"])
+    Machine.make(Game, "StateMachine/Array", ["Menu"])
   })
 
   it("reads the committed value, narrowed on _tag", () => {
@@ -491,7 +487,7 @@ describe("per-state data", () => {
 
   it("keeps updates out of read-only access, and one slot per machine", () => {
     // @ts-expect-error Type '"update"' is not assignable to type '"read"'
-    Game.Condition.check("StateMachine/CheckUpdate", { machines: { mode: SystemValues.updateMachine(Mode) } }, () => true)
+    Condition.check(Game, "StateMachine/CheckUpdate", { machines: { mode: SystemValues.updateMachine(Mode) } }, () => true)
     // @ts-expect-error Type '"update"' is not assignable to type '"read"'
     Game.Inspector("StateMachine/InspectUpdate", { machines: { mode: SystemValues.updateMachine(Mode) } }, () => 0)
     Game.System("StateMachine/TwoSlots", {
@@ -511,11 +507,11 @@ describe("per-state data", () => {
   })
 
   it("names states in transitions, conditions and schedules", () => {
-    Game.System("StateMachine/ModeEvents", { transitionEvents: { mode: Game.System.readTransitionEvent(Mode) } }, ({ transitionEvents }) => {
+    Game.System("StateMachine/ModeEvents", { transitionEvents: { mode: Machine.readTransitionEvent(Mode) } }, ({ transitionEvents }) => {
       expect(transitionEvents.mode.all()).type.toBe<ReadonlyArray<{ readonly from: "Exploring" | "Talking"; readonly to: "Exploring" | "Talking" }>>()
     })
-    Game.Condition.inState(Mode, "Talking")
-    Game.Schedule.onEnter(Mode, "Talking", [])
-    Game.Schedule.onTransition(Mode, ["Exploring", "Talking"], [])
+    Condition.inState(Mode, "Talking")
+    Machine.onEnter(Game, Mode, "Talking", [])
+    Machine.onTransition(Game, Mode, ["Exploring", "Talking"], [])
   })
 })

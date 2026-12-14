@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Descriptor, Inspector, Machine, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("ScheduleWhen/Log")
@@ -8,8 +8,8 @@ const Marker = Descriptor.Tag("ScheduleWhen/Marker")
 
 const Root = Schema.defineRoot("ScheduleWhen")
 const Game = Schema.bind(Schema.fragment({ components: { Marker }, resources: { Log }, events: { Ping } }), Root)
-const Mode = Game.StateMachine("ScheduleWhen/Mode", { Playing: {}, Paused: {} })
-const Round = Game.StateMachine("ScheduleWhen/Round", { Live: {}, Over: {} })
+const Mode = Machine.make(Game, "ScheduleWhen/Mode", { Playing: {}, Paused: {} })
+const Round = Machine.make(Game, "ScheduleWhen/Round", { Live: {}, Over: {} })
 
 const makeRuntime = (mode: "Playing" | "Paused" = "Playing", round: "Live" | "Over" = "Live") =>
   Game.Runtime.make({
@@ -31,27 +31,27 @@ describe("Schedule.when", () => {
     const a = logs("a")
     const b = logs("b")
     const outside = logs("outside")
-    const gated = Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], a, Game.Schedule(b))
+    const gated = Game.Schedule.when([Condition.inState(Mode, "Playing")], a, Game.Schedule(b))
     const schedule = Game.Schedule(gated, outside)
 
     const playing = makeRuntime("Playing")
     playing.tick(schedule)
-    expect(playing.inspect(ReadLog)).toEqual(["a", "b", "outside"])
+    expect(Inspector.run(playing, ReadLog)).toEqual(["a", "b", "outside"])
 
     const paused = makeRuntime("Paused")
     paused.tick(schedule)
-    expect(paused.inspect(ReadLog)).toEqual(["outside"])
+    expect(Inspector.run(paused, ReadLog)).toEqual(["outside"])
   })
 
   it("combines with a system's own conditions and with nested groups", () => {
     const own = Game.System("ScheduleWhen/own", {
       resources: { log: Game.System.writeResource(Log) },
-      when: [Game.Condition.inState(Round, "Live")]
+      when: [Condition.inState(Round, "Live")]
     }, ({ resources }) => {
       resources.log.update((log) => [...log, "own"])
     })
-    const schedule = Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], own)
-    const nested = Game.Schedule.when([Game.Condition.inState(Round, "Live")], Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], logs("nested")))
+    const schedule = Game.Schedule.when([Condition.inState(Mode, "Playing")], own)
+    const nested = Game.Schedule.when([Condition.inState(Round, "Live")], Game.Schedule.when([Condition.inState(Mode, "Playing")], logs("nested")))
 
     for (const [mode, round, expected] of [
       ["Playing", "Live", ["own", "nested"]],
@@ -61,23 +61,23 @@ describe("Schedule.when", () => {
       const runtime = makeRuntime(mode, round)
       runtime.tick(schedule)
       runtime.tick(nested)
-      expect(runtime.inspect(ReadLog)).toEqual(expected)
+      expect(Inspector.run(runtime, ReadLog)).toEqual(expected)
     }
   })
 
   it("still runs marker steps in the group", () => {
     const Spawn = Game.System("ScheduleWhen/Queue", {
-      commands: Game.System.commands(Game.System.spawns(Marker))
+      commands: Command.allow(Command.spawns(Marker))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Marker, {}]))
     })
     const runtime = makeRuntime("Playing")
     runtime.tick(Game.Schedule(Spawn))
     // The queued spawn is applied by the marker inside a group whose condition fails.
-    const paused = Game.Schedule.when([Game.Condition.inState(Mode, "Paused")], Game.Schedule.applyDeferred())
+    const paused = Game.Schedule.when([Condition.inState(Mode, "Paused")], Game.Schedule.applyDeferred())
     runtime.tick(paused)
     const Count = Game.Inspector("ScheduleWhen/Count", { queries: { all: Game.Query({ selection: {} }) } }, ({ queries }) => queries.all.count())
-    expect(runtime.inspect(Count)).toBe(1)
+    expect(Inspector.run(runtime, Count)).toBe(1)
   })
 
   it("shares reader state between a system and its gated copy", () => {
@@ -90,7 +90,7 @@ describe("Schedule.when", () => {
     })
     const runtime = makeRuntime("Playing")
     runtime.tick(Game.Schedule(Emit, Read))
-    runtime.tick(Game.Schedule(Emit, Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], Read)))
+    runtime.tick(Game.Schedule(Emit, Game.Schedule.when([Condition.inState(Mode, "Playing")], Read)))
     runtime.tick(Game.Schedule(Read))
     // One reader: each event is seen exactly once, whichever copy runs.
     expect(seen).toEqual([[1], [1], []])
@@ -98,11 +98,11 @@ describe("Schedule.when", () => {
 
   it("rejects the same system twice in one schedule, gated or not", () => {
     const a = logs("a")
-    expect(() => Game.Schedule(a, Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], a))).toThrow(/Duplicate system step/)
+    expect(() => Game.Schedule(a, Game.Schedule.when([Condition.inState(Mode, "Playing")], a))).toThrow(/Duplicate system step/)
   })
 
   it("requires the machines its conditions read", () => {
-    const schedule = Game.Schedule.when([Game.Condition.inState(Mode, "Playing")], logs("a"))
+    const schedule = Game.Schedule.when([Condition.inState(Mode, "Playing")], logs("a"))
     const withoutMachines = Game.Runtime.make({ services: Runtime.services(), resources: { Log: [] } }).value
     expect(withoutMachines.tryTick(schedule)).toEqual({
       ok: false,

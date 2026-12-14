@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -20,7 +20,7 @@ const Root = Schema.defineRoot("Membership")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite, Visible } }), Root)
 type Id = Entity.EntityId<typeof Root>
 const stepAccess = {
-  commands: Game.System.commands(Game.System.spawns(Position, Sprite, Visible), Game.System.inserts(Position, Visible), Game.System.removes(Position, Visible), Game.System.despawns(Sprite)),
+  commands: Command.allow(Command.spawns(Position, Sprite, Visible), Command.inserts(Position, Visible), Command.removes(Position, Visible), Command.despawns(Sprite)),
   queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) }
 }
 const Step = Game.System("Membership/Step", stepAccess, () => {})

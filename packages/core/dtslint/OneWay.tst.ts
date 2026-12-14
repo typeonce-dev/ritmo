@@ -29,6 +29,7 @@ describe("one way to do each thing", () => {
   it("names per-entity states EntityState, apart from game-wide state machines", () => {
     expect(Descriptor).type.not.toHaveProperty("State")
     expect(Descriptor).type.toHaveProperty("EntityState")
-    expect(Game).type.toHaveProperty("StateMachine")
+    expect(Game).type.not.toHaveProperty("StateMachine")
+    expect(Core.Machine).type.toHaveProperty("make")
   })
 })

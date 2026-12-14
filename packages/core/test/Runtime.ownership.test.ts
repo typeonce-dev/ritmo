@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, Events, HostClock, Inspector, Machine, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 // A game's own types are often mutable; the world owns what it is handed.
@@ -16,7 +16,7 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Tuning },
   events: { Hit }
 }), Root)
-const Mode = Game.StateMachine("Ownership/Mode", { Idle: {}, Moving: Codecs.struct({ speed: Codecs.number }) })
+const Mode = Machine.make(Game, "Ownership/Mode", { Idle: {}, Moving: Codecs.struct({ speed: Codecs.number }) })
 
 const makeRuntime = (debug: boolean, tuning = { speed: 1 }) => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -26,7 +26,7 @@ const makeRuntime = (debug: boolean, tuning = { speed: 1 }) => Game.Runtime.make
 }).value
 
 const spawning = (body: Body) => Game.System("Ownership/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(BodyC))
+  commands: Command.allow(Command.spawns(BodyC))
 }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([BodyC, body]))
 })
@@ -51,7 +51,7 @@ describe("values handed to the world", () => {
 
     expect(() => { body.x = 99 }).toThrow(TypeError)
     expect(() => body.trail.push({ x: 5 })).toThrow(TypeError)
-    expect(runtime.inspect(ReadX)).toEqual([1])
+    expect(Inspector.run(runtime, ReadX)).toEqual([1])
   })
 
   it("are frozen when queued, before the marker applies them", () => {
@@ -69,7 +69,7 @@ describe("values handed to the world", () => {
 
     expect(() => { next.x = 99 }).toThrow(TypeError)
     expect(() => { next.trail[0]!.x = 99 }).toThrow(TypeError)
-    expect(runtime.inspect(ReadX)).toEqual([2])
+    expect(Inspector.run(runtime, ReadX)).toEqual([2])
   })
 
   it("keep a rewind exact: the mutation that would have changed the checkpoint throws", () => {
@@ -83,7 +83,7 @@ describe("values handed to the world", () => {
 
     expect(() => { first.x = 777 }).toThrow(TypeError)
     expect(checkpoints.rewind(checkpoint).ok).toBe(true)
-    expect(runtime.inspect(ReadX)).toEqual([1])
+    expect(Inspector.run(runtime, ReadX)).toEqual([1])
   })
 
   it("freeze resources, events, and machine values", () => {
@@ -110,7 +110,7 @@ describe("values handed to the world", () => {
     expect(() => { moving.speed = 0 }).toThrow(TypeError)
 
     const sent = { x: 6 }
-    runtime.send(Hit, sent)
+    Events.send(runtime, Hit, sent)
     expect(() => { sent.x = 0 }).toThrow(TypeError)
   })
 
@@ -141,7 +141,7 @@ describe("values handed to the world", () => {
     const runtime = makeRuntime(true)
     const samples = new Float32Array([1, 2])
     const Spawn = Game.System("Ownership/SpawnSamples", {
-      commands: Game.System.commands(Game.System.spawns(Samples))
+      commands: Command.allow(Command.spawns(Samples))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Samples, { samples }]))
     })

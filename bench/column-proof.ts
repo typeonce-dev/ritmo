@@ -1,6 +1,6 @@
 // Compare the public columnar batch operations with a direct model in a production build.
 // Multiple chunks plus a partial tail, then holes and a fresh block of IDs.
-import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
 
 const X = Descriptor.TransientComponent(0)("Proof/X")
 const V = Descriptor.TransientComponent(0)("Proof/V")
@@ -14,7 +14,7 @@ export function verify() {
   const draft = (id: number) =>
     G.Command.spawn([X, id / 4], [V, (id % 13 - 6) / 8], [Pair, { x: id / 4, y: -id / 4 }], [Point, { value: id / 4 }])
   const seed = G.System("Proof/Seed", {
-    commands: G.System.commands(G.System.spawns(X, V, Pair, Point))
+    commands: Command.allow(Command.spawns(X, V, Pair, Point))
   }, ({ commands }) => {
     for (let id = 1; id <= 613; id++) commands.spawn(draft(id))
   })
@@ -35,7 +35,7 @@ export function verify() {
     }
   })
   const replace = G.System("Proof/Replace", {
-    queries: { movers }, commands: G.System.commands(G.System.despawns(X), G.System.spawns(X, V, Pair, Point))
+    queries: { movers }, commands: Command.allow(Command.despawns(X), Command.spawns(X, V, Pair, Point))
   }, ({ queries, commands }) => {
     for (const { count, entities } of queries.movers.each()) {
       for (let i = 0; i < count; i++) {
@@ -53,7 +53,7 @@ export function verify() {
     }
   }, ({ queries }) => queries.all.rows())
   const check = (tick: number) => {
-    const rows = world.inspect(read)
+    const rows = Inspector.run(world, read)
     let i = 0
     let total = 0
     for (let id = 1; id <= (tick < 7 ? 613 : 901); id++) {

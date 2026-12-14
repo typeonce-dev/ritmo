@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 describe("columnar batch API and struct SoA components", () => {
@@ -11,7 +11,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Game = Schema.bind(Schema.fragment({ components: { X, Y } }), Root)
 
     const Seed = Game.System("BatchNested/Seed", {
-      commands: Game.System.commands(Game.System.spawns(X, Y))
+      commands: Command.allow(Command.spawns(X, Y))
     }, ({ commands }) => {
       for (let i = 0; i < 64; i++) {
         commands.spawn(Game.Command.spawn([X, i * 2], [Y, i + 1]))
@@ -78,7 +78,7 @@ describe("columnar batch API and struct SoA components", () => {
       }
     })
 
-    const observed = runtime.inspect(Outer)
+    const observed = Inspector.run(runtime, Outer)
     expect(observed).toEqual({
       initial: [0, 1, 10],
       tick1: [1, 11, 1, 16],
@@ -108,7 +108,7 @@ describe("columnar batch API and struct SoA components", () => {
         : Schema.bind(Schema.fragment({ components: { X, U, W, Spare, Y, P, V } }), Root)
 
       const Seed = Game.System("OrderInv/Seed", {
-        commands: Game.System.commands(Game.System.spawns(X, Y, U, W, Spare, P, V))
+        commands: Command.allow(Command.spawns(X, Y, U, W, Spare, P, V))
       }, ({ commands }) => {
         // Spawn entities across multiple archetypes so archetype ordering is exercised.
         for (let i = 0; i < 12; i++) {
@@ -168,7 +168,7 @@ describe("columnar batch API and struct SoA components", () => {
       const checksum = Snapshot.checksum(runtime)
       if (!checksum.ok) throw new Error("checksum failed")
       return {
-        ...runtime.inspect(ReadBatches),
+        ...Inspector.run(runtime, ReadBatches),
         checksum: checksum.value
       }
     }
@@ -187,7 +187,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Tag = Descriptor.ConstructedComponent({ label: z.string(), tier: z.number().int() })("StructSoA/Tag")
     const Root = Schema.defineRoot("StructSoA")
     const Game = Schema.bind(Schema.fragment({ components: { Pos, Vel, Tag } }), Root)
-    const Flow = Game.StateMachine("StructSoA/Flow", { Idle: {}, Running: {} })
+    const Flow = Machine.make(Game, "StructSoA/Flow", { Idle: {}, Running: {} })
 
     const make = (debug = false) => Game.Runtime.make({
       services: Game.Runtime.services(),
@@ -196,7 +196,7 @@ describe("columnar batch API and struct SoA components", () => {
     }).value
 
     const Seed = Game.System("StructSoA/Seed", {
-      commands: Game.System.commands(Game.System.spawns(Pos, Vel, Tag))
+      commands: Command.allow(Command.spawns(Pos, Vel, Tag))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Pos, { x: 1, y: 2 }], [Vel, { x: 3, y: -1 }], [Tag, { label: "a", tier: 1 }]))
       commands.spawn(Game.Command.spawn([Pos, { x: 10, y: 20 }], [Vel, { x: -2, y: 5 }], [Tag, { label: "b", tier: 2 }]))
@@ -232,7 +232,7 @@ describe("columnar batch API and struct SoA components", () => {
       const moveSchedule = Game.Schedule(Move)
       const cp = checkpoints.take(moveSchedule)
       expect(runtime.tick(moveSchedule).ok).toBe(true)
-      expect(runtime.inspect(ReadAll)).toEqual([
+      expect(Inspector.run(runtime, ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 4, y: 1 }, vel: { x: 6, y: -1 }, tag: { label: "a", tier: 1 } } },
         { id: 2, values: { pos: { x: 8, y: 25 }, vel: { x: -4, y: 5 }, tag: { label: "b", tier: 2 } } }
       ])
@@ -264,7 +264,7 @@ describe("columnar batch API and struct SoA components", () => {
       expect(rawOk).toBe(true)
       expect(rawBadTag).toBe("SchemaIssues")
       expect(singlePos).toEqual({ x: 100, y: 200 })
-      expect(runtime.inspect(ReadAll)[0]!.values).toEqual({
+      expect(Inspector.run(runtime, ReadAll)[0]!.values).toEqual({
         pos: { x: 100, y: 200 },
         vel: { x: 6, y: -1 },
         tag: { label: "updated", tier: 9 }
@@ -277,10 +277,10 @@ describe("columnar batch API and struct SoA components", () => {
         const res = queries.all.single()
         return res.ok ? { ok: true as const, id: res.value } : res
       })
-      expect(runtime.inspect(OneQuery)).toEqual({ ok: false, error: { _tag: "MultipleEntities", count: 2 } })
+      expect(Inspector.run(runtime, OneQuery)).toEqual({ ok: false, error: { _tag: "MultipleEntities", count: 2 } })
 
       // 3. Failed system rollback preserves SoA struct values
-      const beforeFail = runtime.inspect(ReadAll)
+      const beforeFail = Inspector.run(runtime, ReadAll)
       const FailWrite = Game.System("StructSoA/FailWrite", {
         queries: { all: Game.Query({ selection: { pos: Game.Query.write(Pos), vel: Game.Query.write(Vel) } }) }
       }, ({ queries }) => {
@@ -293,7 +293,7 @@ describe("columnar batch API and struct SoA components", () => {
         return Result.failure("Abort" as const)
       })
       expect(runtime.tick(Game.Schedule(FailWrite)).ok).toBe(false)
-      expect(runtime.inspect(ReadAll)).toEqual(beforeFail)
+      expect(Inspector.run(runtime, ReadAll)).toEqual(beforeFail)
 
       // 4. Exit phase rollback preserves SoA struct values
       const PhaseWrite = Game.System("StructSoA/PhaseWrite", {
@@ -307,15 +307,15 @@ describe("columnar batch API and struct SoA components", () => {
       const StartRun = Game.System("StructSoA/StartRun", {
         nextMachines: { flow: Game.System.nextState(Flow) }
       }, ({ nextMachines }) => nextMachines.flow.set({ _tag: "Running" }))
-      const tr = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Idle", [PhaseWrite, PhaseFail]))
+      const tr = Machine.transitions(Machine.onExit(Game, Flow, "Idle", [PhaseWrite, PhaseFail]))
       expect(runtime.tick(Game.Schedule(StartRun, Game.Schedule.applyStateTransitions(tr))).ok).toBe(false)
-      expect(runtime.inspect(ReadAll)).toEqual(beforeFail)
+      expect(Inspector.run(runtime, ReadAll)).toEqual(beforeFail)
 
       // 5. snapshot(), restore(), and checksum() round-trip constructed SoA structs (skipping transient Vel)
       const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
       const restored = make(debug)
       expect(Snapshot.restore(restored, saved).ok).toBe(true)
-      expect(restored.inspect(ReadAll)).toEqual([
+      expect(Inspector.run(restored, ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 100, y: 200 }, vel: undefined, tag: { label: "updated", tier: 9 } } },
         { id: 2, values: { pos: { x: 8, y: 25 }, vel: undefined, tag: { label: "b", tier: 2 } } }
       ])
@@ -327,7 +327,7 @@ describe("columnar batch API and struct SoA components", () => {
 
       // 6. Checkpoint rewind restores both constructed Pos and transient Vel
       expect(checkpoints.rewind(cp).ok).toBe(true)
-      expect(runtime.inspect(ReadAll)).toEqual([
+      expect(Inspector.run(runtime, ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 1, y: 2 }, vel: { x: 3, y: -1 }, tag: { label: "a", tier: 1 } } },
         { id: 2, values: { pos: { x: 10, y: 20 }, vel: { x: -2, y: 5 }, tag: { label: "b", tier: 2 } } }
       ])
@@ -354,7 +354,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Guarded, Free } }), Root)
 
     const Seed = Game.System("BatchES/Seed", {
-      commands: Game.System.commands(Game.System.spawns(Guarded, Free))
+      commands: Command.allow(Command.spawns(Guarded, Free))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Guarded, { _tag: "Idle" }], [Free, { _tag: "Off" }]))
       commands.spawn(Game.Command.spawn([Guarded, { _tag: "Charging", charge: 5 }], [Free, { _tag: "On", power: 10 }]))
@@ -403,7 +403,7 @@ describe("columnar batch API and struct SoA components", () => {
 
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Step)).ok).toBe(true)
-    expect(runtime.inspect(Read)).toEqual([
+    expect(Inspector.run(runtime, Read)).toEqual([
       { guarded: { _tag: "Charging", charge: 1 }, free: { _tag: "On", power: 42 } },
       { guarded: { _tag: "Firing", shots: 4 }, free: { _tag: "Off" } }
     ])
@@ -419,7 +419,7 @@ describe("columnar batch API and struct SoA components", () => {
       return Result.failure("Rollback" as const)
     })
     expect(runtime.tick(Game.Schedule(FailStep)).ok).toBe(false)
-    expect(runtime.inspect(Read)).toEqual([
+    expect(Inspector.run(runtime, Read)).toEqual([
       { guarded: { _tag: "Charging", charge: 1 }, free: { _tag: "On", power: 42 } },
       { guarded: { _tag: "Firing", shots: 4 }, free: { _tag: "Off" } }
     ])
@@ -431,7 +431,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Val } }), Root)
 
     const Seed = Game.System("RoundTrip/Seed", {
-      commands: Game.System.commands(Game.System.spawns(Val))
+      commands: Command.allow(Command.spawns(Val))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Val, 10]))
     })
@@ -473,7 +473,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Val } }), Root)
 
     const Seed = Game.System("StaleBatch/Seed", {
-      commands: Game.System.commands(Game.System.spawns(Val))
+      commands: Command.allow(Command.spawns(Val))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Val, 7]))
     })
@@ -499,7 +499,7 @@ describe("columnar batch API and struct SoA components", () => {
     expect(snap.ok).toBe(true)
     if (!snap.ok) return
     expect(Snapshot.restore(runtime, snap.value).ok).toBe(true)
-    expect(() => runtime.inspect(ReadLeaked)).toThrow(/previous run|stale|after the system/i)
+    expect(() => Inspector.run(runtime, ReadLeaked)).toThrow(/previous run|stale|after the system/i)
   })
 
   it("throws when a match is used with a query that did not hand it out, and reads it once that query resolves it", () => {
@@ -510,7 +510,7 @@ describe("columnar batch API and struct SoA components", () => {
     const Narrow = Game.Query({ selection: { position: Game.Query.write(Position) } })
 
     const Seed = Game.System("ForeignMatch/Seed", {
-      commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+      commands: Command.allow(Command.spawns(Position, Velocity))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Velocity, { x: 0, y: 0 }]))
     })
@@ -546,7 +546,7 @@ describe("columnar batch API and struct SoA components", () => {
       "TagWrite/Marker is a tag, with no data to write: select it with Game.Query.read(TagWrite/Marker), or list it in `with` to only require it"
     )
 
-    const Seed = Game.System("TagWrite/Seed", { commands: Game.System.commands(Game.System.spawns(Marker)) }, ({ commands }) => {
+    const Seed = Game.System("TagWrite/Seed", { commands: Command.allow(Command.spawns(Marker)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Marker, {}]))
     })
     const Read = Game.Inspector("TagWrite/Read", {
@@ -558,6 +558,6 @@ describe("columnar batch API and struct SoA components", () => {
     })
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
-    expect(runtime.inspect(Read)).toEqual([{}])
+    expect(Inspector.run(runtime, Read)).toEqual([{}])
   })
 })

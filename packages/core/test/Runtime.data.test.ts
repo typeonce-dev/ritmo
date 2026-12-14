@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Checkpoint, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 
 const Health = Descriptor.TransientComponent(0)("Data/Health")
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Data/Position")
@@ -18,7 +18,7 @@ const Positions = Game.Query({ selection: { position: Game.Query.write(Position)
 const Mixes = Game.Query({ selection: { mixed: Game.Query.write(Mixed) } })
 // 600 entities spans several storage chunks.
 const seed = Game.Schedule(
-  Game.System("Data/Seed", { commands: Game.System.commands(Game.System.spawns(Health, Position, Mixed)) }, ({ commands }) => {
+  Game.System("Data/Seed", { commands: Command.allow(Command.spawns(Health, Position, Mixed)) }, ({ commands }) => {
     for (let i = 0; i < 600; i++) commands.spawn(Game.Command.spawn([Health, i], [Position, { x: i, y: 0 }], [Mixed, i]))
   }),
   Game.Schedule.applyDeferred()
@@ -71,9 +71,9 @@ describe("column batch updates", () => {
     for (borrow of [false, true]) {
       const mark = checkpoints.take(schedule)
       expect(runtime.tick(schedule).ok).toBe(true)
-      expect(runtime.inspect(Everyone)).toEqual(seeded.map((i) => 1.5 * i))
+      expect(Inspector.run(runtime, Everyone)).toEqual(seeded.map((i) => 1.5 * i))
       expect(checkpoints.rewind(mark).ok).toBe(true)
-      expect(runtime.inspect(Everyone)).toEqual(seeded)
+      expect(Inspector.run(runtime, Everyone)).toEqual(seeded)
     }
   })
 
@@ -88,14 +88,14 @@ describe("column batch updates", () => {
       expect(() => { kept!.health[0] = 99 }).toThrow(/was used after the run that handed it out/)
     })
     expect(runtime.tick(Game.Schedule(Capture, Attempt)).ok).toBe(true)
-    expect(runtime.inspect(Everyone)).toEqual(seeded)
+    expect(Inspector.run(runtime, Everyone)).toEqual(seeded)
   })
 
   it("preserves order, prior writes, aliased reads, object identity and checkpoint history", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const checkpoints = Checkpoint.make(runtime, { window: 2 })
     runtime.tick(seed)
-    const initial = runtime.inspect(Read)
+    const initial = Inspector.run(runtime, Read)
     const order: number[] = []
     const Move = Game.System("Data/Transform", { queries: { h: Healths, p: Positions } }, ({ queries: { h, p } }) => {
       const firstId = nthEntity(h.each(), 0)
@@ -125,11 +125,11 @@ describe("column batch updates", () => {
     const mark = checkpoints.take(schedule)
     expect(runtime.tick(schedule).ok).toBe(true)
     expect(order).toEqual([1000, ...seeded.slice(1)])
-    expect(runtime.inspect(Read)).toEqual(seeded.map((i) => ({
+    expect(Inspector.run(runtime, Read)).toEqual(seeded.map((i) => ({
       h: i === 0 ? 1999 : i * 2 - 1, p: { x: i + 1, y: i }, m: i
     })))
     expect(checkpoints.rewind(mark).ok).toBe(true)
-    expect(runtime.inspect(Read)).toEqual(initial)
+    expect(Inspector.run(runtime, Read)).toEqual(initial)
   })
 
   it("handles a mixed-column type change mid-iteration, including a nested write to a future entity", () => {
@@ -159,14 +159,14 @@ describe("column batch updates", () => {
       }
     })
     expect(runtime.tick(Game.Schedule(Move)).ok).toBe(true)
-    expect(runtime.inspect(Read).map(({ h, m }) => [h, m])).toEqual(seeded.map((i) =>
+    expect(Inspector.run(runtime, Read).map(({ h, m }) => [h, m])).toEqual(seeded.map((i) =>
       i === 15 ? [114, 114] : [2 * i, i < 300 ? { n: 2 * i } : 2 * i]))
   })
 
   it("restores all touched chunks on failure or a defect in the middle of an update", () => {
     const runtime = make()
     runtime.tick(seed)
-    const initial = runtime.inspect(Read)
+    const initial = Inspector.run(runtime, Read)
     let defect = false
     const Fail = Game.System("Data/FailColumn", { queries: { h: Healths, p: Positions, m: Mixes } }, ({ queries }) => {
       for (const { count, health } of queries.h.each()) {
@@ -188,10 +188,10 @@ describe("column batch updates", () => {
     })
     const schedule = Game.Schedule(Fail)
     expect(runtime.tick(schedule).ok).toBe(false)
-    expect(runtime.inspect(Read)).toEqual(initial)
+    expect(Inspector.run(runtime, Read)).toEqual(initial)
     defect = true
     expect(() => runtime.tick(schedule)).toThrow("bad row")
-    expect(runtime.inspect(Read)).toEqual(initial)
+    expect(Inspector.run(runtime, Read)).toEqual(initial)
   })
 
   it("uses each reader's filtered matches and only publishes net changes", () => {
@@ -245,7 +245,7 @@ describe("a query's batches and matches", () => {
       const match = queries.p.get(nthEntity(queries.p.each(), 300))
       if (match.ok) positions.push(queries.p.read(match.value, "position").x)
     }))).ok).toBe(true)
-    expect(runtime.inspect(Everyone)).toEqual(seeded.map((i) => i + 1))
+    expect(Inspector.run(runtime, Everyone)).toEqual(seeded.map((i) => i + 1))
     expect(positions).toEqual([301])
   })
 
@@ -265,14 +265,14 @@ describe("a query's batches and matches", () => {
       return Result.failure("Nope" as const)
     })
     expect(runtime.tick(Game.Schedule(Failing)).ok).toBe(false)
-    expect(runtime.inspect(Everyone)).toEqual(seeded)
+    expect(Inspector.run(runtime, Everyone)).toEqual(seeded)
     const Check = Game.Inspector("Data/Check", {
       queries: { p: Game.Query({ selection: { position: Game.Query.read(Position), mixed: Game.Query.read(Mixed) } }) }
     }, ({ queries }) => {
       const row = queries.p.rows()[7]!
       return [row.values.position, row.values.mixed]
     })
-    expect(runtime.inspect(Check)).toEqual([{ x: 7, y: 0 }, 7])
+    expect(Inspector.run(runtime, Check)).toEqual([{ x: 7, y: 0 }, 7])
   })
 
   it("counts a real write as a change once; an equal write, and A to B to A, are not changes", () => {
@@ -332,18 +332,18 @@ describe("a query's batches and matches", () => {
     expect(runtime.tick(Game.Schedule(
       Game.System("Data/Despawn", {
         queries: { h: Healths },
-        commands: Game.System.commands(Game.System.despawns(Health))
+        commands: Command.allow(Command.despawns(Health))
       }, ({ queries, commands }) => {
         const target = queries.h.get(keptId!)
         if (target.ok) commands.despawn(target.value)
       }),
       Game.Schedule.applyDeferred(),
-      Game.System("Data/Respawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+      Game.System("Data/Respawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Health, 99]))
       }),
       Game.Schedule.applyDeferred()
     )).ok).toBe(true)
-    expect(runtime.inspect(Everyone)).not.toContain(5)
+    expect(Inspector.run(runtime, Everyone)).not.toContain(5)
     const second: Array<unknown> = []
     runtime.tick(Game.Schedule(Game.System("Data/ReadDespawned", { queries: { h: Healths } }, ({ queries }) => {
       second.push(queries.h.get(keptId!))
@@ -359,7 +359,7 @@ describe("a query's batches and matches", () => {
     runtime.tick(Game.Schedule(
       Game.System("Data/Remove", {
         queries: { h: Reads },
-        commands: Game.System.commands(Game.System.despawns(Health))
+        commands: Command.allow(Command.despawns(Health))
       }, ({ queries, commands }) => {
         counts.push(queries.h.count())
         let despawned = 0
@@ -392,7 +392,7 @@ describe("a query's batches and matches", () => {
     }))
     const taken = checkpoints.take(simulate)
     expect(runtime.tick(simulate).ok).toBe(true)
-    expect(runtime.inspect(Everyone)[100]).toBe(0)
+    expect(Inspector.run(runtime, Everyone)[100]).toBe(0)
     expect(checkpoints.rewind(taken).ok).toBe(true)
     const Restored = Game.Inspector("Data/Restored", {
       queries: { h: Game.Query({ selection: { health: Game.Query.read(Health), position: Game.Query.read(Position) } }) }
@@ -400,7 +400,7 @@ describe("a query's batches and matches", () => {
       const rows = queries.h.rows()
       return [rows.length, rows[100]!.values.health, rows[599]!.values.position]
     })
-    expect(runtime.inspect(Restored)).toEqual([600, 100, { x: 599, y: 0 }])
+    expect(Inspector.run(runtime, Restored)).toEqual([600, 100, { x: 599, y: 0 }])
   })
 
   it("writes the entity it is given after reading one on another chunk, in every accessor class", () => {
@@ -422,11 +422,11 @@ describe("a query's batches and matches", () => {
       }
     }))).ok).toBe(true)
     const expected = seeded.map((i) => i < 10 ? i + 10_300 : i)
-    expect(runtime.inspect(Everyone)).toEqual(expected)
+    expect(Inspector.run(runtime, Everyone)).toEqual(expected)
     const Places = Game.Inspector("Data/Places", {
       queries: { p: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
     }, ({ queries }) => queries.p.rows().map((row) => row.values.position.x))
-    expect(runtime.inspect(Places)).toEqual(expected)
+    expect(Inspector.run(runtime, Places)).toEqual(expected)
   })
 
   it("rolls back and reports as changed only the entity written after reading across chunks", () => {
@@ -442,7 +442,7 @@ describe("a query's batches and matches", () => {
       return Result.failure("Nope" as const)
     })
     expect(runtime.tick(Game.Schedule(Failing)).ok).toBe(false)
-    expect(runtime.inspect(Everyone)).toEqual(seeded)
+    expect(Inspector.run(runtime, Everyone)).toEqual(seeded)
     const counts: Array<ReadonlyArray<number>> = []
     const Reader = Game.System("Data/ChaseChanged", {
       queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
@@ -486,13 +486,13 @@ describe("a query's batches and matches", () => {
   })
 
   it("restores a chunk with no numbers before a phase that failed", () => {
-    const Flow = Game.StateMachine("Data/Flow", { Playing: {}, Menu: {} })
+    const Flow = Machine.make(Game, "Data/Flow", { Playing: {}, Menu: {} })
     const made = Game.Runtime.make({ services: Game.Runtime.services(), machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })) })
     if (!made.ok) throw new Error("runtime")
     const runtime = made.value
     // The first entity holds a number; later chunks hold only objects.
     runtime.tick(Game.Schedule(
-      Game.System("Data/SpawnMixed", { commands: Game.System.commands(Game.System.spawns(Mixed)) }, ({ commands }) => {
+      Game.System("Data/SpawnMixed", { commands: Command.allow(Command.spawns(Mixed)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Mixed, 5]))
         for (let i = 0; i < 300; i++) commands.spawn(Game.Command.spawn([Mixed, { n: i }]))
       }),
@@ -513,12 +513,12 @@ describe("a query's batches and matches", () => {
       last.mixed[last.count - 1] = 99
     })
     const Fail = Game.System("Data/PhaseC", {}, () => Result.failure("Nope" as const))
-    const transitions = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", [WriteObject, WriteNumber, Fail]))
+    const transitions = Machine.transitions(Machine.onExit(Game, Flow, "Playing", [WriteObject, WriteNumber, Fail]))
     const ToMenu = Game.System("Data/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
     expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
-    expect(runtime.inspect(Read)).toEqual([{ n: 299 }, { n: 299 }])
+    expect(Inspector.run(runtime, Read)).toEqual([{ n: 299 }, { n: 299 }])
   })
 
   it("reads and writes numbers once a query that was empty at its first use has entities", () => {
@@ -551,7 +551,7 @@ describe("a query's batches and matches", () => {
     })))
     const runtime = make()
     runtime.tick(Game.Schedule(
-      Game.System("Data/One", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+      Game.System("Data/One", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Health, 1]))
       }),
       Game.Schedule.applyDeferred()

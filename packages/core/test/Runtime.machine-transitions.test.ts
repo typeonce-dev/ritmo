@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest"
 import { Debug, HostClock, Schema } from "@typeonce/ritmo"
-import type * as Machine from "@typeonce/ritmo/Machine"
+import * as Machine from "@typeonce/ritmo/Machine"
 import type { NextMachineWriteView } from "@typeonce/ritmo/System"
 import * as Codecs from "./codecs.ts"
 
 const Root = Schema.defineRoot("Runtime")
 const Game = Schema.bind(Schema.fragment({ resources: {} }), Root)
 // Declared before Round, so a marker applies its move first.
-const Lights = Game.StateMachine("MachineMoves/Lights", { Off: {}, On: {} })
-const Round = Game.StateMachine("MachineMoves/Round", {
+const Lights = Machine.make(Game, "MachineMoves/Lights", { Off: {}, On: {} })
+const Round = Machine.make(Game, "MachineMoves/Round", {
   Lobby: {},
   Countdown: Codecs.struct({ until: Codecs.integer }),
   Playing: Codecs.struct({ round: Codecs.integer }),
@@ -16,11 +16,11 @@ const Round = Game.StateMachine("MachineMoves/Round", {
 }, {
   transitions: { Lobby: ["Countdown"], Countdown: ["Playing", "Lobby"], Playing: ["Over", "Playing"], Over: ["Lobby"] }
 })
-const Phase = Game.StateMachine("MachineMoves/Phase", { Setup: {}, Battle: Codecs.struct({ wave: Codecs.integer }) }, {
+const Phase = Machine.make(Game, "MachineMoves/Phase", { Setup: {}, Battle: Codecs.struct({ wave: Codecs.integer }) }, {
   within: [Round, "Playing"],
   transitions: { Setup: ["Battle"], Battle: ["Setup"] }
 })
-const Free = Game.StateMachine("MachineMoves/Free", { A: {}, B: Codecs.struct({ n: Codecs.number }) })
+const Free = Machine.make(Game, "MachineMoves/Free", { A: {}, B: Codecs.struct({ n: Codecs.number }) })
 
 type RoundValue = Machine.StateOf<typeof Round>
 
@@ -56,12 +56,12 @@ const reader = (label: string) => Game.System(`MachineMoves/${label}`, {
 const Read = reader("Read")
 const ReadBefore = reader("ReadBefore")
 
-const transitions = Game.Schedule.transitions(
-  Game.Schedule.onExit(Round, "Countdown", [note("exit Countdown")]),
-  Game.Schedule.onEnter(Round, "Playing", [note("enter Playing")]),
-  Game.Schedule.onExit(Round, "Playing", [note("exit Playing")]),
-  Game.Schedule.onEnter(Phase, "Setup", [note("enter Setup")]),
-  Game.Schedule.onEnter(Phase, "Battle", [note("enter Battle")])
+const transitions = Machine.transitions(
+  Machine.onExit(Game, Round, "Countdown", [note("exit Countdown")]),
+  Machine.onEnter(Game, Round, "Playing", [note("enter Playing")]),
+  Machine.onExit(Game, Round, "Playing", [note("exit Playing")]),
+  Machine.onEnter(Game, Phase, "Setup", [note("enter Setup")]),
+  Machine.onEnter(Game, Phase, "Battle", [note("enter Battle")])
 )
 const commit = Game.Schedule.applyStateTransitions(transitions)
 
@@ -209,8 +209,8 @@ describe("nextMachines.x.transition", () => {
     // passes; by the following marker the round is Playing, which has no
     // move to Lobby.
     const Abort = onRound("AbortOnExit", (round) => round.transition({ from: "Countdown", to: "Lobby" }))
-    const leaving = Game.Schedule.applyStateTransitions(Game.Schedule.transitions(
-      Game.Schedule.onExit(Round, "Countdown", [Abort])
+    const leaving = Game.Schedule.applyStateTransitions(Machine.transitions(
+      Machine.onExit(Game, Round, "Countdown", [Abort])
     ))
     runtime.tick(Game.Schedule(Start, leaving))
     expect(results).toEqual([ok, ok])
@@ -230,8 +230,8 @@ describe("nextMachines.x.transition", () => {
     })
     // Lights enters On before the round's move commits at the same marker.
     const Abort = onRound("AbortOnLights", (round) => round.transition({ from: "Countdown", to: "Lobby" }))
-    const lit = Game.Schedule.applyStateTransitions(Game.Schedule.transitions(
-      Game.Schedule.onEnter(Lights, "On", [Abort])
+    const lit = Game.Schedule.applyStateTransitions(Machine.transitions(
+      Machine.onEnter(Game, Lights, "On", [Abort])
     ))
     runtime.tick(Game.Schedule(Both, lit))
     expect(results).toEqual([ok, ok])
@@ -253,7 +253,7 @@ describe("unchanged transition batches", () => {
     const observations: unknown[] = []
     const Read = Game.System("MachineMoves/PendingIdentical", {
       nextMachines: { lights: Game.System.nextState(Lights), free: Game.System.nextState(Free) },
-      transitionEvents: { lights: Game.System.readTransitionEvent(Lights), free: Game.System.readTransitionEvent(Free) }
+      transitionEvents: { lights: Machine.readTransitionEvent(Lights), free: Machine.readTransitionEvent(Free) }
     }, ({ nextMachines, transitionEvents }) => {
       observations.push([nextMachines.lights.getPending()?._tag, nextMachines.free.getPending()?._tag,
         transitionEvents.lights.all().length, transitionEvents.free.all().length])

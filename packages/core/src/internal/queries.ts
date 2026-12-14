@@ -32,7 +32,7 @@ import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { Archetype, Chunk, ColumnWatch, StagedWrite, World } from "./world.ts"
 import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, saveChunkColumn as world_saveChunkColumn, saveF64Column as world_saveF64Column } from "./world.ts"
-import { addedSinceChunk as world_addedSinceChunk, changedCandidatesView as world_changedCandidatesView, changedSinceChunk as world_changedSinceChunk, chunkOf as world_chunkOf, entityIdOf as world_entityIdOf, flushStagedColumn as world_flushStagedColumn, flushStagedComponent as world_flushStagedComponent, flushStagedRow as world_flushStagedRow, flushStagedWrites as world_flushStagedWrites, getChunkId as world_getChunkId, getRow as world_getRow, isColumnF64 as world_isColumnF64, isLive as world_isLive, isRunActive as world_isRunActive, nameAt as world_nameAt, ordinalOf as world_ordinalOf, readChunkValue as world_readChunkValue, refreshStagedRow as world_refreshStagedRow, registerStagedWrite as world_registerStagedWrite, relatedSourceIds as world_relatedSourceIds, relationTarget as world_relationTarget, relationVersion as world_relationVersion, saveGenericColumn as world_saveGenericColumn, trackChanges as world_trackChanges, writeChunkValueInTx as world_writeChunkValueInTx } from "./world.ts"
+import { addedSinceChunk as world_addedSinceChunk, changedCandidatesView as world_changedCandidatesView, changedSinceChunk as world_changedSinceChunk, chunkOf as world_chunkOf, entityIdOf as world_entityIdOf, flushStagedColumn as world_flushStagedColumn, flushStagedComponent as world_flushStagedComponent, flushStagedRow as world_flushStagedRow, flushStagedWrites as world_flushStagedWrites, getChunkId as world_getChunkId, getRow as world_getRow, isColumnF64 as world_isColumnF64, isLive as world_isLive, isRunActive as world_isRunActive, nameAt as world_nameAt, ordinalOf as world_ordinalOf, readChunkValue as world_readChunkValue, refreshStagedRow as world_refreshStagedRow, registerStagedWrite as world_registerStagedWrite, saveGenericColumn as world_saveGenericColumn, trackChanges as world_trackChanges, writeChunkValueInTx as world_writeChunkValueInTx } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -477,16 +477,16 @@ export const makeQueryEngine = (world: World) => {
 
   const matchesRelations = (state: QueryState, id: number): boolean => {
     for (let i = 0; i < state.withRelations.length; i++) {
-      if (world_relationTarget(world, state.withRelations[i]!, id) === undefined) return false
+      if (world.relations!.target(state.withRelations[i]!, id) === undefined) return false
     }
     for (let i = 0; i < state.withoutRelations.length; i++) {
-      if (world_relationTarget(world, state.withoutRelations[i]!, id) !== undefined) return false
+      if (world.relations!.target(state.withoutRelations[i]!, id) !== undefined) return false
     }
     for (let i = 0; i < state.withRelated.length; i++) {
-      if (world_relatedSourceIds(world, state.withRelated[i]!, id).length === 0) return false
+      if (world.relations!.sourceIds(state.withRelated[i]!, id).length === 0) return false
     }
     for (let i = 0; i < state.withoutRelated.length; i++) {
-      if (world_relatedSourceIds(world, state.withoutRelated[i]!, id).length > 0) return false
+      if (world.relations!.sourceIds(state.withoutRelated[i]!, id).length > 0) return false
     }
     return true
   }
@@ -518,7 +518,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> =>
-    world_relatedSourceIds(world, relation, id).map(world_entityIdOf)
+    world.relations!.sourceIds(relation, id).map(world_entityIdOf)
 
   const relatedOrNone = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> | undefined => {
     const ids = relatedIds(relation, id)
@@ -1322,7 +1322,7 @@ export const makeQueryEngine = (world: World) => {
               relBuf = new Array<unknown>(count)
               if (isTarget) {
                 for (let i = 0; i < count; i++) {
-                  const t = world_relationTarget(world, rel, ids[i]!)
+                  const t = world.relations!.target(rel, ids[i]!)
                   relBuf[i] = t === undefined ? undefined : world_entityIdOf(t)
                 }
               } else {
@@ -1846,7 +1846,7 @@ export const makeQueryEngine = (world: World) => {
       let fresh = state.relBatches !== undefined && state.relSeenStructEpoch === se
       if (fresh) {
         for (let k = 0; k < keys.length; k++) {
-          if (world_relationVersion(world, keys[k]!) !== seenVers[k]) {
+          if (world.relations!.version(keys[k]!) !== seenVers[k]) {
             fresh = false
             break
           }
@@ -1866,7 +1866,7 @@ export const makeQueryEngine = (world: World) => {
           state.relBatches = batches
         }
         state.relSeenStructEpoch = se
-        for (let k = 0; k < keys.length; k++) seenVers[k] = world_relationVersion(world, keys[k]!)
+        for (let k = 0; k < keys.length; k++) seenVers[k] = world.relations!.version(keys[k]!)
       }
       if (state.relBatches!.length === 0) return emptyBatches
       state.activeSerial = serial
@@ -2128,7 +2128,7 @@ export const makeQueryEngine = (world: World) => {
     }
     if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
       if (!world_isLive(world, id)) Cells.staleEntity(plan.relation.name, false)
-      const target = world_relationTarget(world, plan.relation, id)
+      const target = world.relations!.target(plan.relation, id)
       if (target === undefined) {
         if (plan.mode === "readRelation") Cells.staleEntity(plan.relation.name, true)
         return undefined
@@ -2334,7 +2334,7 @@ export const makeQueryEngine = (world: World) => {
           break
         case "readRelation":
         case "optionalRelation": {
-          const found = world_relationTarget(world, plan.relation, id)
+          const found = world.relations!.target(plan.relation, id)
           values[plan.slot] = found === undefined ? undefined : world_entityIdOf(found)
           break
         }
@@ -2384,7 +2384,7 @@ export const makeQueryEngine = (world: World) => {
       } else if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
         const rel = plan.relation
         readers[s] = [plan.slot, (_ch, _r, id) => {
-          const found = world_relationTarget(world, rel, id)
+          const found = world.relations!.target(rel, id)
           return found === undefined ? undefined : world_entityIdOf(found)
         }]
       } else {

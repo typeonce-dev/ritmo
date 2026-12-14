@@ -1,4 +1,4 @@
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Descriptor, Entity, Machine, Schema } from "@typeonce/ritmo"
 import type { InputCapture } from "@typeonce/ritmo-browser"
 
 import { finite, integer, nonNegative, nullable, refine, string, struct } from "./codecs.ts"
@@ -75,8 +75,6 @@ export const Game = Schema.bind(named, Root)
 
 export const schema = Game.schema
 
-export const Facing = Game.StateMachine("TopDown/Facing", { Down: {}, Left: {}, Right: {}, Up: {} }
-)
+export const Facing = Machine.make(Game, "TopDown/Facing", { Down: {}, Left: {}, Right: {}, Up: {} })
 
-export const Locomotion = Game.StateMachine("TopDown/Locomotion", { Idle: {}, Walking: {} }
-)
+export const Locomotion = Machine.make(Game, "TopDown/Locomotion", { Idle: {}, Walking: {} })

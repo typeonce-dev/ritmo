@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { worldOf } from "./saved.ts"
 
@@ -35,7 +35,7 @@ const Game = Schema.bind(Schema.fragment({
   components: { Hp, Speed, Note, Pos, Label, Shield, Poison, Mode },
   relations: { Owner }
 }), Root)
-const Flow = Game.StateMachine("Past/Flow", { Playing: {}, Menu: {} })
+const Flow = Machine.make(Game, "Past/Flow", { Playing: {}, Menu: {} })
 
 type Id = Entity.EntityId<typeof Root>
 
@@ -66,11 +66,11 @@ const draft = (n: number) => Game.Command.spawn(
   [Mode, { _tag: "Idle" }]
 )
 
-const spawns = Game.System.spawns(Hp, Speed, Note, Pos, Label, Shield, Poison, Mode)
+const spawns = Command.spawns(Hp, Speed, Note, Pos, Label, Shield, Poison, Mode)
 
 /** Spawns `count` units, numbered from `from`; the first `owned` get an owner. */
 const seed = (name: string, count: number, from = 0, owned = 0) => Game.System(`Past/Seed/${name}`, {
-  commands: Game.System.commands(spawns, Game.System.relates(Owner))
+  commands: Command.allow(spawns, Command.relates(Owner))
 }, ({ commands }) => {
   const owner = owned > 0 ? commands.spawn(Game.Command.spawn([Shield, 1], [Hp, -1])) : undefined
   for (let n = from; n < from + count; n++) {
@@ -186,7 +186,7 @@ describe("a row past count in a direct batch column", () => {
   it("counts a run once for a component, whatever number of its columns and batches it overran", () => {
     // Two archetypes (with and without a shield), and both fields of the struct.
     const runtime = makeDebug()
-    const Arm = Game.System("Past/Arm", { queries: { units: Units }, commands: Game.System.commands(Game.System.inserts(Shield)) }, ({ queries, commands }) => {
+    const Arm = Game.System("Past/Arm", { queries: { units: Units }, commands: Command.allow(Command.inserts(Shield)) }, ({ queries, commands }) => {
       for (const { entities } of queries.units.each()) commands.insert(entities[0]!, [Shield, 1])
     })
     expect(runtime.tick(Game.Schedule(Arm, Game.Schedule.applyDeferred())).ok).toBe(true)
@@ -329,9 +329,9 @@ describe("a row past count in a direct batch column", () => {
     const ToMenu = Game.System("Past/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Leaving]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Leaving]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Busy])
     )
     const leave = Game.Schedule(Before, ToMenu, Game.Schedule.applyStateTransitions(transitions))
     expect(runtime.tick(leave).ok).toBe(false)
@@ -595,7 +595,7 @@ describe("programs that stay inside their rows are not reported", () => {
     readonly remove: (id: Id) => void
   }) => void) => Game.System(`Past/Change/${name}`, {
     queries: { units: Units, shielded: Shielded },
-    commands: Game.System.commands(spawns, Game.System.despawns(Hp), Game.System.inserts(Shield), Game.System.removes(Shield))
+    commands: Command.allow(spawns, Command.despawns(Hp), Command.inserts(Shield), Command.removes(Shield))
   }, ({ queries, commands }) => {
     const ids: Array<Id> = []
     for (const { count, entities } of queries.units.each()) {
@@ -699,9 +699,9 @@ describe("programs that stay inside their rows are not reported", () => {
     const ToMenu = Game.System("Past/ToMenuAfterWrites", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Leaving, ...writersOf("leaving")]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Leaving, ...writersOf("leaving")]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Busy])
     )
     const leave = Game.Schedule(...writers, ToMenu, Game.Schedule.applyStateTransitions(transitions), ...writersOf("after"))
     for (let tick = 0; tick < 3; tick++) {
@@ -722,7 +722,7 @@ describe("programs that stay inside their rows are not reported", () => {
       batches = all.length
       rows = writeAll(all, salt += 1)
     })
-    const ArmThirds = Game.System("Past/ArmThirds", { queries: { units: Units }, commands: Game.System.commands(Game.System.inserts(Shield)) }, ({ queries, commands }) => {
+    const ArmThirds = Game.System("Past/ArmThirds", { queries: { units: Units }, commands: Command.allow(Command.inserts(Shield)) }, ({ queries, commands }) => {
       for (const { count, entities } of queries.units.each()) {
         for (let i = 0; i < count; i += 3) commands.insert(entities[i]!, [Shield, 1])
       }

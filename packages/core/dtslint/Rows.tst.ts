@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { QueryRow, QueryValues } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
@@ -65,7 +65,7 @@ describe("queries.x.rows()", () => {
   it("a row carries a plain EntityId, not a proven EntityRef", () => {
     Game.System("Rows/NotAnEntity", {
       queries: { units: Units },
-      commands: Game.System.commands(Game.System.despawns(Health))
+      commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
       const row = queries.units.rows()[0]!
       // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Immutable/Position")
 const Kind = Descriptor.TransientComponent<"wall" | "pickup">()("Immutable/Kind", { immutable: true })
@@ -10,7 +10,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Kind } }), Ro
 const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 const Spawn = Game.System("Immutable/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Position, Kind))
+  commands: Command.allow(Command.spawns(Position, Kind))
 }, ({ commands }) => {
   for (let x = 0; x < 3; x++) {
     commands.spawn(Game.Command.spawn([Position, { x }], [Kind, "wall"]))
@@ -32,7 +32,7 @@ describe("immutable components", () => {
     })
     const Upgrade = Game.System("Immutable/Upgrade", {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind), position: Game.Query.read(Position) } }) },
-      commands: Game.System.commands(Game.System.inserts(Kind))
+      commands: Command.allow(Command.inserts(Kind))
     }, ({ queries, commands }) => {
       for (const { count, entities, position } of queries.kinds.each()) {
         for (let i = 0; i < count; i++) {

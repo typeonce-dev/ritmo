@@ -15,7 +15,7 @@ import * as Keyboard from "@typeonce/ritmo-browser/Keyboard"
 import { Schema as EffectSchema } from "effect"
 import * as v from "valibot"
 import { z } from "zod"
-import { Debug } from "@typeonce/ritmo"
+import { Debug, Machine } from "@typeonce/ritmo"
 
 // The schema libraries, under the names their docs use. Effect's `Schema`
 // shares its name with Ritmo's module, so a block imports it itself.
@@ -80,7 +80,7 @@ export const Game = Schema.bind(
   Root
 )
 
-export const GameFlow = Game.StateMachine("Game/GameFlow", { Menu: {}, Playing: z.object({ level: z.int() }) })
+export const GameFlow = Machine.make(Game, "Game/GameFlow", { Menu: {}, Playing: z.object({ level: z.int() }) })
 
 export const AdvanceTime = Clock.system(Game, { name: "Game/AdvanceTime", resource: Time })
 

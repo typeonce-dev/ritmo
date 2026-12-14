@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 
 describe("cast-free game helpers (Stage 1B)", () => {
@@ -22,7 +22,7 @@ describe("cast-free game helpers (Stage 1B)", () => {
     const Missing = Descriptor.ConstructedResource(z.number())("Workarounds/Missing")
     const Root = Schema.defineRoot("Workarounds")
     const Game = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Gold, Missing } }), Root)
-    const Spawn = Game.System("Workarounds/Spawn", { commands: Game.System.commands(Game.System.spawns(Pos)) }, ({ commands }) => {
+    const Spawn = Game.System("Workarounds/Spawn", { commands: Command.allow(Command.spawns(Pos)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Pos, { x: 3, y: 4 }]))
     })
     const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Gold: 42 } })

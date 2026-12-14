@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Entity, Schema } from "@typeonce/ritmo"
 import { readResourceValue, unknownEntityId } from "./utils/fixtures.ts"
 
 const Name = Descriptor.TransientComponent<{ value: string }>()("Name")
@@ -38,7 +38,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnRelations",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf, Targeting)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf, Targeting)) },
       ({ commands }) =>
         {
           rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
@@ -126,7 +126,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnHierarchyForDespawn",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf, Targeting)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf, Targeting)) },
       ({ commands }) =>
         {
           rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
@@ -157,7 +157,7 @@ describe("Runtime relationships", () => {
             }
           })
         },
-        commands: Game.System.commands(Game.System.despawns(Name))
+        commands: Command.allow(Command.despawns(Name))
       },
       ({ queries, commands }) =>
         {
@@ -207,7 +207,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnGeneralCycle",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(Targeting)) },
       ({ commands }) =>
         {
           alphaId = commands.spawn(Game.Command.spawn([Name, { value: "alpha" }] as const))
@@ -292,7 +292,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnHierarchyForReorder",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf)) },
       ({ commands }) =>
         {
           rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
@@ -322,7 +322,7 @@ describe("Runtime relationships", () => {
 
     const reorder = Game.System(
       "ReorderHierarchyChildren",
-      { commands: Game.System.commands(Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.relates(ChildOf)) },
       ({ commands }) =>
         {
           if (!rootId || !firstId || !secondId || !thirdId) {
@@ -387,7 +387,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnHierarchyMatchTraversal",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf)) },
       ({ commands }) =>
         {
           rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
@@ -466,7 +466,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnSuccessfulRelationMutation",
-      { commands: Game.System.commands(Game.System.spawns(Name)) },
+      { commands: Command.allow(Command.spawns(Name)) },
       ({ commands }) =>
         {
           alphaId = commands.spawn(Game.Command.spawn([Name, { value: "alpha" }] as const))
@@ -476,7 +476,7 @@ describe("Runtime relationships", () => {
 
     const relate = Game.System(
       "QueueSuccessfulRelationMutation",
-      { commands: Game.System.commands(Game.System.relates(Targeting)) },
+      { commands: Command.allow(Command.relates(Targeting)) },
       ({ commands }) =>
         {
           if (!alphaId || !betaId) {
@@ -553,7 +553,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnForRepeatedUnrelate",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(Targeting)) },
       ({ commands }) =>
         {
           betaId = commands.spawn(Game.Command.spawn([Name, { value: "beta" }] as const))
@@ -569,7 +569,7 @@ describe("Runtime relationships", () => {
 
     const clear = Game.System(
       "RepeatedUnrelate",
-      { commands: Game.System.commands(Game.System.relates(Targeting)) },
+      { commands: Command.allow(Command.relates(Targeting)) },
       ({ commands }) =>
         {
           if (!alphaId) {
@@ -622,7 +622,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnFailureEntities",
-      { commands: Game.System.commands(Game.System.spawns(Name)) },
+      { commands: Command.allow(Command.spawns(Name)) },
       ({ commands }) =>
         {
           alphaId = commands.spawn(Game.Command.spawn([Name, { value: "alpha" }] as const))
@@ -632,7 +632,7 @@ describe("Runtime relationships", () => {
 
     const queueInvalid = Game.System(
       "QueueInvalidRelations",
-      { commands: Game.System.commands(Game.System.relates(Targeting, ChildOf)) },
+      { commands: Command.allow(Command.relates(Targeting, ChildOf)) },
       ({ commands }) =>
         {
           if (!alphaId || !betaId) {
@@ -716,7 +716,7 @@ describe("Runtime relationships", () => {
 
     const spawn = Game.System(
       "SpawnHierarchyForReorderFailure",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf)) },
       ({ commands }) =>
         {
           rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
@@ -740,7 +740,7 @@ describe("Runtime relationships", () => {
 
     const queueInvalid = Game.System(
       "QueueInvalidReorders",
-      { commands: Game.System.commands(Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.relates(ChildOf)) },
       ({ commands }) =>
         {
           if (!rootId || !firstId || !secondId || !unrelatedId) {
@@ -818,7 +818,7 @@ describe("Runtime relationships", () => {
     let step: "spawn" | "again" | "away" | "back" = "spawn"
     const act = Game.System(
       "RelateAgain/Act",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf)) },
       ({ commands }) => {
         if (step === "spawn") {
           firstId = commands.spawn(Game.Command.spawn([Name, { value: "first" }] as const))
@@ -863,7 +863,7 @@ describe("Runtime relationships", () => {
       "RewoundDespawn/Act",
       {
         queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) },
-        commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf), Game.System.relates(Targeting), Game.System.despawns(Name))
+        commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf), Command.relates(Targeting), Command.despawns(Name))
       },
       ({ queries, commands }) => {
         if (step === "spawn") {
@@ -919,7 +919,7 @@ describe("Runtime relationships", () => {
     let rootId: Entity.EntityId<any> | undefined
     const spawn = Game.System(
       "WideHierarchy/Spawn",
-      { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },
+      { commands: Command.allow(Command.spawns(Name), Command.relates(ChildOf)) },
       ({ commands }) => {
         rootId = commands.spawn(Game.Command.spawn([Name, { value: "root" }] as const))
         const parent = commands.spawn(Game.Command.relate(Game.Command.spawn([Name, { value: "parent" }] as const), ChildOf, rootId))
@@ -944,7 +944,7 @@ describe("Runtime relationships", () => {
     let left = -1
     const despawn = Game.System(
       "WideHierarchy/Despawn",
-      { queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }, commands: Game.System.commands(Game.System.despawns(Name)) },
+      { queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }, commands: Command.allow(Command.despawns(Name)) },
       ({ queries, commands }) => {
         const root = queries.named.get(rootId!)
         if (root.ok) commands.despawn(root.value)

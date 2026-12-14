@@ -8,6 +8,7 @@ import {
   InputState
 } from "../schema.ts"
 import { makeEmptyFocusedCollectable } from "../runtime.ts"
+import { Command } from "@typeonce/ritmo"
 
 export const UpdateFocusedCollectableSystem = Game.System(
   "TopDown/UpdateFocusedCollectable",
@@ -69,7 +70,7 @@ export const CollectFocusedCollectableSystem = Game.System(
       focused: Game.System.writeResource(FocusedCollectable),
       collectedCount: Game.System.writeResource(CollectedCount)
     },
-    commands: Game.System.commands(Game.System.despawns(Collectable))
+    commands: Command.allow(Command.despawns(Collectable))
   },
   (context) =>
     {

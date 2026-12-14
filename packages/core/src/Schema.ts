@@ -51,7 +51,7 @@
  * ```
  */
 import type * as Command from "./internal/modules/Command.ts"
-import type { CheckedStates, CheckedTransitions, ConstructedDescriptor, Descriptor, Named, StateDefinitions, StateTransitions } from "./Descriptor.ts"
+import type { ConstructedDescriptor, Descriptor, StateDefinitions, StateTransitions } from "./Descriptor.ts"
 import type * as Entity from "./internal/modules/Entity.ts"
 import type * as EntityScope from "./internal/modules/EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
@@ -74,9 +74,6 @@ import type * as System from "./internal/modules/System.ts"
  * A mapping from schema keys to nominal descriptors.
  */
 export type Registry = Record<string, Descriptor.Any>
-
-/** At least one: a permission that names nothing allows nothing. */
-type NonEmpty<T> = readonly [T, ...ReadonlyArray<T>]
 
 type Article<Kind extends string> = Kind extends "event" ? "an" : "a"
 
@@ -491,13 +488,6 @@ type ResourceDescriptor<S extends Schema.Any> = Schema.ResourceDescriptor<S>
 type EventDescriptor<S extends Schema.Any> = Schema.EventDescriptor<S>
 type RelationDescriptor<S extends Schema.Any> = Schema.RelationDescriptor<S>
 
-/** Rejects a relation pair passed to `Game.System.relates(...)`, naming its `relation`. */
-type RelatesPairs<Relations extends ReadonlyArray<unknown>> = {
-  readonly [I in keyof Relations]: Relations[I] extends { readonly relation: { readonly name: infer Name extends string } }
-    ? { readonly __fixSystem__: `${Name} is passed as the pair Descriptor.Hierarchy/Relation(...) returns: pass the relation itself, the pair's .relation` }
-    : Relations[I]
-}
-
 type QuerySelectionAccess<S extends Schema.Any, Root> =
   | QueryModule.Access<ComponentDescriptor<S>>
   | Relation.SelectionAccess<Root>
@@ -519,7 +509,7 @@ interface BoundSystemAccess<S extends Schema.Any, Root> extends System.SystemAcc
   readonly commands?: Command.CommandAccess<ComponentDescriptor<S>, ComponentDescriptor<S>, ComponentDescriptor<S>, ComponentDescriptor<S>, EntityScope.EntityScope<string, Root>, RelationDescriptor<S>>
 }
 
-interface BoundCheckAccess<S extends Schema.Any, Root> extends Condition.CheckAccessInput {
+export interface BoundCheckAccess<S extends Schema.Any, Root> extends Condition.CheckAccessInput {
   readonly queries?: Record<string, Query.Any<Root>>
   readonly resources?: Record<string, System.ResourceRead<ResourceDescriptor<S>> | System.ResourceChanged<ResourceDescriptor<S>> | System.ResourceWrite<ResourceDescriptor<S>>>
   readonly machines?: Record<string, Machine.MachineRead<Schema.BoundStateMachine<Root>>>
@@ -542,7 +532,7 @@ type BoundScheduleEntry<S extends Schema.Any, Root> =
   | Schedule.ApplyStateTransitionsStep<any, Root>
   | Schedule.ScheduleDefinition<S, any, Root, any, any>
 
-type BoundTransitionEntry<S extends Schema.Any, Root> =
+export type BoundTransitionEntry<S extends Schema.Any, Root> =
   Exclude<BoundScheduleEntry<S, Root>, Schedule.ApplyStateTransitionsStep<any, Root>>
 
 /**
@@ -550,7 +540,7 @@ type BoundTransitionEntry<S extends Schema.Any, Root> =
  * including inside nested schedules: the phase rolls back as one when a system
  * in it fails, which applied commands could not.
  */
-type NoApplyDeferredInExit<Entries extends ReadonlyArray<unknown>> =
+export type NoApplyDeferredInExit<Entries extends ReadonlyArray<unknown>> =
   [Extract<Schedule.EntriesIn<Entries[number]>, Schedule.ApplyDeferredStep>] extends [never]
     ? unknown
     : { readonly __fixTransition__: typeof exitApplyDeferredMessage }
@@ -559,12 +549,12 @@ type NoApplyDeferredInExit<Entries extends ReadonlyArray<unknown>> =
  * Rejects `applyStateTransitions()` inside transition schedules (`onEnter`,
  * `onExit`, `onTransition`), including inside nested schedules.
  */
-type NoApplyStateTransitionsInTransition<Entries extends ReadonlyArray<unknown>> =
+export type NoApplyStateTransitionsInTransition<Entries extends ReadonlyArray<unknown>> =
   [Extract<Schedule.EntriesIn<Entries[number]>, Schedule.ApplyStateTransitionsStep<any, any>>] extends [never]
     ? unknown
     : { readonly __fixTransition__: "transition schedules cannot contain applyStateTransitions() (including inside a nested schedule)" }
 
-type BoundTransitionScheduleResult<
+export type BoundTransitionScheduleResult<
   S extends Schema.Any,
   Root,
   M extends Schema.BoundStateMachine<Root>,
@@ -579,14 +569,14 @@ type BoundTransitionScheduleResult<
   Schedule.CompositionOrder<Entries>
 >
 
-type BoundTransitionBundleInput<S extends Schema.Any, Root> =
+export type BoundTransitionBundleInput<S extends Schema.Any, Root> =
   | Schema.BoundTransitionSchedule<S, Root, any, any, any>
   | Schema.BoundTransitionBundle<S, Root, any, any, any>
 
-type BoundTransitionBundleResult<
+export type BoundTransitionBundleResult<
   S extends Schema.Any,
   Root,
-  Entries extends ReadonlyArray<BoundTransitionBundleInput<S, Root>>
+  Entries extends ReadonlyArray<BoundTransitionBundleInput<Schema.Any, any>>
 > = Schedule.TransitionBundleDefinition<
   S,
   ReadonlyArray<Schedule.FlattenTransitionEntries<Entries>[number]>,
@@ -715,40 +705,6 @@ export namespace Schema {
    */
   export interface Game<in out S extends Any, in out Root> {
     readonly schema: S
-    /**
-     * Creates a typed ownership scope for scene or level entities: a flat
-     * group whose members are spawned with `commands.spawnIn(...)` and
-     * despawned together. Use `Descriptor.Hierarchy` instead for a
-     * parent-child tree with ordered children, traversal, and recursive
-     * despawn.
-     *
-     * When the group lives exactly as long as a state, name the state change
-     * that ends it: `despawnOnExit: [Flow, "Playing"]` despawns every member
-     * when `applyStateTransitions(...)` commits leaving `Playing` (after its
-     * `onExit` schedules, which still see the members), and
-     * `despawnOnEnter: [Flow, "Playing"]` when it commits entering it (before
-     * its `onEnter` schedules, so what they spawn survives). Use
-     * `commands.despawnScope(...)` instead when the wipe is not tied to a
-     * state change. Scope names are unique per game.
-     *
-     * @example
-     * ```ts
-     * const RunScope = Game.EntityScope("Shooter/Run", { despawnOnExit: [GameFlow, "Playing"] })
-     * ```
-     */
-    readonly EntityScope: <
-      const Name extends string,
-      Enter extends Machine.StateMachine.Any = never,
-      Exit extends Machine.StateMachine.Any = never
-    >(
-      name: Name,
-      options?: {
-        /** Despawns every member when the machine enters this state, before its `onEnter` schedules run. */
-        readonly despawnOnEnter?: readonly [Enter & Machine.SameGame<Enter, Root>, Machine.StateMachine.State<Enter>]
-        /** Despawns every member when the machine leaves this state, after its `onExit` schedules run. */
-        readonly despawnOnExit?: readonly [Exit & Machine.SameGame<Exit, Root>, Machine.StateMachine.State<Exit>]
-      }
-    ) => Named<Name, EntityScope.EntityScope<Name, Root>>
     /** Declares a reusable, requirement-checked read-only world projection. */
     readonly Inspector: <
       const Name extends string,
@@ -862,133 +818,6 @@ export namespace Schema {
         target: Entity.IdArg<Root, Target>
       ) => Entity.EntityDraft<P, Root, Relates | R>
     }
-    /**
-     * Declares one game-wide mode (menu, playing, paused, game over): queued
-     * with `nextState`, committed at `applyStateTransitions(...)`, gating
-     * systems with `Game.Condition.inState(...)`. Use
-     * `Descriptor.EntityState(...)` instead for a state each entity has on
-     * its own.
-     *
-     * Each state is `{}` (no data) or one schema for its data (any Standard
-     * Schema, see `Descriptor.Schema`), so a mode and the data only it has
-     * are one value: a dialogue
-     * with its speaker, a game over with its winner. Never keep a machine
-     * next to a resource that must agree with it. The value is a tagged
-     * union: `_tag` is the state's name, next to that state's fields
-     * (`Machine.StateOf<typeof M, "State">` is one state's value).
-     *
-     * `options.transitions` declares the allowed moves, as for
-     * `Descriptor.EntityState(...)`: for every state, the states it may move
-     * to (`[]` for a state with no way out). It lists every state. A machine
-     * that declares them moves only with `nextMachines.x.transition(...)`:
-     * `set` and `setIfChanged` do not compile on it, so every move it makes
-     * is one the graph lists.
-     *
-     * The state name changes only at the commit; the current state's fields
-     * change immediately. `nextMachines.x.transition({ from, to, data })`
-     * queues a move with all of `to`'s fields (nothing carries over),
-     * committed at the next `applyStateTransitions(...)`, if the machine is in
-     * `from`; `to` is checked against the graph at compile time.
-     * `machines.x.update(...)` (`Game.System.updateMachine`) changes the
-     * current state's fields at once, for per-frame data, without enter or
-     * exit schedules or a transition event.
-     *
-     * @example
-     * ```ts
-     * const Mode = Game.StateMachine("Town/Mode", {
-     *   Exploring: {},
-     *   Talking: z.object({ speaker: z.string(), page: z.int() })
-     * }, { transitions: { Exploring: ["Talking"], Talking: ["Exploring"] } })
-     * const Greet = Game.System("Town/Greet", { nextMachines: { mode: Game.System.nextState(Mode) } }, ({ nextMachines }) => {
-     *   nextMachines.mode.transition({ from: "Exploring", to: "Talking", data: { speaker: "Mira", page: 0 } })
-     * })
-     * const TurnPage = Game.System("Town/TurnPage", { machines: { mode: Game.System.updateMachine(Mode) } }, ({ machines }) => {
-     *   machines.mode.update({ state: "Talking", data: (talking) => ({ ...talking, page: talking.page + 1 }) })
-     * })
-     * ```
-     */
-    readonly StateMachine: {
-      <
-        const Name extends string,
-        const States extends StateDefinitions,
-        const Transitions extends StateTransitions<States> = StateTransitions<States>
-      >(
-        name: Name,
-        states: States & CheckedStates<States, "a state machine needs at least one state">,
-        options?: { readonly transitions: CheckedTransitions<States, Transitions> }
-      ): Named<Name, Schema.BoundStateMachine<Root, Name, States, unknown, Transitions>>
-      /**
-       * Declares a sub-state: a machine that exists only while `within[0]` is
-       * in state `within[1]` (a battle phase that only means something while
-       * playing). Whenever the parent enters that state, the sub-state enters
-       * the value given to `Game.Runtime.machine(...)`; when the parent leaves
-       * it, the sub-state exits and has no value: `get()` is `undefined`,
-       * `Game.Condition.inState(Sub, x)` is false, and `nextMachines.sub.set(...)`,
-       * `nextMachines.sub.transition(...)`, and `machines.sub.update(...)`
-       * return a `SubStateInactive` failure.
-       * So `inState(Sub, x)` alone implies the parent's state.
-       *
-       * The sub-state enters together with the parent's commit, before any
-       * `onEnter` schedule runs: the parent's `onEnter` systems already see its
-       * value, its `despawnOnEnter` scopes are cleared before they spawn, and
-       * a failing `onEnter` leaves it entered. Its own `onEnter` schedules
-       * run after the parent's, even when one of the parent's failed.
-       *
-       * Use a second top-level machine instead when the two modes are
-       * independent (each keeps its value whatever the other does).
-       * `transitions` next to `within` declares the sub-state's own moves.
-       *
-       * @example
-       * ```ts
-       * const Session = Game.StateMachine("Game/Session", { Lobby: {}, Playing: {} })
-       * // ---cut---
-       * const Phase = Game.StateMachine("Game/Phase", { Setup: {}, Battle: z.object({ round: z.int() }) }, {
-       *   within: [Session, "Playing"],
-       *   transitions: { Setup: ["Battle"], Battle: [] }
-       * })
-       * ```
-       */
-      <
-        const Name extends string,
-        const States extends StateDefinitions,
-        Parent extends Machine.StateMachine.Any,
-        const Transitions extends StateTransitions<States> = StateTransitions<States>
-      >(
-        name: Name,
-        states: States & CheckedStates<States, "a state machine needs at least one state">,
-        options: {
-          readonly within: readonly [Parent & Machine.SameGame<Parent, Root>, Machine.StateMachine.State<Parent>]
-          readonly transitions?: CheckedTransitions<States, Transitions>
-        }
-      ): Named<Name, Schema.BoundStateMachine<Root, Name, States, Parent, Transitions>>
-    }
-    readonly Condition: {
-      /**
-       * Passes while the machine's committed state is `state`, whatever its
-       * fields. For a sub-state it fails while the parent is in another
-       * state. A machine of another game fails to compile with a message
-       * naming the fix.
-       */
-      inState: <M extends Machine.StateMachine.Any>(
-        machine: M & Machine.SameGame<M, Root>,
-        state: Machine.StateMachine.State<M>
-      ) => Machine.InStateCondition<M>
-      /** Passes in the schedule run where `applyStateTransitions(...)` changed the machine. */
-      stateChanged: <M extends Machine.StateMachine.Any>(machine: M & Machine.SameGame<M, Root>) => Machine.StateChangedCondition<M>
-      not: typeof Machine.not
-      and: typeof Machine.and
-      or: typeof Machine.or
-      /**
-       * A condition computed by a read-only predicate over declared resources,
-       * machines, and plain queries; see the `Condition` module. The reads
-       * become requirements of whatever the check gates.
-       */
-      check: <const Name extends string, const Access extends BoundCheckAccess<S, Root>>(
-        name: Name,
-        spec: Condition.ExactCheckAccess<Access>,
-        predicate: (context: Condition.CheckContext<System.SystemSpec<S, Access, Root>>) => boolean
-      ) => Machine.CheckCondition<Root, System.SystemAccessNeeds<Access>>
-    }
     readonly System: {
       /**
        * Defines a system: `spec` declares everything it may touch, and `run`
@@ -1036,21 +865,11 @@ export namespace Schema {
       /** Queues a machine's next value (`nextMachines`), committed at the next `applyStateTransitions(...)`. */
       nextState: <M extends BoundStateMachine<Root>>(machine: M) => Machine.NextMachineWrite<M>
       /**
-       * A stream of a machine's committed transitions (`transitionEvents`),
-       * read in any schedule like events. Use `transition` inside the
-       * machine's own transition schedules.
-       */
-      readTransitionEvent: <M extends BoundStateMachine<Root>>(machine: M) => Machine.TransitionEventRead<M>
-      /**
        * The `{ from, to }` of the transition being applied (`transitions`),
        * for systems in that machine's `onEnter` / `onExit` / `onTransition`
-       * schedules. Use `readTransitionEvent` anywhere else.
+       * schedules. Use `Machine.readTransitionEvent` anywhere else.
        */
       readTransition: <M extends BoundStateMachine<Root>>(machine: M) => Machine.TransitionRead<M>
-      /** The entities whose component was removed since this system's previous run (`removed`); despawns included. */
-      readRemoved: <D extends ComponentDescriptor<S>>(descriptor: D) => System.RemovedRead<D>
-      /** The entities despawned since this system's previous run (`despawned`). Use `readRemoved` to react to one component. */
-      readDespawned: () => System.DespawnedRead
       /** The failed `relate` / `reorderChildren` commands of a relation since this system's previous run (`relationFailures`). */
       readRelationFailures: <R extends RelationDescriptor<S>>(relation: R) => System.RelationFailureRead<R>
       /**
@@ -1059,28 +878,6 @@ export namespace Schema {
        * target is gone. Use `readRelationFailures` for a failed `relate`.
        */
       readDroppedRelations: <R extends RelationDescriptor<S>>(relation: R) => System.DroppedRelationRead<R>
-      /**
-       * Declares the commands a system may queue, for its spec's `commands`:
-       * `Game.System.commands(Game.System.spawns(Enemy, Position), Game.System.despawns(Enemy))`.
-       */
-      commands: typeof Command.commands
-      /** Allows spawning drafts whose components are all among these and what they require (`Schema.requires`); see `Command.spawns`. */
-      spawns: <const Components extends NonEmpty<ComponentDescriptor<S>>>(...components: Components) => Command.Permission<"spawns", Components[number] | Command.RequiredDescriptors<S, Components[number]["name"]>>
-      /** Allows `insert` (add or replace at the next `applyDeferred()`) of these; see `Command.inserts`. */
-      inserts: <const Components extends NonEmpty<ComponentDescriptor<S>>>(...components: Components) => Command.Permission<"inserts", Components[number]>
-      /** Allows `remove` of these. */
-      removes: <const Components extends NonEmpty<ComponentDescriptor<S>>>(...components: Components) => Command.Permission<"removes", Components[number]>
-      /** Allows `despawn` of entities a query proves have one of these; see `Command.despawns`. */
-      despawns: <const Components extends NonEmpty<ComponentDescriptor<S>>>(...components: Components) => Command.Permission<"despawns", Components[number]>
-      /** Allows `despawnScope` of this scope. */
-      despawnsScope: <const Scope extends EntityScope.EntityScope<string, Root>>(scope: Scope) => Command.Permission<"despawnsScope", Scope>
-      /**
-       * Allows `relate`, `unrelate`, and `reorderChildren` of these relations,
-       * and spawning drafts that stage them with `Game.Command.relate(...)`.
-       */
-      relates: <const Relations extends NonEmpty<RelationDescriptor<S> | RelationPair>>(
-        ...relations: RelatesPairs<Relations>
-      ) => Command.Permission<"relates", Extract<Relations[number], RelationDescriptor<S>>>
     }
     readonly Schedule: {
       /**
@@ -1090,52 +887,6 @@ export namespace Schema {
       <const Entries extends ReadonlyArray<BoundScheduleEntry<S, Root>>>(
         ...entries: Entries & Schedule.ValidateUniqueScheduleSystems<Entries>
       ): Schedule.AnonymousScheduleBuildFor<S, Entries, Root>
-      /**
-       * Groups `onEnter` / `onExit` / `onTransition` schedules (and other
-       * bundles) into one bundle for `applyStateTransitions(bundle)`. A
-       * transition schedule runs only through the marker it is passed to.
-       */
-      transitions: <const Entries extends ReadonlyArray<BoundTransitionBundleInput<S, Root>>>(
-        ...entries: Entries
-      ) => BoundTransitionBundleResult<S, Root, Entries>
-      /**
-       * Systems run when `machine` enters `state`, after the new value is
-       * committed. Each enter schedule is independent: when one fails, the
-       * transition stays committed (traced as `enterFailed`), the other
-       * enter schedules of `state` and of the sub-states that start existing
-       * still run in their usual order, and the marker returns the first
-       * failure (the tick fails with it). Pass it to `applyStateTransitions`
-       * through `transitions(...)`; see `onExit` for the exit phase.
-       */
-      onEnter: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
-        machine: M,
-        state: Machine.StateMachine.State<M>,
-        plan: readonly [...Entries] & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
-      ) => BoundTransitionScheduleResult<S, Root, M, Entries>
-      /**
-       * Systems run when `machine` leaves `state`. The exit phase of one
-       * transition (the exit schedules of the sub-states it ends, then of
-       * `state`, then `onTransition`) is one transaction: when a system in it
-       * fails, everything the phase did is undone (except `local`) and the
-       * transition stays queued, so the next attempt starts from the same
-       * state. Its commands are applied at the next `applyDeferred()` after
-       * the marker, so it cannot contain `applyDeferred()` itself.
-       */
-      onExit: <M extends BoundStateMachine<Root>, const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>>(
-        machine: M,
-        state: Machine.StateMachine.State<M>,
-        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
-      ) => BoundTransitionScheduleResult<S, Root, M, Entries>
-      /** Systems run on one `[from, to]` transition, last in its exit phase (see `onExit`). When `machine` declares `transitions`, only edges in its graph compile. */
-      onTransition: <
-        M extends BoundStateMachine<Root>,
-        const From extends Machine.StateMachine.State<M> & keyof Machine.StateMachine.Transitions<M>,
-        const Entries extends ReadonlyArray<BoundTransitionEntry<S, Root>>
-      >(
-        machine: M,
-        transition: readonly [From, QueryModule.StateTargets<Machine.StateMachine.Transitions<M>, From> & Machine.StateMachine.State<M>],
-        plan: readonly [...Entries] & NoApplyDeferredInExit<Entries> & NoApplyStateTransitionsInTransition<Entries> & Schedule.ValidateUniqueScheduleSystems<Entries>
-      ) => BoundTransitionScheduleResult<S, Root, M, Entries>
       /**
        * Builds a schedule whose systems run only while every condition
        * passes (in addition to their own `when`). Nested schedules are

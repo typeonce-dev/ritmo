@@ -99,6 +99,7 @@ import * as Hidden from "./hidden.ts"
 import type { NetworkLink } from "../NetworkLink.ts"
 import { canonical, createSource, decode, encode, send, stateOf, type Sent } from "./seats.ts"
 import * as Wire from "./wire.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 /** What a session calls on its runtime. The public constructors check the real types. */
 export interface Driven {
@@ -1794,11 +1795,11 @@ export const make = (
     events: (descriptor) => {
       let ledger = ledgers.get(descriptor)
       // A peer ahead of the host settles up to the host's own inputs, which reach `saveDelay` past the tick it saves at: a resync runs that tick and the `saveDelay` after it again (`resyncReach`).
-      if (ledger === undefined) ledgers.set(descriptor, ledger = Events.make({ schema: runtime.schema, inspect: runtime.inspect, settled: () => settled, resyncReach: saveDelay + 1 }, descriptor))
+      if (ledger === undefined) ledgers.set(descriptor, ledger = Events.make({ schema: runtime.schema, inspect: (inspector) => Inspector.run(runtime as never, inspector as never), settled: () => settled, resyncReach: saveDelay + 1 }, descriptor))
       return ledger.reader(next) as never
     },
     render: (schedule) => runtime.tick(schedule) as never,
-    inspect: (inspector) => runtime.inspect(inspector) as never,
+    inspect: (inspector) => Inspector.run(runtime as never, inspector as never),
     snapshot: () => Snapshot.save(runtime as never),
     checksum: () => Snapshot.checksum(runtime as never),
     ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })

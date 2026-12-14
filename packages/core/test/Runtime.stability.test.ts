@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 
 const Root = Schema.defineRoot("Stability")
 
@@ -14,7 +14,7 @@ describe("Runtime stabilization APIs", () => {
       resources: { Count },
       events: { Signal }
     }), Root)
-    const Mode = Game.StateMachine("Stability/Mode", { Ready: {}, Broken: {} })
+    const Mode = Machine.make(Game, "Stability/Mode", { Ready: {}, Broken: {} })
     const Positions = Game.Query({
       selection: {
         position: Game.Query.write(Position)
@@ -22,7 +22,7 @@ describe("Runtime stabilization APIs", () => {
     })
 
     const spawn = Game.System("Stability/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) =>
       {
         commands.spawn(Game.Command.spawn([Position, { x: 1 }]))
@@ -35,7 +35,7 @@ describe("Runtime stabilization APIs", () => {
         resources: { count: Game.System.writeResource(Count) },
         events: { signal: Game.System.writeEvent(Signal) },
         nextMachines: { mode: Game.System.nextState(Mode) },
-        commands: Game.System.commands(Game.System.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ queries, resources, events, nextMachines, commands }) => {
         const position = queries.positions.single()
@@ -106,7 +106,7 @@ describe("Runtime stabilization APIs", () => {
     }), Root)
 
     const spawn = Game.System("Inspector/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 4 }]))
     })
@@ -138,7 +138,7 @@ describe("Runtime stabilization APIs", () => {
     }).value
     runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))
 
-    expect(runtime.inspect(snapshot)).toEqual({ positions: [4], score: 7 })
-    expect(runtime.inspect(snapshot)).toEqual({ positions: [4], score: 7 })
+    expect(Inspector.run(runtime, snapshot)).toEqual({ positions: [4], score: 7 })
+    expect(Inspector.run(runtime, snapshot)).toEqual({ positions: [4], score: 7 })
   })
 })

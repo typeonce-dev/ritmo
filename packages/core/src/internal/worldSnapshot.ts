@@ -5,7 +5,7 @@
  * `replaceAll`, or `spawnEntityFlat`.
  */
 import type { Chunk, ComponentDescriptor, WorldState } from "./world.ts"
-import { CHUNK_CAP, REPR_F64, bumpRelation, destroyEntity, forgetLog, pushF64, readChunkValue, spawnSorted } from "./world.ts"
+import { CHUNK_CAP, REPR_F64, destroyEntity, pushF64, readChunkValue, spawnSorted } from "./world.ts"
 
 /** Collects all live chunks sorted by their minimum id and visits every entity in ascending id order. */
 export const forEachLiveChunkRow = (
@@ -89,8 +89,10 @@ export const exportRelations = (
   w: WorldState
 ): Record<string, Array<readonly [number, ReadonlyArray<number>]>> => {
   const exported: Record<string, Array<readonly [number, ReadonlyArray<number>]>> = {}
-  for (const relation of w.relationDefinitions) {
-    const map = w.relatedSources.get(relation.key)
+  const rels = w.relations
+  if (rels === undefined) return exported
+  for (const relation of rels.definitions) {
+    const map = rels.sources.get(relation.key)
     exported[relation.name] = map === undefined || map.size === 0
       ? []
       : [...map.entries()]
@@ -101,30 +103,25 @@ export const exportRelations = (
 }
 
 export const exportScopes = (w: WorldState): Array<readonly [symbol, ReadonlyArray<number>]> =>
-  w.scopeMembers.size === 0
-    ? []
-    : [...w.scopeMembers]
-        .sort(([left], [right]) => (left.description ?? "") < (right.description ?? "") ? -1 : (left.description ?? "") > (right.description ?? "") ? 1 : 0)
-        .map(([key, members]) => [key, [...members].sort((left, right) => left - right)] as const)
+  w.scopes === undefined ? [] : w.scopes.exportScopes()
 
 export const replaceAll = (w: WorldState): void => {
   w.timeline += 1
   if (w.hooks !== undefined) {
-    const listener = w.droppedEdge
-    w.droppedEdge = undefined
-    for (let i = 0; i < w.removedLogs.length; i++) if (w.removedLogs[i] !== undefined) forgetLog(w.removedLogs[i]!)
-    forgetLog(w.despawnedLog)
+    const rels = w.relations
+    const listener = rels?.droppedEdge
+    if (rels !== undefined) rels.droppedEdge = undefined
+    w.lifecycle?.forgetAll()
     w.recording = false
     const ids: Array<number> = []
     forEachLiveChunkRow(w, (_ch, _r, id) => ids.push(id))
     for (let i = 0; i < ids.length; i++) destroyEntity(w, ids[i]!)
     w.recording = true
-    w.droppedEdge = listener
+    if (rels !== undefined) rels.droppedEdge = listener
     w.replacedAt = w.tick
     return
   }
-  for (let i = 0; i < w.removedLogs.length; i++) if (w.removedLogs[i] !== undefined) forgetLog(w.removedLogs[i]!)
-  forgetLog(w.despawnedLog)
+  w.lifecycle?.forgetAll()
   const { locChunkPages, locRowPages, locPageCounts, freeLocChunkPages, freeLocRowPages, chunksById, archetypes, descriptors, memberCounts, componentVersions } = w
   for (let p = 0; p < locChunkPages.length; p++) {
     const cPage = locChunkPages[p]
@@ -175,16 +172,14 @@ export const replaceAll = (w: WorldState): void => {
   }
   w.entitiesVersion += 1
   w.structEpoch += 1
-  if (w.activeRelations > 0) {
-    for (const key of w.relationTargets.keys()) bumpRelation(w, key)
-    w.relationTargets.clear()
-    w.relatedSources.clear()
-    w.activeRelations = 0
+  const rels = w.relations
+  if (rels !== undefined && rels.active > 0) {
+    for (const key of rels.targets.keys()) rels.bump(key)
+    rels.targets.clear()
+    rels.sources.clear()
+    rels.active = 0
   }
-  if (w.scopeByEntity.size > 0) {
-    w.scopeByEntity.clear()
-    w.scopeMembers.clear()
-  }
+  w.scopes?.clear()
   w.replacedAt = w.tick
 }
 

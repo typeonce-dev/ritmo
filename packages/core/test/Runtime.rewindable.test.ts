@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -93,7 +93,7 @@ describe("Checkpoint.rewindable", () => {
     expectOk(runtime.tick(simulate))
     expectOk(runtime.tick(simulate))
     expect(physics.current.history).toEqual([1, 2, 3])
-    expect(runtime.inspect(ReadScore)).toBe(3)
+    expect(Inspector.run(runtime, ReadScore)).toBe(3)
 
     // The checkpoint stays usable: its save restores again.
     expectOk(checkpoints.rewind(checkpoint))
@@ -118,7 +118,7 @@ describe("Checkpoint.rewindable", () => {
       expect(rewound.error.error.count).toBe(1)
     }
     expect(physics.current).toBe(live)
-    expect(runtime.inspect(ReadScore)).toBe(2)
+    expect(Inspector.run(runtime, ReadScore)).toBe(2)
   })
 
   it("frees the saves of released checkpoints with them", () => {
@@ -148,6 +148,6 @@ describe("Checkpoint.rewindable", () => {
     expectOk(Snapshot.restore(runtime, save.value))
     expect(physics.current).toBe(live)
     expect(physics.current.count).toBe(2)
-    expect(runtime.inspect(ReadScore)).toBe(1)
+    expect(Inspector.run(runtime, ReadScore)).toBe(1)
   })
 })

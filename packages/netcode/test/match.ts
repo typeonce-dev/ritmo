@@ -3,7 +3,7 @@
  * frame on one test clock, and the reference every peer must agree with:
  * one runtime ticked with the input each seat's session recorded.
  */
-import { Clock, HostClock, Snapshot } from "@typeonce/ritmo"
+import { Clock, HostClock, Inspector, Snapshot } from "@typeonce/ritmo"
 import { MemoryNetworkLink, MemoryVisibility, Netcode, type NetworkLink } from "@typeonce/ritmo-netcode"
 
 import { Fired, Game, idle, makePeer, makePeerRuntime, pressed, Root, Seats, simulate, step, type Peer, type PlayerInput } from "./game.ts"
@@ -252,7 +252,7 @@ export const reference = (
     })
     const ran = runtime.tick(simulate)
     if (!ran.ok) throw new Error("the reference failed a tick")
-    for (const value of runtime.inspect(ReadFired)) fired.push({ tick, value })
+    for (const value of Inspector.run(runtime, ReadFired)) fired.push({ tick, value })
   }
   return { sums, fired }
 }

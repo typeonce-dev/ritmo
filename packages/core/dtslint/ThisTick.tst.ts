@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -7,7 +7,7 @@ const Damage = Descriptor.Event<{ readonly amount: number }>()("ThisTick/Damage"
 const Score = Descriptor.TransientResource<number>()("ThisTick/Score")
 const Root = Schema.defineRoot("ThisTick")
 const Game = Schema.bind(Schema.fragment({ resources: { Score }, events: { Damage } }), Root)
-const Flow = Game.StateMachine("ThisTick/Flow", { Playing: {}, Paused: {} })
+const Flow = Machine.make(Game, "ThisTick/Flow", { Playing: {}, Paused: {} })
 
 const Deal = Game.System("ThisTick/Deal", { events: { damage: Game.System.writeEvent(Damage) } }, ({ events }) => {
   events.damage.emit({ amount: 1 })
@@ -72,8 +72,8 @@ describe("Game.System.thisTick", () => {
 
   it("counts gated groups by position", () => {
     // @ts-expect-error ThisTick/Apply needs ThisTick/Damage from this tick, but its writer ThisTick/Deal runs after it
-    runtime.tick(Game.Schedule(Game.Schedule.when([Game.Condition.inState(Flow, "Playing")], Apply), Deal))
-    runtime.tick(Game.Schedule(Game.Schedule.pauseWhile([Game.Condition.inState(Flow, "Paused")], Deal), Apply))
+    runtime.tick(Game.Schedule(Game.Schedule.when([Condition.inState(Flow, "Playing")], Apply), Deal))
+    runtime.tick(Game.Schedule(Game.Schedule.pauseWhile([Condition.inState(Flow, "Paused")], Deal), Apply))
   })
 
   it("accepts a read with no writer in the tick call (a reused reader)", () => {

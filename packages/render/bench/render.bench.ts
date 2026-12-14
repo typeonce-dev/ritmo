@@ -6,7 +6,7 @@
  * bookkeeping (change detection, registry lookups, callbacks) and not any
  * renderer.
  */
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 import type { BenchCase } from "../../core/bench/harness.ts"
 
@@ -95,7 +95,7 @@ const makeRuntime = () => Game.Runtime.make({
   )
 }).value
 
-const SpawnSprites = (count: number) => Game.System("RenderBench/SpawnSprites", { commands: Game.System.commands(Game.System.spawns(Position, Previous, Frame, Sprite)) }, ({ commands }) => {
+const SpawnSprites = (count: number) => Game.System("RenderBench/SpawnSprites", { commands: Command.allow(Command.spawns(Position, Previous, Frame, Sprite)) }, ({ commands }) => {
   for (let index = 0; index < count; index++) {
     commands.spawn(Game.Command.spawn(
       [Position, { x: index, y: index }],
@@ -107,7 +107,7 @@ const SpawnSprites = (count: number) => Game.System("RenderBench/SpawnSprites", 
 })
 
 // Half of the entities are parents, each with one child.
-const SpawnTree = (count: number) => Game.System("RenderBench/SpawnTree", { commands: Game.System.commands(Game.System.spawns(Position, Sprite), Game.System.relates(Attached)) }, ({ commands }) => {
+const SpawnTree = (count: number) => Game.System("RenderBench/SpawnTree", { commands: Command.allow(Command.spawns(Position, Sprite), Command.relates(Attached)) }, ({ commands }) => {
   for (let index = 0; index < count; index += 2) {
     const parent = commands.spawn(Game.Command.spawn([Position, { x: index, y: index }], [Sprite, { texture: "tank" }]))
     commands.spawn(Game.Command.relate(Game.Command.spawn([Position, { x: 1, y: 0 }], [Sprite, { texture: "turret" }]), Attached, parent))
@@ -176,7 +176,7 @@ const churn: BenchCase = {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(SpawnSprites(5_000), Game.Schedule.applyDeferred(), Sync))
     const Rendered = Game.Query({ selection: { sprite: Game.Query.read(Sprite) } })
-    const Despawn = Game.System("RenderBench/Despawn", { queries: { rendered: Rendered }, commands: Game.System.commands(Game.System.despawns(Sprite)) }, ({ queries, commands }) => {
+    const Despawn = Game.System("RenderBench/Despawn", { queries: { rendered: Rendered }, commands: Command.allow(Command.despawns(Sprite)) }, ({ queries, commands }) => {
       let left = 500
       for (const { count, entities } of queries.rendered.each()) {
         const take = count < left ? count : left

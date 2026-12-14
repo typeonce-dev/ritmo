@@ -1,4 +1,4 @@
-import { Descriptor, Result, Entity, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Entity, Result, Schema, System } from "@typeonce/ritmo"
 import * as Public from "@typeonce/ritmo"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import * as QueryTypes from "@typeonce/ritmo/Query"
@@ -17,17 +17,13 @@ const { relation: Targeting } = Descriptor.Relation("Targeting", "TargetedBy")
 const Root = Schema.defineRoot("Schema")
 
 describe("Schema", () => {
-  it("does not export top-level runtime authoring namespaces from the public barrel", () => {
-    // @ts-expect-error Property 'System' does not exist on type
-    Public.System
+  it("does not export Game-bound runtime authoring namespaces from the public barrel", () => {
     // @ts-expect-error Property 'Schedule' does not exist on type
     Public.Schedule
     // @ts-expect-error Property 'Runtime' does not exist on type
     Public.Runtime
     // @ts-expect-error Property 'Query' does not exist on type
     Public.Query
-    // @ts-expect-error Property 'Command' does not exist on type
-    Public.Command
     // @ts-expect-error Property 'StateMachine' does not exist on type
     Public.StateMachine
   })
@@ -327,10 +323,10 @@ describe("Schema", () => {
           })
         },
         removed: {
-          positions: Game.System.readRemoved(Position)
+          positions: System.readRemoved(Position)
         },
         despawned: {
-          entities: Game.System.readDespawned()
+          entities: System.readDespawned()
         }
       },
       ({ queries, removed, despawned }) =>
@@ -376,7 +372,7 @@ describe("Schema", () => {
     // @ts-expect-error Type '"resource"' is not assignable to type '"component"'.
     Game.Query.changed(Time)
     // @ts-expect-error Type '"resource"' is not assignable to type '"component"'.
-    Game.System.readRemoved(Time)
+    System.readRemoved(Time)
   })
 
   it("rejects cross-schema systems and schedules on the bound path", () => {
@@ -487,7 +483,7 @@ describe("Schema", () => {
           targeting: Game.System.readRelationFailures(Targeting),
           childOf: Game.System.readRelationFailures(ChildOf)
         },
-        commands: Game.System.commands(Game.System.relates(Targeting, ChildOf))
+        commands: Command.allow(Command.relates(Targeting, ChildOf))
       },
       ({ queries, lookup, commands, relationFailures }) =>
         {

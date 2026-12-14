@@ -1,5 +1,5 @@
 import { Descriptor, Random, Schema } from "@typeonce/ritmo"
-import type * as Command from "@typeonce/ritmo/Command"
+import * as Command from "@typeonce/ritmo/Command"
 import * as Codecs from "../test/codecs.ts"
 import { describe, expect, it } from "tstyche"
 
@@ -131,7 +131,7 @@ describe("an entry is checked against its own component", () => {
   it("checks inserts the same way", () => {
     Game.System("Entries/Insert", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.inserts(Position, Hp))
+      commands: Command.allow(Command.inserts(Position, Hp))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.positions.each()) {
         for (let i = 0; i < count; i++) {
@@ -143,11 +143,11 @@ describe("an entry is checked against its own component", () => {
           commands.insert(entity, [Hp, "full"])
           // @ts-expect-error Entries/Stranger is not a component of this game's schema
           commands.insert(entity, [Stranger, 1])
-          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
+          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Command.inserts(...)
           commands.insert(entity, [Name, "n"])
           const unchecked: any = 1
           commands.insert(entity, [Hp, unchecked])
-          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Game.System.inserts(...)
+          // @ts-expect-error Entries/Name is not declared in this system's commands: add it to Command.inserts(...)
           commands.insert(entity, [Name, unchecked])
         }
       }
@@ -155,9 +155,9 @@ describe("an entry is checked against its own component", () => {
   })
 
   it("leaves a component missing from spawns(...) to the spawn", () => {
-    Game.System("Entries/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+    Game.System("Entries/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }]))
-      // @ts-expect-error Entries/Velocity is not declared in this system's commands: add it to Game.System.spawns(...)
+      // @ts-expect-error Entries/Velocity is not declared in this system's commands: add it to Command.spawns(...)
       commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Velocity, { x: 1, y: 1 }]))
     })
   })

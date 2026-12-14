@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Inspector, Machine, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const hostClock = HostClock.test()
@@ -11,7 +11,7 @@ const Ping = Descriptor.Event<number>()("Check/Ping")
 
 const Root = Schema.defineRoot("Check")
 const Game = Schema.bind(Schema.fragment({ components: { Enemy }, resources: { Freeze, Log }, events: { Ping } }), Root)
-const Flow = Game.StateMachine("Check/Flow", { Playing: {}, Over: {} })
+const Flow = Machine.make(Game, "Check/Flow", { Playing: {}, Over: {} })
 
 const makeRuntime = (freeze = 0, flow: "Playing" | "Over" = "Playing") =>
   Game.Runtime.make({
@@ -28,12 +28,12 @@ const logs = (name: string) =>
     resources.log.update((log) => [...log, name])
   })
 
-const frozen = Game.Condition.check("frozen", { resources: { freeze: Game.System.readResource(Freeze) } }, ({ resources }) =>
+const frozen = Condition.check(Game, "frozen", { resources: { freeze: Game.System.readResource(Freeze) } }, ({ resources }) =>
   resources.freeze.get().remaining > 0)
 
 describe("Condition.check", () => {
   it("gates systems on a resource value, with ordinary code for the logic", () => {
-    const playingUnfrozen = Game.Condition.check("playingUnfrozen", {
+    const playingUnfrozen = Condition.check(Game, "playingUnfrozen", {
       resources: { freeze: Game.System.readResource(Freeze) },
       machines: { flow: Game.System.machine(Flow) }
     }, ({ resources, machines }) => machines.flow.is("Playing") && resources.freeze.get().remaining <= 0)
@@ -42,24 +42,24 @@ describe("Condition.check", () => {
     for (const [freeze, flow, expected] of [[0, "Playing", ["a", "b"]], [1, "Playing", []], [0, "Over", []]] as const) {
       const runtime = makeRuntime(freeze, flow)
       runtime.tick(schedule)
-      expect(runtime.inspect(ReadLog)).toEqual(expected)
+      expect(Inspector.run(runtime, ReadLog)).toEqual(expected)
     }
   })
 
   it("composes with machine conditions and not/and/or", () => {
     const system = Game.System("Check/Composed", {
       resources: { log: Game.System.writeResource(Log) },
-      when: [Game.Condition.inState(Flow, "Playing"), Game.Condition.not(frozen)]
+      when: [Condition.inState(Flow, "Playing"), Condition.not(frozen)]
     }, ({ resources }) => {
       resources.log.update((log) => [...log, "ran"])
     })
-    const either = Game.Schedule.when([Game.Condition.or(frozen, Game.Condition.inState(Flow, "Over"))], logs("either"))
+    const either = Game.Schedule.when([Condition.or(frozen, Condition.inState(Flow, "Over"))], logs("either"))
     const runtime = makeRuntime(0, "Playing")
     runtime.tick(Game.Schedule(system, either))
-    expect(runtime.inspect(ReadLog)).toEqual(["ran"])
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["ran"])
     const frozenRuntime = makeRuntime(2, "Playing")
     frozenRuntime.tick(Game.Schedule(system, either))
-    expect(frozenRuntime.inspect(ReadLog)).toEqual(["either"])
+    expect(Inspector.run(frozenRuntime, ReadLog)).toEqual(["either"])
   })
 
   it("is evaluated before each gated system and sees earlier writes in the same run", () => {
@@ -67,16 +67,16 @@ describe("Condition.check", () => {
       resources.freeze.set({ remaining: 0 })
     })
     const runtime = makeRuntime(1)
-    runtime.tick(Game.Schedule(Game.Schedule.when([Game.Condition.not(frozen)], logs("before")), Unfreeze, Game.Schedule.when([Game.Condition.not(frozen)], logs("after"))))
-    expect(runtime.inspect(ReadLog)).toEqual(["after"])
+    runtime.tick(Game.Schedule(Game.Schedule.when([Condition.not(frozen)], logs("before")), Unfreeze, Game.Schedule.when([Condition.not(frozen)], logs("after"))))
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["after"])
   })
 
   it("reads plain queries", () => {
-    const enemiesLeft = Game.Condition.check("enemiesLeft", {
+    const enemiesLeft = Condition.check(Game, "enemiesLeft", {
       queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }
     }, ({ queries }) => queries.enemies.count() > 0)
     const Spawn = Game.System("Check/SpawnEnemy", {
-      commands: Game.System.commands(Game.System.spawns(Enemy))
+      commands: Command.allow(Command.spawns(Enemy))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Enemy, {}]))
     })
@@ -84,16 +84,16 @@ describe("Condition.check", () => {
     const fight = Game.Schedule.when([enemiesLeft], logs("fight"))
     runtime.tick(fight)
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), fight))
-    expect(runtime.inspect(ReadLog)).toEqual(["fight"])
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["fight"])
   })
 
   it("never consumes or advances what gated systems read", () => {
     const seenEvents: Array<ReadonlyArray<number>> = []
     const seenAdded: Array<number> = []
-    const always = Game.Condition.check("always", { resources: { freeze: Game.System.readResource(Freeze) } }, () => true)
+    const always = Condition.check(Game, "always", { resources: { freeze: Game.System.readResource(Freeze) } }, () => true)
     const Emit = Game.System("Check/Emit", {
       events: { ping: Game.System.writeEvent(Ping) },
-      commands: Game.System.commands(Game.System.spawns(Enemy))
+      commands: Command.allow(Command.spawns(Enemy))
     }, ({ events, commands }) => {
       events.ping.emit(1)
       commands.spawn(Game.Command.spawn([Enemy, {}]))
@@ -120,24 +120,24 @@ describe("Condition.check", () => {
       resources: { Log: [] },
       machines: Runtime.machines(Runtime.machine(Flow, { _tag: "Playing" }))
     }).value
-    expect(withoutFreeze.tryTick(Game.Schedule.when([Game.Condition.not(frozen)], logs("a")))).toEqual({
+    expect(withoutFreeze.tryTick(Game.Schedule.when([Condition.not(frozen)], logs("a")))).toEqual({
       ok: false,
       error: { kind: "MissingRuntimeRequirements", requirements: [{ kind: "resource", name: "Check/Freeze" }] }
     })
   })
 
   it("propagates an exception from the predicate as a defect", () => {
-    const broken = Game.Condition.check("broken", { resources: { freeze: Game.System.readResource(Freeze) } }, () => {
+    const broken = Condition.check(Game, "broken", { resources: { freeze: Game.System.readResource(Freeze) } }, () => {
       throw new Error("predicate failed")
     })
     const runtime = makeRuntime()
     expect(() => runtime.tick(Game.Schedule.when([broken], logs("a")))).toThrow("predicate failed")
-    expect(runtime.inspect(ReadLog)).toEqual([])
+    expect(Inspector.run(runtime, ReadLog)).toEqual([])
   })
 
   it("is described by name, and its reads count as the gated system's reads", () => {
     const runtime = makeRuntime()
-    const schedule = Game.Schedule.when([Game.Condition.not(frozen)], logs("gated"))
+    const schedule = Game.Schedule.when([Condition.not(frozen)], logs("gated"))
     runtime.debug.nameSchedules({ update: schedule })
     const description = runtime.debug.describe()
     const gated = description.systems.find((system) => system.name === "Check/gated")!

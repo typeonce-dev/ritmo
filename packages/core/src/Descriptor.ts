@@ -1041,7 +1041,7 @@ type StateRejection<Definition> = Definition extends StandardSchema<infer _Encod
  * const Game = Schema.bind(Schema.fragment({ components: { Contact } }), Root)
  * const gravity = 0.5
  *
- * const Spawn = Game.System("Game/Spawn", { commands: Game.System.commands(Game.System.spawns(Contact)) }, ({ commands }) => {
+ * const Spawn = Game.System("Game/Spawn", { commands: Command.allow(Command.spawns(Contact)) }, ({ commands }) => {
  *   commands.spawn(Game.Command.spawn([Contact, { _tag: "ground", platform: null }]))
  * })
  * const Jump = Game.System("Game/Jump", {
@@ -1149,7 +1149,11 @@ export const TransientResource = <Value>(_name?: NameInSecondCall<"TransientReso
  */
 export const Event = <Value>(_name?: NameInSecondCall<"Event">): CheckedValue<"event", Value, <const Name extends string>(
   name: Name
-) => Named<Name, Descriptor<"event", Name, Value>>> => ((name: string) => makeDescriptor("event", name)) as never
+) => Named<Name, Descriptor<"event", Name, Value>>> => ((name: string) => {
+  const descriptor = makeDescriptor("event", name)
+  Object.defineProperty(descriptor, eventAttachSymbol, { value: attachRuntimeEvents, enumerable: false })
+  return descriptor
+}) as never
 
 /**
  * Defines a service descriptor.
@@ -1244,5 +1248,7 @@ import {
   tagSchema
 } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
+import { eventAttachSymbol } from "./internal/featureSymbols.ts"
+import { attachRuntimeEvents } from "./internal/runtimeEvents.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"

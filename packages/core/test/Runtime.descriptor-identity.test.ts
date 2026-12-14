@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 
 type ModeValue = { readonly _tag: "a" } | { readonly _tag: "b" }
 const Mode = Descriptor.TransientComponent<ModeValue>()("Identity/Mode")
@@ -7,7 +7,7 @@ const Kind = Descriptor.TransientComponent<"tree" | "rock">()("Identity/Kind", {
 const Root = Schema.defineRoot("Identity")
 const Game = Schema.bind(Schema.fragment({ components: { Mode, Kind } }), Root)
 
-const spawn = Game.System("Identity/Spawn", { commands: Game.System.commands(Game.System.spawns(Mode, Kind)) }, ({ commands }) => {
+const spawn = Game.System("Identity/Spawn", { commands: Command.allow(Command.spawns(Mode, Kind)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Mode, { _tag: "a" }], [Kind, "tree"]))
 })
 

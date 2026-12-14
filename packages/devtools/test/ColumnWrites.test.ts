@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint, Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
 
@@ -9,7 +9,7 @@ const Root = Schema.defineRoot("ColumnTools")
 const Game = Schema.bind(Schema.fragment({ components: { Hp, Cooldown } }), Root)
 const Units = Game.Query({ selection: { hp: Game.Query.write(Hp), cooldown: Game.Query.write(Cooldown) } })
 
-const Spawn = Game.System("ColumnTools/Spawn", { commands: Game.System.commands(Game.System.spawns(Hp, Cooldown)) }, ({ commands }) => {
+const Spawn = Game.System("ColumnTools/Spawn", { commands: Command.allow(Command.spawns(Hp, Cooldown)) }, ({ commands }) => {
   for (let unit = 0; unit < 3; unit++) commands.spawn(Game.Command.spawn([Hp, 10], [Cooldown, 30]))
 })
 /** A bug: the loop takes one row more than the batch has. */

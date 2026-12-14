@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, Events, HostClock, Schema } from "@typeonce/ritmo"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 
 const hostClock = HostClock.test()
@@ -55,7 +55,7 @@ describe("thisTick at runtime", () => {
     seen.length = 0
     const alone = erased(Game.Schedule(Apply))
     expect(runtime.tryTick(alone).ok).toBe(true)
-    runtime.send(Damage, 5)
+    Events.send(runtime, Damage, 5)
     expect(runtime.tryTick(alone).ok).toBe(true)
     expect(seen).toEqual([[], [5]])
   })

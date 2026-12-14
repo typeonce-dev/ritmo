@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Checkpoint, Descriptor, Random, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Inspector, Random, Result, Schema, Snapshot } from "@typeonce/ritmo"
 
 describe("Random", () => {
   it("draws the mulberry32 sequence, continuing exactly from a stored state", () => {
@@ -221,22 +221,22 @@ describe("Random edge cases", () => {
     })
     const Read = Game.Inspector("RngEdge/Read", { resources: { rng: Game.System.readResource(Rng) } }, ({ resources }) => resources.rng.get())
     expect(runtime.tick(Game.Schedule(FailAfterDraw)).ok).toBe(false)
-    expect(runtime.inspect(Read)).toBe(beforeFail)
+    expect(Inspector.run(runtime, Read)).toBe(beforeFail)
 
     // Advance, then rewind to checkpoint and verify exact state restored.
     expect(runtime.tick(drawSchedule).ok).toBe(true)
-    const afterStep = runtime.inspect(Read)
+    const afterStep = Inspector.run(runtime, Read)
     expect(afterStep).not.toBe(beforeFail)
     expect(checkpoints.rewind(mark).ok).toBe(true)
-    expect(runtime.inspect(Read)).toBe(beforeFail)
+    expect(Inspector.run(runtime, Read)).toBe(beforeFail)
     // Drawing again after rewind produces the exact same next state.
     expect(runtime.tick(drawSchedule).ok).toBe(true)
-    expect(runtime.inspect(Read)).toBe(afterStep)
+    expect(Inspector.run(runtime, Read)).toBe(afterStep)
 
     // Restoring snapshot resets the unboxed slot cleanly.
     expect(Snapshot.restore(runtime, saved.value).ok).toBe(true)
-    expect(runtime.inspect(Read)).toBe(beforeFail)
+    expect(Inspector.run(runtime, Read)).toBe(beforeFail)
     expect(runtime.tick(drawSchedule).ok).toBe(true)
-    expect(runtime.inspect(Read)).toBe(afterStep)
+    expect(Inspector.run(runtime, Read)).toBe(afterStep)
   })
 })

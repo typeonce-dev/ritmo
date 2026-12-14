@@ -1,4 +1,4 @@
-import { Clock, HostClock, Snapshot } from "@typeonce/ritmo"
+import { Clock, HostClock, Inspector, Snapshot } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { Replay, Verify } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "vitest"
@@ -35,7 +35,7 @@ const recordLive = () => {
 describe("top-down replays", () => {
   it("records the merged controls and replays them to the same world without devices", () => {
     const { runtime, file } = recordLive()
-    expect(runtime.inspect(Collected)).toBe(1)
+    expect(Inspector.run(runtime, Collected)).toBe(1)
     // The merged snapshot is what the recorder saved for the one input service.
     expect(Object.keys(file.ticks[0]?.services ?? {})).toEqual([ControlsInput.name])
 

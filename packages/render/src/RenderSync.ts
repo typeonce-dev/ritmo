@@ -79,6 +79,7 @@ import type { Relation } from "@typeonce/ritmo/Relation"
 import type { OptionalReadAccess, ReadAccess, ReadCell, ReadonlyValue } from "@typeonce/ritmo/Query"
 import type { Schema } from "@typeonce/ritmo/Schema"
 import type { HierarchicalNodeRegistry, NodeRegistry } from "./NodeRegistry.ts"
+import { readRemoved } from "@typeonce/ritmo/System"
 
 type RegistryService = Descriptor<"service", string, any>
 type ServiceDescriptor = Descriptor<"service", string, any>
@@ -358,7 +359,7 @@ export const system = <
   const removedReads: Record<string, unknown> = {}
   required.forEach((descriptor, index) => {
     // Despawns are recorded as removals of every component, so these cover them too.
-    removedReads[`removed${index}`] = Game.System.readRemoved(descriptor)
+    removedReads[`removed${index}`] = readRemoved(descriptor)
   })
   // When `apply` runs: a required component was added, or a trigger changed.
   const applyFilters = [

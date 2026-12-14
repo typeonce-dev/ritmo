@@ -10,12 +10,12 @@ import type * as Snapshot from "../Snapshot.ts"
 import type * as Cells from "./cells.ts"
 import type { CommandBuffer, FastCommandQueue } from "./commands.ts"
 import type * as HostReadersInternal from "./hostReaders.ts"
-import type * as Entity from "./modules/Entity.ts"
 import type * as EntityScopeModule from "./modules/EntityScope.ts"
 import type * as Machine from "./modules/Machine.ts"
-import type * as Relation from "./modules/Relation.ts"
+import type { RuntimeEvents } from "./runtimeEvents.ts"
+import type { RuntimeMachinesController } from "./runtimeMachines.ts"
+import type { RuntimeRelations } from "./worldRelations.ts"
 import type { RuntimeDebugController } from "./debugRuntime.ts"
-import type { RequirementIndex } from "./requirements.ts"
 import type * as Streams from "./streams.ts"
 import type { Reverts as QueryReverts } from "./queries.ts"
 import type { SystemContext, SystemDefinition } from "./modules/System.ts"
@@ -50,7 +50,7 @@ export interface ReaderState extends Streams.Cursor {
 
 export interface SystemSlot<S extends Schema.Any = Schema.Any, Root = unknown> {
   readonly context: SystemContext<any>
-  readonly commands: FastCommandQueue<S, Root>
+  readonly commands: FastCommandQueue<S, Root> | undefined
   readonly reader: ReaderState
   readonly queried: { accessed: boolean }
 }
@@ -78,33 +78,21 @@ export interface RuntimeInternals<S extends Schema.Any = Schema.Any, Root = unkn
   readonly machineDefinitions: ReadonlyArray<Machine.StateMachine.Any>
   readonly machineEntries: ReadonlyArray<{ readonly machine: Machine.StateMachine.Any; readonly initial: unknown }>
   readonly scopeDefinitions: ReadonlyArray<EntityScopeModule.EntityScope.Any>
-  readonly initialMachines: ReadonlyMap<symbol, unknown>
-  readonly subStateEntry: ReadonlyMap<symbol, unknown>
-  readonly getMachineCurrent: () => Array<unknown>
-  readonly getMachine: (key: symbol) => unknown
-  readonly setMachine: (key: symbol, value: unknown) => void
-  readonly sharedValue: (machine: Machine.StateMachine.Any, value: unknown) => unknown
-  readonly pendingMachines: Map<symbol, PendingMachine>
-  readonly previousMachines: Map<symbol, unknown>
-  readonly getPendingCommands: () => CommandBuffer<S>
-  readonly events: Streams.Streams<unknown>
-  readonly transitionEvents: Streams.Streams<Machine.TransitionSnapshot>
-  readonly relationFailures: Streams.Streams<Relation.Relation.MutationFailure<Relation.Relation.Any, Root>>
-  readonly droppedRelations: Streams.Streams<Relation.Relation.Dropped<Relation.Relation.Any, Root>>
-  readonly hostReaders: ReturnType<typeof HostReadersInternal.make>
-  readonly hasHostReaders: () => boolean
+  readonly machines: RuntimeMachinesController | undefined
+  readonly getPendingCommands: () => CommandBuffer<S> | undefined
+  readonly runtimeEvents: RuntimeEvents | undefined
+  readonly runtimeRelations: RuntimeRelations<Root> | undefined
+  readonly getHostReaders: () => ReturnType<typeof HostReadersInternal.make> | undefined
+  readonly setHostReaders: (readers: ReturnType<typeof HostReadersInternal.make>) => void
   readonly slots: WeakMap<SystemDefinition<any, any, any>, SystemSlot<S, Root>>
+  readonly slotOf: (system: SystemDefinition<any, any, any>, holdsStreams: boolean) => SystemSlot<S, Root>
   readonly getSlotEpoch: () => number
   readonly allReaders: Set<ReaderState>
   readonly localSlots: ReadonlyArray<{ readonly slot: SystemSlot<S, Root>; readonly make: () => unknown }>
   readonly stateKey: (system: SystemDefinition<any, any, any>) => SystemDefinition<any, any, any>
   readonly forgetSlot: (system: SystemDefinition<any, any, any>, reader: ReaderState) => void
   readonly getFrameCount: () => number
-  readonly requirements: RequirementIndex
-  readonly missingIn: (
-    components: ReadonlyArray<Entity.StagedComponent>,
-    alsoHeld: (descriptor: Descriptor<"component", string, any>) => boolean
-  ) => readonly [string, string] | undefined
+  readonly getInTick: () => boolean
   readonly assertBetweenTicks: (call: string, message: string) => void
   readonly resetVerifiedSchedules: () => void
   readonly getCp: () => RuntimeCheckpointHook | undefined

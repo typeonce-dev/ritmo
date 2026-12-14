@@ -1,4 +1,4 @@
-import { advanceTick as world_advanceTick, assignEntityScope as world_assignEntityScope, ordinalOf as world_ordinalOf, setNextEntity as world_setNextEntity, tryRelate as world_tryRelate } from "./world.ts"
+import { advanceTick as world_advanceTick, ordinalOf as world_ordinalOf, setNextEntity as world_setNextEntity } from "./world.ts"
 /**
  * Standalone `Snapshot.save` and `Snapshot.restore` runtime implementation,
  * imported only by `Snapshot.ts`. A game that never calls `Snapshot.save` or
@@ -14,6 +14,7 @@ import * as EntityScopeModule from "./modules/EntityScope.ts"
 import type * as Machine from "./modules/Machine.ts"
 import type * as Relation from "./modules/Relation.ts"
 import { internalsOf, type RuntimeInternals } from "./runtimeSymbol.ts"
+import { requirementIndex, type RequirementIndex } from "./requirements.ts"
 import { construction, constructionOf } from "./schema.ts"
 import type { Construction } from "./schema.ts"
 import { stateCodec } from "./states.ts"
@@ -33,6 +34,7 @@ interface SnapshotCache {
   readonly relationsByName: Map<string, Relation.Relation.Any>
   readonly machinesByName: Map<string, Machine.StateMachine.Any>
   readonly machineSchemas: Map<symbol, Construction>
+  readonly requirements: RequirementIndex
 }
 
 const snapshotCaches = /*#__PURE__*/ new WeakMap<RuntimeInternals, SnapshotCache>()
@@ -69,7 +71,8 @@ const cacheOf = (internals: RuntimeInternals): SnapshotCache => {
     resourcesByName,
     relationsByName,
     machinesByName,
-    machineSchemas: new Map<symbol, Construction>()
+    machineSchemas: new Map<symbol, Construction>(),
+    requirements: requirementIndex(schema)
   }
   snapshotCaches.set(internals, cached)
   return cached
@@ -134,7 +137,7 @@ export const saveRuntime = (runtime: unknown): Result.Result<Snapshot.WorldSnaps
 
 export const saveInternals = (internals: RuntimeInternals): Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError> => {
   const pendingCommands = internals.getPendingCommands()
-  if (pendingCommands.length > 0) return Result.failure({ _tag: "QueuedCommands", count: pendingCommands.length })
+  if (pendingCommands !== undefined && pendingCommands.length > 0) return Result.failure({ _tag: "QueuedCommands", count: pendingCommands.length })
   const cache = cacheOf(internals)
   const snapshotHost = internals.world
   const savedEntities = exportEntities(snapshotHost, DescriptorModule.isTransient)
@@ -162,17 +165,20 @@ export const saveInternals = (internals: RuntimeInternals): Result.Result<Snapsh
     savedResources[descriptor.name] = saved.value
   }
   const savedMachines: Record<string, unknown> = {}
-  for (const [name, machine] of cache.machinesByName) {
-    const value = internals.getMachine(machine.key)
-    if (value === undefined) continue
-    const saved = encoded(machineSchemaOf(cache, machine), value)
-    if (!saved.ok) return Result.failure({ _tag: "UnencodableMachineState", name, error: saved.error })
-    savedMachines[name] = saved.value
+  const machines = internals.machines
+  if (machines !== undefined) {
+    for (const [name, machine] of cache.machinesByName) {
+      const value = machines.get(machine.key)
+      if (value === undefined) continue
+      const saved = encoded(machineSchemaOf(cache, machine), value)
+      if (!saved.ok) return Result.failure({ _tag: "UnencodableMachineState", name, error: saved.error })
+      savedMachines[name] = saved.value
+    }
   }
   const savedNextStates: Record<string, Snapshot.NextStateSnapshot> = {}
-  if (internals.pendingMachines.size > 0) {
+  if (machines !== undefined && machines.pendingMachines.size > 0) {
     for (const [name, machine] of cache.machinesByName) {
-      const pending = internals.pendingMachines.get(machine.key)
+      const pending = machines.pendingMachines.get(machine.key)
       if (pending === undefined) continue
       const saved = encoded(machineSchemaOf(cache, machine), pending.value)
       if (!saved.ok) return Result.failure({ _tag: "UnencodableNextState", name, error: saved.error })
@@ -236,7 +242,7 @@ const restoreNextState = (
     if (from === undefined) return invalidNextState(name, ["from"], `${name} declares transitions, so a queued state moves from a state: from is missing`)
     if (!graph[from]!.includes(to)) return invalidNextState(name, ["state", "_tag"], `${name} has no transition from ${from} to ${to}`)
   }
-  const value = internals.sharedValue(machine, decoded.value)
+  const value = internals.machines!.sharedValue(machine, decoded.value)
   internals.getDebug()?.freeze(value)
   return Result.success(from === undefined ? { value, skipIfSame: next.ifChanged } : { value, skipIfSame: next.ifChanged, from })
 }
@@ -276,7 +282,7 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
   }
   let prevId = -Infinity
   let nextEntity = saved.nextEntity
-  const hasRequirements = !internals.requirements.empty
+  const hasRequirements = !cache.requirements.empty
   const reqCheckEntries: Array<Entity.StagedComponent> | undefined = hasRequirements ? [] : undefined
   for (let i = 0; i < entityCount; i++) {
     const entity = savedEntities[i]!
@@ -317,7 +323,16 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
       if (reqCheckEntries !== undefined) reqCheckEntries.push([info.descriptor, outcome.value])
     }
     if (reqCheckEntries !== undefined) {
-      const missing = internals.missingIn(reqCheckEntries, DescriptorModule.isTransient)
+      let missing: readonly [string, string] | undefined
+      for (const [descriptor] of reqCheckEntries) {
+        for (const required of cache.requirements.requires.get(descriptor.name) ?? []) {
+          if (!DescriptorModule.isTransient(required) && !reqCheckEntries.some(([staged]) => staged.name === required.name)) {
+            missing = [descriptor.name, required.name]
+            break
+          }
+        }
+        if (missing !== undefined) break
+      }
       if (missing !== undefined) {
         return Result.failure({ _tag: "MissingRequiredComponent", entityId: id, name: missing[1], requiredBy: missing[0] })
       }
@@ -359,13 +374,14 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
       }
     }
   }
-  const restoredMachines = new Map(internals.initialMachines)
+  const machines = internals.machines
+  const restoredMachines = new Map(machines?.initialMachines)
   for (const [name, raw] of Object.entries(saved.machines)) {
     const machine = cache.machinesByName.get(name)
     if (!machine) return Result.failure({ _tag: "UnknownMachine", name })
     const value = machineSchemaOf(cache, machine).decode(raw)
     if (!value.ok) return Result.failure({ _tag: "InvalidMachineState", name, error: value.error })
-    restoredMachines.set(machine.key, internals.sharedValue(machine, value.value))
+    restoredMachines.set(machine.key, machines!.sharedValue(machine, value.value))
   }
   for (const machine of internals.machineDefinitions) {
     const within = machine.within
@@ -375,8 +391,8 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
       if (!active) {
         return Result.failure({ _tag: "InactiveSubState", name: machine.name, parent: within.machine.name, requires: within.state })
       }
-    } else if (active && internals.subStateEntry.has(machine.key)) {
-      restoredMachines.set(machine.key, internals.subStateEntry.get(machine.key))
+    } else if (active && machines !== undefined && machines.subStateEntry.has(machine.key)) {
+      restoredMachines.set(machine.key, machines.subStateEntry.get(machine.key))
     } else {
       restoredMachines.delete(machine.key)
     }
@@ -405,18 +421,20 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
 
   const rebuiltLocals = internals.localSlots.map(({ make }) => make())
 
-  if (internals.hostReaders.active()) internals.hostReaders.pull()
+  const hostReaders = internals.getHostReaders()
+  if (hostReaders !== undefined && hostReaders.active()) hostReaders.pull()
   internals.getCp()?.releaseAll("restored")
-  internals.getPendingCommands().clear()
+  internals.getPendingCommands()?.clear()
   internals.getDebug()?.clearPendingOrigins()
-  if (internals.pendingMachines.size > 0) internals.pendingMachines.clear()
-  for (const [key, value] of restoredNextStates) internals.pendingMachines.set(key, value)
-  if (internals.previousMachines.size > 0) internals.previousMachines.clear()
+  if (machines !== undefined) {
+    if (machines.pendingMachines.size > 0) machines.pendingMachines.clear()
+    for (const [key, value] of restoredNextStates) machines.pendingMachines.set(key, value)
+    if (machines.previousMachines.size > 0) machines.previousMachines.clear()
+  }
   const loadedAt = world_advanceTick(internals.world)
-  internals.events.clear(loadedAt)
-  internals.transitionEvents.clear(loadedAt)
-  internals.relationFailures.clear(loadedAt)
-  internals.droppedRelations.clear(loadedAt)
+  internals.runtimeEvents?.clear(loadedAt)
+  machines?.transitionEvents?.clear(loadedAt)
+  internals.runtimeRelations?.clear(loadedAt)
   for (const reader of internals.allReaders) reader.reverts = undefined
   const snapshotHost = internals.world
   replaceAll(snapshotHost)
@@ -429,11 +447,11 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
   }
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i]!
-    world_tryRelate(internals.world, edge[1], edge[0], edge[2])
+    internals.world.relations!.tryRelate(edge[1], edge[0], edge[2])
   }
   for (let i = 0; i < memberships.length; i++) {
     const membership = memberships[i]!
-    world_assignEntityScope(internals.world, membership[0], membership[1])
+    internals.world.scopes!.assign(membership[0], membership[1])
   }
   const { resourceDescriptors, resourceStore, initialResourceValues, initialResourceNumbers, initialResourcePresent, resourceChangedAt } = internals
   for (let slot = 0; slot < resourceDescriptors.length; slot++) {
@@ -447,10 +465,12 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
     Cells.writeSlotDirect(resourceStore, entry[0], entry[1])
   }
   resourceChangedAt.fill(loadedAt)
-  internals.getMachineCurrent().fill(undefined)
-  for (const [key, value] of restoredMachines) internals.setMachine(key, value)
+  if (machines !== undefined) {
+    machines.machineCurrent.fill(undefined)
+    for (const [key, value] of restoredMachines) machines.set(key, value)
+  }
   internals.resetVerifiedSchedules()
   internals.localSlots.forEach(({ slot }, index) => { (slot.context as { local: unknown }).local = rebuiltLocals[index] })
-  if (internals.hostReaders.active()) internals.hostReaders.restored()
+  if (hostReaders !== undefined && hostReaders.active()) hostReaders.restored()
   return internals.succeeded
 }

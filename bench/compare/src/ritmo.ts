@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type { Library } from "./cases.ts"
 
 // Ritmo runs every case as a game would: declared systems in a schedule, one
@@ -133,14 +133,14 @@ const SwapCE = Game.System("Bench/SwapCE", {
   }
 })
 
-const SeedA = Game.System("Bench/SeedA", { commands: Game.System.commands(Game.System.spawns(A)) }, ({ commands }) => {
+const SeedA = Game.System("Bench/SeedA", { commands: Command.allow(Command.spawns(A)) }, ({ commands }) => {
   for (let index = 0; index < 1000; index++) commands.spawn(Game.Command.spawn([A, 1]))
 })
 
 export const ritmo: Library = {
   packed_5: () => {
     const world = runtime()
-    const Seed = Game.System("Bench/Seed", { commands: Game.System.commands(Game.System.spawns(A, B, C, D, E)) }, ({ commands }) => {
+    const Seed = Game.System("Bench/Seed", { commands: Command.allow(Command.spawns(A, B, C, D, E)) }, ({ commands }) => {
       for (let index = 0; index < 1000; index++) commands.spawn(Game.Command.spawn([A, 1], [B, 1], [C, 1], [D, 1], [E, 1]))
     })
     ok(world.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())))
@@ -149,7 +149,7 @@ export const ritmo: Library = {
   },
   simple_iter: () => {
     const world = runtime()
-    const Seed = Game.System("Bench/Seed", { commands: Game.System.commands(Game.System.spawns(A, B, C, D, E)) }, ({ commands }) => {
+    const Seed = Game.System("Bench/Seed", { commands: Command.allow(Command.spawns(A, B, C, D, E)) }, ({ commands }) => {
       for (let index = 0; index < 1000; index++) {
         commands.spawn(Game.Command.spawn([A, 1], [B, 1]))
         commands.spawn(Game.Command.spawn([A, 1], [B, 1], [C, 1]))
@@ -163,7 +163,7 @@ export const ritmo: Library = {
   },
   frag_iter: () => {
     const world = runtime()
-    const Seed = Game.System("Bench/Seed", { commands: Game.System.commands(Game.System.spawns(Data, ...Object.values(Tags))) }, ({ commands }) => {
+    const Seed = Game.System("Bench/Seed", { commands: Command.allow(Command.spawns(Data, ...Object.values(Tags))) }, ({ commands }) => {
       for (let index = 0; index < 100; index++) {
         commands.spawn(Game.Command.spawn([Tags.TagA, {}], [Data, 1]))
         commands.spawn(Game.Command.spawn([Tags.TagB, {}], [Data, 1]))
@@ -202,7 +202,7 @@ export const ritmo: Library = {
     ok(world.tick(Game.Schedule(SeedA, Game.Schedule.applyDeferred())))
     const Spawn = Game.System("Bench/SpawnB", {
       queries: { sources: Game.Query({ selection: { a: Game.Query.read(A) } }) },
-      commands: Game.System.commands(Game.System.spawns(B))
+      commands: Command.allow(Command.spawns(B))
     }, ({ queries, commands }) => {
       for (const { count } of queries.sources.each()) {
         for (let i = 0; i < count; i++) commands.spawn(Game.Command.spawn([B, 1]))
@@ -210,7 +210,7 @@ export const ritmo: Library = {
     })
     const Despawn = Game.System("Bench/DespawnB", {
       queries: { spawned: Game.Query({ selection: { b: Game.Query.read(B) } }) },
-      commands: Game.System.commands(Game.System.despawns(B))
+      commands: Command.allow(Command.despawns(B))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.spawned.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
@@ -224,7 +224,7 @@ export const ritmo: Library = {
     ok(world.tick(Game.Schedule(SeedA, Game.Schedule.applyDeferred())))
     const Add = Game.System("Bench/AddB", {
       queries: { sources: Game.Query({ selection: { a: Game.Query.read(A) } }) },
-      commands: Game.System.commands(Game.System.inserts(B))
+      commands: Command.allow(Command.inserts(B))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.sources.each()) {
         for (let i = 0; i < count; i++) commands.insert(entities[i]!, [B, 1])
@@ -232,7 +232,7 @@ export const ritmo: Library = {
     })
     const Remove = Game.System("Bench/RemoveB", {
       queries: { withB: Game.Query({ selection: { b: Game.Query.read(B) } }) },
-      commands: Game.System.commands(Game.System.removes(B))
+      commands: Command.allow(Command.removes(B))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.withB.each()) {
         for (let i = 0; i < count; i++) commands.remove(entities[i]!, B)
@@ -243,7 +243,7 @@ export const ritmo: Library = {
   },
   move: () => {
     const world = runtime()
-    const Seed = Game.System("Bench/Seed", { commands: Game.System.commands(Game.System.spawns(Position, Velocity)) }, ({ commands }) => {
+    const Seed = Game.System("Bench/Seed", { commands: Command.allow(Command.spawns(Position, Velocity)) }, ({ commands }) => {
       for (let index = 0; index < 100_000; index++) commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }], [Velocity, { x: 1, y: 2 }]))
     })
     ok(world.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())))

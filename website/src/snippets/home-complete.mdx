@@ -1,5 +1,5 @@
 ```ts twoslash
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -22,7 +22,7 @@ const Game = Schema.bind(
 
 Game.System(
   "Arena/SpawnWave",
-  { commands: Game.System.commands(Game.System.spawns(Position, Health, Enemy)) },
+  { commands: Command.allow(Command.spawns(Position, Health, Enemy)) },
   ({ commands }) => {
     // This enemy has no Health
     commands.spawn(Game.Command.spawn([Enemy, {}], [Position, { x: 0, y: 0 }]))

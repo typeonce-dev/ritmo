@@ -1,4 +1,4 @@
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import type { Result } from "@typeonce/ritmo"
 import { describe, expect, it } from "tstyche"
 
@@ -8,8 +8,8 @@ const Slow = Clock.resource("ClockTypes/Slow", Clock.hz(10))
 const Paused = Descriptor.TransientResource<boolean>()("ClockTypes/Paused")
 const Root = Schema.defineRoot("ClockTypes")
 const Game = Schema.bind(Schema.fragment({ resources: { Time, Slow, Paused } }), Root)
-const Flow = Game.StateMachine("ClockTypes/Flow", { Playing: {}, Menu: {} })
-const inMenu = Game.Condition.inState(Flow, "Menu")
+const Flow = Machine.make(Game, "ClockTypes/Flow", { Playing: {}, Menu: {} })
+const inMenu = Condition.inState(Flow, "Menu")
 
 describe("Clock.hz", () => {
   it("infers a step of the literal rate", () => {

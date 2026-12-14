@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, Events, HostClock, Machine, Result, Schema } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
@@ -8,9 +8,9 @@ const Ping = Descriptor.Event<number>()("Stepping/Ping")
 const Clock = Descriptor.Service<{ readonly now: () => number }>()("Stepping/Clock")
 const Root = Schema.defineRoot("Stepping")
 const Game = Schema.bind(Schema.fragment({ components: { Position }, events: { Ping } }), Root)
-const Flow = Game.StateMachine("Stepping/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Stepping/Flow", { Menu: {}, Playing: {} })
 
-const Spawn = Game.System("Stepping/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+const Spawn = Game.System("Stepping/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 0 }]))
 })
 const Move = Game.System("Stepping/Move", {
@@ -106,7 +106,7 @@ describe("debug.beginFrame", () => {
     begun.value.next()
     expect(() => runtime.tick(update)).toThrow(/runtime\.tick was called while a stepped frame is open/)
     expect(() => runtime.tryTick(update)).toThrow(/runtime\.tryTick was called while a stepped frame is open/)
-    expect(() => runtime.send(Ping, 1)).toThrow(/runtime\.send\(Stepping\/Ping\) was called while a stepped frame is open/)
+    expect(() => Events.send(runtime, Ping, 1)).toThrow(/Events\.send\(Stepping\/Ping\) was called while a stepped frame is open/)
     expect(() => checkpoints.take(update)).toThrow(/Checkpoint\.take was called while a stepped frame is open/)
     expect(() => runtime.debug.beginFrame(update)).toThrow(/debug\.beginFrame was called while a stepped frame is open/)
     // Reading the world stays possible.

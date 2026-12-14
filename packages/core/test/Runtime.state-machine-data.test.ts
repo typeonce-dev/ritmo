@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Condition, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -7,12 +7,12 @@ const Log = Descriptor.TransientResource<ReadonlyArray<string>>()("MachineData/L
 const Root = Schema.defineRoot("MachineData")
 const Game = Schema.bind(Schema.fragment({ resources: { Log } }), Root)
 
-const Mode = Game.StateMachine("MachineData/Mode", {
+const Mode = Machine.make(Game, "MachineData/Mode", {
   Exploring: {},
   Talking: Codecs.struct({ speaker: Codecs.string, page: Codecs.integer, typed: Codecs.integer })
 })
-const Session = Game.StateMachine("MachineData/Session", { Menu: {}, Playing: {} })
-const Turn = Game.StateMachine("MachineData/Turn", { Mine: Codecs.struct({ moves: Codecs.integer }) }, { within: [Session, "Playing"] })
+const Session = Machine.make(Game, "MachineData/Session", { Menu: {}, Playing: {} })
+const Turn = Machine.make(Game, "MachineData/Turn", { Mine: Codecs.struct({ moves: Codecs.integer }) }, { within: [Session, "Playing"] })
 
 const makeRuntime = (debug = false) => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -52,11 +52,11 @@ const Describe = describeAs("Describe")
 describe("per-state machine data", () => {
   it("commits the state and its data together at the marker", () => {
     const runtime = makeRuntime()
-    const enter = Game.Schedule.transitions(Game.Schedule.onEnter(Mode, "Talking", [describeAs("OnEnter")]))
+    const enter = Machine.transitions(Machine.onEnter(Game, Mode, "Talking", [describeAs("OnEnter")]))
     runtime.tick(Game.Schedule(StartTalk, Describe, Game.Schedule.applyStateTransitions(enter), describeAs("After")))
 
-    expect(runtime.inspect(ReadLog)).toEqual(["Exploring", "Mira:0:0", "Mira:0:0"])
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 0 })
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["Exploring", "Mira:0:0", "Mira:0:0"])
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 0 })
   })
 
   it("carries nothing over: a move takes the target's value as given", () => {
@@ -65,7 +65,7 @@ describe("per-state machine data", () => {
       nextMachines.mode.set({ _tag: "Exploring" })
     })
     runtime.tick(Game.Schedule(StartTalk, Game.Schedule.applyStateTransitions(), Type, Back, Game.Schedule.applyStateTransitions()))
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Exploring" })
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Exploring" })
   })
 
   it("shows an update to later systems at once, while a queued move waits for the marker", () => {
@@ -79,7 +79,7 @@ describe("per-state machine data", () => {
       Game.Schedule.applyStateTransitions(), describeAs("AfterCommit")
     ))
 
-    expect(runtime.inspect(ReadLog)).toEqual(["Mira:0:1", "Mira:0:1", "Mira:0:2", "Exploring"])
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["Mira:0:1", "Mira:0:1", "Mira:0:2", "Exploring"])
   })
 
   it("fails an update in another state without writing, and fires no transition", () => {
@@ -90,24 +90,24 @@ describe("per-state machine data", () => {
     })
     runtime.tick(Game.Schedule(TryType))
     expect(results).toEqual([{ ok: false, error: { _tag: "MachineStateMismatch", machine: "MachineData/Mode", expected: "Talking", actual: "Exploring" } }])
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Exploring" })
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Exploring" })
 
     runtime.tick(Game.Schedule(StartTalk, Game.Schedule.applyStateTransitions()))
-    const lifecycle = Game.Schedule.transitions(
-      Game.Schedule.onEnter(Mode, "Talking", [logs("Enter", () => "enter")]),
-      Game.Schedule.onExit(Mode, "Talking", [logs("Exit", () => "exit")])
+    const lifecycle = Machine.transitions(
+      Machine.onEnter(Game, Mode, "Talking", [logs("Enter", () => "enter")]),
+      Machine.onExit(Game, Mode, "Talking", [logs("Exit", () => "exit")])
     )
-    const Changed = Game.Schedule.when([Game.Condition.stateChanged(Mode)], logs("Changed", () => "changed"))
+    const Changed = Game.Schedule.when([Condition.stateChanged(Mode)], logs("Changed", () => "changed"))
     const Events = Game.System("MachineData/Events", {
-      transitionEvents: { mode: Game.System.readTransitionEvent(Mode) },
+      transitionEvents: { mode: Machine.readTransitionEvent(Mode) },
       resources: { log: Game.System.writeResource(Log) }
     }, ({ transitionEvents, resources }) => {
       for (const event of transitionEvents.mode.all()) resources.log.update((log) => [...log, `${event.from}->${event.to}`])
     })
     runtime.tick(Game.Schedule(Events))
     runtime.tick(Game.Schedule(Type, Game.Schedule.applyStateTransitions(lifecycle), Changed, Events))
-    expect(runtime.inspect(ReadLog)).toEqual(["Exploring->Talking"])
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["Exploring->Talking"])
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
   })
 
   it("fails an update of a sub-state without a value", () => {
@@ -125,7 +125,7 @@ describe("per-state machine data", () => {
       { ok: false, error: { _tag: "SubStateInactive", machine: "MachineData/Turn", parent: "MachineData/Session", requires: "Playing" } },
       { ok: true, value: undefined }
     ])
-    expect(runtime.inspect(ReadTurn)).toEqual({ _tag: "Mine", moves: 2 })
+    expect(Inspector.run(runtime, ReadTurn)).toEqual({ _tag: "Mine", moves: 2 })
   })
 
   it("rolls an update back with the system that failed", () => {
@@ -136,7 +136,7 @@ describe("per-state machine data", () => {
       return Result.failure("interrupted")
     })
     expect(runtime.tryTick(Game.Schedule(Type, TypeThenFail)).ok).toBe(false)
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
   })
 
   it("rolls an update back with a failed exit phase, keeping the move queued", () => {
@@ -150,39 +150,39 @@ describe("per-state machine data", () => {
     const ExitPage = Game.System("MachineData/ExitPage", { machines: { mode: Game.System.updateMachine(Mode) } }, ({ machines }) => {
       machines.mode.update({ state: "Talking", data: (talking) => ({ ...talking, page: 1 }) })
     })
-    const exit = Game.Schedule.transitions(Game.Schedule.onExit(Mode, "Talking", [ExitPage, ExitFails]))
+    const exit = Machine.transitions(Machine.onExit(Game, Mode, "Talking", [ExitPage, ExitFails]))
     const Leave = Game.System("MachineData/LeaveTalk", { nextMachines: { mode: Game.System.nextState(Mode) } }, ({ nextMachines }) => {
       nextMachines.mode.set({ _tag: "Exploring" })
     })
     expect(runtime.tryTick(Game.Schedule(Leave, Game.Schedule.applyStateTransitions(exit))).ok).toBe(false)
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 0 })
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 0 })
     fail = false
     runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(exit)))
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Exploring" })
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Exploring" })
   })
 
   it("skips setIfChanged only for an equal value; other fields of the same state re-enter", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(StartTalk, Game.Schedule.applyStateTransitions()))
-    const enter = Game.Schedule.transitions(Game.Schedule.onEnter(Mode, "Talking", [logs("Entered", () => "entered")]))
+    const enter = Machine.transitions(Machine.onEnter(Game, Mode, "Talking", [logs("Entered", () => "entered")]))
     const SetTalk = (page: number) => Game.System(`MachineData/SetTalk${page}`, { nextMachines: { mode: Game.System.nextState(Mode) } }, ({ nextMachines }) => {
       nextMachines.mode.setIfChanged({ _tag: "Talking", speaker: "Mira", page, typed: 0 })
     })
     runtime.tick(Game.Schedule(SetTalk(0), Game.Schedule.applyStateTransitions(enter)))
-    expect(runtime.inspect(ReadLog)).toEqual([])
+    expect(Inspector.run(runtime, ReadLog)).toEqual([])
     runtime.tick(Game.Schedule(SetTalk(1), Game.Schedule.applyStateTransitions(enter)))
-    expect(runtime.inspect(ReadLog)).toEqual(["entered"])
-    expect(runtime.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 1, typed: 0 })
+    expect(Inspector.run(runtime, ReadLog)).toEqual(["entered"])
+    expect(Inspector.run(runtime, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 1, typed: 0 })
   })
 
   it("shares one frozen value for each state without fields", () => {
     const runtime = makeRuntime()
-    const first = runtime.inspect(ReadMode)
+    const first = Inspector.run(runtime, ReadMode)
     const Back = Game.System("MachineData/BackAgain", { nextMachines: { mode: Game.System.nextState(Mode) } }, ({ nextMachines }) => {
       nextMachines.mode.set({ _tag: "Exploring" })
     })
     runtime.tick(Game.Schedule(StartTalk, Game.Schedule.applyStateTransitions(), Back, Game.Schedule.applyStateTransitions()))
-    expect(runtime.inspect(ReadMode)).toBe(first)
+    expect(Inspector.run(runtime, ReadMode)).toBe(first)
     expect(Object.isFrozen(first)).toBe(true)
   })
 
@@ -194,7 +194,7 @@ describe("per-state machine data", () => {
 
     const restored = makeRuntime()
     expect(Snapshot.restore(restored, JSON.parse(JSON.stringify(saved)) as unknown)).toEqual({ ok: true, value: undefined })
-    expect(restored.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
+    expect(Inspector.run(restored, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
 
     const reject = (value: unknown) => {
       const result = Snapshot.restore(restored, { ...saved, machines: { ...saved.machines, "MachineData/Mode": value } })
@@ -204,7 +204,7 @@ describe("per-state machine data", () => {
     expect(reject({ _tag: "Asleep" })).toMatchObject({ _tag: "InvalidMachineState", error: { _tag: "SchemaIssues", issues: [{ path: ["_tag"] }] } })
     expect(reject({ _tag: "Talking", speaker: "Mira", page: 0.5, typed: 0 })).toMatchObject({ _tag: "InvalidMachineState", error: { _tag: "SchemaIssues", issues: [{ path: ["page"] }] } })
     expect(reject({ _tag: "Talking", speaker: "Mira", page: 0 })).toMatchObject({ _tag: "InvalidMachineState", error: { _tag: "SchemaIssues", issues: [{ path: ["typed"] }] } })
-    expect(restored.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
+    expect(Inspector.run(restored, ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
   })
 
   it("traces an update as a machine write", () => {

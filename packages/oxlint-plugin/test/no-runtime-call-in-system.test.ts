@@ -12,8 +12,12 @@ tester.run("no-runtime-call-in-system", plugin.rules["no-runtime-call-in-system"
   ],
   invalid: [
     {
-      code: `Game.System("Game/Bad", {}, () => { runtime.send(Ping, 1) })`,
-      errors: [{ messageId: "duringTick", data: { method: "send" } }]
+      code: `Game.System("Game/Bad", {}, () => { Events.send(runtime, Ping, 1) })`,
+      errors: [{ messageId: "duringTick", data: { method: "Events.send" } }]
+    },
+    {
+      code: `Game.System("Game/BadInspect", {}, () => { Inspector.run(runtime, ReadScore) })`,
+      errors: [{ messageId: "duringTick", data: { method: "Inspector.run" } }]
     },
     {
       code: `Game.Inspector("Game/BadInspect", {}, () => Snapshot.save(runtime))`,

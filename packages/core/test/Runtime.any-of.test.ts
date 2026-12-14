@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("AnyOf/Position")
 const Sprite = Descriptor.TransientComponent<string>()("AnyOf/Sprite")
@@ -24,7 +24,7 @@ const observer = () => {
 }
 
 const spawn = (count: number) => Game.System("AnyOf/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Position, Sprite))
+  commands: Command.allow(Command.spawns(Position, Sprite))
 }, ({ commands }) => {
   for (let x = 0; x < count; x++) {
     commands.spawn(Game.Command.spawn([Position, { x }], [Sprite, "idle"]))
@@ -77,7 +77,7 @@ describe("Game.Query.anyOf", () => {
     })
     const Pave = Game.System("AnyOf/Pave", {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
-      commands: Game.System.commands(Game.System.inserts(Paved))
+      commands: Command.allow(Command.inserts(Paved))
     }, ({ queries, commands }) => {
       for (const { count, entities, position } of queries.all.each()) {
         for (let i = 0; i < count; i++) {

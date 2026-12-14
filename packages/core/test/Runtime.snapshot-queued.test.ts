@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
 const Root = Schema.defineRoot("QueuedTest")
 const Hp = Descriptor.ConstructedComponent(Codecs.number)("Queued/Hp")
 const Game = Schema.bind(Schema.fragment({ components: { Hp } }), Root)
-const Flow = Game.StateMachine("Queued/Flow", { Menu: {}, Playing: Codecs.struct({ level: Codecs.integer }), Over: {} })
-const Round = Game.StateMachine("Queued/Round", { Lobby: {}, Live: {}, Done: {} }, { transitions: { Lobby: ["Live"], Live: ["Done"], Done: ["Lobby"] } })
-const Turn = Game.StateMachine("Queued/Turn", { Aim: {}, Fire: {} }, { within: [Flow, "Playing"] })
+const Flow = Machine.make(Game, "Queued/Flow", { Menu: {}, Playing: Codecs.struct({ level: Codecs.integer }), Over: {} })
+const Round = Machine.make(Game, "Queued/Round", { Lobby: {}, Live: {}, Done: {} }, { transitions: { Lobby: ["Live"], Live: ["Done"], Done: ["Lobby"] } })
+const Turn = Machine.make(Game, "Queued/Turn", { Aim: {}, Fire: {} }, { within: [Flow, "Playing"] })
 
 const SpawnAfterMarker = Game.System("Queued/SpawnAfterMarker", {
-  commands: Game.System.commands(Game.System.spawns(Hp))
+  commands: Command.allow(Command.spawns(Hp))
 }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Hp, 3]))
 })
@@ -64,8 +64,8 @@ describe("snapshot and checksum with queued work", () => {
     const restored = loaded(live)
     live.tick(apply)
     restored.tick(apply)
-    expect(restored.inspect(Read)).toEqual(live.inspect(Read))
-    expect(restored.inspect(Read).flow).toEqual({ _tag: "Playing", level: 2 })
+    expect(Inspector.run(restored, Read)).toEqual(Inspector.run(live, Read))
+    expect(Inspector.run(restored, Read).flow).toEqual({ _tag: "Playing", level: 2 })
   })
 
   it("a save keeps a queued transition with the state it moves from", () => {
@@ -75,7 +75,7 @@ describe("snapshot and checksum with queued work", () => {
     const restored = loaded(live)
     live.tick(apply)
     restored.tick(apply)
-    expect(restored.inspect(Read).round).toBe("Live")
+    expect(Inspector.run(restored, Read).round).toBe("Live")
     expect(Snapshot.checksum(restored)).toEqual(Snapshot.checksum(live))
   })
 
@@ -86,7 +86,7 @@ describe("snapshot and checksum with queued work", () => {
     const restored = loaded(live)
     const entered: Array<string> = []
     const Entered = Game.System("Queued/Entered", {}, () => { entered.push("entered") })
-    const withEnter = Game.Schedule(Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Entered]))))
+    const withEnter = Game.Schedule(Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Entered]))))
     live.tick(withEnter)
     restored.tick(withEnter)
     expect(entered).toEqual([])
@@ -118,7 +118,7 @@ describe("snapshot and checksum with queued work", () => {
     runtime.tick(Game.Schedule(Play))
     expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(older))).ok).toBe(true)
     runtime.tick(apply)
-    expect(runtime.inspect(Read).flow).toEqual({ _tag: "Menu" })
+    expect(Inspector.run(runtime, Read).flow).toEqual({ _tag: "Menu" })
   })
 
   it("a queued sub-state value is restored while its parent is in its state, and rejected otherwise", () => {

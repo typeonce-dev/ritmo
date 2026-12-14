@@ -90,7 +90,7 @@ const started = performance.now()
 | [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
 | [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
-| [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Game.StateMachine` or `Game.EntityScope` values with the same literal name in one scope | give each state machine and entity scope a unique name |
+| [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Machine.make` or `EntityScope.make` values with the same literal name in one scope | give each state machine and entity scope a unique name |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `batch.state.transition(i, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.col = batch.position` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
 | [`no-batch-count-as-entity-count`](#ritmono-batch-count-as-entity-count) | everywhere | `queries.x.each().length` read as how many entities match | `queries.x.count()`, or `count` added up over the batches |
@@ -119,7 +119,7 @@ const due = Clock.deadline(time, Clock.duration(step, 0.5))             // store
 if (Clock.every(time, waveEvery)) spawnWave()                           // repeats
 ```
 
-Catches `Date.now()`, `performance.now()`, `performance.timeOrigin`, `performance.mark()`, `process.hrtime()` (and `.bigint()`), `Temporal.Now`, `new Date()` with no arguments (`new Date(timestamp)` only formats a value it was given), `Date()` called without `new` (the current time as a string, whatever its arguments), `getTimezoneOffset()` on any date (the host's time zone), and `setTimeout`, `setInterval`, `setImmediate`, `requestAnimationFrame`, `requestIdleCallback`, and `queueMicrotask`. When a rule needs today's date (a daily reward), read it in host code and pass it in with `runtime.send(...)` or a resource, so the replay records it.
+Catches `Date.now()`, `performance.now()`, `performance.timeOrigin`, `performance.mark()`, `process.hrtime()` (and `.bigint()`), `Temporal.Now`, `new Date()` with no arguments (`new Date(timestamp)` only formats a value it was given), `Date()` called without `new` (the current time as a string, whatever its arguments), `getTimezoneOffset()` on any date (the host's time zone), and `setTimeout`, `setInterval`, `setImmediate`, `requestAnimationFrame`, `requestIdleCallback`, and `queueMicrotask`. When a rule needs today's date (a daily reward), read it in host code and pass it in with `Events.send(runtime, ...)` or a resource, so the replay records it.
 
 ### `ritmo/use-random-for-randomness`
 
@@ -135,7 +135,7 @@ const crit = random.next() < 0.1
 const kind = random.pick(kinds)
 ```
 
-Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, also destructured (`const { random } = Math`). For an id, the world already has one: use the entity's id (`entity.id`, kept as `Game.Entity.handle(...)`) or a counter in a resource. An id that must be unique across devices or runs (an account item, a save slot) is made in host code, where `crypto.randomUUID()` is fine, and passed in with `runtime.send(...)`.
+Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, also destructured (`const { random } = Math`). For an id, the world already has one: use the entity's id (`entity.id`, kept as `Game.Entity.handle(...)`) or a counter in a resource. An id that must be unique across devices or runs (an account item, a save slot) is made in host code, where `crypto.randomUUID()` is fine, and passed in with `Events.send(runtime, ...)`.
 
 ### `ritmo/use-ops-for-math`
 
@@ -167,8 +167,8 @@ The simulation runs in tests, bots, replays, and on servers, where there is no p
 
 | Reported | Setup instead |
 |---|---|
-| Page globals: `window`, `document`, `navigator`, `matchMedia`, ... | Capture input in the host with `Keyboard`, `Gamepad`, `Pointer`, or `Touch` (merged with `Controls`) from `@typeonce/ritmo-browser` and `InputCapture` into a resource that systems read. Pass page state (size, settings) in with `runtime.send(...)` or a resource. |
-| Host I/O: `localStorage`, `fetch`, `location`, ... | Do the I/O in host code and pass the result in with `runtime.send(...)` or a resource. Save and load the world in the host with `Snapshot.save(runtime)` and `Snapshot.restore(runtime, ...)`. |
+| Page globals: `window`, `document`, `navigator`, `matchMedia`, ... | Capture input in the host with `Keyboard`, `Gamepad`, `Pointer`, or `Touch` (merged with `Controls`) from `@typeonce/ritmo-browser` and `InputCapture` into a resource that systems read. Pass page state (size, settings) in with `Events.send(runtime, ...)` or a resource. |
+| Host I/O: `localStorage`, `fetch`, `location`, ... | Do the I/O in host code and pass the result in with `Events.send(runtime, ...)` or a resource. Save and load the world in the host with `Snapshot.save(runtime)` and `Snapshot.restore(runtime, ...)`. |
 | Sound: `Audio`, `AudioContext` | Publish what happened as an event (`Game.System.writeEvent(Hit)`), and play the sound from a render or host system that reads it (`Game.System.readEvent(Hit)`) and requests the game's audio as a service (`Game.System.service(Audio)`), so a headless test can provide one that records. Under a netcode session, play it from `session.events(Hit)`, so a rolled-back tick does not play it twice. |
 | Connections to other peers: `WebSocket`, `RTCPeerConnection`, `RTCDataChannel` | For online play, run the simulation under a [`@typeonce/ritmo-netcode`](https://github.com/typeonce-dev/ritmo/blob/main/packages/netcode/README.md) session: host code opens the connection and wraps it in a link, and remote input reaches the simulation through `Netcode.seats`. |
 | Renderer and UI imports, types included: `pixi.js`, `three`, `@typeonce/ritmo-render`, `react`, `preact`, ... | Draw from a render schedule in render code: mirror entities into nodes with `RenderSync` and a `NodeRegistry` from `@typeonce/ritmo-render`, and declare renderer services (a node registry) and their types there; renderer nodes stay in the registry. The schema and simulation systems name no renderer type, so another renderer can replace this one. |
@@ -450,7 +450,7 @@ const Position = Descriptor.TransientComponent<Vec2>()("Town/Position")
 const Move = Game.System("Town/Move", ...)
 ```
 
-Checks the names given to `Descriptor.*`, `*.System`, `*.StateMachine`, `*.EntityScope`, `Clock.resource`, and the `name` of `Clock.system`, `InputCapture.system`, and `RenderSync.system` / `interpolate`.
+Checks the names given to `Descriptor.*`, `*.System`, `Machine.make`, `EntityScope.make`, `Clock.resource`, and the `name` of `Clock.system`, `InputCapture.system`, and `RenderSync.system` / `interpolate`.
 
 ### `ritmo/no-duplicate-name`
 
@@ -458,19 +458,19 @@ State machines and entity scopes are keyed by name in snapshots and runtimes: de
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
-const A = Game.StateMachine("Game/Phase", { Idle: {} })
-const B = Game.StateMachine("Game/Phase", { Running: {} })   // reported
+const A = Machine.make(Game, "Game/Phase", { Idle: {} })
+const B = Machine.make(Game, "Game/Phase", { Running: {} })   // reported
 
 // instead
-const Phase = Game.StateMachine("Game/Phase", { Idle: {} })
-const Turn = Game.StateMachine("Game/Turn", { Running: {} })
+const Phase = Machine.make(Game, "Game/Phase", { Idle: {} })
+const Turn = Machine.make(Game, "Game/Turn", { Running: {} })
 ```
 
-Reports two `*.StateMachine("...", ...)` or `*.EntityScope("...", ...)` declarations in the same lexical scope that share the same owner and literal name.
+Reports two `Machine.make(Game, "...", ...)` or `EntityScope.make(Game, "...")` declarations in the same lexical scope that share the same game and literal name.
 
 ### `ritmo/no-state-spread`
 
-A tagged value, such as the value of a `Descriptor.EntityState` component or of a `Game.StateMachine`, changes state with the new state's own fields. Setting `_tag` over a spread of the previous state keeps every field of that state at runtime, while the new state's type hides them: they come back when the value is saved, compared, or spread again.
+A tagged value, such as the value of a `Descriptor.EntityState` component or of a `Machine.make` state machine, changes state with the new state's own fields. Setting `_tag` over a spread of the previous state keeps every field of that state at runtime, while the new state's type hides them: they come back when the value is saved, compared, or spread again.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts

@@ -1,5 +1,5 @@
 // Rule (Query.setRaw JSDoc): "setRaw validates outside data against the schema and returns a Result; a rejected value writes nothing." A call written as a statement compiles and loses the write.
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Game/Health")
@@ -9,7 +9,7 @@ const Units = Game.Query({ selection: { health: Game.Query.write(Health) } })
 
 const Spawn = Game.System(
   "Game/Spawn",
-  { commands: Game.System.commands(Game.System.spawns(Health)) },
+  { commands: Command.allow(Command.spawns(Health)) },
   ({ commands }) => { commands.spawn(Game.Command.spawn([Health, { hp: 10 }])) }
 )
 const LoadHealth = Game.System("Game/LoadHealth", { queries: { units: Units } }, ({ queries }) => {

@@ -344,7 +344,7 @@ const unspawnedId = makeEntityId<any>(-1)
  * @example
  * ```ts
  * const SpawnPlayer = Game.System("Game/SpawnPlayer", {
- *   commands: Game.System.commands(Game.System.spawns(Position, Player))
+ *   commands: Command.allow(Command.spawns(Position, Player))
  * }, ({ commands }) => {
  *   const draft = Game.Command.spawn(
  *     Game.Command.entryRaw(Position, { x: 8, y: 12 }),
@@ -440,7 +440,7 @@ const build = (
  *   Game.Command.spawn([Position, { x, y }], [Velocity, { x: 0, y: -8 }])
  *
  * const Shoot = Game.System("Game/Shoot", {
- *   commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+ *   commands: Command.allow(Command.spawns(Position, Velocity))
  * }, ({ commands }) => {
  *   commands.spawn(makeBullet(10, 20))
  * })
@@ -577,11 +577,11 @@ export const commands = <const Permissions extends ReadonlyArray<Permission<Perm
 
 /** The `commands` of a system that declares none. */
 export type NotDeclared =
-  "commands are not declared for this system: add commands: Game.System.commands(...) to its spec, with the permissions it needs (spawns, inserts, removes, despawns, despawnsScope, relates)"
+  "commands are not declared for this system: add commands: Command.allow(...) to its spec, with the permissions it needs (spawns, inserts, removes, despawns, despawnsScope, relates)"
 
 /** A method whose permission is not declared: any call fails with an argument error naming the fix. */
 type MethodNotDeclared<Method extends string, Builder extends string> =
-  (...fix: ReadonlyArray<`${Method} is not declared in this system's commands: add Game.System.${Builder}(...) to Game.System.commands(...)`>) => never
+  (...fix: ReadonlyArray<`${Method} is not declared in this system's commands: add Command.${Builder}(...) to Command.allow(...)`>) => never
 
 type Fix<Message extends string> = { readonly __fixCommands__: Message }
 
@@ -595,21 +595,21 @@ type DraftRelationsAllowed<Relates, Declared> =
   Exclude<Relates, Declared> extends infer Missing
     ? [Missing] extends [never]
       ? unknown
-      : Fix<`${Names<Missing>} is related by this draft but not declared in this system's commands: add it to Game.System.relates(...)`>
+      : Fix<`${Names<Missing>} is related by this draft but not declared in this system's commands: add it to Command.relates(...)`>
     : unknown
 
 type DraftAllowed<P, Spawns> =
   Exclude<AllKeys<P>, Names<Spawns>> extends infer Missing extends string
     ? [Missing] extends [never]
       ? unknown
-      : Fix<`${Missing} is not declared in this system's commands: add it to Game.System.spawns(...)`>
+      : Fix<`${Missing} is not declared in this system's commands: add it to Command.spawns(...)`>
     : unknown
 
 type EntriesAllowed<Entries extends ReadonlyArray<readonly [unknown, unknown]>, Inserts> =
   Exclude<Entries[number][0], Inserts> extends infer Missing
     ? [Missing] extends [never]
       ? unknown
-      : Fix<`${Names<Missing>} is not declared in this system's commands: add it to Game.System.inserts(...)`>
+      : Fix<`${Names<Missing>} is not declared in this system's commands: add it to Command.inserts(...)`>
     : unknown
 
 /** The entries of an insert: each checked on its own first, then together against the permission and the requirements. */
@@ -628,7 +628,7 @@ type CheckedInsertEntries<S extends Schema.Any, E, Entries extends ReadonlyArray
     : CheckedEntries<SchemaComponentDescriptor<S>, Entries>
 
 type RemoveAllowed<D, Removes> =
-  [D] extends [Removes] ? unknown : Fix<`${Names<D>} is not declared in this system's commands: add it to Game.System.removes(...)`>
+  [D] extends [Removes] ? unknown : Fix<`${Names<D>} is not declared in this system's commands: add it to Command.removes(...)`>
 
 /**
  * Why each possible target of a despawn is not allowed (`never` when it is).

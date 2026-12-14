@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Entity, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Entity, Inspector, Machine, Schema, Snapshot, System } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -17,7 +17,7 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Score, Frame },
   relations: { ChildOf }
 }), Root)
-const Flow = Game.StateMachine("Snapshot/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Snapshot/Flow", { Menu: {}, Playing: {} })
 
 const makeRuntime = (score: number, frame = 0) => {
   const made = Game.Runtime.make({
@@ -41,14 +41,14 @@ const readWorld = (runtime: ReturnType<typeof makeRuntime>) => {
     score: resources.score.get(),
     flow: machines.flow.get()
   }))
-  return runtime.inspect(Read)
+  return Inspector.run(runtime, Read)
 }
 
 const populate = (runtime: ReturnType<typeof makeRuntime>) => {
   const Setup = Game.System("Snapshot/Setup", {
     nextMachines: { flow: Game.System.nextState(Flow) },
     resources: { score: Game.System.writeResource(Score) },
-    commands: Game.System.commands(Game.System.spawns(Name, Position, Sprite, Target), Game.System.relates(ChildOf))
+    commands: Command.allow(Command.spawns(Name, Position, Sprite, Target), Command.relates(ChildOf))
   }, ({ commands, nextMachines, resources }) => {
     const parentDraft = Game.Command.spawn([Name, "parent"], Game.Command.entryRaw(Position, { x: 1, y: 2 }))
     if (!parentDraft.ok) throw new Error("invalid fixture")
@@ -120,7 +120,7 @@ describe("Runtime snapshots", () => {
     populate(source)
     const save = JSON.parse(JSON.stringify(worldOf(Snapshot.save(source))))
     const Spawn = Game.System("Snapshot/SpawnNext", {
-      commands: Game.System.commands(Game.System.spawns(Name))
+      commands: Command.allow(Command.spawns(Name))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Name, "next"]))
     })
@@ -141,7 +141,7 @@ describe("Runtime snapshots", () => {
     // 200,000 arguments overflow the stack: the restore threw after it had emptied the world.
     const count = 200_000
     const SpawnCrowd = Game.System("Snapshot/SpawnCrowd", {
-      commands: Game.System.commands(Game.System.spawns(Name))
+      commands: Command.allow(Command.spawns(Name))
     }, ({ commands }) => {
       for (let index = 0; index < count; index++) commands.spawn(Game.Command.spawn([Name, "crowd"]))
     })
@@ -151,7 +151,7 @@ describe("Runtime snapshots", () => {
     const target = makeRuntime(0)
     expect(Snapshot.restore(target, save).ok).toBe(true)
     const Count = Game.Inspector("Snapshot/CountCrowd", { queries: { named: Named } }, ({ queries }) => queries.named.count())
-    expect(target.inspect(Count)).toBe(count)
+    expect(Inspector.run(target, Count)).toBe(count)
     expect(worldOf(Snapshot.save(target)).nextEntity).toBe(save.nextEntity)
   }, 30_000)
 
@@ -194,7 +194,7 @@ describe("Runtime snapshots", () => {
     const seen: Array<{ added: number; despawned: number; lagged: boolean }> = []
     const Observe = Game.System("Snapshot/Observe", {
       queries: { added: Game.Query({ selection: { name: Game.Query.read(Name) }, filters: [Game.Query.added(Name)] }) },
-      despawned: { entities: Game.System.readDespawned() }
+      despawned: { entities: System.readDespawned() }
     }, ({ queries, despawned }) => {
       seen.push({ added: queries.added.count(), despawned: despawned.entities.all().length, lagged: despawned.entities.lagged() })
     })
@@ -227,7 +227,7 @@ describe("Runtime snapshots", () => {
       frame: resources.frame.get(),
       score: resources.score.get()
     }))
-    expect(target.inspect(Read)).toEqual({ sprites: 0, frame: 5, score: 42 })
+    expect(Inspector.run(target, Read)).toEqual({ sprites: 0, frame: 5, score: 42 })
   })
 
   it("decodes stored handles and rejects malformed ones", () => {

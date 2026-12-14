@@ -59,3 +59,4 @@
  * Shared system dependency, context, and requirement helper types.
  */
 export type * from "./internal/modules/System.ts"
+export { readRemoved, readDespawned } from "./internal/lifecycleAccess.ts"

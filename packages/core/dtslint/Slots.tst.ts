@@ -1,4 +1,4 @@
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type { SpawnedId } from "@typeonce/ritmo/Command"
 import type { EntityId } from "@typeonce/ritmo/Entity"
@@ -160,11 +160,11 @@ describe("query slots", () => {
 describe("commands", () => {
   it("spawn returns a typed id and insert checks each entry against its descriptor", () => {
     Game.System("Cells/Commands", {
-      commands: Game.System.commands(
-        Game.System.spawns(Health),
-        Game.System.inserts(Health, Position),
-        Game.System.removes(Health),
-        Game.System.despawns(Health)
+      commands: Command.allow(
+        Command.spawns(Health),
+        Command.inserts(Health, Position),
+        Command.removes(Health),
+        Command.despawns(Health)
       )
     }, ({ commands }) => {
       const id = commands.spawn(Game.Command.spawn([Health, 1]))
@@ -188,7 +188,7 @@ describe("writes take what reads return", () => {
     Game.System("Cells/Copy", {
       queries: { bags: Bags },
       events: { read: Game.System.readEvent(Hit), write: Game.System.writeEvent(Hit) },
-      commands: Game.System.commands(Game.System.spawns(Bag))
+      commands: Command.allow(Command.spawns(Bag))
     }, ({ queries, events, commands }) => {
       const [batch] = queries.bags.each()
       if (batch !== undefined && batch.count >= 2) {

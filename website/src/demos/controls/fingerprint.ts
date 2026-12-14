@@ -7,6 +7,7 @@ import * as Ops from "@typeonce/ritmo/Ops"
 import { Gamepad, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 
 import { createControlsSimulation, keyBindings, makeControls, mouseBindings, padBindings, ReadLab, setupSchedule, touchNames, updateSchedule } from "./sim.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 export const FRAMES = 3600
 
@@ -66,11 +67,11 @@ export const fingerprint = (): Fingerprint => {
   for (let frame = 0; frame < FRAMES; frame++) {
     const ticked = runtime.tick(updateSchedule)
     if (!ticked.ok) throw new Error(`Update ${frame} failed.`)
-    const { position } = runtime.inspect(ReadLab)
+    const { position } = Inspector.run(runtime, ReadLab)
     positions[frame * 2] = position.x
     positions[frame * 2 + 1] = position.y
   }
-  const last = runtime.inspect(ReadLab).position
+  const last = Inspector.run(runtime, ReadLab).position
   return { frames: FRAMES, hash: hashNumbers(positions), end: { x: Math.round(last.x * 100) / 100, y: Math.round(last.y * 100) / 100 } }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -21,7 +21,7 @@ const ReadContacts = Game.Inspector("State/ReadContacts", {
 const makeRuntime = () => {
   const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
   const Spawn = Game.System("State/Spawn", {
-    commands: Game.System.commands(Game.System.spawns(Contact, Mode))
+    commands: Command.allow(Command.spawns(Contact, Mode))
   }, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Contact, { _tag: "ground", platform: 3 }], [Mode, { _tag: "a" }]))
   })
@@ -48,7 +48,7 @@ describe("Descriptor.EntityState", () => {
       { ok: false, error: { _tag: "EntityStateMismatch", component: "State/Contact", expected: "ground", actual: "air" } }
     ])
     // The ground's platform does not survive the move.
-    expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "air", vy: 2, coyote: 0 }])
+    expect(Inspector.run(runtime, ReadContacts)).toEqual([{ _tag: "air", vy: 2, coyote: 0 }])
   })
 
   it("changes the current state's fields with update, and fails in another state", () => {
@@ -70,7 +70,7 @@ describe("Descriptor.EntityState", () => {
       { ok: true, value: undefined },
       { ok: true, value: undefined }
     ])
-    const [contact] = runtime.inspect(ReadContacts)
+    const [contact] = Inspector.run(runtime, ReadContacts)
     expect(contact).toEqual({ _tag: "air", vy: 0, coyote: 4 })
     // `_tag` stays the first key, as a transition writes it.
     expect(Object.keys(contact!)[0]).toBe("_tag")
@@ -112,7 +112,7 @@ describe("Descriptor.EntityState", () => {
       queries: { modes: Game.Query({ selection: { mode: Game.Query.read(Mode) } }) }
     }, ({ queries }) => queries.modes.rows().map((row) => row.values.mode))
     runtime.tick(Game.Schedule(Jump))
-    expect(runtime.inspect(ReadModes)).toEqual([{ _tag: "b", n: 1 }])
+    expect(Inspector.run(runtime, ReadModes)).toEqual([{ _tag: "b", n: 1 }])
   })
 
   it("is an ordinary write: change detection sees it and a failed system rolls it back", () => {
@@ -124,7 +124,7 @@ describe("Descriptor.EntityState", () => {
       return Result.failure("Rejected" as const)
     })
     expect(runtime.tick(Game.Schedule(Fail)).ok).toBe(false)
-    expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "ground", platform: 3 }])
+    expect(Inspector.run(runtime, ReadContacts)).toEqual([{ _tag: "ground", platform: 3 }])
 
     const changed: Array<number> = []
     const Crouch = Game.System("State/CrouchOnce", { queries: { contacts: Contacts } }, ({ queries }) => {
@@ -177,9 +177,9 @@ describe("Descriptor.EntityState", () => {
     expect(wrongFields.ok ? undefined : wrongFields.error._tag).toBe("InvalidComponent")
     // A field another state has is dropped on load, so a save cannot carry it into this state.
     expect(restoreWith({ _tag: "ground", platform: 1, vy: 4 }).ok).toBe(true)
-    expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "ground", platform: 1 }])
+    expect(Inspector.run(runtime, ReadContacts)).toEqual([{ _tag: "ground", platform: 1 }])
 
     expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(snapshot))).ok).toBe(true)
-    expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "air", vy: 1, coyote: 2 }])
+    expect(Inspector.run(runtime, ReadContacts)).toEqual([{ _tag: "air", vy: 1, coyote: 2 }])
   })
 })

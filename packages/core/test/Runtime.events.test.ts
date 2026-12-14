@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 
 const Ping = Descriptor.Event<{ value: number }>()("Ping")
@@ -134,10 +134,10 @@ describe("Runtime events", () => {
 
   it("discards events published while a reader is skipped by its run conditions", () => {
     const Local = Schema.bind(Schema.fragment({ events: { Ping } }), Root)
-    const Mode = Local.StateMachine("Events/Mode", { On: {}, Off: {} })
+    const Mode = Machine.make(Local, "Events/Mode", { On: {}, Off: {} })
     const log: Array<ReadonlyArray<number>> = []
     const gated = Local.System("Events/Gated", {
-      when: [Local.Condition.inState(Mode, "On")],
+      when: [Condition.inState(Mode, "On")],
       events: { ping: Local.System.readEvent(Ping) }
     }, ({ events }) => {
       log.push(events.ping.all().map((event) => event.value))
@@ -188,12 +188,12 @@ describe("Runtime events", () => {
       lagged: events.ping.lagged()
     }))
     const runtime = makeRuntime()
-    expect(runtime.inspect(Peek)).toEqual({ values: [], lagged: false })
+    expect(Inspector.run(runtime, Peek)).toEqual({ values: [], lagged: false })
     runtime.tick(Game.Schedule(emitter("Events/EmitForPeek", [1])))
-    expect(runtime.inspect(Peek)).toEqual({ values: [1], lagged: false })
+    expect(Inspector.run(runtime, Peek)).toEqual({ values: [1], lagged: false })
     runtime.tick(Game.Schedule(emitter("Events/EmitMissed", [2])))
     runtime.tick(Game.Schedule())
     runtime.tick(Game.Schedule())
-    expect(runtime.inspect(Peek)).toEqual({ values: [], lagged: true })
+    expect(Inspector.run(runtime, Peek)).toEqual({ values: [], lagged: true })
   })
 })

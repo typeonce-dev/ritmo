@@ -25,7 +25,7 @@
  * const left = sessions[0].advance(input)
  * const right = sessions[1].advance(input)
  * if (!left.ok && left.error._tag === "Desynced" && !right.ok && right.error._tag === "Desynced") {
- *   console.log(Desync.compare(left.error.snapshot!, right.error.snapshot!, { labels: runtime.inspect(Labels) }))
+ *   console.log(Desync.compare(left.error.snapshot!, right.error.snapshot!, { labels: Inspector.run(runtime, Labels) }))
  * }
  * ```
  */

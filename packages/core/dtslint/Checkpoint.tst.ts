@@ -1,4 +1,4 @@
-import { Checkpoint, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Machine, Result, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { describe, expect, it } from "tstyche"
 
@@ -63,8 +63,8 @@ describe("Checkpoint.make / checkpoints.take", () => {
   })
 
   it("checks the systems of transition schedules too", () => {
-    const Phase = Game.StateMachine("CheckpointTypes/Phase", { Calm: {}, Rush: {} })
-    const rewound = Game.Schedule(Step, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Phase, "Rush", [Remembering]))))
+    const Phase = Machine.make(Game, "CheckpointTypes/Phase", { Calm: {}, Rush: {} })
+    const rewound = Game.Schedule(Step, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Phase, "Rush", [Remembering]))))
     // @ts-expect-error CheckpointTypes/Remembering keeps local state
     checkpoints.take(rewound)
   })

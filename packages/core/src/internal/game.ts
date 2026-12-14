@@ -7,21 +7,53 @@
 import * as Command from "./modules/Command.ts"
 import type * as Debug from "../Debug.ts"
 import type * as Snapshot from "../Snapshot.ts"
-import type { Descriptor, StateDefinitions, StateTransitions } from "../Descriptor.ts"
-import * as Condition from "./modules/Condition.ts"
+import type { Descriptor } from "../Descriptor.ts"
 import * as Entity from "./modules/Entity.ts"
 import { makeEntityId } from "./entity.ts"
-import * as EntityScope from "./modules/EntityScope.ts"
+import type * as EntityScope from "./modules/EntityScope.ts"
 import * as Inspector from "./modules/Inspector.ts"
-import * as Machine from "./modules/Machine.ts"
+import type * as Machine from "./modules/Machine.ts"
 import * as QueryModule from "./modules/Query.ts"
 import * as Relation from "./modules/Relation.ts"
 import * as Runtime from "./modules/Runtime.ts"
-import * as Requirement from "../Requirement.ts"
 import * as Schedule from "./modules/Schedule.ts"
 import type { Schema } from "../Schema.ts"
 import * as System from "./modules/System.ts"
+import { commandAttachSymbol, commandVerbSymbol, conditionAttachSymbol, gameInternalsSymbol, lifecycleAttachSymbol, transitionEventAttachSymbol } from "./featureSymbols.ts"
+import type { CommandRuntimeAttachFn, CommandVerbTable } from "./commands.ts"
+import type { ConditionAttachFn } from "./runtimeConditions.ts"
+import type { MachineAttachFn, TransitionEventAttachFn } from "./runtimeMachines.ts"
+import type { LifecycleAttachFn } from "./worldLifecycle.ts"
+import type { PhaseAttachFn } from "./worldPhase.ts"
+import type { ScopeAttachFn } from "./worldScopes.ts"
 import { requirementIndex, withRequired } from "./requirements.ts"
+import type { RequirementIndex } from "./requirements.ts"
+
+/** Per-game registration state shared between `Game` and opt-in standalone feature modules. */
+export interface GameInternals {
+  readonly schema: Schema.Any
+  readonly requirements: RequirementIndex
+  readonly definedMachines: Array<Machine.StateMachine.Any>
+  readonly definedMachineNames: Set<string>
+  readonly definedScopes: Array<EntityScope.EntityScope.Any>
+  readonly definedScopeNames: Set<string>
+  scopeAttach: ScopeAttachFn | undefined
+  lifecycleAttach: LifecycleAttachFn | undefined
+  machineAttach: MachineAttachFn | undefined
+  transitionEventAttach: TransitionEventAttachFn | undefined
+  phaseAttach: PhaseAttachFn | undefined
+  conditionAttach: ConditionAttachFn | undefined
+  commandAttach: CommandRuntimeAttachFn | undefined
+  readonly commandVerbs: CommandVerbTable
+}
+
+export const gameInternalsOf = (game: unknown): GameInternals => {
+  const internals = (game as { readonly [gameInternalsSymbol]?: GameInternals } | null | undefined)?.[gameInternalsSymbol]
+  if (internals === undefined) {
+    throw new Error("Expected a bound Game created with Schema.bind(...)")
+  }
+  return internals
+}
 
 /** Why an exit phase (`onExit`, `onTransition`) cannot contain `applyDeferred()`. */
 export const exitApplyDeferredMessage =
@@ -31,80 +63,108 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
   const requirements = requirementIndex(schema)
   const definedMachines: Array<Machine.StateMachine.Any> = []
   const definedMachineNames = new Set<string>()
-
-  const defineMachine = (
-    name: string,
-    states: StateDefinitions,
-    options?: {
-      readonly within?: readonly [Machine.StateMachine.Any, string]
-      readonly transitions?: StateTransitions<StateDefinitions>
-    }
-  ) => {
-    if (definedMachineNames.has(name)) {
-      throw new Error(`Duplicate state machine name: ${name}`)
-    }
-    const machine: Machine.StateMachine.Any = {
-      kind: "stateMachine",
-      name,
-      key: Symbol.for(`ritmo/stateMachine/${name}`),
-      states,
-      ...(options?.within === undefined ? {} : { within: { machine: options.within[0], state: options.within[1] } }),
-      ...(options?.transitions === undefined ? {} : { transitions: options.transitions })
-    }
-    definedMachines.push(machine)
-    definedMachineNames.add(name)
-    return machine
-  }
-
-  /**
-   * Every scope defined through this game, in definition order. The runtime
-   * reads their triggers at `Runtime.make`, so a scope only ever used with
-   * `spawnIn` is still despawned by its state change.
-   */
   const definedScopes: Array<EntityScope.EntityScope.Any> = []
   const definedScopeNames = new Set<string>()
-
-  const defineScope = (
-    name: string,
-    options?: {
-      readonly despawnOnEnter?: readonly [Machine.StateMachine.Any, string]
-      readonly despawnOnExit?: readonly [Machine.StateMachine.Any, string]
-    }
-  ) => {
-    if (definedScopeNames.has(name)) {
-      throw new Error(`Duplicate entity scope name: ${name}`)
-    }
-    const triggers: Array<EntityScope.Trigger> = []
-    if (options?.despawnOnExit !== undefined) {
-      triggers.push({ phase: "exit", machine: options.despawnOnExit[0], state: options.despawnOnExit[1] })
-    }
-    if (options?.despawnOnEnter !== undefined) {
-      triggers.push({ phase: "enter", machine: options.despawnOnEnter[0], state: options.despawnOnEnter[1] })
-    }
-    // The name is erased here; Game.EntityScope's signature carries it.
-    const scope = EntityScope.make(name, triggers) as unknown as EntityScope.EntityScope
-    definedScopes.push(scope)
-    definedScopeNames.add(name)
-    return scope
+  const internals: GameInternals = {
+    schema,
+    requirements,
+    definedMachines,
+    definedMachineNames,
+    definedScopes,
+    definedScopeNames,
+    scopeAttach: undefined,
+    lifecycleAttach: undefined,
+    machineAttach: undefined,
+    transitionEventAttach: undefined,
+    phaseAttach: undefined,
+    conditionAttach: undefined,
+    commandAttach: undefined,
+    commandVerbs: {}
   }
 
-  const transitionSchedule = (
-    transition: Machine.TransitionScheduleDefinition["transition"],
-    plan: ReadonlyArray<Schedule.ScheduleEntry>
-  ) => {
-    const schedule = Schedule.make(schema, plan)
-    if (transition.phase !== "enter" && schedule.steps.some((step) => !Schedule.isSystemStep(step) && step.kind === "applyDeferred")) {
-      throw new Error(exitApplyDeferredMessage)
+  const scanConditions = (list: ReadonlyArray<unknown> | undefined): void => {
+    if (internals.conditionAttach !== undefined || list === undefined) return
+    for (let i = 0; i < list.length; i++) {
+      const fn = (list[i] as Record<symbol, ConditionAttachFn | undefined> | undefined)?.[conditionAttachSymbol]
+      if (fn !== undefined) {
+        internals.conditionAttach = fn
+        return
+      }
     }
-    // The machine is a requirement: a runtime without it could never run the schedule.
-    return { ...schedule, requirements: Requirement.collect([...schedule.requirements, transition.machine]), transition }
+  }
+
+  const scanSpecFeatures = (spec: Record<string, unknown>): void => {
+    if (internals.lifecycleAttach === undefined) {
+      const removed = spec.removed as Record<string, Record<symbol, LifecycleAttachFn | undefined>> | undefined
+      if (removed !== undefined) {
+        for (const k in removed) {
+          const fn = removed[k]?.[lifecycleAttachSymbol]
+          if (fn !== undefined) {
+            internals.lifecycleAttach = fn
+            break
+          }
+        }
+      }
+      if (internals.lifecycleAttach === undefined) {
+        const despawned = spec.despawned as Record<string, Record<symbol, LifecycleAttachFn | undefined>> | undefined
+        if (despawned !== undefined) {
+          for (const k in despawned) {
+            const fn = despawned[k]?.[lifecycleAttachSymbol]
+            if (fn !== undefined) {
+              internals.lifecycleAttach = fn
+              break
+            }
+          }
+        }
+      }
+    }
+    if (internals.transitionEventAttach === undefined) {
+      const te = spec.transitionEvents as Record<string, Record<symbol, TransitionEventAttachFn | undefined>> | undefined
+      if (te !== undefined) {
+        for (const k in te) {
+          const fn = te[k]?.[transitionEventAttachSymbol]
+          if (fn !== undefined) {
+            internals.transitionEventAttach = fn
+            break
+          }
+        }
+      }
+    }
+    scanConditions(spec.when as ReadonlyArray<unknown> | undefined)
+    scanConditions(spec.pauseWhile as ReadonlyArray<unknown> | undefined)
+    const cmds = spec.commands as (Command.CommandAccess.Any & Record<symbol, unknown>) | undefined
+    if (cmds !== undefined) {
+      if (internals.commandAttach === undefined) {
+        const fn = cmds[commandAttachSymbol] as CommandRuntimeAttachFn | undefined
+        if (fn !== undefined) internals.commandAttach = fn
+      }
+      const verbs = cmds[commandVerbSymbol] as CommandVerbTable | undefined
+      if (verbs !== undefined) {
+        if (verbs.spawn !== undefined) internals.commandVerbs.spawn = verbs.spawn
+        if (verbs.despawn !== undefined) internals.commandVerbs.despawn = verbs.despawn
+        if (verbs.insert !== undefined) internals.commandVerbs.insert = verbs.insert
+        if (verbs.remove !== undefined) internals.commandVerbs.remove = verbs.remove
+      }
+      if (!requirements.empty) {
+        for (let i = 0; i < cmds.permissions.length; i++) {
+          const perm = cmds.permissions[i]!
+          if (perm.permission === "spawns") {
+            const expanded = withRequired(requirements, perm.values as ReadonlyArray<Descriptor<"component", string, any>>)
+            if (expanded.length !== perm.values.length) {
+              ;(perm as { values: ReadonlyArray<unknown> }).values = expanded
+            }
+          }
+        }
+      }
+    }
   }
 
   const game = {
     schema,
-    EntityScope: defineScope,
-    Inspector: (name: string, spec: object, read: (context: any) => unknown) =>
-      Inspector.make(name, { schema, ...spec } as never, read),
+    Inspector: (name: string, spec: object, read: (context: any) => unknown) => {
+      scanSpecFeatures(spec as Record<string, unknown>)
+      return Inspector.make(name, { schema, ...spec } as never, read)
+    },
     Entity: {
       handle: Entity.handle,
       id: (handle: number) => makeEntityId(handle)
@@ -127,19 +187,11 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
       entryRaw: Command.entryRaw,
       relate: Command.relate
     },
-    StateMachine: defineMachine,
-    Condition: {
-      inState: Machine.inState,
-      stateChanged: Machine.stateChanged,
-      not: Machine.not,
-      and: Machine.and,
-      or: Machine.or,
-      check: (name: string, spec: Condition.CheckAccessInput, predicate: (context: any) => boolean) =>
-        Condition.check(schema, name, spec as never, predicate)
-    },
     System: Object.assign(
-      (name: string, spec: object, run: (context: any) => any) =>
-        System.System(name, { schema, ...spec } as never, run),
+      (name: string, spec: object, run: (context: any) => any) => {
+        scanSpecFeatures(spec as Record<string, unknown>)
+        return System.System(name, { schema, ...spec } as never, run)
+      },
       {
         readResource: System.readResource,
         writeResource: System.writeResource,
@@ -147,25 +199,12 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
         readEvent: System.readEvent,
         writeEvent: System.writeEvent,
         thisTick: System.thisTick,
-        commands: Command.commands,
-        // `spawns(Player)` also allows what `Player` requires (`Schema.requires`), matching its type.
-        spawns: (...components: ReadonlyArray<Descriptor<"component", string, any>>) =>
-          // Internally erased: the bound signature already requires at least one component.
-          Command.spawns(...(withRequired(requirements, components) as unknown as readonly [Descriptor<"component", string, any>])),
-        inserts: Command.inserts,
-        removes: Command.removes,
-        despawns: Command.despawns,
-        despawnsScope: Command.despawnsScope,
-        relates: Command.relates,
         service: System.service,
         consumeService: System.consumeService,
         machine: System.machine,
         updateMachine: System.updateMachine,
         nextState: System.nextState,
-        readTransitionEvent: System.readTransitionEvent,
         readTransition: System.readTransition,
-        readRemoved: System.readRemoved,
-        readDespawned: System.readDespawned,
         readRelationFailures: System.readRelationFailures,
         readDroppedRelations: System.readDroppedRelations
       }
@@ -173,20 +212,14 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
     Schedule: Object.assign(
       (...entries: ReadonlyArray<Schedule.ScheduleEntry>) => Schedule.make(schema, entries),
       {
-        transitions: Schedule.transitions,
-        onEnter: (machine: Machine.StateMachine.Any, state: string, plan: ReadonlyArray<Schedule.ScheduleEntry>) =>
-          transitionSchedule({ machine, phase: "enter", state }, plan),
-        onExit: (machine: Machine.StateMachine.Any, state: string, plan: ReadonlyArray<Schedule.ScheduleEntry>) =>
-          transitionSchedule({ machine, phase: "exit", state }, plan),
-        onTransition: (
-          machine: Machine.StateMachine.Any,
-          [from, to]: readonly [string, string],
-          plan: ReadonlyArray<Schedule.ScheduleEntry>
-        ) => transitionSchedule({ machine, phase: "transition", from, to }, plan),
-        when: (conditions: ReadonlyArray<Machine.Condition>, ...entries: ReadonlyArray<Schedule.ScheduleEntry>) =>
-          Schedule.when(schema, conditions, entries),
-        pauseWhile: (conditions: ReadonlyArray<Machine.Condition>, ...entries: ReadonlyArray<Schedule.ScheduleEntry>) =>
-          Schedule.pauseWhile(schema, conditions, entries),
+        when: (conditions: ReadonlyArray<Machine.Condition>, ...entries: ReadonlyArray<Schedule.ScheduleEntry>) => {
+          scanConditions(conditions)
+          return Schedule.when(schema, conditions, entries)
+        },
+        pauseWhile: (conditions: ReadonlyArray<Machine.Condition>, ...entries: ReadonlyArray<Schedule.ScheduleEntry>) => {
+          scanConditions(conditions)
+          return Schedule.pauseWhile(schema, conditions, entries)
+        },
         applyDeferred: Schedule.applyDeferred,
         applyStateTransitions: Schedule.applyStateTransitions
       }
@@ -198,7 +231,20 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
         readonly machines?: Runtime.RuntimeMachines<any>
         readonly debug?: Debug.Enabled
         readonly saves?: Snapshot.Migrations
-      }) => Runtime.make({ schema, ...options, machineDefinitions: definedMachines, scopeDefinitions: definedScopes } as never),
+      }) => Runtime.make({
+        schema,
+        ...options,
+        machineDefinitions: definedMachines,
+        scopeDefinitions: definedScopes,
+        scopeAttach: internals.scopeAttach,
+        lifecycleAttach: internals.lifecycleAttach,
+        machineAttach: internals.machineAttach,
+        transitionEventAttach: internals.transitionEventAttach,
+        phaseAttach: internals.phaseAttach,
+        conditionAttach: internals.conditionAttach,
+        commandAttach: internals.commandAttach,
+        commandVerbs: internals.commandVerbs
+      } as never),
       service: Runtime.service,
       services: Runtime.services,
       machine: Runtime.machine,
@@ -206,5 +252,6 @@ export const makeGame = <S extends Schema.Any, Root>(schema: S, _root: Root): Sc
     }
   }
 
+  Object.defineProperty(game, gameInternalsSymbol, { value: internals, enumerable: false })
   return game as unknown as Schema.Game<S, Root>
 }

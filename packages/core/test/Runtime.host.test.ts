@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Condition, Debug, Descriptor, Events, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { worldOf } from "./saved.ts"
@@ -11,10 +11,10 @@ const Ready = Descriptor.TransientResource<boolean>()("Host/Ready")
 const Count = Descriptor.ConstructedResource(Codecs.number)("Host/Count")
 const Root = Schema.defineRoot("Host")
 const Game = Schema.bind(Schema.fragment({ events: { Ping }, resources: { Ready, Count } }), Root)
-const Flow = Game.StateMachine("Host/Flow", { Playing: {}, Menu: {} })
-const ready = Game.Condition.check("Host/Ready", { resources: { ready: Game.System.readResource(Ready) } }, ({ resources }) => resources.ready.get())
-const playing = Game.Condition.inState(Flow, "Playing")
-const notReady = Game.Condition.not(ready)
+const Flow = Machine.make(Game, "Host/Flow", { Playing: {}, Menu: {} })
+const ready = Condition.check(Game, "Host/Ready", { resources: { ready: Game.System.readResource(Ready) } }, ({ resources }) => resources.ready.get())
+const playing = Condition.inState(Flow, "Playing")
+const notReady = Condition.not(ready)
 const make = () => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
@@ -39,12 +39,12 @@ describe("host events and pause gates", () => {
       : Game.Schedule.pauseWhile([notReady], Game.Schedule.when([playing], reader))
     runtime.tick(gated)
     runtime.tick(Game.Schedule(setReady(false)))
-    runtime.send(Ping, 1)
+    Events.send(runtime, Ping, 1)
     for (let index = 0; index < 4; index++) runtime.tick(gated)
     runtime.tick(Game.Schedule(setReady(true), gated))
     expect(seen).toEqual([[], [1]])
     runtime.tick(Game.Schedule(setReady(false)))
-    runtime.send(Ping, 2)
+    Events.send(runtime, Ping, 2)
     runtime.tick(gated)
     runtime.tick(Game.Schedule(setFlow("Menu"), Game.Schedule.applyStateTransitions(), gated))
     runtime.tick(Game.Schedule(setFlow("Playing"), Game.Schedule.applyStateTransitions(), setReady(true), gated))
@@ -56,15 +56,15 @@ describe("host events and pause gates", () => {
     const seen: Array<ReadonlyArray<number>> = []
     const reader = Game.System("Host/PausedWhileEither", {
       events: { ping: Game.System.readEvent(Ping) },
-      pauseWhile: [notReady, Game.Condition.inState(Flow, "Menu")]
+      pauseWhile: [notReady, Condition.inState(Flow, "Menu")]
     }, ({ events }) => { seen.push(events.ping.all()) })
     const update = Game.Schedule(reader)
     runtime.tick(update)
     runtime.tick(Game.Schedule(setReady(false)))
-    runtime.send(Ping, 1)
+    Events.send(runtime, Ping, 1)
     runtime.tick(update)
     runtime.tick(Game.Schedule(setReady(true), setFlow("Menu"), Game.Schedule.applyStateTransitions(), reader))
-    runtime.send(Ping, 2)
+    Events.send(runtime, Ping, 2)
     runtime.tick(Game.Schedule(setFlow("Playing"), Game.Schedule.applyStateTransitions(), reader))
     expect(seen).toEqual([[], [1, 2]])
   })
@@ -73,7 +73,7 @@ describe("host events and pause gates", () => {
     const runtime = make()
     const seen: Array<ReadonlyArray<number>> = []
     const gated = Game.Schedule.when([ready], read("Host/InitiallySkipped", seen))
-    runtime.send(Ping, 3)
+    Events.send(runtime, Ping, 3)
     runtime.tick(Game.Schedule(setReady(false), gated))
     runtime.tick(Game.Schedule(setReady(true), gated))
     expect(seen).toEqual([[]])
@@ -86,7 +86,7 @@ describe("host events and pause gates", () => {
     runtime.debug.observe((event) => { if (event.type === "system.skipped") traces.push(event.held) })
     const gated = Game.Schedule.pauseWhile([notReady], read("Host/InitiallyPaused", seen))
     runtime.tick(Game.Schedule(setReady(false), gated))
-    runtime.send(Ping, 4)
+    Events.send(runtime, Ping, 4)
     for (let index = 0; index < 4; index++) runtime.tick(gated)
     runtime.tick(Game.Schedule(setReady(true), gated))
     expect(seen).toEqual([[4]])
@@ -99,7 +99,7 @@ describe("host events and pause gates", () => {
     const reader = Game.System("Host/Lagged", { events: { ping: Game.System.readEvent(Ping) } }, ({ events }) => { seen.push({ count: events.ping.all().length, lagged: events.ping.lagged() }) })
     const gated = Game.Schedule.pauseWhile([notReady], reader)
     runtime.tick(Game.Schedule(setReady(false), gated))
-    for (let value = 0; value <= Runtime.streamCapacity; value++) runtime.send(Ping, value)
+    for (let value = 0; value <= Runtime.streamCapacity; value++) Events.send(runtime, Ping, value)
     runtime.tick(Game.Schedule(setReady(true), gated))
     runtime.tick(gated)
     expect(seen).toEqual([{ count: Runtime.streamCapacity, lagged: true }, { count: 0, lagged: false }])
@@ -109,7 +109,7 @@ describe("host events and pause gates", () => {
     const runtime = make()
     const firstLog: Array<ReadonlyArray<number>> = []
     const laterLog: Array<ReadonlyArray<number>> = []
-    runtime.send(Ping, 7)
+    Events.send(runtime, Ping, 7)
     runtime.tick(Game.Schedule(read("Host/First", firstLog)))
     for (let index = 0; index < 3; index++) runtime.tick(Game.Schedule())
     runtime.tick(Game.Schedule(read("Host/Later", laterLog)))
@@ -124,7 +124,7 @@ describe("host events and pause gates", () => {
       const values = events.ping.all()
       seen.push({ count: values.length, first: values[0] })
     })
-    for (let value = 0; value <= Runtime.streamCapacity; value++) runtime.send(Ping, value)
+    for (let value = 0; value <= Runtime.streamCapacity; value++) Events.send(runtime, Ping, value)
     runtime.tick(Game.Schedule())
     runtime.tick(Game.Schedule(reader))
     expect(seen).toEqual([{ count: Runtime.streamCapacity, first: 1 }])
@@ -133,14 +133,14 @@ describe("host events and pause gates", () => {
   it("rejects unknown descriptors and sends from inside a tick, including trace callbacks", () => {
     const runtime = make()
     const Unknown = Descriptor.Event<number>()("Host/Unknown")
-    const erasedSend = runtime.send as (event: typeof Unknown, value: number) => void
+    const erasedSend = (event: typeof Unknown, value: number) => (Events.send as (rt: unknown, event: unknown, value: unknown) => void)(runtime, event, value)
     expect(() => erasedSend(Unknown, 1)).toThrow("not an event")
-    const sendInside = Game.System("Host/SendInside", {}, () => runtime.send(Ping, 1))
+    const sendInside = Game.System("Host/SendInside", {}, () => Events.send(runtime, Ping, 1))
     expect(() => runtime.tick(Game.Schedule(sendInside))).toThrow("while a schedule is running")
-    const stop = runtime.debug.observe((event) => { if (event.type === "frame") runtime.send(Ping, 2) })
+    const stop = runtime.debug.observe((event) => { if (event.type === "frame") Events.send(runtime, Ping, 2) })
     expect(() => runtime.tick(Game.Schedule())).toThrow("while a schedule is running")
     stop()
-    expect(() => runtime.send(Ping, 3)).not.toThrow()
+    expect(() => Events.send(runtime, Ping, 3)).not.toThrow()
   })
 
   it("rejects snapshot and restore from inside a tick, including trace callbacks", () => {
@@ -151,7 +151,7 @@ describe("host events and pause gates", () => {
     expect(() => runtime.tick(Game.Schedule(snapshotInside))).toThrow("Snapshot.save was called while a schedule is running")
     expect(() => runtime.tick(Game.Schedule(restoreInside))).toThrow("Snapshot.restore was called while a schedule is running")
     expect(() => runtime.tryTick(Game.Schedule(restoreInside))).toThrow("Snapshot.restore was called while a schedule is running")
-    const sendInside = Game.System("Host/SendInsideTry", {}, () => runtime.send(Ping, 1))
+    const sendInside = Game.System("Host/SendInsideTry", {}, () => Events.send(runtime, Ping, 1))
     expect(() => runtime.tryTick(Game.Schedule(sendInside))).toThrow("while a schedule is running")
     const stop = runtime.debug.observe((event) => { if (event.type === "frame") Snapshot.restore(runtime, saved) })
     expect(() => runtime.tick(Game.Schedule())).toThrow("while a schedule is running")
@@ -200,7 +200,7 @@ describe("host events and pause gates", () => {
     const State = Nested.Inspector("Host/NestedState", {
       resources: { gold: Nested.System.readResource(Gold), count: Nested.System.readResource(Count) }
     }, ({ resources }) => ({ gold: resources.gold.get(), count: resources.count.get() }))
-    expect(runtime.inspect(State)).toEqual({ gold: 0, count: 0 })
+    expect(Inspector.run(runtime, State)).toEqual({ gold: 0, count: 0 })
   })
 
   it("preserves unread host sends through restore without replaying already consumed sends or simulation events", () => {
@@ -211,7 +211,7 @@ describe("host events and pause gates", () => {
     const slow = Game.Schedule(read("Host/Slow", slowLog))
     const emitter = Game.System("Host/Emit", { events: { ping: Game.System.writeEvent(Ping) } }, ({ events }) => events.ping.emit(8))
     runtime.tick(fast, slow)
-    runtime.send(Ping, 6)
+    Events.send(runtime, Ping, 6)
     runtime.tick(fast)
     runtime.tick(Game.Schedule(emitter))
     const saved = worldOf(Snapshot.save(runtime))
@@ -228,7 +228,7 @@ describe("host events and pause gates", () => {
     const emitter = Game.System("Host/WriteLint", { events: { ping: Game.System.writeEvent(Ping) } }, ({ events }) => events.ping.emit(1))
     runtime.debug.nameSchedules({ update: Game.Schedule(reader, emitter) })
     expect(runtime.debug.describe().lints.some((lint) => lint.code === "read-before-write")).toBe(true)
-    runtime.send(Ping, 9)
+    Events.send(runtime, Ping, 9)
     const described = runtime.debug.describe()
     expect(described.access.events[0]?.writers).toContain("runtime.send")
     expect(described.lints.some((lint) => lint.code === "read-before-write" || lint.code === "event-never-written")).toBe(false)
@@ -294,7 +294,7 @@ describe("system local state", () => {
     const first = make()
     const second = make()
     first.tick(Game.Schedule(system))
-    first.tick(Game.Schedule.when([ready], Game.Schedule.pauseWhile([Game.Condition.not(playing)], system)))
+    first.tick(Game.Schedule.when([ready], Game.Schedule.pauseWhile([Condition.not(playing)], system)))
     second.tick(Game.Schedule(system))
     expect(seen).toEqual([1, 2, 1])
     expect(factories).toBe(2)

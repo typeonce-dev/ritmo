@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
@@ -43,7 +43,7 @@ describe("Game.Query.anyOf", () => {
   })
 
   it("is rejected by Condition.check like other change filters", () => {
-    Game.Condition.check("anyOf", {
+    Condition.check(Game, "anyOf", {
       queries: {
         // @ts-expect-error Type 'QuerySpec<
         moved: Game.Query({

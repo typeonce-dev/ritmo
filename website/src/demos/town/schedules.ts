@@ -1,5 +1,5 @@
 // When each rule runs. One `update` is one fixed step of the clock.
-import { Clock } from "@typeonce/ritmo"
+import { Clock, Condition } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 
 import { Game, Input, Mode, PlayersInput, Time } from "./schema.ts"
@@ -24,14 +24,14 @@ export const updateSchedule = Game.Schedule(
   JoinPlayers,
   Game.Schedule.applyDeferred(),
   Game.Schedule.when(
-    [Game.Condition.inState(Mode, "Exploring")],
+    [Condition.inState(Mode, "Exploring")],
     WalkPlayer,
     PaceVillagers,
     StartTalk,
     LookAround
   ),
   Game.Schedule.when(
-    [Game.Condition.inState(Mode, "Talking")],
+    [Condition.inState(Mode, "Talking")],
     AdvanceDialogue,
     TypeDialogue
   ),

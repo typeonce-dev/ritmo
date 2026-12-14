@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const Logger = Descriptor.Service<{ readonly log: (message: string) => void }>()("Provisions/Logger")
 const Root = Schema.defineRoot("Provisions")
 const Game = Schema.bind(Schema.fragment({}), Root)
-const Flow = Game.StateMachine("Provisions/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Provisions/Flow", { Menu: {}, Playing: {} })
 
 describe("runtime provisions", () => {
   it("throws on a service or machine provided twice through erased entries", () => {

@@ -1,7 +1,7 @@
 // The browser host for the top-down game: the page's keyboard and gamepad,
 // the fixed-step loop on animation frames, and a Pixi canvas. The rules come
 // unchanged from integration/top-down, the same schedules its tests run.
-import { Clock } from "@typeonce/ritmo"
+import { Clock, Inspector } from "@typeonce/ritmo"
 import * as FixedLoop from "@typeonce/ritmo/FixedLoop"
 import { BrowserTickSource, Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { PixiNodeRegistry } from "@typeonce/ritmo-pixi"
@@ -132,7 +132,7 @@ export const mount = async (host: HTMLElement): Promise<() => void> => {
     render: () => {
       const drawn = runtime.tick(renderSchedule)
       if (!drawn.ok) console.error(drawn.error)
-      onHud(runtime.inspect(ReadHud))
+      onHud(Inspector.run(runtime, ReadHud))
     },
     onFailure: (failure) => console.error(failure)
   })

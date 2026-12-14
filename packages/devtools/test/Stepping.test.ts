@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -15,7 +15,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Health }, res
 const Movers = Game.Query({ selection: { position: Game.Query.write(Position) } })
 const Hurtable = Game.Query({ selection: { health: Game.Query.write(Health) } })
 
-const Spawn = Game.System("Step/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Health)) }, ({ commands }) => {
+const Spawn = Game.System("Step/Spawn", { commands: Command.allow(Command.spawns(Position, Health)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 0 }], [Health, 3]))
 })
 const Move = Game.System("Step/Move", { queries: { movers: Movers } }, ({ queries }) => {
@@ -202,8 +202,8 @@ describe("session.step", () => {
   })
 
   it("stops before a system placed under Schedule.when, given the system itself", () => {
-    const Flow = Game.StateMachine("Step/Flow", { Playing: {} })
-    const gated = Game.Schedule(Move, Game.Schedule.when([Game.Condition.inState(Flow, "Playing")], Hurt))
+    const Flow = Machine.make(Game, "Step/Flow", { Playing: {} })
+    const gated = Game.Schedule(Move, Game.Schedule.when([Condition.inState(Flow, "Playing")], Hurt))
     const made = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Score: 0 },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Storage/Position")
@@ -34,7 +34,7 @@ describe("Runtime storage", () => {
   it("keeps queued commands pending across schedule runs until applyDeferred()", () => {
     const ids: Array<Id> = []
     const Spawn = Game.System("Storage/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x: 1 }])))
     })
@@ -54,14 +54,14 @@ describe("Runtime storage", () => {
   it("returns matches in spawn order even when components are added out of order", () => {
     const ids: Array<Id> = []
     const Spawn = Game.System("Storage/SpawnMany", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       for (let index = 0; index < 5; index++) {
         ids.push(commands.spawn(Game.Command.spawn([Position, { x: index }])))
       }
     })
     const TagReversed = Game.System("Storage/TagReversed", {
-      commands: Game.System.commands(Game.System.inserts(Tag))
+      commands: Command.allow(Command.inserts(Tag))
     }, ({ commands }) => {
       for (const id of [...ids].reverse()) {
         commands.insert(id, [Tag, {}])
@@ -83,7 +83,7 @@ describe("Runtime storage", () => {
 
   it("reuses matches across runs while cells and proofs read live values", () => {
     const Spawn = Game.System("Storage/SpawnOne", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 0 }]))
     })
@@ -114,13 +114,13 @@ describe("Runtime storage", () => {
   it("ignores commands addressed to entities despawned earlier in the same flush", () => {
     let target: Id | undefined
     const Spawn = Game.System("Storage/SpawnTarget", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       target = commands.spawn(Game.Command.spawn([Position, { x: 1 }]))
     })
     const DespawnThenInsert = Game.System("Storage/DespawnThenInsert", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.despawns(Position), Game.System.inserts(Tag))
+      commands: Command.allow(Command.despawns(Position), Command.inserts(Tag))
     }, ({ queries, commands }) => {
       const match = queries.positions.get(target!)
       if (match.ok) commands.despawn(match.value)
@@ -148,12 +148,12 @@ describe("Runtime storage", () => {
   it("keeps staged relations when components are inserted after relate()", () => {
     let parent: Id | undefined
     const SpawnParent = Game.System("Storage/SpawnParent", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       parent = commands.spawn(Game.Command.spawn([Position, { x: 0 }]))
     })
     const SpawnChild = Game.System("Storage/SpawnChild", {
-      commands: Game.System.commands(Game.System.spawns(Tag), Game.System.relates(ChildOf))
+      commands: Command.allow(Command.spawns(Tag), Command.relates(ChildOf))
     }, ({ commands }) => {
       const draft = Game.Command.extend(Game.Command.relate(Game.Command.spawn(), ChildOf, parent!), [Tag, {}])
       commands.spawn(draft)

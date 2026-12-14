@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
@@ -13,7 +13,7 @@ const Rules = Descriptor.Service<{ readonly combo: ReadonlyArray<number> }>()("F
 const Root = Schema.defineRoot("Fuzz")
 const Game = Schema.bind(Schema.fragment({ components: { Health }, resources: { Progress } }), Root)
 
-const Spawn = Game.System("Fuzz/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+const Spawn = Game.System("Fuzz/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
   const draft = Game.Command.spawn(Game.Command.entryRaw(Health, 3))
   if (draft.ok) commands.spawn(draft.value)
 })

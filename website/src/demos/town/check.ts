@@ -9,7 +9,7 @@
  * arrows, seated at setup: it appears at frame 0, whose input is idle, so
  * the scripted play starts at frame 2.
  */
-import { HostClock } from "@typeonce/ritmo"
+import { HostClock, Inspector } from "@typeonce/ritmo"
 import { Keyboard } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -82,7 +82,7 @@ probe.tick(setupSchedule)
 let kitBeside: number | undefined
 for (let frame = 0; frame < 1200 && kitBeside === undefined; frame++) {
   probe.tick(updateSchedule)
-  const walker = probe.inspect(ReadWalker)
+  const walker = Inspector.run(probe, ReadWalker)
   if (frame > 490 + PLAY && walker !== undefined && sameCell(walker.tile, { col: 15, row: 8 }) && walker.stride === "still") kitBeside = frame + 1 - PLAY
 }
 if (kitBeside === undefined) throw new Error("Kit never came back to (15,8).")
@@ -134,12 +134,12 @@ const runTo = (until: number) => {
       console.log(result)
       throw new Error(`update stopped at frame ${frame}: ${JSON.stringify(result.data.stop)}`)
     }
-    const walker = runtime.inspect(ReadWalker)
+    const walker = Inspector.run(runtime, ReadWalker)
     if (walker !== undefined) walkerColumns.add(walker.tile.col)
   }
 }
-const player = () => runtime.inspect(ReadPlayers).p1
-const screen = () => runtime.inspect(ReadScreen)
+const player = () => Inspector.run(runtime, ReadPlayers).p1
+const screen = () => Inspector.run(runtime, ReadScreen)
 const at = (col: number, row: number) => player()?.tile.col === col && player()?.tile.row === row
 
 // Lints first: a warning here is often the whole answer. (Info lints say the
@@ -182,12 +182,12 @@ check("Kit paced to both ends of the route", walkerColumns.has(15) && walkerColu
 
 runTo(381)
 check("the action button opens Ito's dialogue", screen().mode === "Talking" && screen().dialogue?.speaker === "Ito", screen())
-check("Ito turns to the player", runtime.inspect(ReadVillagerFacing)["oldMan"] === "Up", runtime.inspect(ReadVillagerFacing))
-const kitWhenTalking = runtime.inspect(ReadWalker)
+check("Ito turns to the player", Inspector.run(runtime, ReadVillagerFacing)["oldMan"] === "Up", Inspector.run(runtime, ReadVillagerFacing))
+const kitWhenTalking = Inspector.run(runtime, ReadWalker)
 
 runTo(425)
 check("the player is frozen while talking", at(14, 8) && player()?.position.x === 224, player())
-check("and so is Kit", JSON.stringify(runtime.inspect(ReadWalker)) === JSON.stringify(kitWhenTalking), [kitWhenTalking, runtime.inspect(ReadWalker)])
+check("and so is Kit", JSON.stringify(Inspector.run(runtime, ReadWalker)) === JSON.stringify(kitWhenTalking), [kitWhenTalking, Inspector.run(runtime, ReadWalker)])
 check("the text types out letter by letter", (screen().dialogue?.text.length ?? 0) > 0 && screen().dialogue?.complete === false, screen().dialogue)
 
 runTo(431)
@@ -198,8 +198,8 @@ runTo(481)
 check("closing the last page goes back to exploring", screen().mode === "Exploring" && screen().dialogue === null, screen())
 
 runTo(talkToKit + 1)
-check(`Kit rests beside the player (frame ${kitBeside}) and talks`, screen().dialogue?.speaker === "Kit" && player()?.facing === "Right", [screen(), runtime.inspect(ReadWalker)])
-check("Kit turns to the player", runtime.inspect(ReadWalker)?.facing === "Left", runtime.inspect(ReadWalker))
+check(`Kit rests beside the player (frame ${kitBeside}) and talks`, screen().dialogue?.speaker === "Kit" && player()?.facing === "Right", [screen(), Inspector.run(runtime, ReadWalker)])
+check("Kit turns to the player", Inspector.run(runtime, ReadWalker)?.facing === "Left", Inspector.run(runtime, ReadWalker))
 runTo(talkToKit + 41)
 check("and Kit's pages close", screen().mode === "Exploring", screen())
 
@@ -236,8 +236,8 @@ const together = Invariant.fromInspector(Game.Inspector("both players fit on one
 }))
 const duoSession = Session.make(duo.value, { hostClock, schedules: { setup: setupSchedule, update: updateSchedule }, invariants: [NobodyOverlaps, together] })
 duoSession.run("setup")
-const duoPlayers = () => duo.value.inspect(ReadPlayers)
-const duoScreen = () => duo.value.inspect(ReadScreen)
+const duoPlayers = () => Inspector.run(duo.value, ReadPlayers)
+const duoScreen = () => Inspector.run(duo.value, ReadScreen)
 /** Runs the two-player town on until frame `until`, failing on a broken invariant or a failed tick. */
 const duoRunTo = (until: number) => {
   const result = duoSession.run("update", { frames: until - frame })

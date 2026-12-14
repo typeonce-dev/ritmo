@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Query from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
 
@@ -56,7 +56,7 @@ describe("what a filtered query proves", () => {
     expect<Query.Query.ProvesComponent<typeof Either, typeof Tag>>().type.toBe<false>()
     Game.System("QueryShape/DespawnTagged", {
       queries: { tagged: Tagged },
-      commands: Game.System.commands(Game.System.despawns(Tag))
+      commands: Command.allow(Command.despawns(Tag))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.tagged.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -18,7 +18,7 @@ const Game = Schema.bind(Schema.fragment({
   events: { Damage }
 }), Root)
 
-const Spawn = Game.System("Why/Spawn", { commands: Game.System.commands(Game.System.spawns(Health, Armor, Position)) }, ({ commands }) => {
+const Spawn = Game.System("Why/Spawn", { commands: Command.allow(Command.spawns(Health, Armor, Position)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Health, 100], [Armor, 5], [Position, { x: 0 }]))
   commands.spawn(Game.Command.spawn([Position, { x: 10 }]))
   commands.spawn(Game.Command.spawn([Position, { x: 20 }]))

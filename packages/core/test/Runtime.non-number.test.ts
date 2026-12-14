@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 
 /** Typed `number | null`, and refuses `null`: a `Float64Array` column. */
 const Maybe = Descriptor.ConstructedComponent(z.number().nullable().refine((value) => value !== null && Number.isFinite(value)))("NonNumber/Maybe")
@@ -30,12 +30,12 @@ const Nullable = Descriptor.ConstructedComponent(z.number().nullable())("NonNumb
 
 const Root = Schema.defineRoot("NonNumber")
 const Game = Schema.bind(Schema.fragment({ components: { Maybe, Gear, Nullable, Low, Plate } }), Root)
-const Flow = Game.StateMachine("NonNumber/Flow", { Playing: {}, Menu: {} })
+const Flow = Machine.make(Game, "NonNumber/Flow", { Playing: {}, Menu: {} })
 
 const Units = Game.Query({ selection: { maybe: Game.Query.write(Maybe), gear: Game.Query.write(Gear), nullable: Game.Query.write(Nullable) } })
-const spawns = Game.System.spawns(Maybe, Gear, Nullable)
+const spawns = Command.spawns(Maybe, Gear, Nullable)
 
-const Seed = Game.System("NonNumber/Seed", { commands: Game.System.commands(spawns) }, ({ commands }) => {
+const Seed = Game.System("NonNumber/Seed", { commands: Command.allow(spawns) }, ({ commands }) => {
   for (let n = 1; n <= 3; n++) commands.spawn(Game.Command.spawn([Maybe, n], [Gear, { armor: n, name: `unit ${n}` }], [Nullable, n]))
 })
 
@@ -61,7 +61,7 @@ const messages = (runtime: DebugRuntime): Array<string> => lintsOf(runtime).map(
 
 const Rows = Game.Inspector("NonNumber/Rows", { queries: { units: Game.Query({ selection: { maybe: Game.Query.read(Maybe), gear: Game.Query.read(Gear), nullable: Game.Query.read(Nullable) } }) } }, ({ queries }) =>
   queries.units.rows().map((row) => row.values))
-const maybes = (runtime: ReturnType<typeof make>): Array<unknown> => runtime.inspect(Rows).map((values) => values.maybe)
+const maybes = (runtime: ReturnType<typeof make>): Array<unknown> => Inspector.run(runtime, Rows).map((values) => values.maybe)
 
 /** A system that writes `value` to the first unit's `Maybe` with `queries.x.write`. */
 const writes = (name: string, value: unknown) => Game.System(name, { queries: { units: Units } }, ({ queries }) => {
@@ -109,7 +109,7 @@ describe("a value that is not a number, written to a component stored as numbers
       }
     })
     expect(runtime.tick(Game.Schedule(Strip)).ok).toBe(true)
-    expect(runtime.inspect(Rows)[0]).toEqual({ maybe: 0, gear: { armor: 1, name: "plate" }, nullable: 1 })
+    expect(Inspector.run(runtime, Rows)[0]).toEqual({ maybe: 0, gear: { armor: 1, name: "plate" }, nullable: 1 })
     expect(messages(runtime)).toEqual([
       "NonNumber/Strip wrote null to NonNumber/Maybe with queries.x.write or update (once): NonNumber/Maybe is stored as numbers, so 0 was stored instead",
       "NonNumber/Strip wrote null to NonNumber/Gear.armor with queries.x.write or update (once): NonNumber/Gear.armor is stored as numbers, so 0 was stored instead",
@@ -136,7 +136,7 @@ describe("a value that is not a number, written to a component stored as numbers
 
   it("reports the value of a spawn and of an insert when it is applied, under the system that queued it", () => {
     const runtime = makeDebug()
-    const Queue = Game.System("NonNumber/Queue", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Maybe, Gear)) }, ({ queries, commands }) => {
+    const Queue = Game.System("NonNumber/Queue", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Maybe, Gear)) }, ({ queries, commands }) => {
       commands.spawn(Game.Command.spawn([Maybe, null], [Gear, { armor: 1, name: "a" }], [Nullable, null]))
       commands.spawn(Game.Command.spawn([Maybe, undefined as never], [Gear, { armor: null as never, name: "b" }], [Nullable, 1]))
       for (const { entities } of queries.units.each()) {
@@ -148,7 +148,7 @@ describe("a value that is not a number, written to a component stored as numbers
     // Queued, not stored yet.
     expect(messages(runtime)).toEqual([])
     expect(runtime.tick(Game.Schedule(Game.System("NonNumber/Other", {}, () => {}), Game.Schedule.applyDeferred())).ok).toBe(true)
-    expect(runtime.inspect(Rows)).toEqual([
+    expect(Inspector.run(runtime, Rows)).toEqual([
       { maybe: 0, gear: { armor: 1, name: "unit 1" }, nullable: 1 },
       { maybe: 2, gear: { armor: 9, name: "c" }, nullable: 2 },
       { maybe: 3, gear: { armor: 3, name: "unit 3" }, nullable: 3 },
@@ -165,11 +165,11 @@ describe("a value that is not a number, written to a component stored as numbers
 
   it("reports the value that is stored when a spawn or an insert names a component twice: the last one", () => {
     const runtime = makeDebug()
-    const Twice = Game.System("NonNumber/Twice", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Maybe)) }, ({ queries, commands }) => {
+    const Twice = Game.System("NonNumber/Twice", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Maybe)) }, ({ queries, commands }) => {
       commands.spawn(Game.Command.spawn([Maybe, null], [Gear, { armor: 1, name: "a" }], [Nullable, 1], [Maybe, 7]))
       for (const { entities } of queries.units.each()) commands.insert(entities[0]!, [Maybe, null], [Maybe, 8])
     })
-    const Last = Game.System("NonNumber/Last", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Maybe)) }, ({ queries, commands }) => {
+    const Last = Game.System("NonNumber/Last", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Maybe)) }, ({ queries, commands }) => {
       commands.spawn(Game.Command.spawn([Maybe, 7], [Gear, { armor: 1, name: "a" }], [Nullable, 1], [Maybe, null]))
       for (const { entities } of queries.units.each()) commands.insert(entities[1]!, [Maybe, 8], [Maybe, null])
     })
@@ -185,7 +185,7 @@ describe("a value that is not a number, written to a component stored as numbers
 
   it("reports nothing for an insert on an entity that is gone: nothing was stored", () => {
     const runtime = makeDebug()
-    const Both = Game.System("NonNumber/Both", { queries: { units: Units }, commands: Game.System.commands(Game.System.inserts(Maybe), Game.System.despawns(Maybe)) }, ({ queries, commands }) => {
+    const Both = Game.System("NonNumber/Both", { queries: { units: Units }, commands: Command.allow(Command.inserts(Maybe), Command.despawns(Maybe)) }, ({ queries, commands }) => {
       for (const { entities } of queries.units.each()) {
         commands.despawn(entities[0]!)
         commands.insert(entities[0]!, [Maybe, null])
@@ -197,7 +197,7 @@ describe("a value that is not a number, written to a component stored as numbers
 
   it("reports nothing for a number, whatever number", () => {
     const runtime = makeDebug()
-    const Numbers = Game.System("NonNumber/Numbers", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Maybe)) }, ({ queries, commands }) => {
+    const Numbers = Game.System("NonNumber/Numbers", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Maybe)) }, ({ queries, commands }) => {
       for (const { count, entities, maybe, gear } of queries.units.each()) {
         const armor = gear.armor
         for (let i = 0; i < count; i++) {
@@ -221,7 +221,7 @@ describe("a value that is not a number, written to a component stored as numbers
 
   it("reports nothing for a component whose schema takes the value: the fix the lint gives", () => {
     const runtime = makeDebug()
-    const Clear = Game.System("NonNumber/ClearNullable", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Nullable)) }, ({ queries, commands }) => {
+    const Clear = Game.System("NonNumber/ClearNullable", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Nullable)) }, ({ queries, commands }) => {
       for (const { entities, nullable } of queries.units.each()) {
         const first = queries.units.get(entities[0]!)
         if (first.ok) queries.units.write(first.value, "nullable", null)
@@ -231,7 +231,7 @@ describe("a value that is not a number, written to a component stored as numbers
     })
     expect(runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred())).ok).toBe(true)
     // Stored as given: the column is an array.
-    expect(runtime.inspect(Rows).map((values) => values.nullable)).toEqual([null, null, null])
+    expect(Inspector.run(runtime, Rows).map((values) => values.nullable)).toEqual([null, null, null])
     expect(messages(runtime)).toEqual([])
   })
 
@@ -269,9 +269,9 @@ describe("a value that is not a number, written to a component stored as numbers
     const ToMenu = Game.System("NonNumber/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Leaving]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Busy])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Leaving]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Busy])
     )
     const leave = Game.Schedule(Before, ToMenu, Game.Schedule.applyStateTransitions(transitions))
     expect(runtime.tick(leave).ok).toBe(false)
@@ -315,14 +315,14 @@ describe("what the lint leaves alone", () => {
   it("a number the save refuses: a devtools Session warns save-breaking-value for the place while it holds it", () => {
     const runtime = makeDebug()
     const Lows = Game.Query({ selection: { low: Game.Query.write(Low) } })
-    const Break = Game.System("NonNumber/Low", { queries: { lows: Lows }, commands: Game.System.commands(Game.System.spawns(Low)) }, ({ queries, commands }) => {
+    const Break = Game.System("NonNumber/Low", { queries: { lows: Lows }, commands: Command.allow(Command.spawns(Low)) }, ({ queries, commands }) => {
       commands.spawn(Game.Command.spawn([Low, true as never]))
       for (const { entities } of queries.lows.each()) {
         const first = queries.lows.get(entities[0]!)
         if (first.ok) queries.lows.write(first.value, "low", true as never)
       }
     })
-    const SpawnLow = Game.System("NonNumber/SpawnLow", { commands: Game.System.commands(Game.System.spawns(Low)) }, ({ commands }) => {
+    const SpawnLow = Game.System("NonNumber/SpawnLow", { commands: Command.allow(Command.spawns(Low)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Low, 0.25]))
     })
     expect(runtime.tick(Game.Schedule(SpawnLow, Game.Schedule.applyDeferred())).ok).toBe(true)
@@ -330,7 +330,7 @@ describe("what the lint leaves alone", () => {
     expect(runtime.debug.saveRoundTrip("component", "NonNumber/Low", 1).ok).toBe(false)
     expect(messages(runtime)).toEqual([])
     // The 0 that null is stored as is a number the schema takes: nothing else would ever say so.
-    const Clear = Game.System("NonNumber/ClearLow", { queries: { lows: Lows }, commands: Game.System.commands(Game.System.spawns(Low)) }, ({ queries, commands }) => {
+    const Clear = Game.System("NonNumber/ClearLow", { queries: { lows: Lows }, commands: Command.allow(Command.spawns(Low)) }, ({ queries, commands }) => {
       commands.spawn(Game.Command.spawn([Low, null]))
       for (const { entities } of queries.lows.each()) {
         const first = queries.lows.get(entities[0]!)
@@ -347,10 +347,10 @@ describe("what the lint leaves alone", () => {
   it("a number write or update stores outside the field's declared range: a devtools Session warns out-of-range for it", () => {
     const runtime = makeDebug()
     const Plates = Game.Query({ selection: { plate: Game.Query.write(Plate) } })
-    const SpawnPlate = Game.System("NonNumber/SpawnPlate", { commands: Game.System.commands(Game.System.spawns(Plate)) }, ({ commands }) => {
+    const SpawnPlate = Game.System("NonNumber/SpawnPlate", { commands: Command.allow(Command.spawns(Plate)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Plate, { armor: 5, name: "a" }]))
     })
-    const Strip = Game.System("NonNumber/StripPlate", { queries: { plates: Plates }, commands: Game.System.commands(Game.System.spawns(Plate)) }, ({ queries, commands }) => {
+    const Strip = Game.System("NonNumber/StripPlate", { queries: { plates: Plates }, commands: Command.allow(Command.spawns(Plate)) }, ({ queries, commands }) => {
       for (const { entities } of queries.plates.each()) {
         const first = queries.plates.get(entities[0]!)
         // Stored as 0, below the range, and then as 1, inside it.
@@ -377,7 +377,7 @@ describe("what the lint leaves alone", () => {
       }
     })
     expect(runtime.tick(Game.Schedule(Assign)).ok).toBe(true)
-    expect(runtime.inspect(Rows).map((values) => [values.maybe, values.gear.armor])).toEqual([[0, 1], [2, 1], [3, 3]])
+    expect(Inspector.run(runtime, Rows).map((values) => [values.maybe, values.gear.armor])).toEqual([[0, 1], [2, 1], [3, 3]])
     expect(messages(runtime)).toEqual([])
   })
 
@@ -386,7 +386,7 @@ describe("what the lint leaves alone", () => {
       const runtime = make(debug)
       let calls = 0
       const counter = { valueOf: () => (calls += 1) }
-      const Objects = Game.System("NonNumber/Objects", { queries: { units: Units }, commands: Game.System.commands(spawns) }, ({ queries, commands }) => {
+      const Objects = Game.System("NonNumber/Objects", { queries: { units: Units }, commands: Command.allow(spawns) }, ({ queries, commands }) => {
         for (const { entities } of queries.units.each()) {
           const first = queries.units.get(entities[0]!)
           const second = queries.units.get(entities[1]!)
@@ -410,7 +410,7 @@ describe("what the lint leaves alone", () => {
     const Vecs = Schema.bind(Schema.fragment({ components: { Vec } }), Schema.defineRoot("NonNumber/Vecs"))
     const All = Vecs.Query({ selection: { vec: Vecs.Query.write(Vec) } })
     const made = Vecs.Runtime.make({ services: Vecs.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
-    const SpawnVec = Vecs.System("NonNumber/SpawnVec", { commands: Vecs.System.commands(Vecs.System.spawns(Vec)) }, ({ commands }) => {
+    const SpawnVec = Vecs.System("NonNumber/SpawnVec", { commands: Command.allow(Command.spawns(Vec)) }, ({ commands }) => {
       commands.spawn(Vecs.Command.spawn([Vec, { x: 1, y: 1 }]))
     })
     let other: unknown = [4]
@@ -445,7 +445,7 @@ describe("a release runtime", () => {
   it("stores what a debug runtime stores for the same writes, and throws nothing", () => {
     const run = (debug: boolean) => {
       const runtime = make(debug)
-      const All = Game.System("NonNumber/All", { queries: { units: Units }, commands: Game.System.commands(spawns, Game.System.inserts(Maybe)) }, ({ queries, commands }) => {
+      const All = Game.System("NonNumber/All", { queries: { units: Units }, commands: Command.allow(spawns, Command.inserts(Maybe)) }, ({ queries, commands }) => {
         for (const { entities, maybe } of queries.units.each()) {
           const first = queries.units.get(entities[0]!)
           if (first.ok) {
@@ -458,7 +458,7 @@ describe("a release runtime", () => {
         commands.spawn(Game.Command.spawn([Maybe, undefined as never], [Gear, { armor: null as never, name: "b" }], [Nullable, null]))
       })
       expect(runtime.tick(Game.Schedule(All, Game.Schedule.applyDeferred())).ok).toBe(true)
-      return runtime.inspect(Rows)
+      return Inspector.run(runtime, Rows)
     }
     const release = run(false)
     expect(release).toEqual([

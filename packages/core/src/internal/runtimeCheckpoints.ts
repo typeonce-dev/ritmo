@@ -36,11 +36,11 @@ interface RuntimeMark {
   readonly previousMachines: ReadonlyMap<symbol, unknown> | undefined
   readonly pendingCommands: CommandSnapshot | undefined
   readonly pendingOrigins: ReadonlyArray<string> | undefined
-  readonly events: StreamMark
-  readonly transitionEvents: StreamMark
-  readonly relationFailures: StreamMark
+  readonly events: StreamMark | undefined
+  readonly transitionEvents: StreamMark | undefined
+  readonly relationFailures: StreamMark | undefined
   readonly rewindables: ReadonlyArray<unknown> | undefined
-  readonly droppedRelations: StreamMark
+  readonly droppedRelations: StreamMark | undefined
   readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
   readonly released: undefined
 }
@@ -117,13 +117,9 @@ export const attachRuntimeCheckpoints = (
     providedServices,
     resourceStore,
     resourceChangedAt,
-    pendingMachines,
-    previousMachines,
-    events,
-    transitionEvents,
-    relationFailures,
-    droppedRelations,
-    hostReaders,
+    machines,
+    runtimeEvents,
+    runtimeRelations,
     slots,
     allReaders,
     stateKey,
@@ -142,18 +138,24 @@ export const attachRuntimeCheckpoints = (
     CheckpointInternal.bind(mark.handle, expired)
   }
 
+  const events = runtimeEvents?.streams
+  const transitionEvents = () => machines?.transitionEvents
+  const relationFailures = runtimeRelations?.relationFailures
+  const droppedRelations = runtimeRelations?.droppedRelations
+
   const releaseStreams = (evicted?: RuntimeMark): void => {
-    if (events.hasLogs() && (evicted === undefined || evicted.events.logs !== undefined)) {
-      releaseStream(events, runtimeMarks.map((mark) => mark.events))
+    if (events !== undefined && events.hasLogs() && (evicted === undefined || evicted.events?.logs !== undefined)) {
+      releaseStream(events, runtimeMarks.map((mark) => mark.events!))
     }
-    if (transitionEvents.hasLogs() && (evicted === undefined || evicted.transitionEvents.logs !== undefined)) {
-      releaseStream(transitionEvents, runtimeMarks.map((mark) => mark.transitionEvents))
+    const te = transitionEvents()
+    if (te !== undefined && te.hasLogs() && (evicted === undefined || evicted.transitionEvents?.logs !== undefined)) {
+      releaseStream(te, runtimeMarks.map((mark) => mark.transitionEvents!))
     }
-    if (relationFailures.hasLogs() && (evicted === undefined || evicted.relationFailures.logs !== undefined)) {
-      releaseStream(relationFailures, runtimeMarks.map((mark) => mark.relationFailures))
+    if (relationFailures !== undefined && relationFailures.hasLogs() && (evicted === undefined || evicted.relationFailures?.logs !== undefined)) {
+      releaseStream(relationFailures, runtimeMarks.map((mark) => mark.relationFailures!))
     }
-    if (droppedRelations.hasLogs() && (evicted === undefined || evicted.droppedRelations.logs !== undefined)) {
-      releaseStream(droppedRelations, runtimeMarks.map((mark) => mark.droppedRelations))
+    if (droppedRelations !== undefined && droppedRelations.hasLogs() && (evicted === undefined || evicted.droppedRelations?.logs !== undefined)) {
+      releaseStream(droppedRelations, runtimeMarks.map((mark) => mark.droppedRelations!))
     }
   }
 
@@ -282,9 +284,10 @@ export const attachRuntimeCheckpoints = (
       }
     }
     const handle = CheckpointInternal.make()
-    const machineCurrent = internals.getMachineCurrent()
+    const machineCurrent = machines?.machineCurrent
     const pendingCommands = internals.getPendingCommands()
     const pendingOrigins = internals.getDebug()?.snapshotPendingOrigins()
+    const te = transitionEvents()
     const mark: RuntimeMark = {
       handle,
       owner: checkpointOwner,
@@ -292,16 +295,16 @@ export const attachRuntimeCheckpoints = (
       frame: internals.getFrameCount(),
       resourceValues: snapshotBoxedResources(),
       buffers,
-      currentMachines: machineCurrent.length === 0 ? emptyAnyArray : machineCurrent.slice(),
-      pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
-      previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
-      pendingCommands: pendingCommands.length === 0 ? undefined : pendingCommands.snapshot(),
+      currentMachines: machineCurrent === undefined || machineCurrent.length === 0 ? emptyAnyArray : machineCurrent.slice(),
+      pendingMachines: machines === undefined || machines.pendingMachines.size === 0 ? undefined : new Map(machines.pendingMachines),
+      previousMachines: machines === undefined || machines.previousMachines.size === 0 ? undefined : new Map(machines.previousMachines),
+      pendingCommands: pendingCommands === undefined || pendingCommands.length === 0 ? undefined : pendingCommands.snapshot(),
       pendingOrigins,
-      events: markStream(events),
-      transitionEvents: markStream(transitionEvents),
-      relationFailures: markStream(relationFailures),
+      events: events === undefined ? undefined : markStream(events),
+      transitionEvents: te === undefined ? undefined : markStream(te),
+      relationFailures: relationFailures === undefined ? undefined : markStream(relationFailures),
       rewindables: rewindables === undefined ? undefined : RewindableInternal.saveAll(rewindables),
-      droppedRelations: markStream(droppedRelations),
+      droppedRelations: droppedRelations === undefined ? undefined : markStream(droppedRelations),
       readerSystems: systems,
       released: undefined
     }
@@ -393,28 +396,32 @@ export const attachRuntimeCheckpoints = (
       resourceStore.numericTx.fill(0)
       resourceChangedAt.set(mark.buffers.resourceChangedAt)
     }
-    const machineCurrent = internals.getMachineCurrent()
-    if (machineCurrent.length > 0) {
-      const savedMachines = mark.currentMachines
-      for (let slot = 0; slot < machineCurrent.length; slot++) {
-        machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
+    if (machines !== undefined) {
+      const machineCurrent = machines.machineCurrent
+      if (machineCurrent.length > 0) {
+        const savedMachines = mark.currentMachines
+        for (let slot = 0; slot < machineCurrent.length; slot++) {
+          machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
+        }
       }
+      if (machines.pendingMachines.size > 0 || mark.pendingMachines !== undefined) restoreOptionalMap(machines.pendingMachines, mark.pendingMachines)
+      if (machines.previousMachines.size > 0 || mark.previousMachines !== undefined) restoreOptionalMap(machines.previousMachines, mark.previousMachines)
     }
-    if (pendingMachines.size > 0 || mark.pendingMachines !== undefined) restoreOptionalMap(pendingMachines, mark.pendingMachines)
-    if (previousMachines.size > 0 || mark.previousMachines !== undefined) restoreOptionalMap(previousMachines, mark.previousMachines)
     const pendingCommands = internals.getPendingCommands()
-    if (pendingCommands.length > 0 || mark.pendingCommands !== undefined) pendingCommands.restore(mark.pendingCommands)
+    if (pendingCommands !== undefined && (pendingCommands.length > 0 || mark.pendingCommands !== undefined)) pendingCommands.restore(mark.pendingCommands)
     internals.getDebug()?.restorePendingOrigins(mark.pendingOrigins)
-    if (internals.hasHostReaders() && hostReaders.active()) {
+    const hostReaders = internals.getHostReaders()
+    if (hostReaders !== undefined && hostReaders.active()) {
       hostReaders.pull()
       hostReaders.rewound(mark.frame)
     }
-    const hasStreams = events.hasLogs() || transitionEvents.hasLogs() || relationFailures.hasLogs() || droppedRelations.hasLogs()
+    const te = transitionEvents()
+    const hasStreams = (events !== undefined && events.hasLogs()) || (te !== undefined && te.hasLogs()) || (relationFailures !== undefined && relationFailures.hasLogs()) || (droppedRelations !== undefined && droppedRelations.hasLogs())
     if (hasStreams) {
-      if (events.hasLogs()) rewindStream(events, mark.events, mark.world.tick)
-      if (transitionEvents.hasLogs()) rewindStream(transitionEvents, mark.transitionEvents, mark.world.tick)
-      if (relationFailures.hasLogs()) rewindStream(relationFailures, mark.relationFailures, mark.world.tick)
-      if (droppedRelations.hasLogs()) rewindStream(droppedRelations, mark.droppedRelations, mark.world.tick)
+      if (events !== undefined && events.hasLogs()) rewindStream(events, mark.events!, mark.world.tick)
+      if (te !== undefined && te.hasLogs()) rewindStream(te, mark.transitionEvents!, mark.world.tick)
+      if (relationFailures !== undefined && relationFailures.hasLogs()) rewindStream(relationFailures, mark.relationFailures!, mark.world.tick)
+      if (droppedRelations !== undefined && droppedRelations.hasLogs()) rewindStream(droppedRelations, mark.droppedRelations!, mark.world.tick)
       releaseStreams()
     }
 

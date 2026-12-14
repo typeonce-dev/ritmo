@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, EntityScope, HostClock, Inspector, Machine, Schema, System } from "@typeonce/ritmo"
 import type { Source } from "@typeonce/ritmo/Schedule"
 import { internalOf } from "@typeonce/ritmo/internal/checkpoint"
 import * as Codecs from "./codecs.ts"
@@ -29,8 +29,8 @@ const Game = Schema.bind(Schema.fragment({
   events: { Hit },
   relations: { ChildOf }
 }), Root)
-const Phase = Game.StateMachine("Checkpoint/Phase", { Calm: Codecs.struct({ waves: Codecs.integer }), Rush: {} })
-const Wave = Game.EntityScope("Checkpoint/Wave", { despawnOnExit: [Phase, "Rush"] })
+const Phase = Machine.make(Game, "Checkpoint/Phase", { Calm: Codecs.struct({ waves: Codecs.integer }), Rush: {} })
+const Wave = EntityScope.make(Game, "Checkpoint/Wave", { despawnOnExit: [Phase, "Rush"] })
 
 const note = (log: { update(f: (log: ReadonlyArray<string>) => ReadonlyArray<string>): void }, line: string) =>
   log.update((lines) => [...lines, line])
@@ -47,7 +47,7 @@ const Capture = Game.System("Checkpoint/Capture", {
 const Spawner = Game.System("Checkpoint/Spawner", {
   resources: { input: Game.System.readResource(Input), counter: Game.System.writeResource(Counter), seed: Game.System.writeResource(Seed) },
   queries: { roots: Game.Query({ selection: { pos: Game.Query.read(Pos) }, without: [Owner] }) },
-  commands: Game.System.commands(Game.System.spawns(Pos, Health, Owner, Sprite), Game.System.relates(ChildOf))
+  commands: Command.allow(Command.spawns(Pos, Health, Owner, Sprite), Command.relates(ChildOf))
 }, ({ resources, queries, commands }) => {
   const input = resources.input.get()
   const seed = (resources.seed.get() * 1103515245 + 12345 + input) % 2147483648
@@ -80,7 +80,7 @@ const Damager = Game.System("Checkpoint/Damager", {
   resources: { input: Game.System.readResource(Input) },
   queries: { hurt: Game.Query({ selection: { health: Game.Query.write(Health), shield: Game.Query.optional(Shield) }, with: [Owner] }) },
   events: { hit: Game.System.writeEvent(Hit) },
-  commands: Game.System.commands(Game.System.despawns(Health), Game.System.inserts(Shield), Game.System.removes(Shield))
+  commands: Command.allow(Command.despawns(Health), Command.inserts(Shield), Command.removes(Shield))
 }, ({ resources, queries, events, commands }) => {
   const input = resources.input.get()
   for (const { count, entities, health, shield } of queries.hurt.each()) {
@@ -119,9 +119,9 @@ const Watcher = Game.System("Checkpoint/Watcher", {
   },
   resources: { log: Game.System.writeResource(Log), counter: Game.System.changedResource(Counter) },
   events: { hit: Game.System.readEvent(Hit) },
-  removed: { shield: Game.System.readRemoved(Shield) },
-  despawned: { all: Game.System.readDespawned() },
-  transitionEvents: { phase: Game.System.readTransitionEvent(Phase) }
+  removed: { shield: System.readRemoved(Shield) },
+  despawned: { all: System.readDespawned() },
+  transitionEvents: { phase: Machine.readTransitionEvent(Phase) }
 }, ({ queries, resources, events, removed, despawned, transitionEvents }) => {
   const parts = [
     `added ${queries.added.rows().map((row) => row.id).join(",")}`,
@@ -137,7 +137,7 @@ const Watcher = Game.System("Checkpoint/Watcher", {
 
 const OnRush = Game.System("Checkpoint/OnRush", {
   resources: { log: Game.System.writeResource(Log) },
-  commands: Game.System.commands(Game.System.spawns(Pos))
+  commands: Command.allow(Command.spawns(Pos))
 }, ({ resources, commands }) => {
   const id = commands.spawn(Game.Command.spawn([Pos, { x: -1 }]))
   note(resources.log, `rush spawns ${id}`)
@@ -149,15 +149,15 @@ const OnRush = Game.System("Checkpoint/OnRush", {
 const OnCalm = Game.System("Checkpoint/OnCalm", {
   resources: { log: Game.System.writeResource(Log) },
   events: { hit: Game.System.readEvent(Hit) },
-  removed: { shield: Game.System.readRemoved(Shield) },
-  despawned: { all: Game.System.readDespawned() }
+  removed: { shield: System.readRemoved(Shield) },
+  despawned: { all: System.readDespawned() }
 }, ({ resources, events, removed, despawned }) => {
   note(resources.log, `calm after hits ${events.hit.all().length}, unshielded ${removed.shield.all().length}, despawned ${despawned.all.all().length}`)
 })
 
-const transitions = Game.Schedule.transitions(
-  Game.Schedule.onEnter(Phase, "Rush", [OnRush]),
-  Game.Schedule.onEnter(Phase, "Calm", [OnCalm])
+const transitions = Machine.transitions(
+  Machine.onEnter(Game, Phase, "Rush", [OnRush]),
+  Machine.onEnter(Game, Phase, "Calm", [OnCalm])
 )
 const simulate = Game.Schedule(
   Capture, Spawner, Mover, Damager, Flip, Game.Schedule.applyStateTransitions(transitions), Watcher
@@ -168,7 +168,7 @@ const simulate = Game.Schedule(
 const Mirror = Descriptor.Service<{ readonly nodes: Map<number, number>; created: number; destroyed: number }>()("Checkpoint/Mirror")
 const Draw = Game.System("Checkpoint/Draw", {
   queries: { shown: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.anyOf(Game.Query.added(Pos), Game.Query.changed(Pos))] }) },
-  removed: { pos: Game.System.readRemoved(Pos) },
+  removed: { pos: System.readRemoved(Pos) },
   services: { mirror: Game.System.service(Mirror) }
 }, ({ queries, removed, services }) => {
   const mirror = services.mirror
@@ -219,7 +219,7 @@ const makeGame = () => {
       resources: dump.resources,
       machines: dump.machines,
       pending: dump.pendingCommands,
-      world: runtime.inspect(ReadWorld)
+      world: Inspector.run(runtime, ReadWorld)
     }
   }
   return { runtime, checkpoints, source, mirror, step, state }
@@ -288,7 +288,7 @@ describe("Runtime checkpoints", () => {
     const Queue = Game.System("Checkpoint/Queue", {
       nextMachines: { phase: Game.System.nextState(Phase) },
       events: { hit: Game.System.writeEvent(Hit) },
-      commands: Game.System.commands(Game.System.spawns(Pos))
+      commands: Command.allow(Command.spawns(Pos))
     }, ({ nextMachines, events, commands }) => {
       nextMachines.phase.set({ _tag: "Rush" })
       events.hit.emit({ id: 0, left: 0 })
@@ -381,7 +381,7 @@ describe("Runtime checkpoints", () => {
   it("shows an entity the rewind took away and the re-run brought back as changed, not as despawned and spawned", () => {
     const Drop = Game.System("Checkpoint/Drop", {
       resources: { input: Game.System.readResource(Input) },
-      commands: Game.System.commands(Game.System.spawns(Pos))
+      commands: Command.allow(Command.spawns(Pos))
     }, ({ resources, commands }) => {
       commands.spawn(Game.Command.spawn([Pos, { x: resources.input.get() }]))
     })
@@ -448,7 +448,7 @@ describe("Runtime checkpoints of mixed pages", () => {
     const Swap = Mixed.System("CheckpointSwap/Swap", {
       resources: { turn: Mixed.System.writeResource(Turn) },
       queries: { targets: Mixed.Query({ selection: { target: Mixed.Query.write(Target) } }) },
-      commands: Mixed.System.commands(Mixed.System.spawns(Target))
+      commands: Command.allow(Command.spawns(Target))
     }, ({ resources, queries, commands }) => {
       const turn = resources.turn.get() + 1
       resources.turn.set(turn)
@@ -481,21 +481,21 @@ describe("Runtime checkpoints of mixed pages", () => {
     expectOk(runtime.tick(schedule))
     // A checkpoint before every tick, and what each tick left: turns 2 to 7 cover every kind of write over every kind.
     const checkpoints: Array<Checkpoint.Checkpoint<typeof MixedRoot>> = []
-    const states: Array<unknown> = [runtime.inspect(ReadTargets)]
+    const states: Array<unknown> = [Inspector.run(runtime, ReadTargets)]
     for (let tick = 0; tick < 6; tick++) {
       checkpoints.push(cpController.take(schedule))
       expectOk(runtime.tick(schedule))
-      states.push(runtime.inspect(ReadTargets))
+      states.push(Inspector.run(runtime, ReadTargets))
     }
     expect(states[1]).toEqual([[1, 21.5], [2, 22.5]])
     // Newest first, since a rewind releases the checkpoints after it.
     for (const at of [4, 3, 0]) {
       expectOk(cpController.rewind(checkpoints[at]!))
-      expect(runtime.inspect(ReadTargets)).toEqual(states[at])
+      expect(Inspector.run(runtime, ReadTargets)).toEqual(states[at])
       for (let tick = at; tick < 6; tick++) {
         if (tick > at) checkpoints[tick] = cpController.take(schedule)
         expectOk(runtime.tick(schedule))
-        expect(runtime.inspect(ReadTargets)).toEqual(states[tick + 1])
+        expect(Inspector.run(runtime, ReadTargets)).toEqual(states[tick + 1])
       }
     }
   })

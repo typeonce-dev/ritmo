@@ -1,9 +1,9 @@
 // Rule (playbooks/state-and-upgrades.md 0.13): "dump().machines[name].current is the machine's value, not its state name: compare .current._tag."
-import { Debug, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, HostClock, Machine, Schema } from "@typeonce/ritmo"
 
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({}), Root)
-const Flow = Game.StateMachine("Game/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Game/Flow", { Menu: {}, Playing: {} })
 const runtime = Game.Runtime.make({
   services: Game.Runtime.services(),
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),

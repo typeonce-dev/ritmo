@@ -4,7 +4,7 @@
  * 0's set-up world, a transient resource) never makes the peers disagree.
  */
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Descriptor, HostClock, Schema, System } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 
@@ -27,7 +27,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Crate }, resources: { I
 // Counts despawned entities into a saved resource: a despawn record of the
 // world a load replaced would count on one peer and not the other.
 const CountBroken = Game.System("NetRestore/CountBroken", {
-  despawned: { entities: Game.System.readDespawned() },
+  despawned: { entities: System.readDespawned() },
   resources: { broken: Game.System.writeResource(Broken) }
 }, ({ despawned, resources }) => {
   const gone = despawned.entities.all().length
@@ -46,7 +46,7 @@ const ticking = Clock.system(Game, { name: "NetRestore/Clock", resource: Time })
 const readingDespawns = Game.Schedule(capture, ticking, CountBroken)
 const carryingStreak = Game.Schedule(capture, ticking, CountStreak)
 
-const SetUp = Game.System("NetRestore/SetUp", { commands: Game.System.commands(Game.System.spawns(Crate)) }, ({ commands }) => {
+const SetUp = Game.System("NetRestore/SetUp", { commands: Command.allow(Command.spawns(Crate)) }, ({ commands }) => {
   for (let index = 0; index < 3; index++) commands.spawn(Game.Command.spawn([Crate, index]))
 })
 

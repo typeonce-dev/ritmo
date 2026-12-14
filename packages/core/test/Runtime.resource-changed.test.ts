@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 import { worldOf } from "./saved.ts"
@@ -100,11 +100,11 @@ describe("Game.System.changedResource", () => {
   })
 
   it("lets a reader skipped by a run condition see the change when it runs again", () => {
-    const Flow = Game.StateMachine("Changed/Flow", { On: {}, Off: {} })
+    const Flow = Machine.make(Game, "Changed/Flow", { On: {}, Off: {} })
     const w = writer()
     const base = reader("Gated")
     // A gated copy shares the base system's cursor.
-    const r = { seen: base.seen, system: Game.Schedule.when([Game.Condition.inState(Flow, "On")], base.system) }
+    const r = { seen: base.seen, system: Game.Schedule.when([Condition.inState(Flow, "On")], base.system) }
     const SetFlow = Game.System("Changed/SetFlow", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: flowNext })
     })

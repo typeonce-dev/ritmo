@@ -5,7 +5,7 @@
  * restore against a strict schema.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Position = Descriptor.ConstructedComponent(z.strictObject({ x: z.number(), y: z.number() }))("Exact/Position")
@@ -24,7 +24,7 @@ const Positions = Game.Query({ selection: { position: Game.Query.write(Position)
 describe("update", () => {
   it("cannot return a misspelled field, so a spread update saves and restores", () => {
     const runtime = makeRuntime()
-    const Spawn = Game.System("Exact/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+    const Spawn = Game.System("Exact/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }]))
     })
     const Move = Game.System("Exact/Move", {

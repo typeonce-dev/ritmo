@@ -1,4 +1,4 @@
-import { Checkpoint, Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Inspector, Machine, Random, Result, Schema } from "@typeonce/ritmo"
 import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
@@ -124,24 +124,24 @@ describe("Cluster 4 compile-time guardrails", () => {
   })
 
   it("rejects nested applyStateTransitions and nested applyDeferred in transition schedules", () => {
-    const Flow = Game.StateMachine("GuardrailTypes/Flow", { Menu: {}, Playing: {} })
+    const Flow = Machine.make(Game, "GuardrailTypes/Flow", { Menu: {}, Playing: {} })
     const Step = Game.System("GuardrailTypes/Step", {}, () => {})
     const withTransitions = Game.Schedule(Step, Game.Schedule.applyStateTransitions())
     const withDeferred = Game.Schedule(Step, Game.Schedule.applyDeferred())
 
     // @ts-expect-error transition schedules cannot contain applyStateTransitions()
-    Game.Schedule.onEnter(Flow, "Playing", [withTransitions])
+    Machine.onEnter(Game, Flow, "Playing", [withTransitions])
     // @ts-expect-error onExit and onTransition schedules cannot contain applyDeferred()
-    Game.Schedule.onExit(Flow, "Playing", [withDeferred])
+    Machine.onExit(Game, Flow, "Playing", [withDeferred])
     // @ts-expect-error onExit and onTransition schedules cannot contain applyDeferred()
-    Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [withDeferred])
+    Machine.onTransition(Game, Flow, ["Playing", "Menu"], [withDeferred])
   })
 
   it("enforces ExactInspectorAccess on Inspector.make, RuntimeConstructionError, and incompatible runtime provisions", () => {
     const Gold = Descriptor.ConstructedResource(z.number())("GuardrailTypes/Gold")
     const Svc = Descriptor.Service<{ readonly run: () => void }>()("GuardrailTypes/Svc")
     const RichGame = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Gold } }), Schema.defineRoot("GuardrailRich"))
-    const RichFlow = RichGame.StateMachine("GuardrailRich/Flow", { Idle: {}, Active: {} })
+    const RichFlow = Machine.make(RichGame, "GuardrailRich/Flow", { Idle: {}, Active: {} })
 
     // Inspector.make rejects unknown access keys (ExactInspectorAccess)
     InspectorValues.make(

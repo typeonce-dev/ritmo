@@ -153,7 +153,7 @@ component, and `changed` keeps only what changed since this system last ran.
 Every read in Ritmo works this way: changes, events, and transitions are
 streams per reader. Each system sees what was published since its own
 previous run, once. Host code (sounds, particles) reads a tick's events the
-same way, with a reader of its own: `runtime.events(Hit).take()` hands out
+same way, with a reader of its own: `Events.reader(runtime, Hit).take()` hands out
 what the ticks since its previous take published.
 
 ```ts twoslash title="queries.ts"
@@ -189,7 +189,7 @@ the next `applyDeferred()`. No system sees the world change shape while it
 runs.
 
 ```ts twoslash title="waves.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -208,7 +208,7 @@ const Cull = Game.System(
     queries: { enemies: Enemies },
 
     // The only command this system may queue
-    commands: Game.System.commands(Game.System.despawns(Enemy)) // [!code highlight]
+    commands: Command.allow(Command.despawns(Enemy)) // [!code highlight]
   },
 
   ({ queries, commands }) => {
@@ -229,7 +229,7 @@ returns a `Result`. If a system fails, its writes are rolled back and the
 tick names the system.
 
 ```ts twoslash title="update.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -241,9 +241,9 @@ const Enemy = Descriptor.Tag("Arena/Enemy")
 const Hit = Descriptor.Event<{ amount: number }>()("Arena/Hit")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy }, events: { Hit } }), Root)
-const SpawnWave = Game.System("Arena/SpawnWave", { commands: Game.System.commands(Game.System.spawns(Position, Health, Enemy)) }, () => {})
+const SpawnWave = Game.System("Arena/SpawnWave", { commands: Command.allow(Command.spawns(Position, Health, Enemy)) }, () => {})
 const Damage = Game.System("Arena/Damage", { queries: { enemies: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Enemy] }) }, events: { hits: Game.System.readEvent(Hit) } }, () => {})
-const Cull = Game.System("Arena/Cull", { queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Enemy] }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, () => {})
+const Cull = Game.System("Arena/Cull", { queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Enemy] }) }, commands: Command.allow(Command.despawns(Enemy)) }, () => {})
 const made = Game.Runtime.make({ services: Game.Runtime.services() })
 if (!made.ok) throw new Error()
 const runtime = made.value
@@ -266,7 +266,7 @@ A game-wide mode is a state machine: a closed list of states, each with
 only its own data.
 
 ```ts twoslash title="flow.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -278,7 +278,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 // ---cut---
 // A closed list of states, each with the data only it has,
 // and which states may follow which
-const Flow = Game.StateMachine("Arena/Flow", {
+const Flow = Machine.make(Game, "Arena/Flow", {
   Menu: {},
   Playing: {},
   GameOver: codec(S.Struct({ winner: S.String }))
@@ -295,7 +295,7 @@ const EndRound = Game.System(
 // ...and this one runs only while playing
 const Simulate = Game.System(
   "Arena/Simulate",
-  { when: [Game.Condition.inState(Flow, "Playing")] }, // [!code highlight]
+  { when: [Condition.inState(Flow, "Playing")] }, // [!code highlight]
   () => {}
 )
 ```

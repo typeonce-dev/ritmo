@@ -31,10 +31,11 @@ import type { ExecutableScheduleDefinition } from "./modules/Schedule.ts"
 import type { SystemDefinition, SystemFailure } from "./modules/System.ts"
 import * as OrderInternal from "./order.ts"
 import type { EventSlot, PendingMachine, ReaderState, SystemSlot } from "./runtimeSymbol.ts"
+import type { RuntimeMachinesController } from "./runtimeMachines.ts"
 import { constructionOf, isAsync, type Construction } from "./schema.ts"
 import * as Streams from "./streams.ts"
 import type { ColumnWatch, World, WorldHooks } from "./world.ts"
-import { advanceTick as world_advanceTick, beginRun as world_beginRun, despawnedLagged as world_despawnedLagged, endRun as world_endRun, forEachJournaled as world_forEachJournaled, isColumnF64 as world_isColumnF64, nameAt as world_nameAt, ordinalOf as world_ordinalOf, readChunkValue as world_readChunkValue, relationTarget as world_relationTarget, removedLagged as world_removedLagged } from "./world.ts"
+import { advanceTick as world_advanceTick, beginRun as world_beginRun, endRun as world_endRun, forEachJournaled as world_forEachJournaled, isColumnF64 as world_isColumnF64, nameAt as world_nameAt, ordinalOf as world_ordinalOf, readChunkValue as world_readChunkValue } from "./world.ts"
 import { forEachLiveChunkRow } from "./worldSnapshot.ts"
 
 interface WatchedSystem {
@@ -102,26 +103,14 @@ export interface RuntimeDebugHost<S extends Schema.Any = Schema.Any, Root = unkn
   readonly hasResourceKey: (key: symbol) => boolean
   readonly machineDefinitions: ReadonlyArray<Machine.StateMachine.Any>
   readonly machineEntries: ReadonlyArray<{ readonly machine: Machine.StateMachine.Any; readonly initial: unknown }>
-  readonly providedMachineKeys: ReadonlySet<symbol>
   readonly scopeDefinitions: ReadonlyArray<EntityScopeModule.EntityScope.Any>
-  readonly getMachine: (key: symbol) => unknown
-  readonly getMachineBySlot: () => ReadonlyArray<Machine.StateMachine.Any>
-  readonly getMachineCurrent: () => ReadonlyArray<unknown>
-  readonly getCommittedMachineOriginals: () => ReadonlyArray<unknown>
-  readonly getMachineDirty: () => Int32Array
-  readonly getMachineDirtyCount: () => number
-  readonly pendingMachines: Map<symbol, PendingMachine>
-  readonly previousMachines: Map<symbol, unknown>
-  readonly machineOriginals: Map<symbol, unknown>
-  readonly activeTransitions: Map<symbol, Machine.TransitionSnapshot>
-  readonly clearChangedMachines: () => void
-  readonly getPendingCommands: () => CommandBuffer<S>
-  readonly commandWorld: Command.InternalWorld
-  readonly events: Streams.Streams<unknown>
-  readonly transitionEvents: Streams.Streams<Machine.TransitionSnapshot>
-  readonly relationFailures: Streams.Streams<Relation.Relation.MutationFailure<Relation.Relation.Any, Root>>
-  readonly droppedRelations: Streams.Streams<Relation.Relation.Dropped<Relation.Relation.Any, Root>>
-  readonly dirtyEventSlots: ReadonlyArray<EventSlot>
+  readonly machines: RuntimeMachinesController | undefined
+  readonly getPendingCommands: () => CommandBuffer<S> | undefined
+  readonly getCommandWorld: () => Command.InternalWorld | undefined
+  readonly events: Streams.Streams<unknown> | undefined
+  readonly relationFailures: Streams.Streams<Relation.Relation.MutationFailure<Relation.Relation.Any, Root>> | undefined
+  readonly droppedRelations: Streams.Streams<Relation.Relation.Dropped<Relation.Relation.Any, Root>> | undefined
+  readonly dirtyEventSlots: ReadonlyArray<EventSlot> | undefined
   readonly getDirtyEventCount: () => number
   readonly getFrameCount: () => number
   readonly getInTick: () => boolean
@@ -425,16 +414,9 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       hasResourceKey,
       machineDefinitions,
       machineEntries,
-      providedMachineKeys,
       scopeDefinitions,
-      getMachine,
-      pendingMachines,
-      previousMachines,
-      machineOriginals,
-      activeTransitions,
-      commandWorld,
+      machines,
       events,
-      transitionEvents,
       relationFailures,
       droppedRelations,
       dirtyEventSlots,
@@ -723,17 +705,26 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
     const readStreamsOf = (system: SystemDefinition<any, any, any>): Array<ReadStream> => {
       const spec = system.spec
       const result: Array<ReadStream> = []
-      for (const access of Object.values(spec.events as Record<string, { readonly mode: string; readonly descriptor: Descriptor.Any }>)) {
-        if (access.mode === "read") result.push({ kind: "event", store: events, key: access.descriptor.key, name: access.descriptor.name })
+      if (events !== undefined) {
+        for (const access of Object.values(spec.events as Record<string, { readonly mode: string; readonly descriptor: Descriptor.Any }>)) {
+          if (access.mode === "read") result.push({ kind: "event", store: events, key: access.descriptor.key, name: access.descriptor.name })
+        }
       }
-      for (const access of Object.values(spec.transitionEvents as Record<string, { readonly machine: Machine.StateMachine.Any }>)) {
-        result.push({ kind: "transitionEvent", store: transitionEvents, key: access.machine.key, name: access.machine.name })
+      const te = machines?.transitionEvents
+      if (te !== undefined) {
+        for (const access of Object.values(spec.transitionEvents as Record<string, { readonly machine: Machine.StateMachine.Any }>)) {
+          result.push({ kind: "transitionEvent", store: te, key: access.machine.key, name: access.machine.name })
+        }
       }
-      for (const access of Object.values(spec.relationFailures as Record<string, { readonly relation: Relation.Relation.Any }>)) {
-        result.push({ kind: "relationFailure", store: relationFailures as Streams.Streams<unknown>, key: access.relation.key, name: access.relation.name })
+      if (relationFailures !== undefined) {
+        for (const access of Object.values(spec.relationFailures as Record<string, { readonly relation: Relation.Relation.Any }>)) {
+          result.push({ kind: "relationFailure", store: relationFailures as Streams.Streams<unknown>, key: access.relation.key, name: access.relation.name })
+        }
       }
-      for (const access of Object.values(spec.droppedRelations as Record<string, { readonly relation: Relation.Relation.Any }>)) {
-        result.push({ kind: "droppedRelation", store: droppedRelations as Streams.Streams<unknown>, key: access.relation.key, name: access.relation.name })
+      if (droppedRelations !== undefined) {
+        for (const access of Object.values(spec.droppedRelations as Record<string, { readonly relation: Relation.Relation.Any }>)) {
+          result.push({ kind: "droppedRelation", store: droppedRelations as Streams.Streams<unknown>, key: access.relation.key, name: access.relation.name })
+        }
       }
       return result
     }
@@ -746,11 +737,11 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
         }
       }
       for (const access of Object.values(system.spec.removed as Record<string, { readonly descriptor: Descriptor<"component", string, any> }>)) {
-        if (world_removedLagged(world, world_ordinalOf(world, access.descriptor), reader.since, reader.registeredAt)) {
+        if (world.lifecycle?.removedLagged(world_ordinalOf(world, access.descriptor), reader.since, reader.registeredAt) === true) {
           missed.push({ kind: "removed", stream: access.descriptor.name })
         }
       }
-      if (Object.keys(system.spec.despawned).length > 0 && world_despawnedLagged(world, reader.since, reader.registeredAt)) {
+      if (Object.keys(system.spec.despawned).length > 0 && world.lifecycle?.despawnedLagged(reader.since, reader.registeredAt) === true) {
         missed.push({ kind: "despawned", stream: "despawned" })
       }
       return missed
@@ -781,28 +772,32 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       }
       const emitted: Array<Debug.EventEmit> = []
       const dirtyEventCount = boundHost.getDirtyEventCount()
-      for (let i = 0; i < dirtyEventCount; i++) {
-        const slot = dirtyEventSlots[i]!
-        emitted.push({ event: debugNames.events.get(slot.key) ?? "?", values: slot.batch! })
+      if (dirtyEventSlots !== undefined) {
+        for (let i = 0; i < dirtyEventCount; i++) {
+          const slot = dirtyEventSlots[i]!
+          emitted.push({ event: debugNames.events.get(slot.key) ?? "?", values: slot.batch! })
+        }
       }
       const nextStates: Array<Debug.NextStateWrite> = []
-      for (const key of machineOriginals.keys()) {
-        nextStates.push({ machine: debugNames.machines.get(key) ?? "?", value: pendingMachines.get(key)?.value as Machine.AnyValue | undefined })
-      }
       const machineWrites: Array<Debug.MachineWrite> = []
-      const machineDirtyCount = boundHost.getMachineDirtyCount()
-      const machineDirty = boundHost.getMachineDirty()
-      const machineBySlot = boundHost.getMachineBySlot()
-      const committedMachineOriginals = boundHost.getCommittedMachineOriginals()
-      const machineCurrent = boundHost.getMachineCurrent()
-      for (let i = 0; i < machineDirtyCount; i++) {
-        const slot = machineDirty[i]!
-        const machine = machineBySlot[slot]!
-        machineWrites.push({
-          machine: debugNames.machines.get(machine.key) ?? machine.name,
-          before: committedMachineOriginals[slot] as Machine.AnyValue,
-          after: machineCurrent[slot] as Machine.AnyValue
-        })
+      if (machines !== undefined) {
+        for (const key of machines.machineOriginals.keys()) {
+          nextStates.push({ machine: debugNames.machines.get(key) ?? "?", value: machines.pendingMachines.get(key)?.value as Machine.AnyValue | undefined })
+        }
+        const machineDirtyCount = machines.machineDirtyCount
+        const machineDirty = machines.machineDirty
+        const machineBySlot = machines.machineBySlot
+        const committedMachineOriginals = machines.committedMachineOriginals
+        const machineCurrent = machines.machineCurrent
+        for (let i = 0; i < machineDirtyCount; i++) {
+          const slot = machineDirty[i]!
+          const machine = machineBySlot[slot]!
+          machineWrites.push({
+            machine: debugNames.machines.get(machine.key) ?? machine.name,
+            before: committedMachineOriginals[slot] as Machine.AnyValue,
+            after: machineCurrent[slot] as Machine.AnyValue
+          })
+        }
       }
       return {
         type: "system",
@@ -895,9 +890,9 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       } catch (defect) {
         if (!(world.exhausted !== undefined && world.exhausted === defect)) {
           world_endRun(world)
-          if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
+          if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands?.buffer.tags() ?? []))
           boundHost.rollbackSystemTransaction()
-          commands.discard()
+          commands?.discard()
           dropUndecidedWrites(undecidedWritesOfRun)
           throw defect
         }
@@ -905,23 +900,26 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       }
       world_endRun(world)
       if (!outcome.ok) {
-        if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands.buffer.tags()))
+        if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands?.buffer.tags() ?? []))
         boundHost.rollbackSystemTransaction()
-        commands.discard()
+        commands?.discard()
         dropUndecidedWrites(undecidedWritesOfRun)
         return Result.failure({ kind: "SystemFailure", system: system.name, error: outcome.error })
       }
-      const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
+      const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands?.buffer.tags() ?? []) : undefined
       colCommitRun()
       boundHost.commitSystemTransaction()
       if (runningRuns !== undefined) runningRuns.completed += 1
       reader.lastRun = thisRun
       reader.streamLastRun = thisRun
       reader.reverts = undefined
-      const drained = commands.buffer.drainInto(boundHost.getPendingCommands())
-      commands.resetSpawns()
-      if (drained > 0) {
-        for (let i = 0; i < drained; i++) pendingOrigins.push(system.name)
+      if (commands !== undefined) {
+        const pending = boundHost.getPendingCommands()
+        const drained = pending !== undefined ? commands.buffer.drainInto(pending) : 0
+        commands.resetSpawns()
+        if (drained > 0) {
+          for (let i = 0; i < drained; i++) pendingOrigins.push(system.name)
+        }
       }
       if (traced !== undefined) emit(traced)
       return succeeded
@@ -955,6 +953,7 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       count: number,
       marker: Debug.DeferredEvent["marker"]
     ): void => {
+      const commandWorld = boundHost.getCommandWorld()!
       const kinds = batch.kinds
       const ids = batch.ids
       const argA = batch.argA
@@ -1120,9 +1119,12 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
           components[world.descriptors[ord]!.name] = world_readChunkValue(world, chunk, row, ord)
         }
         const relations: Record<string, number> = {}
-        for (const relation of world.relationDefinitions) {
-          const target = world_relationTarget(world, relation, id)
-          if (target !== undefined) relations[relation.name] = target
+        const rels = world.relations
+        if (rels !== undefined) {
+          for (const relation of rels.definitions) {
+            const target = rels.target(relation, id)
+            if (target !== undefined) relations[relation.name] = target
+          }
         }
         entities.push({ id, components, relations })
       })
@@ -1133,21 +1135,26 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
         }
       }
       const dumpedMachines: Record<string, Debug.MachineDump> = {}
-      for (const [name, machine] of machinesByName) {
-        const current = getMachine(machine.key)
-        if (current === undefined) continue
-        const pending = pendingMachines.get(machine.key)
-        const previous = previousMachines.get(machine.key)
-        dumpedMachines[name] = {
-          current: current as Machine.AnyValue,
-          ...(pending === undefined ? {} : { pending: pending.value as Machine.AnyValue }),
-          ...(previous === undefined ? {} : { previous: previous as Machine.AnyValue })
+      if (machines !== undefined) {
+        for (const [name, machine] of machinesByName) {
+          const current = machines.get(machine.key)
+          if (current === undefined) continue
+          const pending = machines.pendingMachines.get(machine.key)
+          const previous = machines.previousMachines.get(machine.key)
+          dumpedMachines[name] = {
+            current: current as Machine.AnyValue,
+            ...(pending === undefined ? {} : { pending: pending.value as Machine.AnyValue }),
+            ...(previous === undefined ? {} : { previous: previous as Machine.AnyValue })
+          }
         }
       }
       const pendingCommands = boundHost.getPendingCommands()
-      const pendingList = new Array<{ readonly tag: string; readonly system: string }>(pendingCommands.length)
-      for (let i = 0; i < pendingCommands.length; i++) {
-        pendingList[i] = { tag: commandTag(pendingCommands.kinds[i]!), system: pendingOrigins[i] ?? "(unknown)" }
+      const pendingLen = pendingCommands?.length ?? 0
+      const pendingList = new Array<{ readonly tag: string; readonly system: string }>(pendingLen)
+      if (pendingCommands !== undefined) {
+        for (let i = 0; i < pendingLen; i++) {
+          pendingList[i] = { tag: commandTag(pendingCommands.kinds[i]!), system: pendingOrigins[i] ?? "(unknown)" }
+        }
       }
       return {
         version: 1,
@@ -1193,10 +1200,10 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
           })
         }
       }
-      inspectStore("event", events, debugNames.events)
-      inspectStore("transitionEvent", transitionEvents, debugNames.machines)
-      inspectStore("relationFailure", relationFailures as Streams.Streams<unknown>, debugNames.relations)
-      inspectStore("droppedRelation", droppedRelations as Streams.Streams<unknown>, debugNames.relations)
+      if (events !== undefined) inspectStore("event", events, debugNames.events)
+      if (machines?.transitionEvents !== undefined) inspectStore("transitionEvent", machines.transitionEvents, debugNames.machines)
+      if (relationFailures !== undefined) inspectStore("relationFailure", relationFailures as Streams.Streams<unknown>, debugNames.relations)
+      if (droppedRelations !== undefined) inspectStore("droppedRelation", droppedRelations as Streams.Streams<unknown>, debugNames.relations)
       return result
     }
 
@@ -1226,7 +1233,7 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       const frame = boundHost.getFrameCount()
       const hosted = hostListeners.size > 0
       if (hosted) emitHost({ type: "tick.start", schedules: [schedule], frame, tick: world.tick })
-      boundHost.clearChangedMachines()
+      if (machines !== undefined) machines.changedMachines = new Set()
       const label = scheduleName(schedule)
       const traced = tracing
       if (traced) emit({ type: "schedule.start", frame, schedule: label })
@@ -1310,8 +1317,8 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       describe: () => DebugInternal.describe({
         schema,
         machines: [...new Set(machinesByName.values())],
-        currentMachine: (machine) => getMachine(machine.key) as Machine.AnyValue | undefined,
-        providesMachine: (machine) => providedMachineKeys.has(machine.key),
+        currentMachine: (machine) => machines?.get(machine.key) as Machine.AnyValue | undefined,
+        providesMachine: (machine) => machines?.providedMachineKeys.has(machine.key) === true,
         scopes: scopeDefinitions,
         providedServices: Object.keys(providedServices),
         serviceLints: Object.entries(providedServices).flatMap(([name, value]) => {
@@ -1394,7 +1401,7 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
       unregisterStreamReader: (reader) => { streamReaders.delete(reader) },
       onNextStateQueued: (stateMachine, previous, value) => {
         deepFreeze(value)
-        if (previous?.by !== undefined && previous.by !== runningSystem && !sameValue(previous.value, value) && activeTransitions.size === 0) {
+        if (previous?.by !== undefined && previous.by !== runningSystem && !sameValue(previous.value, value) && (machines === undefined || machines.activeTransitions.size === 0)) {
           const key = `${stateMachine.name}/${previous.by}/${runningSystem}/${JSON.stringify(previous.value)}/${JSON.stringify(value)}`
           const seen = nextStateReplacements.get(key)
           nextStateReplacements.set(key, {
@@ -1427,7 +1434,8 @@ const createDebugSession = (hostClock: HostClockModule.HostClock): DebugSessionP
         commandEffects = tracing ? effects : undefined
         commandOrigin = origin
         try {
-          commandWorld.destroyEntityScope(scope)
+          noteCommand("despawnsScope", scope.name)
+          world.scopes?.destroy(scope.key)
         } finally {
           commandEffects = undefined
         }

@@ -17,6 +17,7 @@ import * as Snapshot from "@typeonce/ritmo/Snapshot"
 import type { Advanced, InvalidOptions, RewindDiffers, RuntimeFailed, Seats, Source, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
 import { createSource, send, stateOf } from "./seats.ts"
 import type { Driven } from "./session.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 export interface SyncTestMakeOptions {
   readonly simulate: unknown
@@ -156,7 +157,7 @@ export const make = (
     advance,
     status: (): SyncTestStatus => ({ tick: next, verified, again, rollbacks }),
     render: (schedule) => runtime.tick(schedule) as never,
-    inspect: (inspector) => runtime.inspect(inspector) as never,
+    inspect: (inspector) => Inspector.run(runtime as never, inspector as never),
     snapshot: () => Snapshot.save(runtime as never),
     checksum: () => Snapshot.checksum(runtime as never),
     ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })

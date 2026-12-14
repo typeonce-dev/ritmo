@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Descriptor, Machine, Result, Schema, System } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Lifecycle/Position")
@@ -32,7 +32,7 @@ const observer = (name: string) => {
 
 const spawner = (values: ReadonlyArray<number>, ids: Array<Id> = []) =>
   Game.System("Lifecycle/Spawn", {
-    commands: Game.System.commands(Game.System.spawns(Position))
+    commands: Command.allow(Command.spawns(Position))
   }, ({ commands }) => {
     for (const x of values) {
       ids.push(commands.spawn(Game.Command.spawn([Position, { x }])))
@@ -78,7 +78,7 @@ describe("Runtime change detection", () => {
     const ids: Array<Id> = []
     const reader = observer("Lifecycle/Reader")
     const Overwrite = Game.System("Lifecycle/Overwrite", {
-      commands: Game.System.commands(Game.System.inserts(Position))
+      commands: Command.allow(Command.inserts(Position))
     }, ({ commands }) => {
       commands.insert(ids[0]!, [Position, { x: 9 }])
     })
@@ -129,8 +129,8 @@ describe("Runtime change detection", () => {
     const ids: Array<Id> = []
     const seen: Array<{ removed: Array<number>; despawned: Array<number> }> = []
     const Reader = Game.System("Lifecycle/RemovalReader", {
-      removed: { positions: Game.System.readRemoved(Position) },
-      despawned: { entities: Game.System.readDespawned() }
+      removed: { positions: System.readRemoved(Position) },
+      despawned: { entities: System.readDespawned() }
     }, ({ removed, despawned }) => {
       seen.push({
         removed: removed.positions.all().map((id) => id),
@@ -139,7 +139,7 @@ describe("Runtime change detection", () => {
     })
     const Cleanup = Game.System("Lifecycle/Cleanup", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.removes(Position), Game.System.despawns(Position))
+      commands: Command.allow(Command.removes(Position), Command.despawns(Position))
     }, ({ queries, commands }) => {
       const first = queries.positions.get(ids[0]!)
       if (first.ok) commands.remove(first.value, Position)
@@ -166,8 +166,8 @@ describe("Runtime change detection", () => {
     const ids: Array<Id> = []
     const seen: Array<{ removed: Array<number>; despawned: Array<number> }> = []
     const Reader = Game.System("Lifecycle/SlowReader", {
-      removed: { positions: Game.System.readRemoved(Position) },
-      despawned: { entities: Game.System.readDespawned() }
+      removed: { positions: System.readRemoved(Position) },
+      despawned: { entities: System.readDespawned() }
     }, ({ removed, despawned }) => {
       seen.push({
         removed: removed.positions.all().map((id) => id),
@@ -177,7 +177,7 @@ describe("Runtime change detection", () => {
     let next = 0
     const DespawnNext = Game.System("Lifecycle/DespawnNext", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.despawns(Position))
+      commands: Command.allow(Command.despawns(Position))
     }, ({ queries, commands }) => {
       const match = queries.positions.get(ids[next++]!)
       if (match.ok) commands.despawn(match.value)
@@ -200,12 +200,12 @@ describe("Runtime change detection", () => {
   })
 
   it("keeps removal records while a reader is skipped by its run conditions", () => {
-    const Flow = Game.StateMachine("Lifecycle/Flow", { On: {}, Off: {} })
+    const Flow = Machine.make(Game, "Lifecycle/Flow", { On: {}, Off: {} })
     const ids: Array<Id> = []
     const seen: Array<Array<number>> = []
     const Reader = Game.System("Lifecycle/GatedReader", {
-      despawned: { entities: Game.System.readDespawned() },
-      when: [Game.Condition.inState(Flow, "On")]
+      despawned: { entities: System.readDespawned() },
+      when: [Condition.inState(Flow, "On")]
     }, ({ despawned }) => {
       seen.push(despawned.entities.all().map((id) => id))
     })
@@ -214,7 +214,7 @@ describe("Runtime change detection", () => {
     })
     const Despawn = Game.System("Lifecycle/DespawnAll", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.despawns(Position))
+      commands: Command.allow(Command.despawns(Position))
     }, ({ queries, commands }) => {
       for (const id of ids) {
         const match = queries.positions.get(id)
@@ -239,20 +239,20 @@ describe("Runtime change detection", () => {
     const runtime = makeRuntime()
     const seen: Array<{ readonly removed: boolean; readonly despawned: boolean }> = []
     const Reader = Game.System("Lifecycle/LaggedReader", {
-      removed: { tags: Game.System.readRemoved(Tag) },
-      despawned: { entities: Game.System.readDespawned() }
+      removed: { tags: System.readRemoved(Tag) },
+      despawned: { entities: System.readDespawned() }
     }, ({ removed, despawned }) => {
       seen.push({ removed: removed.tags.lagged(), despawned: despawned.entities.lagged() })
     })
     // Each entity keeps a Position after untagging, so the despawn can prove what it removes.
     const SpawnMany = Game.System("Lifecycle/SpawnMany", {
-      commands: Game.System.commands(Game.System.spawns(Tag, Position))
+      commands: Command.allow(Command.spawns(Tag, Position))
     }, ({ commands }) => {
       for (let index = 0; index < 32_769; index++) commands.spawn(Game.Command.spawn([Tag, {}], [Position, { x: index }]))
     })
     const Untag = Game.System("Lifecycle/UntagAll", {
       queries: { tagged: Game.Query({ selection: { tag: Game.Query.read(Tag) } }) },
-      commands: Game.System.commands(Game.System.removes(Tag))
+      commands: Command.allow(Command.removes(Tag))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.tagged.each()) {
         for (let i = 0; i < count; i++) commands.remove(entities[i]!, Tag)
@@ -260,7 +260,7 @@ describe("Runtime change detection", () => {
     })
     const DespawnAll = Game.System("Lifecycle/DespawnAll", {
       queries: { all: Game.Query({ selection: {}, with: [Position] }) },
-      commands: Game.System.commands(Game.System.despawns(Position))
+      commands: Command.allow(Command.despawns(Position))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.all.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)

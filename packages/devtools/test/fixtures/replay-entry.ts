@@ -1,6 +1,6 @@
 // A replay target for the Verify tests and the `verify` CLI test: one mover whose x grows by its input's dx.
 // With VERIFY_NONDETERMINISTIC=1 every build moves one further than the one before, so two runs differ.
-import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Replay } from "@typeonce/ritmo-devtools"
 
@@ -32,7 +32,7 @@ export const makeGame = (input: Schedule.Source<{ readonly dx: number }>, extra:
 }
 
 const spawnAt = (x: number) =>
-  Game.System("VerifyFixture/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+  Game.System("VerifyFixture/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
     const draft = Game.Command.spawn(Game.Command.entryRaw(Position, { x }))
     if (draft.ok) commands.spawn(draft.value)
   })

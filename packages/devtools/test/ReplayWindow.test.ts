@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay, Verify } from "@typeonce/ritmo-devtools"
@@ -17,7 +17,7 @@ const Root = Schema.defineRoot("Window")
 const Game = Schema.bind(Schema.fragment({ components: { Thing }, resources: { Heard, Born, Scratch, Mirror }, events: { Ping } }), Root)
 
 const Spawn = Game.System("Window/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Thing)),
+  commands: Command.allow(Command.spawns(Thing)),
   events: { ping: Game.System.writeEvent(Ping) }
 }, ({ commands, events }) => {
   for (let x = 0; x < 3; x++) {
@@ -108,7 +108,7 @@ describe("a replay of a rolling window", () => {
     // It still plays: the replayed ticks are in the session, and the input is the recorded one.
     expect(opened.session.whyResource(Heard).text).toContain("Window/Hear")
     expect(opened.hashes().size).toBe(7)
-    expect(runtime.inspect(Game.Inspector("heard", { resources: { heard: Game.System.readResource(Heard) } }, ({ resources }) => resources.heard.get()))).toBeGreaterThan(0)
+    expect(Inspector.run(runtime, Game.Inspector("heard", { resources: { heard: Game.System.readResource(Heard) } }, ({ resources }) => resources.heard.get()))).toBeGreaterThan(0)
   })
 
   it("does not compare with the recording in Verify.acrossEngines either, and says so", async () => {

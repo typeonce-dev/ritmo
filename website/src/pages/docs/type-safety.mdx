@@ -58,7 +58,7 @@ services: Game.Runtime.services(Game.Runtime.service(Logger, console)) // [!code
 The schedule is checked, and the error says what to add and where.
 
 ```ts twoslash
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -69,7 +69,7 @@ const Health = Descriptor.ConstructedComponent(codec(S.Finite))("Arena/Health")
 const Enemy = Descriptor.Tag("Arena/Enemy")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy } }), Root)
-const SpawnWave = Game.System("Arena/SpawnWave", { commands: Game.System.commands(Game.System.spawns(Position, Health, Enemy)) }, () => {})
+const SpawnWave = Game.System("Arena/SpawnWave", { commands: Command.allow(Command.spawns(Position, Health, Enemy)) }, () => {})
 const made = Game.Runtime.make({ services: Game.Runtime.services() })
 if (!made.ok) throw new Error()
 const runtime = made.value
@@ -104,7 +104,7 @@ the list to add it to, so every new kind of entity is a visible change to a
 spec.
 
 ```ts twoslash
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -122,8 +122,8 @@ Game.System(
   "Arena/SpawnWave",
   // May spawn Position, Health and Enemy...
   {
-    commands: Game.System.commands( // [!code highlight]
-      Game.System.spawns(Position, Health, Enemy) // [!code highlight]
+    commands: Command.allow( // [!code highlight]
+      Command.spawns(Position, Health, Enemy) // [!code highlight]
     ) // [!code highlight]
   },
 
@@ -181,7 +181,7 @@ selection: { position: Game.Query.write(Position) } // [!code ++]
 whole: a spawn that misses a required component names it.
 
 ```ts twoslash
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -197,8 +197,8 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy
 Game.System(
   "Arena/SpawnWave",
   {
-    commands: Game.System.commands(
-      Game.System.spawns(Position, Health, Enemy)
+    commands: Command.allow(
+      Command.spawns(Position, Health, Enemy)
     )
   },
 
@@ -217,7 +217,7 @@ A despawn takes a handle from a query that proves what the entity is. A raw
 id proves nothing, and the error says what to pass.
 
 ```ts twoslash
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -232,7 +232,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy
 // @errors: 2345
 Game.System(
   "Arena/Cull",
-  { commands: Game.System.commands(Game.System.despawns(Enemy)) },
+  { commands: Command.allow(Command.despawns(Enemy)) },
   ({ commands }) => {
     // Which entity is 12? Nothing proves it is an Enemy
     commands.despawn(12)
@@ -317,7 +317,7 @@ A step rate is a whole number of steps per second, and a game over always
 has a winner. Values that make no sense do not compile.
 
 ```ts twoslash
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -332,7 +332,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
 const step = Clock.hz(59.94)
 
 // A state is one of the listed states, with all of its data
-const Flow = Game.StateMachine("Arena/Flow", {
+const Flow = Machine.make(Game, "Arena/Flow", {
   Menu: {},
   Playing: {},
   GameOver: codec(S.Struct({ winner: S.String }))

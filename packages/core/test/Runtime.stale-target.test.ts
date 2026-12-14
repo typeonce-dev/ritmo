@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
-import type * as Command from "@typeonce/ritmo/Command"
+import { Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
+import * as Command from "@typeonce/ritmo/Command"
 
 const Boss = Descriptor.TransientComponent<{}>()("StaleTarget/Boss")
 const Mark = Descriptor.TransientComponent<{}>()("StaleTarget/Mark")
@@ -12,10 +12,10 @@ describe("a spawned id used after its run", () => {
   it("is skipped by despawn and remove, traced, and linted", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     let kept: Command.SpawnedId<typeof Root, "StaleTarget/Boss" | "StaleTarget/Mark"> | undefined
-    const Spawn = Game.System("StaleTarget/Spawn", { commands: Game.System.commands(Game.System.spawns(Boss, Mark)) }, ({ commands }) => {
+    const Spawn = Game.System("StaleTarget/Spawn", { commands: Command.allow(Command.spawns(Boss, Mark)) }, ({ commands }) => {
       kept = commands.spawn(Game.Command.spawn([Boss, {}], [Mark, {}]))
     })
-    const Later = Game.System("StaleTarget/Later", { commands: Game.System.commands(Game.System.despawns(Boss), Game.System.removes(Mark)) }, ({ commands }) => {
+    const Later = Game.System("StaleTarget/Later", { commands: Command.allow(Command.despawns(Boss), Command.removes(Mark)) }, ({ commands }) => {
       if (kept === undefined) return
       commands.remove(kept, Mark)
       commands.despawn(kept)
@@ -27,7 +27,7 @@ describe("a spawned id used after its run", () => {
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Later, Game.Schedule.applyDeferred()))
     // The boss stays: an id from an earlier run proves nothing about what it names now.
-    expect(runtime.inspect(Bosses)).toBe(1)
+    expect(Inspector.run(runtime, Bosses)).toBe(1)
     expect(effects.filter((effect) => (effect as { kind: string }).kind === "staleTarget")).toEqual([
       { kind: "staleTarget", entity: kept, command: "remove" },
       { kind: "staleTarget", entity: kept, command: "despawn" }
@@ -41,13 +41,13 @@ describe("a spawned id used after its run", () => {
   it("still lets the run that spawned an id despawn and remove through it", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const SpawnAndUndo = Game.System("StaleTarget/SpawnAndUndo", {
-      commands: Game.System.commands(Game.System.spawns(Boss, Mark), Game.System.despawns(Boss), Game.System.removes(Mark))
+      commands: Command.allow(Command.spawns(Boss, Mark), Command.despawns(Boss), Command.removes(Mark))
     }, ({ commands }) => {
       const first = commands.spawn(Game.Command.spawn([Boss, {}], [Mark, {}]))
       commands.remove(first, Mark)
       commands.despawn(commands.spawn(Game.Command.spawn([Boss, {}])))
     })
     runtime.tick(Game.Schedule(SpawnAndUndo, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(Bosses)).toBe(1)
+    expect(Inspector.run(runtime, Bosses)).toBe(1)
   })
 })
