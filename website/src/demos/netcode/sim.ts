@@ -3,7 +3,7 @@
 // The latency rises in steps over one loop; each peer keeps a log of which
 // ticks it ran on a guess and which a rollback ran again. The page draws this;
 // `node --import tsx sim.ts` (from website/) prints it.
-import { HostClock, Inspector, Random } from "@typeonce/ritmo"
+import { HostClock, Random } from "@typeonce/ritmo"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 import { Game, idle, makeRuntime, Player, playerInput, Position, setup, simulate, step } from "@typeonce/ritmo-integration-netcode/game.ts"
 import type { PlayerInput } from "@typeonce/ritmo-integration-netcode/game.ts"
@@ -55,7 +55,7 @@ export const makeMatch = () => {
     let held: PlayerInput = idle
     /** A bot: wanders the arena and fires in bursts. */
     const input = (): PlayerInput => {
-      const players = Inspector.run(owned, ReadPlayers)
+      const players = owned.inspect(ReadPlayers)
       const me = players.find((player) => player.seat === seat)
       // Each frame, a small chance to change what it holds: a guess that
       // repeats the last input is right most of the time, as with people
