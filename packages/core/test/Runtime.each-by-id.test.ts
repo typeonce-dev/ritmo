@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Position = Descriptor.ConstructedComponent({ x: Codecs.number, y: Codecs.number })("Order/Position")
@@ -65,7 +65,7 @@ describe("queries.x.eachById()", () => {
 
     // 1 batch (single archetype)
     const SpawnOneArch = Game.System("Order/SpawnOne", {
-      commands: Game.System.commands(Game.System.spawns(Health))
+      commands: Command.allow(Command.spawns(Health))
     }, ({ commands }) => {
       for (let i = 0; i < 4; i++) commands.spawn(Game.Command.spawn([Health, i]))
     })
@@ -75,7 +75,7 @@ describe("queries.x.eachById()", () => {
 
     // 2 disjoint batches (batch 1 has ids > batch 0, canonical key of [Health, TagA] vs [Health])
     const SpawnSecondDisjoint = Game.System("Order/SpawnSecond", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA))
+      commands: Command.allow(Command.spawns(Health, TagA))
     }, ({ commands }) => {
       for (let i = 4; i < 8; i++) commands.spawn(Game.Command.spawn([Health, i], [TagA, {}]))
     })
@@ -85,7 +85,7 @@ describe("queries.x.eachById()", () => {
 
     // 2 interleaved batches: spawn more plain [Health] so ranges overlap with [Health, TagA]
     const SpawnMorePlain = Game.System("Order/SpawnMorePlain", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA))
+      commands: Command.allow(Command.spawns(Health, TagA))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Health, 8]))
       commands.spawn(Game.Command.spawn([Health, 9], [TagA, {}]))
@@ -97,7 +97,7 @@ describe("queries.x.eachById()", () => {
 
     // 4 interleaved archetypes (k-way min-heap merge)
     const SpawnFourArch = Game.System("Order/SpawnFour", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA, TagB))
+      commands: Command.allow(Command.spawns(Health, TagA, TagB))
     }, ({ commands }) => {
       for (let i = 11; i < 31; i++) {
         let cmd = Game.Command.spawn([Health, i])
@@ -115,7 +115,7 @@ describe("queries.x.eachById()", () => {
     const runtime = make()
     // 2^5 = 32 distinct archetypes interleaved by id (exceeds initial mergeCap = 16).
     const Spawn32 = Game.System("Order/Spawn32", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA, TagB, TagC, TagD, TagE))
+      commands: Command.allow(Command.spawns(Health, TagA, TagB, TagC, TagD, TagE))
     }, ({ commands }) => {
       for (let i = 0; i < 128; i++) {
         let cmd = Game.Command.spawn([Health, i])
@@ -140,7 +140,7 @@ describe("queries.x.eachById()", () => {
     })
 
     runtime.tick(Game.Schedule(Spawn32, Game.Schedule.applyDeferred()))
-    const res32 = runtime.inspect(Check32)
+    const res32 = Inspector.run(runtime, Check32)
     expect(res32.batches).toBe(32)
     expect(res32.hps).toEqual(Array.from({ length: 128 }, (_, i) => i))
     for (let i = 1; i < res32.ids.length; i++) expect(res32.ids[i]!).toBeGreaterThan(res32.ids[i - 1]!)
@@ -148,12 +148,12 @@ describe("queries.x.eachById()", () => {
     // Multi-chunk single archetype (5000 entities -> 2 chunks of one archetype, already in ascending order).
     const runtimeBig = make()
     const SpawnBig = Game.System("Order/SpawnBig", {
-      commands: Game.System.commands(Game.System.spawns(Health))
+      commands: Command.allow(Command.spawns(Health))
     }, ({ commands }) => {
       for (let i = 0; i < 5000; i++) commands.spawn(Game.Command.spawn([Health, i]))
     })
     runtimeBig.tick(Game.Schedule(SpawnBig, Game.Schedule.applyDeferred()))
-    const resBig = runtimeBig.inspect(Check32)
+    const resBig = Inspector.run(runtimeBig, Check32)
     expect(resBig.batches).toBe(2)
     expect(resBig.hps).toHaveLength(5000)
     expect(resBig.hps[0]).toBe(0)
@@ -165,7 +165,7 @@ describe("queries.x.eachById()", () => {
   it("writes scalar, struct, constructed, optional-mixed, and EntityState columns with rollback and change tracking", () => {
     const runtime = make(true)
     const Seed = Game.System("Order/SeedWrites", {
-      commands: Game.System.commands(Game.System.spawns(Position, Health, Note, Shield, Mode, TagA))
+      commands: Command.allow(Command.spawns(Position, Health, Note, Shield, Mode, TagA))
     }, ({ commands }) => {
       for (let i = 0; i < 6; i++) {
         let cmd = Game.Command.spawn(
@@ -242,7 +242,7 @@ describe("queries.x.eachById()", () => {
       }
     }, ({ queries }) => queries.units.rows())
 
-    const afterRollback = runtime.inspect(ReadUnits)
+    const afterRollback = Inspector.run(runtime, ReadUnits)
     expect(afterRollback.map((r) => r.values.pos.x)).toEqual([0, 1, 2, 3, 4, 5])
     expect(afterRollback.map((r) => r.values.note)).toEqual(["e0", "e1", "e2", "e3", "e4", "e5"])
     expect(afterRollback.map((r) => r.values.mode._tag)).toEqual(["idle", "idle", "idle", "idle", "idle", "idle"])
@@ -252,7 +252,7 @@ describe("queries.x.eachById()", () => {
     const ok = runtime.tick(Game.Schedule(SetBudget, Spend))
     expect(ok.ok).toBe(true)
 
-    const afterCommit = runtime.inspect(ReadUnits)
+    const afterCommit = Inspector.run(runtime, ReadUnits)
     expect(afterCommit.map((r) => r.values.pos)).toEqual([
       { x: 100, y: 0 },
       { x: 101, y: 1 },
@@ -304,9 +304,9 @@ describe("queries.x.eachById()", () => {
   it("works on staged filtered and relation queries with writes, flushing, and rollback", () => {
     const runtime = make(true)
     const Seed = Game.System("Order/SeedRel", {
-      commands: Game.System.commands(
-        Game.System.spawns(Health, Position, TagA, TagB),
-        Game.System.relates(Follows)
+      commands: Command.allow(
+        Command.spawns(Health, Position, TagA, TagB),
+        Command.relates(Follows)
       )
     }, ({ commands }) => {
       const leader = commands.spawn(Game.Command.spawn([Health, 100], [Position, { x: 0, y: 0 }]))
@@ -409,14 +409,14 @@ describe("queries.x.eachById()", () => {
       queries: { all: Game.Query({ selection: { hp: Game.Query.read(Health), pos: Game.Query.read(Position) } }) }
     }, ({ queries }) => queries.all.rows().map((r) => [r.values.pos.x, r.values.hp]))
     // None of them became 777 because the system rolled back!
-    expect(runtime.inspect(ReadHps).some(([, hp]) => hp === 777)).toBe(false)
+    expect(Inspector.run(runtime, ReadHps).some(([, hp]) => hp === 777)).toBe(false)
 
     // Now succeed: `changed` still sees the same 3 entities after rollback (since failed run did not advance reader)!
     failFiltered = false
     const ok = runtime.tick(Game.Schedule(UpdateChanged))
     expect(ok.ok).toBe(true)
     expect(seenFilteredX).toEqual([2, 3, 5])
-    const after = new Map(runtime.inspect(ReadHps).map(([x, hp]) => [x!, hp!] as const))
+    const after = new Map(Inspector.run(runtime, ReadHps).map(([x, hp]) => [x!, hp!] as const))
     expect(after.get(2)).toBe(777)
     expect(after.get(3)).toBe(777)
     expect(after.get(5)).toBe(777)
@@ -433,7 +433,7 @@ describe("queries.x.eachById()", () => {
       }
     })
     const Seed = Game.System("Order/SeedChurn", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA))
+      commands: Command.allow(Command.spawns(Health, TagA))
     }, ({ commands }) => {
       for (let i = 0; i < 10; i++) {
         commands.spawn(i % 2 === 0 ? Game.Command.spawn([Health, i], [TagA, {}]) : Game.Command.spawn([Health, i]))
@@ -442,11 +442,11 @@ describe("queries.x.eachById()", () => {
     // Migrate, despawn, and spawn via commands issued inside `eachById` (proves `queried.accessed = true`).
     const Churn = Game.System("Order/Churn", {
       queries: { all: All },
-      commands: Game.System.commands(
-        Game.System.spawns(Health, TagB),
-        Game.System.despawns(Health),
-        Game.System.inserts(TagB),
-        Game.System.removes(TagA)
+      commands: Command.allow(
+        Command.spawns(Health, TagB),
+        Command.despawns(Health),
+        Command.inserts(TagB),
+        Command.removes(TagA)
       )
     }, ({ queries, commands }) => {
       queries.all.eachById((batch, i) => {
@@ -468,10 +468,10 @@ describe("queries.x.eachById()", () => {
     })
 
     runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(Read).map((r) => r.hp)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(Inspector.run(runtime, Read).map((r) => r.hp)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
 
     runtime.tick(Game.Schedule(Churn, Game.Schedule.applyDeferred()))
-    const after = runtime.inspect(Read)
+    const after = Inspector.run(runtime, Read)
     expect(after.map((r) => r.hp)).toEqual([0, 1, 3, 4, 5, 6, 8, 9, 10, 11])
     for (let i = 1; i < after.length; i++) expect(after[i]!.id).toBeGreaterThan(after[i - 1]!.id)
     expect(after.find((r) => r.hp === 1)?.b).toBe(true)
@@ -483,7 +483,7 @@ describe("queries.x.eachById()", () => {
     const runtime = make()
     const All = Game.Query({ selection: { hp: Game.Query.read(Health), a: Game.Query.optional(TagA), b: Game.Query.optional(TagB) } })
     const Seed = Game.System("Order/SeedStop", {
-      commands: Game.System.commands(Game.System.spawns(Health, TagA, TagB))
+      commands: Command.allow(Command.spawns(Health, TagA, TagB))
     }, ({ commands }) => {
       for (let i = 0; i < 9; i++) {
         let cmd = Game.Command.spawn([Health, i])
@@ -504,7 +504,7 @@ describe("queries.x.eachById()", () => {
       })
       return seen
     })
-    expect(runtime.inspect(StopAt3)).toEqual([0, 1, 2, 3])
+    expect(Inspector.run(runtime, StopAt3)).toEqual([0, 1, 2, 3])
 
     // Nested eachById: inner stop must not stop outer; outer stop stops outer
     const Nested = Game.Inspector("Order/Nested", { queries: { all: All } }, ({ queries }) => {
@@ -520,7 +520,7 @@ describe("queries.x.eachById()", () => {
       })
       return pairs
     })
-    expect(runtime.inspect(Nested)).toEqual(["0:0", "0:1", "1:0", "1:1", "2:0", "2:1"])
+    expect(Inspector.run(runtime, Nested)).toEqual(["0:0", "0:1", "1:0", "1:1", "2:0", "2:1"])
 
     // Exception inside callback resets mergeDepth cleanly so next call works
     const Boom = Game.Inspector("Order/Boom", { queries: { all: All } }, ({ queries }) => {
@@ -528,14 +528,14 @@ describe("queries.x.eachById()", () => {
         if (batch.hp[i] === 2) throw new Error("boom")
       })
     })
-    expect(() => runtime.inspect(Boom)).toThrow("boom")
-    expect(runtime.inspect(StopAt3)).toEqual([0, 1, 2, 3])
+    expect(() => Inspector.run(runtime, Boom)).toThrow("boom")
+    expect(Inspector.run(runtime, StopAt3)).toEqual([0, 1, 2, 3])
   })
 
   it("rejects stale batches kept past the run", () => {
     const runtime = make(true)
     const Seed = Game.System("Order/SeedStale", {
-      commands: Game.System.commands(Game.System.spawns(Health))
+      commands: Command.allow(Command.spawns(Health))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Health, 42]))
     })

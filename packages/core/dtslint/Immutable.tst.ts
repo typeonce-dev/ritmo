@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type * as DescriptorTypes from "@typeonce/ritmo/Descriptor"
 import type * as Query from "@typeonce/ritmo/Query"
@@ -42,7 +42,7 @@ describe("immutable components", () => {
   it("is replaced with an insert", () => {
     Game.System("ImmutableTypes/Upgrade", {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind) } }) },
-      commands: Game.System.commands(Game.System.inserts(Kind))
+      commands: Command.allow(Command.inserts(Kind))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.kinds.each()) {
         for (let i = 0; i < count; i++) {

@@ -67,7 +67,7 @@
  */
 import { HostClock, Result } from "@typeonce/ritmo"
 import type * as Debug from "@typeonce/ritmo/Debug"
-import type * as Inspector from "@typeonce/ritmo/Inspector"
+import * as Inspector from "@typeonce/ritmo/Inspector"
 import type * as Machine from "@typeonce/ritmo/Machine"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import type { AnyScheduleOrder, ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
@@ -94,7 +94,6 @@ export interface Target<
 > {
   readonly debug: Debug.Handle<S, Root>
   readonly tryTick: (schedule: ExecutableScheduleDefinition<S, any, any, any, any>) => Result.Result<void, unknown>
-  readonly inspect: (inspector: never) => unknown
   readonly services: Services
   readonly resourceValues: Resources
   readonly machineValues: Machines
@@ -596,7 +595,7 @@ export const make = <
     & ValidateInvariants<Invariants, Services, Resources, Machines>
     & ValidateLabels<Labels, Services, Resources, Machines>
 ): Session<S, Names, Schedules> => {
-  const inspect = runtime.inspect as (inspector: Inspector.Inspector.Any) => unknown
+  const inspect = (inspector: Inspector.Inspector.Any): unknown => Inspector.run(runtime as never, inspector as never)
   const debug = runtime.debug
   const capacity = options.history ?? 600
   const format = options.format ?? {}

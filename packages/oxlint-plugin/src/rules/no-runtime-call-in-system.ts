@@ -5,16 +5,18 @@ import { calledMethod, docsUrl, receiverName } from "../internal/ast.ts"
 import { createSystemTracker, isFunction, isRuntimeReceiver, unwrap } from "../internal/system.ts"
 
 const forbiddenMethods = new Set([
-  "tick", "tryTick", "send", "inspect", "events"
+  "tick", "tryTick"
 ])
 
 const forbiddenSnapshotFunctions = new Set(["save", "checksum", "restore"])
+const forbiddenEventsFunctions = new Set(["send", "reader"])
 const forbiddenCheckpointMethods = new Set(["take", "rewind"])
 const checkpointPattern = /checkpoints$/i
 
 /**
- * Calling runtime methods (`tick`, `send`, `snapshot`, `restore`, `checkpoint`,
- * `rewind`, `inspect`, `events`) while a schedule is running throws at runtime.
+ * Calling runtime operations (`tick`, `tryTick`, `Events.send`, `Events.reader`,
+ * `Inspector.run`, `Snapshot.save`/`checksum`/`restore`, `checkpoints.take`/`rewind`)
+ * while a schedule is running throws at runtime.
  */
 export default defineRule({
   meta: {
@@ -80,6 +82,14 @@ export default defineRule({
         const owner = receiverName(node.callee.object)
         if (owner === "Snapshot" && forbiddenSnapshotFunctions.has(method)) {
           candidateCalls.push({ node, method: `Snapshot.${method}` })
+          return
+        }
+        if (owner === "Events" && forbiddenEventsFunctions.has(method)) {
+          candidateCalls.push({ node, method: `Events.${method}` })
+          return
+        }
+        if (owner === "Inspector" && method === "run") {
+          candidateCalls.push({ node, method: "Inspector.run" })
           return
         }
         if (owner !== undefined && checkpointPattern.test(owner) && forbiddenCheckpointMethods.has(method)) {

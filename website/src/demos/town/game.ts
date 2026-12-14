@@ -27,6 +27,7 @@ import { initialMachines, initialResources } from "./runtime.ts"
 import { Game, leftKeys, makePlayers, padBindings, PlayerSeats, PlayersInput, rightKeys, step, touchButtons } from "./schema.ts"
 import { setupSchedule, updateSchedule } from "./schedules.ts"
 import { ReadScreen } from "./view.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 /** Loads one image as a texture sampled by nearest pixel, so pixel art stays sharp when scaled. */
 const loadTexture = async (src: string): Promise<Texture> => {
@@ -192,7 +193,7 @@ export const mount = async (host: HTMLElement): Promise<() => void> => {
     render: () => {
       const drawn = runtime.tick(renderSchedule)
       if (!drawn.ok) console.error(drawn.error)
-      const shown = runtime.inspect(ReadScreen)
+      const shown = Inspector.run(runtime, ReadScreen)
       dialog.show(shown.dialogue)
       hint.show(shown.dialogue === null ? hintFor(shown.seats) : null)
       if (showTouch) drawTouch(touchGraphics, touch.view())

@@ -21,7 +21,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 const Hp = Descriptor.ConstructedComponent(z.number())("Rand/Hp")
@@ -174,12 +174,12 @@ const play = (seed: number, stray: Stray | undefined) => {
   let spawned = 0
   const Structure = Game.System("Rand/Structure", {
     queries: { units: Units, shielded: Shielded },
-    commands: Game.System.commands(
-      Game.System.spawns(Hp, Note, Pos, Label, Shield, Poison),
-      Game.System.despawns(Hp),
-      Game.System.inserts(Shield),
-      Game.System.removes(Shield),
-      Game.System.relates(Owner)
+    commands: Command.allow(
+      Command.spawns(Hp, Note, Pos, Label, Shield, Poison),
+      Command.despawns(Hp),
+      Command.inserts(Shield),
+      Command.removes(Shield),
+      Command.relates(Owner)
     )
   }, ({ queries, commands }) => {
     const everything = random.chance(0.06)

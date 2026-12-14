@@ -1,6 +1,6 @@
 // What the town's world holds: the components, resources, the input
 // service, and the one game-wide mode. Headless: no page or renderer here.
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import type { Gamepad, InputCapture, Keyboard, Touch } from "@typeonce/ritmo-browser"
 import { Controls } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
@@ -197,7 +197,7 @@ export const Game = Schema.bind(
  * their pages, the page shown, and how many of its letters have typed out,
  * so there is never a talk without a conversation, or one left open after it.
  */
-export const Mode = Game.StateMachine("Town/Mode", {
+export const Mode = Machine.make(Game, "Town/Mode", {
   Exploring: {},
   Talking: codec(S.Struct({ speaker: S.String, pages: S.Array(S.String), page: S.Int, typed: S.Int }))
 })

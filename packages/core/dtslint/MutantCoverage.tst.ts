@@ -1,4 +1,4 @@
-import { Clock, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Descriptor, Inspector, Machine, Schema } from "@typeonce/ritmo"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
@@ -13,7 +13,7 @@ const Score = Descriptor.ConstructedResource(z.int())("MutCov/Score")
 const Hit = Descriptor.Event<{ readonly amount: number }>()("MutCov/Hit")
 const Svc = Descriptor.Service<{ readonly ok: boolean }>()("MutCov/Svc")
 const Game = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Score }, events: { Hit } }), Root)
-const Mode = Game.StateMachine("MutCov/Mode", { Menu: {}, Playing: {} })
+const Mode = Machine.make(Game, "MutCov/Mode", { Menu: {}, Playing: {} })
 
 const DupA = Descriptor.TransientComponent(0)("MutCov/Dup")
 const DupB = Descriptor.TransientComponent<string>()("MutCov/Dup")
@@ -51,14 +51,12 @@ describe("Core mutant-killing type coverage", () => {
   })
 
   it("Condition.check rejects excess access keys", () => {
-    Game.Condition.check(
-      "MutCov/Cond",
+    Condition.check(Game, "MutCov/Cond",
       {
         // @ts-expect-error 'events' does not exist in type
         events: { hit: Game.System.readEvent(Hit) }
       },
-      () => true
-    )
+      () => true)
   })
 
   it("Descriptor rejects wrong ~encode input, array state data, and bad resource meta", () => {
@@ -91,7 +89,7 @@ describe("Core mutant-killing type coverage", () => {
       {
         schema: Game.schema,
         // @ts-expect-error 'commands' does not exist in type
-        commands: Game.System.commands()
+        commands: Command.allow()
       },
       () => 1
     )
@@ -119,7 +117,7 @@ describe("Core mutant-killing type coverage", () => {
     const missingRt = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const ReadScoreInspector = Game.Inspector("MutCov/InspScore", { resources: { s: Game.System.readResource(Score) } }, ({ resources }) => resources.s.get())
     // @ts-expect-error the runtime is missing resource MutCov/Score
-    missingRt.inspect(ReadScoreInspector)
+    Inspector.run(missingRt, ReadScoreInspector)
   })
 
   it("Schedule rejects widened array schedules containing thisTick reads", () => {
@@ -144,6 +142,6 @@ describe("Core mutant-killing type coverage", () => {
     Schema.bind(dupFrag, Root)
 
     // @ts-expect-error a state machine needs at least one state
-    Game.StateMachine("MutCov/EmptySub", {}, { within: [Mode, "Playing"] })
+    Machine.make(Game, "MutCov/EmptySub", {}, { within: [Mode, "Playing"] })
   })
 })

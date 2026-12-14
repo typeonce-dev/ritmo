@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Descriptor, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 import { worldOf } from "./saved.ts"
 
@@ -8,8 +8,8 @@ const Time = Clock.resource("ClockRun/Time", step)
 const Slow = Clock.resource("ClockRun/Slow", Clock.hz(10))
 const Root = Schema.defineRoot("ClockRun")
 const Game = Schema.bind(Schema.fragment({ resources: { Time, Slow } }), Root)
-const Flow = Game.StateMachine("ClockRun/Flow", { Playing: {}, Paused: {} })
-const paused = Game.Condition.inState(Flow, "Paused")
+const Flow = Machine.make(Game, "ClockRun/Flow", { Playing: {}, Paused: {} })
+const paused = Condition.inState(Flow, "Paused")
 
 const AdvanceTime = Clock.system(Game, { name: "ClockRun/AdvanceTime", resource: Time, hold: [paused] })
 const AdvanceSlow = Clock.system(Game, { name: "ClockRun/AdvanceSlow", resource: Slow })
@@ -109,7 +109,7 @@ describe("Clock", () => {
       resources: { time: Game.System.readResource(Time), slow: Game.System.readResource(Slow) }
     }, ({ resources }) => [resources.time.get(), resources.slow.get()] as const)
     for (let index = 0; index < 20; index++) runtime.tick(Game.Schedule(AdvanceTime, AdvanceSlow))
-    const [time, slow] = runtime.inspect(read)
+    const [time, slow] = Inspector.run(runtime, read)
     expect([Clock.elapsed(time), Clock.elapsed(slow)]).toEqual([20 / 60, 2])
   })
 
@@ -163,8 +163,8 @@ describe("Clock.deadline", () => {
   const isReady = Clock.isDeadline(step)
   const Weapon = Descriptor.ConstructedComponent(z.object({ ready: z.unknown().refine(isReady).nullable() }))("ClockDeadline/Weapon")
   const Armed = Schema.bind(Schema.fragment({ components: { Weapon }, resources: { Time } }), Root)
-  const Flow = Armed.StateMachine("ClockDeadline/Flow", { Playing: {}, Paused: {} })
-  const Advance = Clock.system(Armed, { name: "ClockDeadline/Advance", resource: Time, hold: [Armed.Condition.inState(Flow, "Paused")] })
+  const Flow = Machine.make(Armed, "ClockDeadline/Flow", { Playing: {}, Paused: {} })
+  const Advance = Clock.system(Armed, { name: "ClockDeadline/Advance", resource: Time, hold: [Condition.inState(Flow, "Paused")] })
   const cooldown = Clock.durationOfSteps(step, 3)
   const fired: Array<number> = []
   const Fire = Armed.System("ClockDeadline/Fire", {
@@ -181,7 +181,7 @@ describe("Clock.deadline", () => {
       }
     }
   })
-  const Arm = Armed.System("ClockDeadline/Arm", { commands: Armed.System.commands(Armed.System.spawns(Weapon)) }, ({ commands }) => {
+  const Arm = Armed.System("ClockDeadline/Arm", { commands: Command.allow(Command.spawns(Weapon)) }, ({ commands }) => {
     commands.spawn(Armed.Command.spawn([Weapon, { ready: null }]))
   })
   const Pause = Armed.System("ClockDeadline/Pause", { nextMachines: { flow: Armed.System.nextState(Flow) } }, ({ nextMachines }) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Rows/Position")
 const Health = Descriptor.TransientComponent(0)("Rows/Health")
@@ -16,7 +16,7 @@ const make = (debug = false) => {
 
 // 300 entities spans several storage pages; every third has a shield, every other is an enemy.
 const seed = Game.Schedule(
-  Game.System("Rows/Seed", { commands: Game.System.commands(Game.System.spawns(Position, Health, Shield, Enemy)) }, ({ commands }) => {
+  Game.System("Rows/Seed", { commands: Command.allow(Command.spawns(Position, Health, Shield, Enemy)) }, ({ commands }) => {
     for (let i = 0; i < 300; i++) {
       const base = Game.Command.spawn([Position, { x: i, y: i * 10 }], [Health, i])
       const shielded = i % 3 === 0 ? Game.Command.extend(base, [Shield, { charges: i }]) : base
@@ -36,7 +36,7 @@ describe("queries.x.rows()", () => {
   it("reads every entity of the query into plain values, in ascending entity id order", () => {
     const runtime = make()
     runtime.tick(seed)
-    const rows = runtime.inspect(UnitRows)
+    const rows = Inspector.run(runtime, UnitRows)
 
     expect(rows).toHaveLength(150)
     expect(rows.slice(0, 4)).toEqual([
@@ -53,13 +53,13 @@ describe("queries.x.rows()", () => {
       }
       return out.sort((a, b) => a - b)
     })
-    expect(rows.map((row) => row.id)).toEqual(runtime.inspect(ids))
+    expect(rows.map((row) => row.id)).toEqual(Inspector.run(runtime, ids))
   })
 
   it("keeps its values after the run, while the world moves on", () => {
     const runtime = make()
     runtime.tick(seed)
-    const before = runtime.inspect(UnitRows)
+    const before = Inspector.run(runtime, UnitRows)
     const Heal = Game.System("Rows/Heal", { queries: { units: Game.Query({ selection: { health: Game.Query.write(Health) } }) } }, ({ queries }) => {
       for (const batch of queries.units.each()) {
         const { health } = batch
@@ -69,7 +69,7 @@ describe("queries.x.rows()", () => {
     runtime.tick(Game.Schedule(Heal))
 
     expect(before[1]!.values.health).toBe(2)
-    expect(runtime.inspect(UnitRows)[1]!.values.health).toBe(1002)
+    expect(Inspector.run(runtime, UnitRows)[1]!.values.health).toBe(1002)
   })
 
   it("follows the query's filters", () => {
@@ -100,12 +100,12 @@ describe("queries.x.rows()", () => {
   it("a row's id resolves the entity in a later run", () => {
     const runtime = make(true)
     runtime.tick(seed)
-    const kept = runtime.inspect(UnitRows)[5]!
+    const kept = Inspector.run(runtime, UnitRows)[5]!
     const Resolve = Game.Inspector("Rows/Resolve", { queries: { units: Units } }, ({ queries }) => {
       const found = queries.units.get(kept.id)
       return found.ok ? queries.units.read(found.value, "health") : undefined
     })
 
-    expect(runtime.inspect(Resolve)).toBe(kept.values.health)
+    expect(Inspector.run(runtime, Resolve)).toBe(kept.values.health)
   })
 })

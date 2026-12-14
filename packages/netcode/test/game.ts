@@ -4,7 +4,7 @@
  * in a resource sums every move, so a wrong input on any tick changes the
  * checksum from then on.
  */
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -54,7 +54,7 @@ const Move = Game.System("NetTest/Move", {
   resources: { inputs: Game.System.readResource(Inputs), total: Game.System.writeResource(Total), drift: Game.System.readResource(Drift) },
   queries: { players: Game.Query({ selection: { player: Game.Query.write(Player) } }) },
   events: { fired: Game.System.writeEvent(Fired) },
-  commands: Game.System.commands(Game.System.spawns(Marker))
+  commands: Command.allow(Command.spawns(Marker))
 }, ({ resources, queries, events, commands }) => {
   const inputs = resources.inputs.get()
   for (const { count, player } of queries.players.each()) {
@@ -73,7 +73,7 @@ const Move = Game.System("NetTest/Move", {
 
 const Fade = Game.System("NetTest/Fade", {
   queries: { markers: Game.Query({ selection: { marker: Game.Query.write(Marker) } }) },
-  commands: Game.System.commands(Game.System.despawns(Marker))
+  commands: Command.allow(Command.despawns(Marker))
 }, ({ queries, commands }) => {
   for (const { count, entities, marker } of queries.markers.each()) {
     for (let i = 0; i < count; i++) {
@@ -87,7 +87,7 @@ const Fade = Game.System("NetTest/Fade", {
 export const simulate = Game.Schedule(Capture, Ticking, Fade, Move, Game.Schedule.applyDeferred())
 
 const join = (count: number) => Game.System(`NetTest/Join${count}`, {
-  commands: Game.System.commands(Game.System.spawns(Player))
+  commands: Command.allow(Command.spawns(Player))
 }, ({ commands }) => {
   for (let seat = 0; seat < count; seat++) commands.spawn(Game.Command.spawn([Player, { seat, x: seat * 100 }]))
 })

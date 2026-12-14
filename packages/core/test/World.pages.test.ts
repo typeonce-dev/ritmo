@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
-import { CHUNK_CAP, makeWorld } from "@typeonce/ritmo/internal/world"
+import {
+  CHUNK_CAP,
+  allocateEntity,
+  chunkOf,
+  destroyBatch,
+  destroyEntity,
+  entityIdOf,
+  getRow,
+  makeWorld,
+  ordinalOf,
+  spawnEntity,
+  valueAt
+} from "@typeonce/ritmo/internal/world"
 import { attachWorldCheckpoints } from "@typeonce/ritmo/internal/worldCheckpoints"
 import { forEachLiveChunkRow } from "@typeonce/ritmo/internal/worldSnapshot"
 
@@ -28,8 +40,8 @@ const assertChunkInvariants = (world: ReturnType<typeof makeWorld>): void => {
         const id = chunk.ids[r]!
         if (r === 0 && prevMax >= 0) expect(id).toBeGreaterThan(prevMax)
         if (r > 0) expect(id).toBeGreaterThan(chunk.ids[r - 1]!)
-        expect(world.chunkOf(id)).toBe(chunk)
-        expect(world.rowOf(id)).toBe(r)
+        expect(chunkOf(world, id)).toBe(chunk)
+        expect(getRow(world, id)).toBe(r)
       }
       prevMax = chunk.ids[chunk.len - 1]!
       archCount += chunk.len
@@ -44,30 +56,30 @@ describe("chunked ordered archetype storage", () => {
     // 1,000 entities alive throughout, replaced every tick: 6,000 ids allocated.
     let alive: Array<number> = []
     for (let tick = 0; tick < 6; tick++) {
-      for (const id of alive) world.destroyEntity(id)
+      for (const id of alive) destroyEntity(world, id)
       expect(liveChunkCount(world)).toBe(0)
       alive = []
       for (let index = 0; index < 1000; index++) {
-        const id = world.allocateEntity()
-        world.spawnEntity(id, [[Health, 1], [Speed, 2], [Name, "crowd"], [Armor, { value: 3 }]])
+        const id = allocateEntity(world)
+        spawnEntity(world, id, [[Health, 1], [Speed, 2], [Name, "crowd"], [Armor, { value: 3 }]])
         alive.push(id)
       }
       assertChunkInvariants(world)
     }
     // 1,000 entities fit in a single chunk of CHUNK_CAP (1024).
     expect(liveChunkCount(world)).toBeLessThanOrEqual(2)
-    expect(world.recordCount()).toBe(1000)
+    expect(world.liveEntityCount).toBe(1000)
   })
 
   it("splits full chunks on mid-range insertions and preserves strict ascending id order and compaction", () => {
     const world = makeWorld(Game.schema, 64)
-    const health = world.ordinalOf(Health)
-    const name = world.ordinalOf(Name)
+    const health = ordinalOf(world, Health)
+    const name = ordinalOf(world, Name)
 
     // Fill one chunk completely with even ids: 2, 4, ..., 2 * CHUNK_CAP.
     for (let i = 1; i <= CHUNK_CAP; i++) {
       const id = i * 2
-      world.spawnEntity(world.entityIdOf(id), [[Health, id], [Name, `e${id}`]])
+      spawnEntity(world, entityIdOf(id), [[Health, id], [Name, `e${id}`]])
     }
     expect(liveChunkCount(world)).toBe(1)
     assertChunkInvariants(world)
@@ -75,135 +87,135 @@ describe("chunked ordered archetype storage", () => {
     // Insert odd ids right into the middle, forcing a chunk split.
     for (let i = 1; i <= 200; i++) {
       const id = i * 2 + 1
-      world.spawnEntity(world.entityIdOf(id), [[Health, id * 10], [Name, `o${id}`]])
+      spawnEntity(world, entityIdOf(id), [[Health, id * 10], [Name, `o${id}`]])
     }
     expect(liveChunkCount(world)).toBeGreaterThanOrEqual(2)
-    expect(world.recordCount()).toBe(CHUNK_CAP + 200)
+    expect(world.liveEntityCount).toBe(CHUNK_CAP + 200)
     assertChunkInvariants(world)
 
     // Verify every single value survived shifts and splits intact.
     for (let i = 1; i <= CHUNK_CAP; i++) {
       const id = i * 2
-      expect(world.valueAt(id, health)).toBe(id)
-      expect(world.valueAt(id, name)).toBe(`e${id}`)
+      expect(valueAt(world, id, health)).toBe(id)
+      expect(valueAt(world, id, name)).toBe(`e${id}`)
     }
     for (let i = 1; i <= 200; i++) {
       const id = i * 2 + 1
-      expect(world.valueAt(id, health)).toBe(id * 10)
-      expect(world.valueAt(id, name)).toBe(`o${id}`)
+      expect(valueAt(world, id, health)).toBe(id * 10)
+      expect(valueAt(world, id, name)).toBe(`o${id}`)
     }
 
     // Remove the lower half and check compaction and empty-chunk removal.
-    for (let i = 1; i <= CHUNK_CAP; i++) world.destroyEntity(i * 2)
+    for (let i = 1; i <= CHUNK_CAP; i++) destroyEntity(world, i * 2)
     assertChunkInvariants(world)
-    expect(world.recordCount()).toBe(200)
+    expect(world.liveEntityCount).toBe(200)
     for (let i = 1; i <= 200; i++) {
       const id = i * 2 + 1
-      expect(world.valueAt(id, health)).toBe(id * 10)
-      expect(world.valueAt(id, name)).toBe(`o${id}`)
+      expect(valueAt(world, id, health)).toBe(id * 10)
+      expect(valueAt(world, id, name)).toBe(`o${id}`)
     }
   })
 
   it("widens chunk id storage cleanly for sparse 53-bit entity ids", () => {
     const world = makeWorld(Game.schema, 64)
-    const health = world.ordinalOf(Health)
+    const health = ordinalOf(world, Health)
     const low = 7
     const mid = 2 ** 31 + 5
     const high = 2 ** 48 + 99
 
-    world.spawnEntity(world.entityIdOf(low), [[Health, 10]])
-    expect(world.chunkOf(low)!.wideIds).toBe(false)
+    spawnEntity(world, entityIdOf(low), [[Health, 10]])
+    expect(chunkOf(world, low)!.wideIds).toBe(false)
 
     // Inserting an id >= 2^31 widens the chunk's id buffer to Float64Array.
-    world.spawnEntity(world.entityIdOf(high), [[Health, 30]])
-    world.spawnEntity(world.entityIdOf(mid), [[Health, 20]])
-    expect(world.chunkOf(low)!.wideIds).toBe(true)
+    spawnEntity(world, entityIdOf(high), [[Health, 30]])
+    spawnEntity(world, entityIdOf(mid), [[Health, 20]])
+    expect(chunkOf(world, low)!.wideIds).toBe(true)
     assertChunkInvariants(world)
 
     const visited: Array<readonly [number, number]> = []
-    forEachLiveChunkRow(world._snapshotHost, (_ch, _row, id) => {
-      visited.push([id, world.valueAt(id, health) as number])
+    forEachLiveChunkRow(world, (_ch, _row, id) => {
+      visited.push([id, valueAt(world, id, health) as number])
     })
     expect(visited).toEqual([[low, 10], [mid, 20], [high, 30]])
 
-    world.destroyEntity(mid)
-    world.destroyEntity(high)
-    world.destroyEntity(low)
+    destroyEntity(world, mid)
+    destroyEntity(world, high)
+    destroyEntity(world, low)
     expect(liveChunkCount(world)).toBe(0)
-    expect(world.recordCount()).toBe(0)
+    expect(world.liveEntityCount).toBe(0)
   })
 
   it("restores retired chunks on rewind, over chunks created since for new ids", () => {
     const world = makeWorld(Game.schema, 64)
-    const cp = attachWorldCheckpoints(world._checkpointHost)
-    const health = world.ordinalOf(Health)
+    const cp = attachWorldCheckpoints(world)
+    const health = ordinalOf(world, Health)
     const first = [1, 2, 3].map((value) => {
-      const id = world.allocateEntity()
-      world.spawnEntity(id, [[Health, value]])
+      const id = allocateEntity(world)
+      spawnEntity(world, id, [[Health, value]])
       return id
     })
-    const originalChunk = world.chunkOf(first[0]!)
+    const originalChunk = chunkOf(world, first[0]!)
     const mark = cp.takeMark()
-    for (const id of first) world.destroyEntity(id)
+    for (const id of first) destroyEntity(world, id)
     expect(liveChunkCount(world)).toBe(0)
 
     // New ids in the same archetype allocate a fresh chunk.
     const later = [7, 8].map((value) => {
-      const id = world.allocateEntity()
-      world.spawnEntity(id, [[Health, value]])
+      const id = allocateEntity(world)
+      spawnEntity(world, id, [[Health, value]])
       return id
     })
-    expect(world.chunkOf(later[0]!)).not.toBe(originalChunk)
+    expect(chunkOf(world, later[0]!)).not.toBe(originalChunk)
 
     cp.rewindToMark(mark)
-    expect(world.chunkOf(first[0]!)).toBe(originalChunk)
-    expect(first.map((id) => world.valueAt(id, health))).toEqual([1, 2, 3])
-    expect(later.map((id) => world.hasRecord(id))).toEqual([false, false])
+    expect(chunkOf(world, first[0]!)).toBe(originalChunk)
+    expect(first.map((id) => valueAt(world, id, health))).toEqual([1, 2, 3])
+    expect(later.map((id) => chunkOf(world, id) !== undefined)).toEqual([false, false])
     assertChunkInvariants(world)
 
     // The rewound chunk takes removals and releases like any other.
-    for (const id of first) world.destroyEntity(id)
+    for (const id of first) destroyEntity(world, id)
     expect(liveChunkCount(world)).toBe(0)
   })
 
   it("releases chunks created after a mark on rewind", () => {
     const world = makeWorld(Game.schema, 64)
-    const cp = attachWorldCheckpoints(world._checkpointHost)
+    const cp = attachWorldCheckpoints(world)
     const mark = cp.takeMark()
-    world.spawnEntity(world.allocateEntity(), [[Health, 1], [Name, "late"]])
+    spawnEntity(world, allocateEntity(world), [[Health, 1], [Name, "late"]])
     expect(liveChunkCount(world)).toBe(1)
     cp.rewindToMark(mark)
     expect(liveChunkCount(world)).toBe(0)
-    expect(world.recordCount()).toBe(0)
+    expect(world.liveEntityCount).toBe(0)
   })
 
   it("serves accurate lookups and lazy repair after batch compaction dirties chunk row directories", () => {
     const world = makeWorld(Game.schema, 64)
-    const cp = attachWorldCheckpoints(world._checkpointHost)
-    const health = world.ordinalOf(Health)
-    const speed = world.ordinalOf(Speed)
+    const cp = attachWorldCheckpoints(world)
+    const health = ordinalOf(world, Health)
+    const speed = ordinalOf(world, Speed)
     const ids: Array<number> = []
     for (let i = 0; i < 64; i++) {
-      const id = world.allocateEntity()
-      world.spawnEntity(id, [[Health, i * 10], [Speed, i]])
+      const id = allocateEntity(world)
+      spawnEntity(world, id, [[Health, i * 10], [Speed, i]])
       ids.push(id)
     }
-    const ch = world.chunkOf(ids[0]!)!
+    const ch = chunkOf(world, ids[0]!)!
     expect(ch.rowDirDirty).toBe(false)
 
     // Batch-destroy every 4th entity so surviving rows shift left and mark rowDirDirty.
     const dead = ids.filter((_, idx) => idx % 4 === 0)
     const alive = ids.filter((_, idx) => idx % 4 !== 0)
-    world.destroyBatch(dead, 0, dead.length)
+    destroyBatch(world, dead, 0, dead.length)
     expect(ch.rowDirDirty).toBe(true)
 
     // First 4 entities (12 lookups < 16 threshold) stay in binary-search mode and return exact values & rows.
     for (let i = 0; i < 4; i++) {
       const id = alive[i]!
       const orig = ids.indexOf(id)
-      expect(world.rowOf(id)).toBe(i)
-      expect(world.valueAt(id, health)).toBe(orig * 10)
-      expect(world.valueAt(id, speed)).toBe(orig)
+      expect(getRow(world, id)).toBe(i)
+      expect(valueAt(world, id, health)).toBe(orig * 10)
+      expect(valueAt(world, id, speed)).toBe(orig)
     }
     expect(ch.rowDirDirty).toBe(true)
 
@@ -211,14 +223,14 @@ describe("chunked ordered archetype storage", () => {
     const dead2 = [alive[1]!, alive[7]!, alive[20]!]
     const alive2 = alive.filter((id) => !dead2.includes(id))
     const mark = cp.takeMark()
-    world.destroyBatch(dead2, 0, dead2.length)
+    destroyBatch(world, dead2, 0, dead2.length)
     expect(ch.rowDirDirty).toBe(true)
-    expect(world.recordCount()).toBe(alive2.length)
+    expect(world.liveEntityCount).toBe(alive2.length)
 
     // Exceeding 16 random lookups triggers one-time lazy directory repair and clears rowDirDirty.
     for (let i = 0; i < alive2.length; i++) {
       const id = alive2[i]!
-      expect(world.rowOf(id)).toBe(i)
+      expect(getRow(world, id)).toBe(i)
     }
     expect(ch.rowDirDirty).toBe(false)
     assertChunkInvariants(world)
@@ -226,7 +238,7 @@ describe("chunked ordered archetype storage", () => {
     // Rewinding across a dirty-compacted chunk restores clean directory state.
     cp.rewindToMark(mark)
     expect(ch.rowDirDirty).toBe(false)
-    expect(world.recordCount()).toBe(alive.length)
+    expect(world.liveEntityCount).toBe(alive.length)
     assertChunkInvariants(world)
   })
 })

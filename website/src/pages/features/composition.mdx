@@ -23,7 +23,7 @@ the components a system may insert or remove; any other insert does not
 compile.
 
 ```ts twoslash title="ignite.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 
 const Villager = Descriptor.Tag("Village/Villager")
 const Burning = Descriptor.Tag("Village/Burning")
@@ -43,7 +43,7 @@ const Ignite = Game.System(
     events: { sparks: Game.System.readEvent(Spark) },
 
     // The only component this system may add
-    commands: Game.System.commands(Game.System.inserts(Burning)) // [!code highlight]
+    commands: Command.allow(Command.inserts(Burning)) // [!code highlight]
   },
 
   ({ queries, events, commands }) => {
@@ -60,7 +60,7 @@ const Ignite = Game.System(
 )
 ```
 
-Removing works the same way: `Game.System.removes(Burning)` in the spec,
+Removing works the same way: `Command.removes(Burning)` in the spec,
 `commands.remove(entity, Burning)` in the body. That is all `Douse`
 does.
 
@@ -80,13 +80,13 @@ tick 92  x 87.3  Villager, Position, Velocity, Burning
 ```
 
 ```ts twoslash title="update.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Village/Position")
 const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Village/Velocity")
 const Burning = Descriptor.Tag("Village/Burning")
 const Root = Schema.defineRoot("Village")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity, Burning } }), Root)
-const Ignite = Game.System("Village/Ignite", { commands: Game.System.commands(Game.System.inserts(Burning)) }, () => {})
+const Ignite = Game.System("Village/Ignite", { commands: Command.allow(Command.inserts(Burning)) }, () => {})
 const Panic = Game.System("Village/Panic", {}, () => {})
 // ---cut---
 const Wander = Game.System(
@@ -123,7 +123,7 @@ const update = Game.Schedule(Ignite, Wander, Panic, Game.Schedule.applyDeferred(
 <Claim title="Each system hears each change once">
 
 `Game.Query.added(Burning)` matches the entities that gained the component
-since this system last ran; `Game.System.readRemoved` lists the ones that
+since this system last ran; `System.readRemoved` lists the ones that
 lost it. The demo counts every removal it hears: the first villager is
 doused on tick 433, and counted once.
 
@@ -138,7 +138,7 @@ tick 435  x 497.5  Villager, Position, Velocity, Wet  heard 10
 right behind the first.
 
 ```ts twoslash title="hiss.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, System } from "@typeonce/ritmo"
 const Burning = Descriptor.Tag("Village/Burning")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ components: { Burning } }), Root)
@@ -153,7 +153,7 @@ const Hiss = Game.System(
         filters: [Game.Query.added(Burning)] // [!code highlight]
       })
     },
-    removed: { doused: Game.System.readRemoved(Burning) } // [!code highlight]
+    removed: { doused: System.readRemoved(Burning) } // [!code highlight]
   },
   ({ queries, removed }) => {
     for (const { count, entities } of queries.lit.each()) {
@@ -177,7 +177,7 @@ reverse side (the knight's `Children`) in step, keeps children in order,
 and despawns them with their parent.
 
 ```ts twoslash title="arm.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Arena/Position")
 const Hand = Descriptor.TransientComponent<{}>()("Arena/Hand")
 // ---cut---
@@ -199,9 +199,9 @@ const Game = Schema.bind(
 const Arm = Game.System(
   "Arena/Arm",
   {
-    commands: Game.System.commands(
-      Game.System.spawns(Position, Hand),
-      Game.System.relates(ChildOf)
+    commands: Command.allow(
+      Command.spawns(Position, Hand),
+      Command.relates(ChildOf)
     )
   },
   ({ commands }) => {
@@ -279,7 +279,7 @@ every reader sees once. The archer stands down at that moment, without
 checking its target every tick.
 
 ```ts twoslash title="stand-down.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 const Idle = Descriptor.Tag("Arena/Idle")
 // ---cut---
 const { relation: Targeting } = Descriptor.Relation(
@@ -299,7 +299,7 @@ const StandDown = Game.System(
     droppedRelations: {
       lost: Game.System.readDroppedRelations(Targeting) // [!code highlight]
     },
-    commands: Game.System.commands(Game.System.inserts(Idle))
+    commands: Command.allow(Command.inserts(Idle))
   },
   ({ droppedRelations, commands }) => {
     for (const { source } of droppedRelations.lost.all()) {

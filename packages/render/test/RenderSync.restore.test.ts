@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -66,7 +66,7 @@ const setup = () => {
   const spawn = (bodies: ReadonlyArray<Spawned>): ReadonlyArray<Id> => {
     const ids: Array<Id> = []
     const Spawn = Game.System("RestoreRender/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Body, Position), Game.System.relates(Attached))
+      commands: Command.allow(Command.spawns(Body, Position), Command.relates(Attached))
     }, ({ commands }) => {
       for (const body of bodies) {
         const draft = Game.Command.spawn([Body, { label: body.label }], [Position, { x: body.label.length }])

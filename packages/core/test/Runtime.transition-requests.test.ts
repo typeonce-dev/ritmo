@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { Debug, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, HostClock, Machine, Result, Schema } from "@typeonce/ritmo"
 
 const Root = Schema.defineRoot("TransitionRequests")
 const Game = Schema.bind(Schema.fragment({ resources: {} }), Root)
 // Declared first, so a marker applies Early before Flow, and Flow before the others.
-const Early = Game.StateMachine("TransitionRequests/Early", { A: {}, B: {}, C: {} })
-const Flow = Game.StateMachine("TransitionRequests/Flow", { Menu: {}, Playing: {} })
-const Music = Game.StateMachine("TransitionRequests/Music", { Loud: {}, Quiet: {}, Off: {} })
-const Gate = Game.StateMachine("TransitionRequests/Gate", { Closed: {}, Open: {}, Locked: {} }, {
+const Early = Machine.make(Game, "TransitionRequests/Early", { A: {}, B: {}, C: {} })
+const Flow = Machine.make(Game, "TransitionRequests/Flow", { Menu: {}, Playing: {} })
+const Music = Machine.make(Game, "TransitionRequests/Music", { Loud: {}, Quiet: {}, Off: {} })
+const Gate = Machine.make(Game, "TransitionRequests/Gate", { Closed: {}, Open: {}, Locked: {} }, {
   transitions: { Closed: ["Open", "Locked"], Open: ["Closed"], Locked: ["Closed"] }
 })
-const Stage = Game.StateMachine("TransitionRequests/Stage", { Intro: {}, Fight: {} }, { within: [Flow, "Playing"] })
+const Stage = Machine.make(Game, "TransitionRequests/Stage", { Intro: {}, Fight: {} }, { within: [Flow, "Playing"] })
 
 const makeRuntime = (options: { readonly debug?: boolean } = {}) => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -46,7 +46,7 @@ const Read = Game.System("TransitionRequests/Read", {
     music: Game.System.machine(Music),
     gate: Game.System.machine(Gate)
   },
-  transitionEvents: { music: Game.System.readTransitionEvent(Music) }
+  transitionEvents: { music: Machine.readTransitionEvent(Music) }
 }, ({ machines, transitionEvents }) => {
   const moves = transitionEvents.music.all().map((move) => `${move.from}->${move.to}`).join(",")
   log.push(`early=${machines.early.get()._tag} music=${machines.music.get()._tag} [${moves}] gate=${machines.gate.get()._tag}`)
@@ -69,7 +69,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
       nextMachines.music.cancelPending()
       nextMachines.music.set({ _tag: "Off" })
     })
-    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Silence]))), Read)))
+    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Silence]))), Read)))
     // Off commits at the marker that was to apply Quiet; Quiet never commits.
     expect(log).toEqual(["early=B music=Off [Loud->Off] gate=Open", "early=B music=Off [] gate=Open"])
   })
@@ -80,7 +80,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
       nextMachines.music.set({ _tag: "Off" })
       nextMachines.music.set({ _tag: "Loud" })
     })
-    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Silence]))), Read)))
+    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Silence]))), Read)))
     expect(log).toEqual(["early=B music=Off [Loud->Off] gate=Open", "early=B music=Loud [Off->Loud] gate=Open"])
   })
 
@@ -88,7 +88,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
     const Lower = Game.System("TransitionRequests/Lower", { nextMachines: { music: Game.System.nextState(Music) } }, ({ nextMachines }) => {
       nextMachines.music.set({ _tag: "Off" })
     })
-    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Lower]))), Read)))
+    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Lower]))), Read)))
     expect(log).toEqual(["early=B music=Quiet [Loud->Quiet] gate=Open", "early=B music=Off [Quiet->Off] gate=Open"])
   })
 
@@ -98,7 +98,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
       const locked = nextMachines.gate.transition({ from: "Closed", to: "Locked" })
       if (!locked.ok) log.push(locked.error._tag)
     })
-    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Lock]))), Read)))
+    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Lock]))), Read)))
     expect(log).toEqual(["early=B music=Quiet [Loud->Quiet] gate=Locked", "early=B music=Quiet [] gate=Locked"])
   })
 
@@ -107,7 +107,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
       nextMachines.early.cancelPending()
       nextMachines.early.set({ _tag: "C" })
     })
-    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Again]))), Read)))
+    run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Again]))), Read)))
     expect(log).toEqual(["early=B music=Quiet [Loud->Quiet] gate=Open", "early=C music=Quiet [] gate=Open"])
   })
 
@@ -117,7 +117,7 @@ describe("A request queued after cancelPending() in a transition schedule", () =
       nextMachines.music.set({ _tag: "Off" })
       return Result.failure("NoSpeakers" as const)
     })
-    const first = run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Undone]))), Read)))
+    const first = run((runtime) => runtime.tick(Game.Schedule(Queue, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Undone]))), Read)))
     expect(first.ok).toBe(false)
     // The marker stopped at the failing onEnter: Quiet, restored, applies at the next one.
     expect(log).toEqual(["early=B music=Quiet [Loud->Quiet] gate=Open"])
@@ -139,11 +139,11 @@ describe("A failing onEnter schedule", () => {
 
   it("lets the other enter schedules of the state and of its sub-states run, and the tick returns the first failure", () => {
     ran.length = 0
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(Flow, "Playing", [fail("LoadLevel"), note("AfterLoad")]),
-      Game.Schedule.onEnter(Flow, "Playing", [note("SpawnPlayer")]),
-      Game.Schedule.onEnter(Flow, "Playing", [fail("StartMusic")]),
-      Game.Schedule.onEnter(Stage, "Intro", [note("ShowIntro")])
+    const transitions = Machine.transitions(
+      Machine.onEnter(Game, Flow, "Playing", [fail("LoadLevel"), note("AfterLoad")]),
+      Machine.onEnter(Game, Flow, "Playing", [note("SpawnPlayer")]),
+      Machine.onEnter(Game, Flow, "Playing", [fail("StartMusic")]),
+      Machine.onEnter(Game, Stage, "Intro", [note("ShowIntro")])
     )
     const runtime = makeRuntime({ debug: true })
     const events: Array<Debug.TraceEvent> = []
@@ -163,10 +163,10 @@ describe("A failing onEnter schedule", () => {
 
   it("lets a sub-state's later enter schedules run when one of them fails", () => {
     ran.length = 0
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(Flow, "Playing", [note("SpawnPlayer")]),
-      Game.Schedule.onEnter(Stage, "Intro", [fail("ShowIntro")]),
-      Game.Schedule.onEnter(Stage, "Intro", [note("PlayCue")])
+    const transitions = Machine.transitions(
+      Machine.onEnter(Game, Flow, "Playing", [note("SpawnPlayer")]),
+      Machine.onEnter(Game, Stage, "Intro", [fail("ShowIntro")]),
+      Machine.onEnter(Game, Stage, "Intro", [note("PlayCue")])
     )
     const result = makeRuntime().tick(Game.Schedule(Start, Game.Schedule.applyStateTransitions(transitions)))
     expect(ran).toEqual(["SpawnPlayer", "ShowIntro", "PlayCue"])

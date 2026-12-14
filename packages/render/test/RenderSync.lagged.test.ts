@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -24,7 +24,7 @@ describe("RenderSync after its removal stream dropped entries", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Nodes, registry)) }).value
     // More entities than a stream keeps, plus one that stays.
     const count = Runtime.streamCapacity + 10
-    const Spawn = Game.System("Lagged/Spawn", { commands: Game.System.commands(Game.System.spawns(Sprite, Position)) }, ({ commands }) => {
+    const Spawn = Game.System("Lagged/Spawn", { commands: Command.allow(Command.spawns(Sprite, Position)) }, ({ commands }) => {
       for (let index = 0; index <= count; index++) commands.spawn(Game.Command.spawn([Sprite, {}], [Position, { x: index }]))
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), render))
@@ -33,7 +33,7 @@ describe("RenderSync after its removal stream dropped entries", () => {
     // The render system does not run while every entity but the last despawns.
     const Clear = Game.System("Lagged/Clear", {
       queries: { sprites: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Sprite] }) },
-      commands: Game.System.commands(Game.System.despawns(Sprite))
+      commands: Command.allow(Command.despawns(Sprite))
     }, ({ queries, commands }) => {
       for (const { count: n, entities, position } of queries.sprites.each()) {
         for (let i = 0; i < n; i++) if (position[i]!.x < count) commands.despawn(entities[i]!)

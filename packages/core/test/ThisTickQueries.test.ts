@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Machine, Schema } from "@typeonce/ritmo"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 
 const hostClock = HostClock.test()
@@ -8,11 +8,11 @@ const Position = Descriptor.TransientComponent(0)("TickQuery/Position")
 const Enemy = Descriptor.TransientComponent<{}>()("TickQuery/Enemy")
 const Root = Schema.defineRoot("TickQuery")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Enemy } }), Root)
-const Flow = Game.StateMachine("TickQuery/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "TickQuery/Flow", { Menu: {}, Playing: {} })
 
 const Enemies = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] })
 const SpawnWave = Game.System("TickQuery/SpawnWave", {
-  commands: Game.System.commands(Game.System.spawns(Position, Enemy))
+  commands: Command.allow(Command.spawns(Position, Enemy))
 }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, 1], [Enemy, {}]))
 })
@@ -61,10 +61,10 @@ describe("thisTick on queries at runtime", () => {
 
   it("counts a transition bundle at its marker: its flush, then its schedules", () => {
     const runtime = make()
-    const spawnOnEnter = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [SpawnWave]))
+    const spawnOnEnter = Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [SpawnWave]))
     const result = runtime.tryTick(erased(Game.Schedule(Game.Schedule.applyStateTransitions(spawnOnEnter), Aim)))
     expect(result.ok ? [] : result.error.kind === "TickOrderViolation" ? result.error.issues.map((issue) => issue.message) : []).toEqual([unflushed])
-    const aimOnEnter = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [Aim]))
+    const aimOnEnter = Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [Aim]))
     expect(runtime.tryTick(erased(Game.Schedule(SpawnWave, Game.Schedule.applyStateTransitions(aimOnEnter)))).ok).toBe(true)
   })
 

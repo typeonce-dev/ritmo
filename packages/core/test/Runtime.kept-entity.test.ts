@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -17,7 +17,7 @@ const make = (debug: boolean) => {
 }
 
 const spawn = Game.Schedule(
-  Game.System("Kept/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Enemy)) }, ({ commands }) => {
+  Game.System("Kept/Spawn", { commands: Command.allow(Command.spawns(Position, Enemy)) }, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Position, { x: 1 }], [Enemy, {}]))
     commands.spawn(Game.Command.spawn([Position, { x: 2 }], [Enemy, {}]))
   }),
@@ -72,7 +72,7 @@ const homingKept = (outcomes: Array<string>) => Game.System("Kept/HomingKept", {
 const kill = Game.Schedule(
   Game.System("Kept/Kill", {
     queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
-    commands: Game.System.commands(Game.System.inserts(Dead))
+    commands: Command.allow(Command.inserts(Dead))
   }, ({ queries, commands }) => {
     const first = queries.all.each()[0]
     if (first !== undefined) commands.insert(first.entities[0]!, [Dead, {}])
@@ -131,7 +131,7 @@ describe("a kept id, batch, or match past its run", () => {
     })
     const Calm = Game.System("Kept/Calm", {
       queries: { enemies: Enemies },
-      commands: Game.System.commands(Game.System.removes(Enemy))
+      commands: Command.allow(Command.removes(Enemy))
     }, ({ queries, commands }) => {
       const first = queries.enemies.each()[0]
       if (first !== undefined) commands.remove(first.entities[0]!, Enemy)
@@ -153,7 +153,7 @@ describe("a kept id, batch, or match past its run", () => {
     runtime.tick(Game.Schedule(
       Game.System("Kept/Despawn", {
         queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
-        commands: Game.System.commands(Game.System.despawns(Position))
+        commands: Command.allow(Command.despawns(Position))
       }, ({ queries, commands }) => {
         const first = queries.all.each()[0]
         if (first !== undefined) commands.despawn(first.entities[0]!)
@@ -180,7 +180,7 @@ describe("a kept id, batch, or match past its run", () => {
       return xs
     })
 
-    expect(runtime.inspect(Cross)).toEqual(["QueryMismatch", 2])
+    expect(Inspector.run(runtime, Cross)).toEqual(["QueryMismatch", 2])
   })
 })
 
@@ -194,7 +194,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
     return made.value
   }
   const spawnWith = (health: number) => Saved.Schedule(
-    Saved.System(`Kept/SpawnHealth${health}`, { commands: Saved.System.commands(Saved.System.spawns(Health)) }, ({ commands }) => {
+    Saved.System(`Kept/SpawnHealth${health}`, { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
       commands.spawn(Saved.Command.spawn([Health, health]))
     }),
     Saved.Schedule.applyDeferred()
@@ -249,7 +249,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
       "The data of Kept/Health was used after the run that handed it out",
       "The data of Kept/Health was used after the run that handed it out, or with a match of another query"
     ])
-    expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
+    expect(Inspector.run(runtime, AllHealth)).toEqual([[1, 77]])
   })
 
   it("throws staleRun once a rewind takes it back and a spawn gets its id again", () => {
@@ -269,6 +269,6 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
       "The data of Kept/Health was used after the run that handed it out",
       "The data of Kept/Health was used after the run that handed it out, or with a match of another query"
     ])
-    expect(runtime.inspect(AllHealth)).toEqual([[1, 77]])
+    expect(Inspector.run(runtime, AllHealth)).toEqual([[1, 77]])
   })
 })

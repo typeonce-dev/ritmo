@@ -63,7 +63,8 @@
 import type { Clock, HostClock } from "@typeonce/ritmo"
 import type * as Debug from "@typeonce/ritmo/Debug"
 import type { Descriptor } from "@typeonce/ritmo/Descriptor"
-import type * as Inspector from "@typeonce/ritmo/Inspector"
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
 import type * as Requirement from "@typeonce/ritmo/Requirement"
 import * as Result from "@typeonce/ritmo/Result"
 import type { ExecutableScheduleDefinition, IsPlain, Source } from "@typeonce/ritmo/Schedule"
@@ -159,7 +160,6 @@ export const memorySink = (): Sink & { readonly files: ReadonlyArray<ReplayFile>
 export interface Recordable<S extends Schema.Any, Root> {
   readonly debug: Debug.Handle<S, Root>
   readonly services: Readonly<Record<string, unknown>>
-  readonly inspect: (inspector: never) => unknown
 }
 
 /** What `recorder` records, how much it keeps, and where and when it saves. */
@@ -387,7 +387,7 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
     return file
   }
 
-  const check = runtime.inspect as (inspector: Invariant.CheckInspector) => string | undefined
+  const check = (inspector: Invariant.CheckInspector): string | undefined => Inspector.run(runtime as never, inspector as never)
   const stopObserving = runtime.debug.observeHost((event) => {
     if (event.type === "send") {
       sent.push({ event: event.event, value: event.value })
@@ -537,9 +537,7 @@ export interface Target<
   Machines extends Record<string, unknown> = Record<string, unknown>
 > {
   readonly hostClock: HostClock.HostClock
-  readonly runtime: Session.Target<S, Root, Services, Resources, Machines> & {
-    readonly send: (descriptor: never, value: never) => void
-  }
+  readonly runtime: Session.Target<S, Root, Services, Resources, Machines>
   readonly schedules: Schedules
 }
 
@@ -669,7 +667,9 @@ export const session = <
     invariants,
     ...(labels === undefined ? {} : { labels })
   })
-  const send = target.runtime.send as (descriptor: { readonly kind: "event"; readonly name: string; readonly key: symbol }, value: unknown) => void
+  const send = (descriptor: { readonly kind: "event"; readonly name: string; readonly key: symbol }, value: unknown): void => {
+    Events.send(target.runtime as never, descriptor as never, value as never)
+  }
   const events = new Map(target.runtime.debug.describe().events.map(({ name }) => [name, { kind: "event" as const, name, key: Symbol.for(`ritmo/event/${name}`) }]))
   const startChecksum = Snapshot.checksum(target.runtime as never)
   const hashes = new Map<number, string>([[ran, worldHash(startChecksum)]])

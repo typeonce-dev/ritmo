@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
-import * as Command from "@typeonce/ritmo/internal/modules/Command"
+import { Command, Descriptor, Entity, Inspector, Schema } from "@typeonce/ritmo"
 import type { EntityId } from "@typeonce/ritmo/internal/modules/Entity"
 import * as Query from "@typeonce/ritmo/internal/modules/Query"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
@@ -87,7 +86,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnMultiple",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ commands }) =>
         {
@@ -164,7 +163,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnOneForSingleOptional",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ commands }) =>
         {
@@ -220,7 +219,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnMultipleForSingleOptional",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ commands }) =>
         {
@@ -267,7 +266,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnOneForLookup",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ commands }) =>
         {
@@ -323,7 +322,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnFiltered",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position, Hidden))
+        commands: Command.allow(Command.spawns(Position, Hidden))
       },
       ({ commands }) =>
         {
@@ -376,7 +375,7 @@ describe("Runtime query and lookup", () => {
       "RuntimeQuery/SpawnLookupOptional",
       {
         schema,
-        commands: Command.commands(Command.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ commands }) =>
         {
@@ -438,7 +437,7 @@ describe("Runtime query and lookup", () => {
 
     const spawn = Game.System(
       "RuntimeQuery/SpawnHandle",
-      { commands: Game.System.commands(Game.System.spawns(Position)) },
+      { commands: Command.allow(Command.spawns(Position)) },
       ({ commands }) =>
         {
           const target = commands.spawn(Game.Command.spawn([Position, { x: 5, y: 9 }] as const))
@@ -490,7 +489,7 @@ describe("Runtime query and lookup", () => {
             }
           })
         },
-        commands: Game.System.commands(Game.System.despawns(Position))
+        commands: Command.allow(Command.despawns(Position))
       },
       ({ queries, commands }) =>
         {
@@ -543,7 +542,7 @@ describe("Runtime query and lookup", () => {
         events: {
           followTarget: Game.System.writeEvent(FollowTarget)
         },
-        commands: Game.System.commands(Game.System.spawns(Position))
+        commands: Command.allow(Command.spawns(Position))
       },
       ({ resources, events, commands }) =>
         {
@@ -606,7 +605,7 @@ describe("Runtime query and lookup", () => {
             }
           })
         },
-        commands: Game.System.commands(Game.System.despawns(Position))
+        commands: Command.allow(Command.despawns(Position))
       },
       ({ queries, commands }) =>
         {
@@ -671,7 +670,7 @@ describe("optional slots", () => {
     const Note = Descriptor.TransientComponent<string | undefined>()("Optional/Note")
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Note, Name } }), Root)
-    const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Note, Name)) }, ({ commands }) => {
+    const spawn = Local.System("Optional/Spawn", { commands: Command.allow(Command.spawns(Note, Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "blank"], [Note, undefined]))
       commands.spawn(Local.Command.spawn([Name, "none"]))
     })
@@ -687,7 +686,7 @@ describe("optional slots", () => {
     })
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
-    expect(runtime.inspect(Read)).toEqual([["blank", true, undefined], ["none", false, undefined]])
+    expect(Inspector.run(runtime, Read)).toEqual([["blank", true, undefined], ["none", false, undefined]])
   })
 
   it("follow the entity gaining and losing the component while it keeps matching", () => {
@@ -695,12 +694,12 @@ describe("optional slots", () => {
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
     const Named = Local.Query({ selection: { name: Local.Query.read(Name), hp: Local.Query.optional(Hp) } })
-    const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Name)) }, ({ commands }) => {
+    const spawn = Local.System("Optional/Spawn", { commands: Command.allow(Command.spawns(Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "hero"]))
     })
     const toggle = Local.System("Optional/Toggle", {
       queries: { named: Named },
-      commands: Local.System.commands(Local.System.inserts(Hp), Local.System.removes(Hp))
+      commands: Command.allow(Command.inserts(Hp), Command.removes(Hp))
     }, ({ queries, commands }) => {
       for (const batch of queries.named.each()) {
         const { entities, hp } = batch
@@ -721,18 +720,18 @@ describe("optional slots", () => {
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
     const step = Local.Schedule(toggle, Local.Schedule.applyDeferred())
-    expect(runtime.inspect(Read)).toEqual([undefined])
+    expect(Inspector.run(runtime, Read)).toEqual([undefined])
     runtime.tick(step)
-    expect(runtime.inspect(Read)).toEqual([5])
+    expect(Inspector.run(runtime, Read)).toEqual([5])
     runtime.tick(step)
-    expect(runtime.inspect(Read)).toEqual([undefined])
+    expect(Inspector.run(runtime, Read)).toEqual([undefined])
   })
 
   it("fail when read after the run that handed them out, held or not", () => {
     const Hp = Descriptor.TransientComponent(0)("Optional/Hp")
     const Name = Descriptor.TransientComponent<string>()("Optional/Name")
     const Local = Schema.bind(Schema.fragment({ components: { Hp, Name } }), Root)
-    const spawn = Local.System("Optional/Spawn", { commands: Local.System.commands(Local.System.spawns(Hp, Name)) }, ({ commands }) => {
+    const spawn = Local.System("Optional/Spawn", { commands: Command.allow(Command.spawns(Hp, Name)) }, ({ commands }) => {
       commands.spawn(Local.Command.spawn([Name, "none"]))
     })
     const Keep = Local.Inspector("Optional/Keep", {
@@ -740,7 +739,7 @@ describe("optional slots", () => {
     }, ({ queries }) => queries.named.each().map((batch) => () => batch.hp?.[0]))
     const runtime = Local.Runtime.make({ services: Local.Runtime.services() }).value
     runtime.tick(Local.Schedule(spawn, Local.Schedule.applyDeferred()))
-    const reads = runtime.inspect(Keep)
+    const reads = Inspector.run(runtime, Keep)
     expect(() => reads[0]!()).toThrow("The data of Optional/Hp was used after the run")
   })
 })

@@ -4,68 +4,16 @@
  * never bundles `exportEntities`, `exportRelations`, `exportScopes`,
  * `replaceAll`, or `spawnEntityFlat`.
  */
-import type * as Relation from "./modules/Relation.ts"
-import type { Archetype, Chunk, ComponentDescriptor, TickLog, WorldHooks } from "./world.ts"
-import { CHUNK_CAP, REPR_F64, appendLog, forgetLog } from "./world.ts"
-
-/** Host access `worldSnapshot` needs from `world.ts`. */
-export interface WorldSnapshotHost {
-  readonly archetypes: ReadonlyArray<Archetype>
-  readonly descriptors: ReadonlyArray<ComponentDescriptor>
-  readonly relationDefinitions: ReadonlyArray<Relation.Relation.Any>
-  readonly relationTargets: Map<symbol, Map<number, number>>
-  readonly relatedSources: Map<symbol, Map<number, Array<number>>>
-  readonly scopeMembers: Map<symbol, Set<number>>
-  readonly scopeByEntity: Map<number, symbol>
-  readonly removedLogs: Array<TickLog | undefined>
-  readonly despawnedLog: TickLog
-  readonly locChunkPages: Array<Int32Array | undefined>
-  readonly locRowPages: Array<Int32Array | undefined>
-  readonly locPageCounts: Array<number>
-  readonly freeLocChunkPages: Array<Int32Array>
-  readonly freeLocRowPages: Array<Int32Array>
-  readonly sparseLoc: Map<number, { chunkId: number; row: number }>
-  readonly chunksById: Array<Chunk | undefined>
-  readonly freeChunkIds: Array<number>
-  readonly retiredChunkIds: Map<number, number>
-  readonly memberCounts: Array<number>
-  readonly componentVersions: Array<number>
-  readonly changedLogFrom: Array<number | undefined>
-  readonly changedLogs: Array<TickLog | undefined>
-  readonly scratchOrds: Array<number>
-  readonly scratchVals: Array<unknown>
-  readonly getLiveEntityCount: () => number
-  readonly setLiveEntityCount: (v: number) => void
-  readonly setDirtyRowChunkCount: (v: number) => void
-  readonly getTick: () => number
-  readonly bumpTimeline: () => void
-  readonly bumpEntitiesVersion: () => void
-  readonly bumpStructEpoch: () => void
-  readonly getActiveRelations: () => number
-  readonly setActiveRelations: (v: number) => void
-  readonly setReplacedAt: (v: number) => void
-  readonly getHooks: () => WorldHooks | undefined
-  readonly getDroppedEdge: () => ((sourceId: number, relation: Relation.Relation.Any, targetId: number) => void) | undefined
-  readonly setDroppedEdgeRaw: (fn: ((sourceId: number, relation: Relation.Relation.Any, targetId: number) => void) | undefined) => void
-  readonly setRecording: (v: boolean) => void
-  readonly readChunkValue: (chunk: Chunk, row: number, ordinal: number) => unknown
-  readonly destroyEntity: (id: number) => void
-  readonly pushF64: (buf: Float64Array) => void
-  readonly bumpRelation: (key: symbol) => void
-  readonly getOrCreateArchetype: (ords: ReadonlyArray<number>) => Archetype
-  readonly insertRowSlot: (arch: Archetype, id: number) => { readonly chunk: Chunk; readonly row: number }
-  readonly writeInitComponent: (chunk: Chunk, row: number, ord: number, value: unknown) => void
-  readonly setAddedTick: (chunk: Chunk, localComp: number, row: number, t: number) => void
-  readonly logForChanged: (ord: number) => TickLog
-}
+import type { Chunk, ComponentDescriptor, WorldState } from "./world.ts"
+import { CHUNK_CAP, REPR_F64, destroyEntity, pushF64, readChunkValue, spawnSorted } from "./world.ts"
 
 /** Collects all live chunks sorted by their minimum id and visits every entity in ascending id order. */
 export const forEachLiveChunkRow = (
-  host: WorldSnapshotHost,
+  w: WorldState,
   visit: (chunk: Chunk, row: number, id: number) => void
 ): void => {
-  if (host.getLiveEntityCount() === 0) return
-  const archetypes = host.archetypes
+  if (w.liveEntityCount === 0) return
+  const archetypes = w.archetypes
   const liveChunks: Array<Chunk> = []
   for (let a = 0; a < archetypes.length; a++) {
     const chs = archetypes[a]!.chunks
@@ -119,18 +67,18 @@ export const forEachLiveChunkRow = (
 }
 
 export const exportEntities = (
-  host: WorldSnapshotHost,
+  w: WorldState,
   skip: (descriptor: ComponentDescriptor) => boolean
 ): Array<{ readonly id: number; readonly components: Record<string, unknown> }> => {
   const out: Array<{ readonly id: number; readonly components: Record<string, unknown> }> = []
-  const descriptors = host.descriptors
-  forEachLiveChunkRow(host, (chunk, row, id) => {
+  const descriptors = w.descriptors
+  forEachLiveChunkRow(w, (chunk, row, id) => {
     const components: Record<string, unknown> = {}
     const ords = chunk.arch.ordinals
     for (let k = 0; k < ords.length; k++) {
       const ord = ords[k]!
       const desc = descriptors[ord]!
-      if (!skip(desc)) components[desc.name] = host.readChunkValue(chunk, row, ord)
+      if (!skip(desc)) components[desc.name] = readChunkValue(w, chunk, row, ord)
     }
     out.push({ id, components })
   })
@@ -138,11 +86,13 @@ export const exportEntities = (
 }
 
 export const exportRelations = (
-  host: WorldSnapshotHost
+  w: WorldState
 ): Record<string, Array<readonly [number, ReadonlyArray<number>]>> => {
   const exported: Record<string, Array<readonly [number, ReadonlyArray<number>]>> = {}
-  for (const relation of host.relationDefinitions) {
-    const map = host.relatedSources.get(relation.key)
+  const rels = w.relations
+  if (rels === undefined) return exported
+  for (const relation of rels.definitions) {
+    const map = rels.sources.get(relation.key)
     exported[relation.name] = map === undefined || map.size === 0
       ? []
       : [...map.entries()]
@@ -152,32 +102,27 @@ export const exportRelations = (
   return exported
 }
 
-export const exportScopes = (host: WorldSnapshotHost): Array<readonly [symbol, ReadonlyArray<number>]> =>
-  host.scopeMembers.size === 0
-    ? []
-    : [...host.scopeMembers]
-        .sort(([left], [right]) => (left.description ?? "") < (right.description ?? "") ? -1 : (left.description ?? "") > (right.description ?? "") ? 1 : 0)
-        .map(([key, members]) => [key, [...members].sort((left, right) => left - right)] as const)
+export const exportScopes = (w: WorldState): Array<readonly [symbol, ReadonlyArray<number>]> =>
+  w.scopes === undefined ? [] : w.scopes.exportScopes()
 
-export const replaceAll = (host: WorldSnapshotHost): void => {
-  host.bumpTimeline()
-  if (host.getHooks() !== undefined) {
-    const listener = host.getDroppedEdge()
-    host.setDroppedEdgeRaw(undefined)
-    for (let i = 0; i < host.removedLogs.length; i++) if (host.removedLogs[i] !== undefined) forgetLog(host.removedLogs[i]!)
-    forgetLog(host.despawnedLog)
-    host.setRecording(false)
+export const replaceAll = (w: WorldState): void => {
+  w.timeline += 1
+  if (w.hooks !== undefined) {
+    const rels = w.relations
+    const listener = rels?.droppedEdge
+    if (rels !== undefined) rels.droppedEdge = undefined
+    w.lifecycle?.forgetAll()
+    w.recording = false
     const ids: Array<number> = []
-    forEachLiveChunkRow(host, (_ch, _r, id) => ids.push(id))
-    for (let i = 0; i < ids.length; i++) host.destroyEntity(ids[i]!)
-    host.setRecording(true)
-    host.setDroppedEdgeRaw(listener)
-    host.setReplacedAt(host.getTick())
+    forEachLiveChunkRow(w, (_ch, _r, id) => ids.push(id))
+    for (let i = 0; i < ids.length; i++) destroyEntity(w, ids[i]!)
+    w.recording = true
+    if (rels !== undefined) rels.droppedEdge = listener
+    w.replacedAt = w.tick
     return
   }
-  for (let i = 0; i < host.removedLogs.length; i++) if (host.removedLogs[i] !== undefined) forgetLog(host.removedLogs[i]!)
-  forgetLog(host.despawnedLog)
-  const { locChunkPages, locRowPages, locPageCounts, freeLocChunkPages, freeLocRowPages, chunksById, archetypes, descriptors, memberCounts, componentVersions } = host
+  w.lifecycle?.forgetAll()
+  const { locChunkPages, locRowPages, locPageCounts, freeLocChunkPages, freeLocRowPages, chunksById, archetypes, descriptors, memberCounts, componentVersions } = w
   for (let p = 0; p < locChunkPages.length; p++) {
     const cPage = locChunkPages[p]
     const rPage = locRowPages[p]
@@ -195,8 +140,8 @@ export const replaceAll = (host: WorldSnapshotHost): void => {
   locChunkPages.length = 0
   locRowPages.length = 0
   locPageCounts.length = 0
-  host.sparseLoc.clear()
-  host.setLiveEntityCount(0)
+  w.sparseLoc.clear()
+  w.liveEntityCount = 0
   for (let a = 0; a < archetypes.length; a++) {
     const arch = archetypes[a]!
     for (let c = 0; c < arch.chunks.length; c++) {
@@ -205,11 +150,11 @@ export const replaceAll = (host: WorldSnapshotHost): void => {
       ch.rowDirDirty = false
       ch.rowDirLookups = 0
       chunksById[ch.id] = undefined
-      if (ch.ids instanceof Float64Array && ch.ids.length === CHUNK_CAP) host.pushF64(ch.ids)
+      if (ch.ids instanceof Float64Array && ch.ids.length === CHUNK_CAP) pushF64(w, ch.ids)
       for (let k = 0; k < ch.cols.length; k++) {
         if (arch.colRepr[k] === REPR_F64) {
           const col = ch.cols[k] as Float64Array
-          if (col.length === CHUNK_CAP) host.pushF64(col)
+          if (col.length === CHUNK_CAP) pushF64(w, col)
         }
       }
     }
@@ -217,39 +162,37 @@ export const replaceAll = (host: WorldSnapshotHost): void => {
     arch.entityCount = 0
     arch.chunkEpoch += 1
   }
-  host.setDirtyRowChunkCount(0)
+  w.dirtyRowChunkCount = 0
   chunksById.length = 0
-  host.freeChunkIds.length = 0
-  host.retiredChunkIds.clear()
+  w.freeChunkIds.length = 0
+  w.retiredChunkIds.clear()
   for (let ord = 0; ord < descriptors.length; ord++) {
     memberCounts[ord] = 0
     componentVersions[ord] = componentVersions[ord]! + 1
   }
-  host.bumpEntitiesVersion()
-  host.bumpStructEpoch()
-  if (host.getActiveRelations() > 0) {
-    for (const key of host.relationTargets.keys()) host.bumpRelation(key)
-    host.relationTargets.clear()
-    host.relatedSources.clear()
-    host.setActiveRelations(0)
+  w.entitiesVersion += 1
+  w.structEpoch += 1
+  const rels = w.relations
+  if (rels !== undefined && rels.active > 0) {
+    for (const key of rels.targets.keys()) rels.bump(key)
+    rels.targets.clear()
+    rels.sources.clear()
+    rels.active = 0
   }
-  if (host.scopeByEntity.size > 0) {
-    host.scopeByEntity.clear()
-    host.scopeMembers.clear()
-  }
-  host.setReplacedAt(host.getTick())
+  w.scopes?.clear()
+  w.replacedAt = w.tick
 }
 
 /** Zero-allocation entity spawn from flat `(ords, vals)` slices (used by `restore`). */
 export const spawnEntityFlat = (
-  host: WorldSnapshotHost,
+  w: WorldState,
   id: number,
   flatOrds: ReadonlyArray<number>,
   flatVals: ReadonlyArray<unknown>,
   start: number,
   end: number
 ): void => {
-  const { scratchOrds, scratchVals, changedLogFrom, memberCounts, componentVersions, descriptors } = host
+  const { scratchOrds, scratchVals } = w
   const count = end - start
   scratchOrds.length = count
   scratchVals.length = count
@@ -274,26 +217,5 @@ export const spawnEntityFlat = (
       scratchVals[j + 1] = val
     }
   }
-  const tick = host.getTick()
-  const arch = host.getOrCreateArchetype(scratchOrds)
-  const { chunk, row } = host.insertRowSlot(arch, id)
-  for (let i = 0; i < count; i++) {
-    const ord = scratchOrds[i]!
-    host.writeInitComponent(chunk, row, ord, scratchVals[i])
-    host.setAddedTick(chunk, i, row, tick)
-    if (changedLogFrom[ord] !== undefined) {
-      appendLog(host.logForChanged(ord), id, tick)
-    }
-    memberCounts[ord] = memberCounts[ord]! + 1
-    componentVersions[ord] = componentVersions[ord]! + 1
-  }
-  host.bumpEntitiesVersion()
-  const hooks = host.getHooks()
-  if (hooks !== undefined) {
-    const written: Record<string, unknown> = {}
-    for (let i = 0; i < count; i++) {
-      written[descriptors[scratchOrds[i]!]!.name] = scratchVals[i]
-    }
-    hooks.spawned(id, written)
-  }
+  spawnSorted(w, id)
 }

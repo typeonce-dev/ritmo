@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Result from "@typeonce/ritmo/Result"
 import { Lint, Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
@@ -10,7 +10,7 @@ const Root = Schema.defineRoot("UnreadTools")
 const Game = Schema.bind(Schema.fragment({ components: { Door, Score } }), Root)
 const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Game.Query.write(Score) } })
 
-const Spawn = Game.System("UnreadTools/Spawn", { commands: Game.System.commands(Game.System.spawns(Door, Score)) }, ({ commands }) => {
+const Spawn = Game.System("UnreadTools/Spawn", { commands: Command.allow(Command.spawns(Door, Score)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Door, { _tag: "open" }], [Score, 0]))
   commands.spawn(Game.Command.spawn([Door, { _tag: "closed" }], [Score, 0]))
 })

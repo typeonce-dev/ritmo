@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { Codec, StandardSchema } from "@typeonce/ritmo/Descriptor"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 import { Session } from "@typeonce/ritmo-devtools"
@@ -83,7 +83,7 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
     if (!made.ok) throw new Error(`${entry.name}: the runtime was not made: ${JSON.stringify(made.error)}`)
     return made.value
   }
-  const Spawn = Game.System("Save/Spawn", { commands: Game.System.commands(Game.System.spawns(Value, Marker)) }, ({ commands }) => {
+  const Spawn = Game.System("Save/Spawn", { commands: Command.allow(Command.spawns(Value, Marker)) }, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Value, entry.stored as never]))
     commands.spawn(Game.Command.spawn([Marker, {}]))
   })
@@ -93,7 +93,7 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
       bare: Game.Query({ selection: { marker: Game.Query.read(Marker) }, without: [Value] })
     },
     resources: { kept: Game.System.writeResource(Kept) },
-    commands: Game.System.commands(Game.System.spawns(Value), Game.System.inserts(Value))
+    commands: Command.allow(Command.spawns(Value), Command.inserts(Value))
   }, ({ queries, resources, commands }) => {
     for (const batch of queries.values.each()) {
       for (let i = 0; i < batch.count; i++) {
@@ -187,12 +187,12 @@ describe("save-breaking-value", () => {
     it("a struct declared as fields", () => {
       const Body = Descriptor.ConstructedComponent({ x: z.number(), y: z.number().min(0) })("Save/Body")
       const Game = Schema.bind(Schema.fragment({ components: { Body } }), Root)
-      const Spawn = Game.System("Save/SpawnBody", { commands: Game.System.commands(Game.System.spawns(Body)) }, ({ commands }) => {
+      const Spawn = Game.System("Save/SpawnBody", { commands: Command.allow(Command.spawns(Body)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Body, { x: 1, y: 1 }]))
       })
       const Bodies = Game.Query({ selection: { body: Game.Query.write(Body) } })
       for (const [how, next] of [["column", { x: 2, y: 3 }], ["column", { x: 2, y: -3 }], ["write", { x: 2, y: 3 }], ["write", { x: Number.NaN, y: 3 }], ["spawn", { x: 0, y: -1 }], ["spawn", { x: 0, y: 1 }]] as const) {
-        const Write = Game.System("Save/WriteBody", { queries: { bodies: Bodies }, commands: Game.System.commands(Game.System.spawns(Body)) }, ({ queries, commands }) => {
+        const Write = Game.System("Save/WriteBody", { queries: { bodies: Bodies }, commands: Command.allow(Command.spawns(Body)) }, ({ queries, commands }) => {
           for (const batch of queries.bodies.each()) {
             for (let i = 0; i < batch.count; i++) {
               if (how === "column") {
@@ -231,7 +231,7 @@ describe("save-breaking-value", () => {
     const Game = Schema.bind(Schema.fragment({ components: { Health, Armor, Scratch }, resources: { Total } }), Root)
     const Living = Game.Query({ selection: { health: Game.Query.write(Health), armor: Game.Query.write(Armor), scratch: Game.Query.write(Scratch) } })
 
-    const Spawn = Game.System("Save/SpawnLiving", { commands: Game.System.commands(Game.System.spawns(Health, Armor, Scratch)) }, ({ commands }) => {
+    const Spawn = Game.System("Save/SpawnLiving", { commands: Command.allow(Command.spawns(Health, Armor, Scratch)) }, ({ commands }) => {
       for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Health, 2], [Armor, 1], [Scratch, 0]))
     })
     const Damage = Game.System("Save/Damage", { queries: { living: Living } }, ({ queries }) => {
@@ -241,7 +241,7 @@ describe("save-breaking-value", () => {
     })
     const Death = Game.System("Save/Death", {
       queries: { living: Game.Query({ selection: { health: Game.Query.read(Health) } }) },
-      commands: Game.System.commands(Game.System.despawns(Health))
+      commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
       for (const { count, health, entities } of queries.living.each()) {
         for (let i = 0; i < count; i++) if (health[i]! < 0) commands.despawn(entities[i]!)
@@ -254,7 +254,7 @@ describe("save-breaking-value", () => {
     })
     const Strip = Game.System("Save/Strip", {
       queries: { living: Game.Query({ selection: { health: Game.Query.read(Health) } }) },
-      commands: Game.System.commands(Game.System.removes(Health))
+      commands: Command.allow(Command.removes(Health))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.living.each()) {
         for (let i = 0; i < count; i++) commands.remove(entities[i]!, Health)
@@ -397,7 +397,7 @@ describe("save-breaking-value", () => {
       let tick = 0
       const BreakThenFix = Game.System("Save/BreakThenFix", {
         queries: { living: Living },
-        commands: Game.System.commands(Game.System.despawns(Health), Game.System.removes(Health))
+        commands: Command.allow(Command.despawns(Health), Command.removes(Health))
       }, ({ queries, commands }) => {
         tick += 1
         for (const { count, entities, health } of queries.living.each()) {
@@ -498,7 +498,7 @@ describe("save-breaking-value", () => {
           for (let i = 0; i < count; i++) health[i] = -3
         }
       })
-      const QueueOnce = Game.System("Save/QueueOnce", { commands: Game.System.commands(Game.System.spawns(Health, Armor, Scratch)) }, ({ commands }) => {
+      const QueueOnce = Game.System("Save/QueueOnce", { commands: Command.allow(Command.spawns(Health, Armor, Scratch)) }, ({ commands }) => {
         if (frame === 1) commands.spawn(Game.Command.spawn([Health, 2], [Armor, 1], [Scratch, 0]))
       })
       const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), HurtOnce, QueueOnce))
@@ -568,9 +568,9 @@ describe("save-breaking-value", () => {
   describe("a later write that a transition phase rolled back", () => {
     const Health = Descriptor.ConstructedComponent(z.number().min(0))("Phase/Health")
     const Game = Schema.bind(Schema.fragment({ components: { Health } }), Root)
-    const Flow = Game.StateMachine("Phase/Flow", { Playing: {}, Menu: {} })
+    const Flow = Machine.make(Game, "Phase/Flow", { Playing: {}, Menu: {} })
     const Living = Game.Query({ selection: { health: Game.Query.write(Health) } })
-    const Spawn = Game.System("Phase/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+    const Spawn = Game.System("Phase/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
       for (let i = 0; i < 3; i++) commands.spawn(Game.Command.spawn([Health, 2]))
     })
     const Damage = Game.System("Phase/Damage", { queries: { living: Living } }, ({ queries }) => {
@@ -598,7 +598,7 @@ describe("save-breaking-value", () => {
     }
     const play = (leaving: ReadonlyArray<typeof Clamp | typeof Busy>) => {
       const runtime = make(true)
-      const update = Game.Schedule(Damage, ToMenu, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", leaving))))
+      const update = Game.Schedule(Damage, ToMenu, Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onExit(Game, Flow, "Playing", leaving))))
       const session = Session.make(runtime as never, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update } } as never) as unknown as {
         run(name: string): { readonly data: { readonly ok: boolean } }
         report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string; readonly count: number; readonly message: string }> } }
@@ -677,7 +677,7 @@ describe("save-breaking-value", () => {
         if (!made.ok) throw new Error(`${kind.name}: the runtime was not made: ${JSON.stringify(made.error)}`)
         return made.value
       }
-      const Spawn = Game.System("Save/SpawnHeld", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+      const Spawn = Game.System("Save/SpawnHeld", { commands: Command.allow(Command.spawns(Value)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Value, kind.fine() as never]))
       })
       const Break = Game.System("Save/BreakHeld", {
@@ -741,7 +741,7 @@ describe("save-breaking-value", () => {
         if (!made.ok) throw new Error("the runtime was not made")
         return made.value
       }
-      const Spawn = Game.System("Save/SpawnBoth", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+      const Spawn = Game.System("Save/SpawnBoth", { commands: Command.allow(Command.spawns(Value)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Value, { at: 0, hp: 1 } as never]))
       })
       const Write = Game.System("Save/WriteBoth", { queries: { values: Game.Query({ selection: { value: Game.Query.write(Value) } }) } }, ({ queries }) => {
@@ -804,7 +804,7 @@ describe("save-breaking-value", () => {
       const Same = Descriptor.TransientComponent(0)("Save/Same")
       const SameKept = Descriptor.ConstructedResource(z.number().min(0))("Save/Same")
       const Game = Schema.bind(Schema.fragment({ components: { Same }, resources: { SameKept } }), Root)
-      const Spawn = Game.System("Save/SpawnSame", { commands: Game.System.commands(Game.System.spawns(Same)) }, ({ commands }) => {
+      const Spawn = Game.System("Save/SpawnSame", { commands: Command.allow(Command.spawns(Same)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Same, 0]))
       })
       // One system writes the component, then the resource: the session checks them one after the other.
@@ -836,7 +836,7 @@ describe("save-breaking-value", () => {
         if (!made.ok) throw new Error("the runtime was not made")
         return made.value
       }
-      const Spawn = Game.System("Save/SpawnText", { commands: Game.System.commands(Game.System.spawns(Value)) }, ({ commands }) => {
+      const Spawn = Game.System("Save/SpawnText", { commands: Command.allow(Command.spawns(Value)) }, ({ commands }) => {
         // The stored value is the schema's output, a length.
         commands.spawn(Game.Command.spawn([Value, 2 as never]))
       })
@@ -881,7 +881,7 @@ describe("save-breaking-value", () => {
       const schema: StandardSchema<number, number> = { "~standard": { version: 1, vendor: "test", validate } }
       const Odd = Descriptor.ConstructedComponent(schema)(`Save/${name}`)
       const Game = Schema.bind(Schema.fragment({ components: { Odd } }), Root)
-      const Spawn = Game.System(`Save/Spawn${name}`, { commands: Game.System.commands(Game.System.spawns(Odd)) }, ({ commands }) => {
+      const Spawn = Game.System(`Save/Spawn${name}`, { commands: Command.allow(Command.spawns(Odd)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Odd, 1]))
       })
       const Write = Game.System(`Save/Write${name}`, { queries: { odd: Game.Query({ selection: { odd: Game.Query.write(Odd) } }) } }, ({ queries }) => {
@@ -932,7 +932,7 @@ describe("save-breaking-value", () => {
       const Score = Descriptor.ConstructedResource(resCount.schema)("Cost/Score")
       const Game = Schema.bind(Schema.fragment({ components: { Health }, resources: { Score } }), Root)
       const All = Game.Query({ selection: { health: Game.Query.write(Health) } })
-      const Spawn = Game.System("Cost/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+      const Spawn = Game.System("Cost/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Health, 1]))
       })
       const Churn = Game.System("Cost/Churn", { queries: { all: All }, resources: { score: Game.System.writeResource(Score) } }, ({ queries, resources }) => {

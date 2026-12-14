@@ -10,6 +10,7 @@ import { BrowserHostClock, BrowserTickSource, Gamepad, Keyboard, Pointer, Touch 
 
 import { ARENA, createDebugSimulation, keyBindings, makeControls, mouseBindings, padBindings, RADIUS, ReadLab, setupSchedule, step, updateSchedule } from "./sim.ts"
 import type { Lab } from "./sim.ts"
+import { Inspector } from "@typeonce/ritmo"
 
 const palette = {
   background: "#0e1013",
@@ -228,7 +229,7 @@ export const mountControls = async (host: HTMLElement, options: Options = {}): P
   if (saved.keyboard !== undefined) controls.rebind.keyboard(saved.keyboard)
   if (saved.gamepad !== undefined) controls.rebind.gamepad(saved.gamepad)
 
-  let lab: Lab = runtime.inspect(ReadLab)
+  let lab: Lab = Inspector.run(runtime, ReadLab)
   const panel = options.settings === true ? makePanel() : undefined
 
   function makePanel() {
@@ -444,7 +445,7 @@ export const mountControls = async (host: HTMLElement, options: Options = {}): P
     update: () => runtime.tick(updateSchedule),
     render: () => {
       const previous = lab
-      lab = runtime.inspect(ReadLab)
+      lab = Inspector.run(runtime, ReadLab)
       if (!lab.paused && (previous.position.x !== lab.position.x || previous.position.y !== lab.position.y)) {
         trail.push(lab.position)
         if (trail.length > 24) trail.shift()

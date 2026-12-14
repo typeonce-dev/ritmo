@@ -19,7 +19,23 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { makeQueryEngine } from "@typeonce/ritmo/internal/queries"
 import type { Reverts } from "@typeonce/ritmo/internal/queries"
-import { makeWorld } from "@typeonce/ritmo/internal/world"
+import {
+  advanceTick,
+  allocateEntity,
+  beginRun,
+  beginTransaction,
+  chunkOf,
+  commitTransaction,
+  destroyEntity,
+  endRun,
+  getRow,
+  makeWorld,
+  ordinalOf,
+  readChunkValue,
+  rollbackTransaction,
+  spawnEntity,
+  writeChunkValueInTx
+} from "@typeonce/ritmo/internal/world"
 
 const Hp = Descriptor.TransientComponent(0)("StagedColumns/Hp")
 const Pos = Descriptor.TransientComponent({ x: 0, y: 0 })("StagedColumns/Pos")
@@ -48,30 +64,30 @@ const makeDosed = () => {
   const world = makeWorld(Game.schema, 1024)
   const engine = makeQueryEngine(world)
   const poisoned = engine.bindQuery(Poisoned)
-  const poison = world.ordinalOf(Poison)
-  const hp = world.ordinalOf(Hp)
+  const poison = ordinalOf(world, Poison)
+  const hp = ordinalOf(world, Hp)
   const ids: Array<number> = []
-  world.advanceTick()
+  advanceTick(world)
   for (let unit = 0; unit < UNITS; unit++) {
-    const id = world.allocateEntity()
-    world.spawnEntity(id, unit % 2 === 0 ? [[Hp, 100], [Pos, { x: 0, y: 0 }], [Poison, 0]] : [[Hp, 100], [Pos, { x: 0, y: 0 }], [Poison, 0], [Elite, {}]])
+    const id = allocateEntity(world)
+    spawnEntity(world, id, unit % 2 === 0 ? [[Hp, 100], [Pos, { x: 0, y: 0 }], [Poison, 0]] : [[Hp, 100], [Pos, { x: 0, y: 0 }], [Poison, 0], [Elite, {}]])
     ids.push(id)
   }
   const dose = (units: ReadonlyArray<number>): number => {
-    const at = world.advanceTick()
-    world.beginTransaction()
+    const at = advanceTick(world)
+    beginTransaction(world)
     for (const unit of units) {
-      const chunk = world.chunkOf(ids[unit]!)!
-      world.writeChunkValueInTx(chunk, world.rowOf(ids[unit]!), poison, at)
+      const chunk = chunkOf(world, ids[unit]!)!
+      writeChunkValueInTx(world, chunk, getRow(world, ids[unit]!), poison, at)
     }
-    world.commitTransaction()
+    commitTransaction(world)
     return at
   }
   /** What the reader of `Poisoned` has seen: every change up to here. */
-  const since = world.advanceTick()
+  const since = advanceTick(world)
   dose([0, 3, 6, 9])
   /** A reader that has seen that dose too sees only this one: units 0 and 3. */
-  const sinceFirstDose = world.advanceTick()
+  const sinceFirstDose = advanceTick(world)
   dose([0, 3])
 
   /**
@@ -82,20 +98,20 @@ const makeDosed = () => {
     body: (each: (from?: number, reverts?: Reverts) => ReadonlyArray<Batch>) => void,
     end: "commit" | "rollback" | "no transaction" = "commit"
   ): void => {
-    world.advanceTick()
-    if (end !== "no transaction") world.beginTransaction()
-    world.beginRun()
+    advanceTick(world)
+    if (end !== "no transaction") beginTransaction(world)
+    beginRun(world)
     body((from = since, reverts = undefined) => poisoned.each(from, reverts) as unknown as ReadonlyArray<Batch>)
-    world.endRun()
-    if (end === "commit") world.commitTransaction()
-    else if (end === "rollback") world.rollbackTransaction()
+    endRun(world)
+    if (end === "commit") commitTransaction(world)
+    else if (end === "rollback") rollbackTransaction(world)
   }
-  const hpOf = (unit: number): unknown => world.readChunkValue(world.chunkOf(ids[unit]!)!, world.rowOf(ids[unit]!), hp)
-  const pos = world.ordinalOf(Pos)
+  const hpOf = (unit: number): unknown => readChunkValue(world, chunkOf(world, ids[unit]!)!, getRow(world, ids[unit]!), hp)
+  const pos = ordinalOf(world, Pos)
   /** The `x` cell of a unit's `Pos` as its chunk holds it: field columns follow the order of the fields. */
   const xOf = (unit: number): unknown => {
-    const chunk = world.chunkOf(ids[unit]!)!
-    return chunk.cols[chunk.arch.compStartCol[pos]!]![world.rowOf(ids[unit]!)]
+    const chunk = chunkOf(world, ids[unit]!)!
+    return chunk.cols[chunk.arch.compStartCol[pos]!]![getRow(world, ids[unit]!)]
   }
   /** The units a call matched, batch by batch. */
   const unitsOf = (batches: ReadonlyArray<Batch>): Array<Array<number>> =>
@@ -116,14 +132,14 @@ describe("the staged write columns a world holds", () => {
         batch.pos.y[0] = 2
       }
       // Two batches of three write columns.
-      expect(world.stagedWriteCount()).toBe(6)
+      expect(world.stagedWrites.length).toBe(6)
       for (let call = 1; call < 100; call++) {
         for (const batch of each()) {
           batch.hp[0] = batch.hp[0]! + 1
           batch.pos.x[0] = batch.pos.x[0]! + 1
           batch.pos.y[0] = batch.pos.y[0]! + 1
         }
-        expect(world.stagedWriteCount(), `after call ${call + 1}`).toBe(6)
+        expect(world.stagedWrites.length, `after call ${call + 1}`).toBe(6)
       }
     })
     // Every one of the hundred assignments landed.
@@ -134,10 +150,10 @@ describe("the staged write columns a world holds", () => {
     const { world, run, hpOf } = makeDosed()
     run((each) => {
       for (const batch of each()) batch.hp[0] = 5
-      expect(world.stagedWriteCount()).toBe(2)
+      expect(world.stagedWrites.length).toBe(2)
     })
-    expect(world.stagedWriteCount()).toBe(0)
-    expect(world.hasStagedWrites()).toBe(false)
+    expect(world.stagedWrites.length).toBe(0)
+    expect(world.stagedWrites.length > 0).toBe(false)
     expect([0, 3].map(hpOf)).toEqual([5, 5])
   })
 
@@ -145,10 +161,10 @@ describe("the staged write columns a world holds", () => {
     const { world, run, hpOf } = makeDosed()
     run((each) => {
       for (const batch of each()) batch.hp[0] = 5
-      expect(world.stagedWriteCount()).toBe(2)
+      expect(world.stagedWrites.length).toBe(2)
     }, "rollback")
-    expect(world.stagedWriteCount()).toBe(0)
-    expect(world.hasStagedWrites()).toBe(false)
+    expect(world.stagedWrites.length).toBe(0)
+    expect(world.stagedWrites.length > 0).toBe(false)
     expect([0, 3].map(hpOf)).toEqual([100, 100])
   })
 
@@ -157,9 +173,9 @@ describe("the staged write columns a world holds", () => {
     for (const end of ["rollback", "commit", "commit"] as const) {
       run((each) => {
         for (let call = 0; call < 3; call++) for (const batch of each()) batch.hp[0] = batch.hp[0]! + 1
-        expect(world.stagedWriteCount()).toBe(2)
+        expect(world.stagedWrites.length).toBe(2)
       }, end)
-      expect(world.stagedWriteCount()).toBe(0)
+      expect(world.stagedWrites.length).toBe(0)
     }
     // Three assignments in each of the two runs that committed.
     expect([0, 3].map(hpOf)).toEqual([106, 106])
@@ -214,18 +230,18 @@ describe("a batch a query staged earlier in the run", () => {
         expect(batch.hp[0]).toBe(100)
         batch.hp[0] = 2
       }
-      expect(world.stagedWriteCount()).toBe(4)
+      expect(world.stagedWrites.length).toBe(4)
       // The first rows again: the batches of the call just before hold others, so these are new ones too.
       const again = each()
       expect(again.map((batch) => batch.count)).toEqual([2, 2])
       for (const batch of again) expect([batch.hp[0], batch.hp[1]]).toEqual([2, 1])
-      expect(world.stagedWriteCount()).toBe(6)
+      expect(world.stagedWrites.length).toBe(6)
       // And from here on the same call adds nothing.
       for (let call = 0; call < 20; call++) for (const batch of each()) batch.hp[1] = batch.hp[1]! + 1
-      expect(world.stagedWriteCount()).toBe(6)
+      expect(world.stagedWrites.length).toBe(6)
     })
     expect([0, 3, 6, 9].map(hpOf)).toEqual([2, 2, 21, 21])
-    expect(world.stagedWriteCount()).toBe(0)
+    expect(world.stagedWrites.length).toBe(0)
   })
 
   it("is not handed out to a call given other reverts, which match another row", () => {
@@ -245,7 +261,7 @@ describe("a batch a query staged earlier in the run", () => {
       const again = each()
       expect(unitsOf(again)).toEqual([[3, 9], [0, 6]])
       expect(again.map((batch) => Array.from(batch.hp))).toEqual([[1, 100], [2, 100]])
-      expect(world.stagedWriteCount()).toBe(6)
+      expect(world.stagedWrites.length).toBe(6)
     })
     expect([0, 1, 3, 6, 9].map(hpOf)).toEqual([2, 2, 1, 100, 100])
   })
@@ -260,7 +276,7 @@ describe("a batch a query staged earlier in the run", () => {
       const same = each()
       expect(same[0]).not.toBe(first[0])
       // An edit outside any transaction, as `applyDeferred` makes: the transaction counter does not move.
-      world.destroyEntity(ids[6]!)
+      destroyEntity(world, ids[6]!)
       const afterEdit = each()
       expect(unitsOf(afterEdit)).toEqual([[3, 9], [0]])
       // A run of another system: unit 2 joins the second batch, which holds two rows again.
@@ -275,14 +291,14 @@ describe("a batch a query staged earlier in the run", () => {
     const { world, run, hpOf } = makeDosed()
     run((each) => {
       for (const batch of each()) batch.hp[0] = 5
-      world.commitTransaction()
-      world.beginTransaction()
-      expect(world.stagedWriteCount()).toBe(0)
+      commitTransaction(world)
+      beginTransaction(world)
+      expect(world.stagedWrites.length).toBe(0)
       for (const batch of each()) {
         expect(batch.hp[0]).toBe(5)
         batch.hp[0] = 9
       }
-      expect(world.stagedWriteCount()).toBe(2)
+      expect(world.stagedWrites.length).toBe(2)
     })
     expect([0, 3].map(hpOf)).toEqual([9, 9])
   })

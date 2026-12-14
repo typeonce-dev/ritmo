@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Condition, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 
 const Name = Descriptor.TransientComponent<string>()("Dropped/Name")
@@ -14,7 +14,7 @@ const Game = Schema.bind(Schema.fragment({
   relations: { Targeting, ChildOf }
 }), Root)
 
-const open = Game.Condition.check("Dropped/Open", { resources: { gate: Game.System.readResource(Gate) } }, ({ resources }) => resources.gate.get())
+const open = Condition.check(Game, "Dropped/Open", { resources: { gate: Game.System.readResource(Gate) } }, ({ resources }) => resources.gate.get())
 
 /** One reader's view of what it read, run by run. */
 const makeReader = (name: string, gating: { readonly when?: true; readonly pauseWhile?: true } = {}) => {
@@ -23,7 +23,7 @@ const makeReader = (name: string, gating: { readonly when?: true; readonly pause
   const system = Game.System(name, {
     droppedRelations: { lost: Game.System.readDroppedRelations(Targeting) },
     ...(gating.when ? { when: [open] } : {}),
-    ...(gating.pauseWhile ? { pauseWhile: [Game.Condition.not(open)] } : {})
+    ...(gating.pauseWhile ? { pauseWhile: [Condition.not(open)] } : {})
   }, ({ droppedRelations }) => {
     lagged ||= droppedRelations.lost.lagged()
     runs.push(droppedRelations.lost.all().map((dropped) => `${dropped.relation.name} ${dropped.source}->${dropped.target}`))
@@ -41,7 +41,7 @@ const setup = () => {
   let despawn: ReadonlyArray<Named> = []
   let unrelate: ReadonlyArray<Named> = []
   const Spawn = Game.System("Dropped/Spawn", {
-    commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting, ChildOf))
+    commands: Command.allow(Command.spawns(Name), Command.relates(Targeting, ChildOf))
   }, ({ commands }) => {
     const target = commands.spawn(Game.Command.spawn([Name, "target"]))
     commands.spawn(Game.Command.relate(Game.Command.spawn([Name, "archer"]), Targeting, target))
@@ -51,7 +51,7 @@ const setup = () => {
   })
   const Act = Game.System("Dropped/Act", {
     queries: { named: Named },
-    commands: Game.System.commands(Game.System.despawns(Name), Game.System.relates(Targeting))
+    commands: Command.allow(Command.despawns(Name), Command.relates(Targeting))
   }, ({ queries, commands }) => {
     for (const { count, entities, name: names } of queries.named.each()) {
       for (let i = 0; i < count; i++) {
@@ -74,7 +74,7 @@ const setup = () => {
 
 const Kill = (name: string) => Game.System(`Dropped/Kill/${name}`, {
   queries: { named: Named },
-  commands: Game.System.commands(Game.System.despawns(Name))
+  commands: Command.allow(Command.despawns(Name))
 }, ({ queries, commands }) => {
   for (const { count, entities, name: names } of queries.named.each()) {
     for (let i = 0; i < count; i++) if (names[i] === name) commands.despawn(entities[i]!)
@@ -152,7 +152,7 @@ describe("Game.System.readDroppedRelations", () => {
     const sources = Runtime.streamCapacity + 1
     const reader = makeReader("Dropped/Behind")
     const Spawn = Game.System("Dropped/SpawnMany", {
-      commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(Targeting))
+      commands: Command.allow(Command.spawns(Name), Command.relates(Targeting))
     }, ({ commands }) => {
       for (let index = 0; index < sources; index++) {
         const target = commands.spawn(Game.Command.spawn([Name, "target"]))

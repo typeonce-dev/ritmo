@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Health = Descriptor.TransientComponent(0)("Pages/Health")
@@ -15,7 +15,7 @@ const Healths = Game.Query({ selection: { health: Game.Query.write(Health) } })
 const Changed = Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] })
 
 const spawner = (count: number, ids: Array<Id> = []) =>
-  Game.System("Pages/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+  Game.System("Pages/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
     for (let index = 0; index < count; index++) ids.push(commands.spawn(Game.Command.spawn([Health, index])))
   })
 
@@ -75,7 +75,7 @@ describe("component storage in pages", () => {
       }).value
       const seenPos: Array<number> = []
       const seenLabel: Array<number> = []
-      const Spawn = LocalGame.System("Pages/SpawnPosition", { commands: LocalGame.System.commands(LocalGame.System.spawns(Position, Label)) }, ({ commands }) => {
+      const Spawn = LocalGame.System("Pages/SpawnPosition", { commands: Command.allow(Command.spawns(Position, Label)) }, ({ commands }) => {
         commands.spawn(LocalGame.Command.spawn([Position, { x: 1 }], [Label, { name: "a" }]))
       })
       const RewriteSame = LocalGame.System("Pages/RewriteSame", {
@@ -138,7 +138,7 @@ describe("component storage in pages", () => {
     const ids: Array<Id> = []
     const Clear = Game.System("Pages/Clear", {
       queries: { all: Healths },
-      commands: Game.System.commands(Game.System.despawns(Health))
+      commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
       for (const batch of queries.all.each()) {
         for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
@@ -156,14 +156,14 @@ describe("component storage in pages", () => {
     })
     runtime.tick(Game.Schedule(Double))
     expect(ids[3]! >> 8).toBe(ids[0]! >> 8)
-    expect(runtime.inspect(AllHealth)).toEqual([1, 3])
+    expect(Inspector.run(runtime, AllHealth)).toEqual([1, 3])
   })
 
   it("serves a page emptied and filled again by one marker, and rolls back a failed write to it", () => {
     const runtime = makeRuntime()
     const Swap = Game.System("Pages/Swap", {
       queries: { all: Healths },
-      commands: Game.System.commands(Game.System.removes(Health), Game.System.inserts(Health))
+      commands: Command.allow(Command.removes(Health), Command.inserts(Health))
     }, ({ queries, commands }) => {
       const batches = queries.all.each()
       // Every holder loses Health, then gets it back, in one applyDeferred: the page empties in between.
@@ -184,7 +184,7 @@ describe("component storage in pages", () => {
     runtime.tick(Game.Schedule(spawner(3), Game.Schedule.applyDeferred(), watch.system))
     runtime.tick(Game.Schedule(Swap, Game.Schedule.applyDeferred(), watch.system))
     expect(runtime.tick(Game.Schedule(Fail)).ok).toBe(false)
-    expect(runtime.inspect(AllHealth)).toEqual([10, 11, 12])
+    expect(Inspector.run(runtime, AllHealth)).toEqual([10, 11, 12])
     expect(watch.runs).toEqual([[0, 1, 2], [10, 11, 12]])
   })
 })
@@ -247,12 +247,12 @@ describe("runtime.inspect", () => {
     let message = ""
     const Nested = Game.System("Pages/Nested", {}, () => {
       try {
-        runtime.inspect(AllHealth)
+        Inspector.run(runtime, AllHealth)
       } catch (error) {
         message = (error as Error).message
       }
     })
     runtime.tick(Game.Schedule(Nested))
-    expect(message).toBe("runtime.inspect(Pages/AllHealth) was called while a schedule is running: read the world from a system, or inspect between ticks")
+    expect(message).toBe("Inspector.run(Pages/AllHealth) was called while a schedule is running: read the world from a system, or inspect between ticks")
   })
 })

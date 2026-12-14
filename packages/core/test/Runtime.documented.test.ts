@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Count = Descriptor.ConstructedComponent(Codecs.number)("Documented/Count")
@@ -8,7 +8,7 @@ const Gold = Descriptor.ConstructedResource(Codecs.number)("Documented/Gold")
 const Gems = Descriptor.ConstructedResource(Codecs.number)("Documented/Gems")
 const Root = Schema.defineRoot("Documented")
 const Game = Schema.bind(Schema.fragment({ components: { Count }, events: { Ping }, resources: { Gold, Gems } }), Root)
-const Flow = Game.StateMachine("Documented/Flow", { A: {}, B: {} })
+const Flow = Machine.make(Game, "Documented/Flow", { A: {}, B: {} })
 
 const unwrap = <T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false }): T => {
   if (!result.ok) throw new Error("expected success")
@@ -25,7 +25,7 @@ describe("documented semantics", () => {
     const runtime = makeRuntime()
     const seen: Array<boolean> = []
     const Watch = Game.System("Documented/Watch", { machines: { flow: Game.System.machine(Flow) } }, () => {})
-    const changed = (label: string) => Game.Schedule.when([Game.Condition.stateChanged(Flow)], Game.System(`Documented/${label}`, {}, () => { seen.push(true) }))
+    const changed = (label: string) => Game.Schedule.when([Condition.stateChanged(Flow)], Game.System(`Documented/${label}`, {}, () => { seen.push(true) }))
     const ToB = Game.System("Documented/ToB", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "B" })
     })

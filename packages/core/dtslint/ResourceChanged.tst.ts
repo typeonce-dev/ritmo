@@ -1,4 +1,4 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Schema } from "@typeonce/ritmo"
 import type { ResourceChangedView } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
 
@@ -56,6 +56,6 @@ describe("Game.System.changedResource", () => {
 
   it("is rejected by Condition.check, which owns no cursor", () => {
     // @ts-expect-error changedResource consumes a per-reader cursor
-    Game.Condition.check("changed", { resources: { score: Game.System.changedResource(Score) } }, () => true)
+    Condition.check(Game, "changed", { resources: { score: Game.System.changedResource(Score) } }, () => true)
   })
 })

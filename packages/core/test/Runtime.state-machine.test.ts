@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 import * as System from "@typeonce/ritmo/internal/modules/System"
 import { readResourceValue } from "./utils/fixtures.ts"
@@ -15,8 +15,8 @@ const Game = Schema.bind(Schema.fragment({
   }
 }), Root)
 const schema = Game.schema
-const AppState = Game.StateMachine("AppState", { Menu: {}, Playing: {}, Paused: {} })
-const RoundState = Game.StateMachine("RoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
+const AppState = Machine.make(Game, "AppState", { Menu: {}, Playing: {}, Paused: {} })
+const RoundState = Machine.make(Game, "RoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
 const makeRuntime = () =>
   Game.Runtime.make({
@@ -36,7 +36,7 @@ describe("Runtime state machine", () => {
     const increment = Game.System(
       "StateMachineRuntime/IncrementWhilePlaying",
       {
-        when: [Game.Condition.inState(AppState, "Playing")],
+        when: [Condition.inState(AppState, "Playing")],
         resources: {
           counter: System.writeResource(Counter)
         }
@@ -99,7 +99,7 @@ describe("Runtime state machine", () => {
     const before = Game.System(
       "StateMachineRuntime/BeforeTransition",
       {
-        when: [Game.Condition.inState(AppState, "Menu")],
+        when: [Condition.inState(AppState, "Menu")],
         machines: {
           app: System.machine(AppState)
         },
@@ -116,7 +116,7 @@ describe("Runtime state machine", () => {
     const after = Game.System(
       "StateMachineRuntime/AfterTransition",
       {
-        when: [Game.Condition.inState(AppState, "Playing")],
+        when: [Condition.inState(AppState, "Playing")],
         machines: {
           app: System.machine(AppState)
         },
@@ -215,10 +215,10 @@ describe("Runtime state machine", () => {
         }
     )
 
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(AppState, "Menu", [exitSystem]),
-      Game.Schedule.onTransition(AppState, ["Menu", "Playing"] as const, [transitionSystem]),
-      Game.Schedule.onEnter(AppState, "Playing", [enterSystem])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, AppState, "Menu", [exitSystem]),
+      Machine.onTransition(Game, AppState, ["Menu", "Playing"] as const, [transitionSystem]),
+      Machine.onEnter(Game, AppState, "Playing", [enterSystem])
     )
 
     const runtime = Game.Runtime.make({
@@ -280,7 +280,7 @@ describe("Runtime state machine", () => {
     const observeChanged = Game.System(
       "StateMachineRuntime/ObserveChanged",
       {
-        when: [Game.Condition.stateChanged(AppState)],
+        when: [Condition.stateChanged(AppState)],
         resources: {
           counter: System.writeResource(Counter)
         }
@@ -328,9 +328,9 @@ describe("Runtime state machine", () => {
       "StateMachineRuntime/MultiMachineGated",
       {
         when: [
-          Game.Condition.and(
-            Game.Condition.inState(AppState, "Playing"),
-            Game.Condition.inState(RoundState, "Live")
+          Condition.and(
+            Condition.inState(AppState, "Playing"),
+            Condition.inState(RoundState, "Live")
           )
         ],
         resources: {
@@ -362,8 +362,8 @@ describe("Runtime state machine", () => {
 
   it("applies multiple machine transitions in definition order", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppState", { Menu: {}, Playing: {}, Paused: {} })
-    const LocalRoundState = LocalGame.StateMachine("LocalRoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
+    const LocalAppState = Machine.make(LocalGame, "LocalAppState", { Menu: {}, Playing: {}, Paused: {} })
+    const LocalRoundState = Machine.make(LocalGame, "LocalRoundState", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
     const queueStates = LocalGame.System(
       "StateMachineRuntime/QueueDefinitionOrder",
@@ -415,9 +415,9 @@ describe("Runtime state machine", () => {
         }
     )
 
-    const transitions = LocalGame.Schedule.transitions(
-      LocalGame.Schedule.onEnter(LocalAppState, "Playing", [appEnter]),
-      LocalGame.Schedule.onEnter(LocalRoundState, "Live", [roundEnter])
+    const transitions = Machine.transitions(
+      Machine.onEnter(LocalGame, LocalAppState, "Playing", [appEnter]),
+      Machine.onEnter(LocalGame, LocalRoundState, "Live", [roundEnter])
     )
 
     const runtime = LocalGame.Runtime.make({
@@ -442,8 +442,8 @@ describe("Runtime state machine", () => {
 
   it("defers transitions queued during transition schedules to the next marker", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppStateDeferred", { Menu: {}, Playing: {}, Paused: {} })
-    const LocalRoundState = LocalGame.StateMachine("LocalRoundStateDeferred", { Warmup: {}, Live: {}, SuddenDeath: {} })
+    const LocalAppState = Machine.make(LocalGame, "LocalAppStateDeferred", { Menu: {}, Playing: {}, Paused: {} })
+    const LocalRoundState = Machine.make(LocalGame, "LocalRoundStateDeferred", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
     const queueApp = LocalGame.System(
       "StateMachineRuntime/QueueAppOnly",
@@ -482,7 +482,7 @@ describe("Runtime state machine", () => {
     const observeRoundChange = LocalGame.System(
       "StateMachineRuntime/ObserveDeferredRoundChange",
       {
-        when: [LocalGame.Condition.stateChanged(LocalRoundState)],
+        when: [Condition.stateChanged(LocalRoundState)],
         resources: {
           log: System.writeResource(Log)
         }
@@ -509,8 +509,8 @@ describe("Runtime state machine", () => {
         }
     )
 
-    const transitions = LocalGame.Schedule.transitions(
-      LocalGame.Schedule.onEnter(LocalAppState, "Playing", [queueRoundDuringEnter])
+    const transitions = Machine.transitions(
+      Machine.onEnter(LocalGame, LocalAppState, "Playing", [queueRoundDuringEnter])
     )
 
     const runtime = LocalGame.Runtime.make({
@@ -545,8 +545,8 @@ describe("Runtime state machine", () => {
 
   it("commits a request queued before the marker even when a transition schedule queues the same machine", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppStateReplaced", { Menu: {}, Playing: {}, Paused: {} })
-    const LocalRoundState = LocalGame.StateMachine("LocalRoundStateReplaced", { Warmup: {}, Live: {}, SuddenDeath: {} })
+    const LocalAppState = Machine.make(LocalGame, "LocalAppStateReplaced", { Menu: {}, Playing: {}, Paused: {} })
+    const LocalRoundState = Machine.make(LocalGame, "LocalRoundStateReplaced", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
     const queueBoth = LocalGame.System("StateMachineRuntime/QueueBoth", {
       nextMachines: { app: System.nextState(LocalAppState), round: System.nextState(LocalRoundState) }
@@ -561,14 +561,14 @@ describe("Runtime state machine", () => {
     })
     const observe = LocalGame.System("StateMachineRuntime/ObserveReplacedRound", {
       machines: { round: System.machine(LocalRoundState) },
-      transitionEvents: { round: System.readTransitionEvent(LocalRoundState) },
+      transitionEvents: { round: Machine.readTransitionEvent(LocalRoundState) },
       resources: { log: System.writeResource(Log) }
     }, ({ machines, transitionEvents, resources }) => {
       resources.log.update((entries) => [...entries, `round:${machines.round.get()._tag} ${JSON.stringify(transitionEvents.round.all())}`])
     })
 
-    const transitions = LocalGame.Schedule.transitions(
-      LocalGame.Schedule.onEnter(LocalAppState, "Playing", [queueRoundDuringEnter])
+    const transitions = Machine.transitions(
+      Machine.onEnter(LocalGame, LocalAppState, "Playing", [queueRoundDuringEnter])
     )
     const runtime = LocalGame.Runtime.make({
       services: Runtime.services(),
@@ -589,8 +589,8 @@ describe("Runtime state machine", () => {
 
   it("drops a request queued before the marker when a transition schedule resets it", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppStateReset", { Menu: {}, Playing: {}, Paused: {} })
-    const LocalRoundState = LocalGame.StateMachine("LocalRoundStateReset", { Warmup: {}, Live: {}, SuddenDeath: {} })
+    const LocalAppState = Machine.make(LocalGame, "LocalAppStateReset", { Menu: {}, Playing: {}, Paused: {} })
+    const LocalRoundState = Machine.make(LocalGame, "LocalRoundStateReset", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
     const queueBoth = LocalGame.System("StateMachineRuntime/QueueBothReset", {
       nextMachines: { app: System.nextState(LocalAppState), round: System.nextState(LocalRoundState) }
@@ -612,8 +612,8 @@ describe("Runtime state machine", () => {
     })
 
     // LocalAppState is defined first, so its onEnter runs before the round request is applied.
-    const transitions = LocalGame.Schedule.transitions(
-      LocalGame.Schedule.onEnter(LocalAppState, "Playing", [resetRoundDuringEnter])
+    const transitions = Machine.transitions(
+      Machine.onEnter(LocalGame, LocalAppState, "Playing", [resetRoundDuringEnter])
     )
     const runtime = LocalGame.Runtime.make({
       services: Runtime.services(),
@@ -632,8 +632,8 @@ describe("Runtime state machine", () => {
 
   it("reports a transition schedule's machine as a missing requirement in tryTick", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppStateMissing", { Menu: {}, Playing: {} })
-    const bundle = LocalGame.Schedule.transitions(LocalGame.Schedule.onEnter(LocalAppState, "Playing", []))
+    const LocalAppState = Machine.make(LocalGame, "LocalAppStateMissing", { Menu: {}, Playing: {} })
+    const bundle = Machine.transitions(Machine.onEnter(LocalGame, LocalAppState, "Playing", []))
     const runtime = LocalGame.Runtime.make({ services: Runtime.services(), resources: { Counter: 0, Log: [] } }).value
     const erasedTryTick = runtime.tryTick as (schedule: unknown) => unknown
     expect(erasedTryTick(LocalGame.Schedule(LocalGame.Schedule.applyStateTransitions(bundle)))).toEqual({
@@ -672,8 +672,8 @@ describe("Runtime state machine", () => {
         }
     )
 
-    const bundle = Game.Schedule.transitions(
-      Game.Schedule.onEnter(AppState, "Playing", [onEnterPlaying])
+    const bundle = Machine.transitions(
+      Machine.onEnter(Game, AppState, "Playing", [onEnterPlaying])
     )
 
     const runtime = makeRuntime()
@@ -706,7 +706,7 @@ describe("Runtime state machine", () => {
       "StateMachineRuntime/ReadTransitionEvents",
       {
         transitionEvents: {
-          app: Game.System.readTransitionEvent(AppState)
+          app: Machine.readTransitionEvent(AppState)
         },
         resources: {
           log: System.writeResource(Log)
@@ -754,8 +754,8 @@ describe("Runtime state machine", () => {
 
   it("emits transition events in machine definition order", () => {
     const LocalGame = Schema.bind(schema, Root)
-    const LocalAppState = LocalGame.StateMachine("LocalAppStateEvents", { Menu: {}, Playing: {}, Paused: {} })
-    const LocalRoundState = LocalGame.StateMachine("LocalRoundStateEvents", { Warmup: {}, Live: {}, SuddenDeath: {} })
+    const LocalAppState = Machine.make(LocalGame, "LocalAppStateEvents", { Menu: {}, Playing: {}, Paused: {} })
+    const LocalRoundState = Machine.make(LocalGame, "LocalRoundStateEvents", { Warmup: {}, Live: {}, SuddenDeath: {} })
 
     const queueStates = LocalGame.System(
       "StateMachineRuntime/QueueEventOrderStates",
@@ -776,7 +776,7 @@ describe("Runtime state machine", () => {
       "StateMachineRuntime/ReadAppTransitionEvents",
       {
         transitionEvents: {
-          app: LocalGame.System.readTransitionEvent(LocalAppState)
+          app: Machine.readTransitionEvent(LocalAppState)
         },
         resources: {
           log: System.writeResource(Log)
@@ -794,7 +794,7 @@ describe("Runtime state machine", () => {
       "StateMachineRuntime/ReadRoundTransitionEvents",
       {
         transitionEvents: {
-          round: LocalGame.System.readTransitionEvent(LocalRoundState)
+          round: Machine.readTransitionEvent(LocalRoundState)
         },
         resources: {
           log: System.writeResource(Log)
@@ -863,11 +863,11 @@ describe("Runtime state machine", () => {
         }
     )
 
-    const nested = Game.Schedule.transitions(
-      Game.Schedule.onEnter(AppState, "Playing", [logEnterPlaying])
+    const nested = Machine.transitions(
+      Machine.onEnter(Game, AppState, "Playing", [logEnterPlaying])
     )
 
-    const flattened = Game.Schedule.transitions(nested)
+    const flattened = Machine.transitions(nested)
 
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(flattened)))
@@ -907,8 +907,8 @@ describe("Runtime state machine", () => {
 
     const enterWork = Game.Schedule(logEnterPlaying)
 
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(AppState, "Playing", [enterWork])
+    const transitions = Machine.transitions(
+      Machine.onEnter(Game, AppState, "Playing", [enterWork])
     )
 
     const runtime = makeRuntime()
@@ -937,7 +937,7 @@ describe("Runtime state machine", () => {
       () => {}
     )
 
-    const validEnter = Game.Schedule.onEnter(AppState, "Playing", [noop])
+    const validEnter = Machine.onEnter(Game, AppState, "Playing", [noop])
     const invalidEnter = {
       ...validEnter,
       steps: [...validEnter.steps, Game.Schedule.applyStateTransitions()]
@@ -945,16 +945,16 @@ describe("Runtime state machine", () => {
 
     const runtime = makeRuntime()
     expect(() =>
-      runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(invalidEnter))))
+      runtime.tick(Game.Schedule(queuePlaying, Game.Schedule.applyStateTransitions(Machine.transitions(invalidEnter))))
     ).toThrow("Transition schedules cannot contain applyStateTransitions() steps")
   })
 
   it("rejects duplicate machine names on one bound game", () => {
     const LocalGame = Schema.bind(schema, Root)
-    LocalGame.StateMachine("DuplicateMachine", { A: {}, B: {} })
+    Machine.make(LocalGame, "DuplicateMachine", { A: {}, B: {} })
 
     expect(() =>
-      LocalGame.StateMachine("DuplicateMachine", { X: {}, Y: {} })
+      Machine.make(LocalGame, "DuplicateMachine", { X: {}, Y: {} })
     ).toThrow("Duplicate state machine name")
   })
 
@@ -976,7 +976,7 @@ describe("Runtime state machine", () => {
       "StateMachineRuntime/ReadIdentitySuppressedEvents",
       {
         transitionEvents: {
-          app: Game.System.readTransitionEvent(AppState)
+          app: Machine.readTransitionEvent(AppState)
         },
         resources: {
           log: System.writeResource(Log)

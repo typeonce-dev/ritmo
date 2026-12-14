@@ -1,4 +1,4 @@
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Entity, Machine, Schema } from "@typeonce/ritmo"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import { describe, expect, it } from "tstyche"
 
@@ -50,11 +50,11 @@ describe("games with different roots", () => {
 
   it("do not share queries, entity ids, handles, or conditions", () => {
     const PlacedA = GameA.Query({ selection: { position: GameA.Query.read(Position) } })
-    const FlowA = GameA.StateMachine("Roots/FlowA", { Menu: {}, Playing: {} })
+    const FlowA = Machine.make(GameA, "Roots/FlowA", { Menu: {}, Playing: {} })
     // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
     GameB.System("Roots/QueryOfA", { queries: { placed: PlacedA } }, () => {})
     // @ts-expect-error Type 'RootToken<"Roots/A">' is not assignable to type 'RootToken<"Roots/B">'
-    GameB.System("Roots/WhenOfA", { when: [GameA.Condition.inState(FlowA, "Menu")] }, () => {})
+    GameB.System("Roots/WhenOfA", { when: [Condition.inState(FlowA, "Menu")] }, () => {})
     GameA.System("Roots/Ids", { queries: { placed: PlacedA } }, ({ queries }) => {
       for (const { count, entities } of queries.placed.each()) {
         for (let i = 0; i < count; i++) {

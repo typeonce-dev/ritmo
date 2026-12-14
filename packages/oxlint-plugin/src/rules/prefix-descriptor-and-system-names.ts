@@ -7,7 +7,10 @@ import { docsUrl, propertyName, stringValue } from "../internal/ast.ts"
 const directDescriptors = new Set(["Tag", "EntityState", "Hierarchy", "Relation"])
 
 /** Schema-bound constructors whose first argument is the name: `Game.System("Game/Move", ...)`. */
-const boundConstructors = new Set(["System", "StateMachine", "EntityScope"])
+const boundConstructors = new Set(["System"])
+
+/** Standalone modules whose `make(Game, name, ...)` takes the name second: `Machine.make(Game, "Game/Flow", ...)`. */
+const gameBoundModules = new Set(["Machine", "EntityScope"])
 
 /** Modules whose `system` / `interpolate` take `{ name }`: `Clock.system(Game, { name: "Game/Time", ... })`. */
 const pluginModules = new Set(["Clock", "InputCapture", "RenderSync"])
@@ -27,6 +30,7 @@ const namesIn = (node: ESTree.CallExpression): ReadonlyArray<ESTree.Node> => {
     return method === "Hierarchy" || method === "Relation" ? node.arguments.slice(0, 2) : node.arguments.slice(0, 1)
   }
   if (boundConstructors.has(method)) return node.arguments.slice(0, 1)
+  if (callee.object.type === "Identifier" && gameBoundModules.has(callee.object.name) && method === "make") return node.arguments.slice(1, 2)
   if (isModuleCall(callee, "Clock") && method === "resource") return node.arguments.slice(0, 1)
   if (callee.object.type === "Identifier" && pluginModules.has(callee.object.name) && (method === "system" || method === "interpolate")) {
     const options = node.arguments[1]

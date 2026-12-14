@@ -7,11 +7,45 @@
  * debug tracing tags.
  */
 import type * as Command from "./modules/Command.ts"
+import type * as Debug from "../Debug.ts"
 import type { Descriptor } from "../Descriptor.ts"
 import type * as Entity from "./modules/Entity.ts"
 import type * as EntityScope from "./modules/EntityScope.ts"
 import type * as Relation from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
+import { scopeAttachSymbol } from "./featureSymbols.ts"
+import { requirementIndex } from "./requirements.ts"
+import type { RuntimeRelations } from "./worldRelations.ts"
+import type { ScopeAttachFn } from "./worldScopes.ts"
+import type { WorldState } from "./world.ts"
+import { advanceTick, forEachHeld, has, isLive, ordinalOf } from "./world.ts"
+
+export interface CommandVerbTable {
+  spawn?: {
+    readonly single: (w: WorldState, id: Entity.EntityId<any>, components: ReadonlyArray<Entity.StagedComponent>) => void
+    readonly batch: (w: WorldState, ids: ReadonlyArray<number>, drafts: ReadonlyArray<Entity.EntityDraft<any, any, any>>, start: number, end: number) => void
+  }
+  despawn?: {
+    readonly single: (w: WorldState, id: number) => void
+    readonly batch: (w: WorldState, ids: ReadonlyArray<number>, start: number, end: number) => void
+  }
+  insert?: {
+    readonly single: (w: WorldState, id: number, entries: ReadonlyArray<Entity.StagedComponent>) => void
+    readonly batch: (w: WorldState, ids: ReadonlyArray<number>, vals: ReadonlyArray<unknown>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
+  }
+  remove?: {
+    readonly single: (w: WorldState, id: number, descriptors: ReadonlyArray<Descriptor<"component", string, any>>) => void
+    readonly batch: (w: WorldState, ids: ReadonlyArray<number>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
+  }
+}
+
+export const mergeVerbTables = (target: CommandVerbTable, source: CommandVerbTable | undefined): void => {
+  if (source === undefined) return
+  if (source.spawn !== undefined) target.spawn = source.spawn
+  if (source.despawn !== undefined) target.despawn = source.despawn
+  if (source.insert !== undefined) target.insert = source.insert
+  if (source.remove !== undefined) target.remove = source.remove
+}
 
 export const CmdKind = {
   Spawn: 0,
@@ -225,13 +259,6 @@ export const applyCommand = (
   }
 }
 
-export interface BatchWorldOps {
-  readonly spawnBatch: (ids: ReadonlyArray<number>, drafts: ReadonlyArray<Entity.EntityDraft<any, any, any>>, start: number, end: number) => void
-  readonly destroyBatch: (ids: ReadonlyArray<number>, start: number, end: number) => void
-  readonly insertSingleBatch: (ids: ReadonlyArray<number>, vals: ReadonlyArray<unknown>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
-  readonly removeSingleBatch: (ids: ReadonlyArray<number>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
-}
-
 const batchScratchVals: Array<unknown> = []
 const batchDespawnIds: Array<number> = []
 const batchSpawnIds: Array<number> = []
@@ -246,7 +273,8 @@ const batchSpawnDrafts: Array<Entity.EntityDraft<any, any, any>> = []
  */
 export const applyCommandBatchFast = <S extends Schema.Any>(
   commandWorld: Command.InternalWorld,
-  batchOps: BatchWorldOps,
+  world: WorldState,
+  verbs: CommandVerbTable,
   batch: CommandBuffer<S>,
   count: number,
   hasRequirements: boolean,
@@ -265,7 +293,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
       // Pure contiguous Despawn run (not immediately interleaved with Spawn after a single Despawn):
       if (end === count || kinds[end] !== CmdKind.Spawn || end - i >= 2) {
         if (end - i >= 2) {
-          batchOps.destroyBatch(ids, i, end)
+          verbs.despawn!.batch(world, ids, i, end)
         } else {
           commandWorld.destroyEntity(ids[i]! as Entity.EntityId<any>)
         }
@@ -285,7 +313,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
         }
         if (end > i && (end === count || kinds[end] !== CmdKind.Despawn)) {
           if (end - i >= 2) {
-            batchOps.spawnBatch(ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any>>, i, end)
+            verbs.spawn!.batch(world, ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any>>, i, end)
           } else {
             const draft = argA[i] as Entity.EntityDraft<any, any, any>
             commandWorld.spawnEntity(ids[i]! as Entity.EntityId<any>, draft.components)
@@ -321,10 +349,10 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
         }
       }
       if (cur > i) {
-        if (despawnCount >= 2) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
+        if (despawnCount >= 2) verbs.despawn!.batch(world, batchDespawnIds, 0, despawnCount)
         else if (despawnCount === 1) commandWorld.destroyEntity(batchDespawnIds[0]! as Entity.EntityId<any>)
         if (spawnCount >= 2) {
-          batchOps.spawnBatch(batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
+          verbs.spawn!.batch(world, batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
         } else if (spawnCount === 1) {
           commandWorld.spawnEntity(batchSpawnIds[0]! as Entity.EntityId<any>, batchSpawnDrafts[0]!.components)
         }
@@ -351,7 +379,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
           end++
         }
         if (end - i >= 2) {
-          batchOps.removeSingleBatch(ids, i, end, desc)
+          verbs.remove!.batch(world, ids, i, end, desc)
           i = end
           continue
         }
@@ -373,7 +401,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
           for (let k = i; k < end; k++) {
             batchScratchVals[k] = (argA[k] as ReadonlyArray<Entity.StagedComponent>)[0]![1]
           }
-          batchOps.insertSingleBatch(ids, batchScratchVals, i, end, desc)
+          verbs.insert!.batch(world, ids, batchScratchVals, i, end, desc)
           for (let k = i; k < end; k++) batchScratchVals[k] = undefined
           if (len > 4096) batchScratchVals.length = 0
           i = end
@@ -611,3 +639,217 @@ export const commandView = <S extends Schema.Any, Root>(
   inv: { readonly serial: number },
   isRunActive: (serial: number) => boolean
 ): CommandMethods<S, Root> => new CommandView(queue, serial, inv, isRunActive)
+
+export interface CommandRuntimeDebug<S extends Schema.Any> {
+  readonly noteCommand: (kind: "spawns" | "despawns" | "despawnsScope" | "inserts" | "removes" | "relates", subject: string) => void
+  readonly noteRelationMutation: (relation: Relation.Relation.Any) => void
+  readonly watchAppliedValues: (entries: ReadonlyArray<Entity.StagedComponent>) => void
+  readonly violateRequirement: (command: "spawn" | "insert" | "remove", id: number, pair: readonly [string, string]) => void
+  readonly reportStaleTarget: (command: "despawn" | "remove", id: number) => void
+  readonly applyDeferredDebug: (batch: CommandBuffer<S>, count: number, marker: Debug.DeferredEvent["marker"]) => void
+}
+
+export interface CommandRuntimeHost<S extends Schema.Any, Root> {
+  readonly schema: S
+  readonly world: WorldState
+  readonly scopeDefinitions: ReadonlyArray<EntityScope.EntityScope.Any>
+  readonly verbs: CommandVerbTable
+  readonly runtimeRelations: RuntimeRelations<Root> | undefined
+  readonly getDebug: () => CommandRuntimeDebug<S> | undefined
+}
+
+export type CommandRuntimeAttachFn = <S extends Schema.Any, Root>(
+  host: CommandRuntimeHost<S, Root>
+) => RuntimeCommands<S, Root>
+
+export interface RuntimeCommands<S extends Schema.Any, Root> {
+  readonly verbs: CommandVerbTable
+  readonly commandWorld: Command.InternalWorld
+  pendingCommands: CommandBuffer<S>
+  applyingCommands: CommandBuffer<S>
+  mergeVerbs(source: CommandVerbTable | undefined): void
+  makeQueue(
+    allocateId: () => Entity.EntityId<Root>,
+    isValidQueryTarget: (id: number) => boolean,
+    freeze?: (value: unknown) => void
+  ): FastCommandQueue<S, Root>
+  makeView(
+    queue: FastCommandQueue<S, Root>,
+    serial: number,
+    inv: { readonly serial: number },
+    isRunActive: (serial: number) => boolean
+  ): CommandMethods<S, Root>
+  applyDeferred(marker?: Debug.DeferredEvent["marker"]): void
+}
+
+export const attachCommandRuntime: CommandRuntimeAttachFn = <S extends Schema.Any, Root>(
+  host: CommandRuntimeHost<S, Root>
+): RuntimeCommands<S, Root> => {
+  const { world, runtimeRelations, scopeDefinitions, getDebug } = host
+  const verbs: CommandVerbTable = { ...host.verbs }
+  const requirements = requirementIndex(host.schema)
+  let pendingCommands = new CommandBuffer<S>()
+  let applyingCommands = new CommandBuffer<S>()
+
+  const holds = (id: number) => {
+    const live = isLive(world, id)
+    return (descriptor: Descriptor<"component", string, any>): boolean =>
+      live && has(world, id, ordinalOf(world, descriptor))
+  }
+
+  const missingIn = (
+    components: ReadonlyArray<Entity.StagedComponent>,
+    alsoHeld: (descriptor: Descriptor<"component", string, any>) => boolean
+  ): readonly [string, string] | undefined => {
+    for (const [descriptor] of components) {
+      for (const required of requirements.requires.get(descriptor.name) ?? []) {
+        if (!alsoHeld(required) && !components.some(([staged]) => staged.name === required.name)) {
+          return [descriptor.name, required.name]
+        }
+      }
+    }
+    return undefined
+  }
+
+  const commandWorld: Command.InternalWorld = {
+    spawnEntity(id, components) {
+      const debug = getDebug()
+      if (!requirements.empty) {
+        const missing = missingIn(components, () => false)
+        if (missing !== undefined) {
+          debug?.violateRequirement("spawn", id, missing)
+          return false
+        }
+      }
+      if (debug !== undefined) {
+        for (let i = 0; i < components.length; i++) debug.noteCommand("spawns", components[i]![0].name)
+        debug.watchAppliedValues(components)
+      }
+      verbs.spawn!.single(world, id, components)
+      return true
+    },
+    destroyEntity(id) {
+      const debug = getDebug()
+      if (debug !== undefined && isLive(world, id)) {
+        forEachHeld(world, id, (ordinal) => debug.noteCommand("despawns", world.descriptors[ordinal]!.name))
+      }
+      verbs.despawn!.single(world, id)
+    },
+    assignEntityScope(id, scope) {
+      let scopes = world.scopes
+      if (scopes === undefined) {
+        const attach = (scope as unknown as Record<symbol, ScopeAttachFn | undefined>)[scopeAttachSymbol]
+        if (attach === undefined) return
+        scopes = world.scopes = attach(world, scopeDefinitions)
+      }
+      scopes.assign(id, scope.key)
+    },
+    destroyEntityScope(scope) {
+      getDebug()?.noteCommand("despawnsScope", scope.name)
+      world.scopes?.destroy(scope.key)
+    },
+    removeComponents(id, descriptors) {
+      const debug = getDebug()
+      if (!requirements.empty && isLive(world, id)) {
+        const held = holds(id)
+        for (const descriptor of descriptors) {
+          for (const requirer of requirements.requiredBy.get(descriptor.name) ?? []) {
+            if (held(requirer) && !descriptors.some((removed) => removed.name === requirer.name)) {
+              debug?.violateRequirement("remove", id, [requirer.name, descriptor.name])
+              return
+            }
+          }
+        }
+      }
+      if (debug !== undefined) {
+        for (let i = 0; i < descriptors.length; i++) debug.noteCommand("removes", descriptors[i]!.name)
+      }
+      verbs.remove!.single(world, id, descriptors)
+    },
+    insertComponents(id, entries) {
+      const debug = getDebug()
+      if (!requirements.empty && isLive(world, id)) {
+        const missing = missingIn(entries, holds(id))
+        if (missing !== undefined) {
+          debug?.violateRequirement("insert", id, missing)
+          return
+        }
+      }
+      if (debug !== undefined) {
+        for (let i = 0; i < entries.length; i++) debug.noteCommand("inserts", entries[i]![0].name)
+        if (isLive(world, id)) debug.watchAppliedValues(entries)
+      }
+      verbs.insert!.single(world, id, entries)
+    },
+    reportStaleTarget: (command, id) => getDebug()?.reportStaleTarget(command, id),
+    tryRelate(id, relation, target) {
+      const debug = getDebug()
+      if (debug !== undefined) {
+        debug.noteRelationMutation(relation)
+        debug.noteCommand("relates", relation.name)
+      }
+      const result = world.relations!.tryRelate(id, relation, target)
+      if (!result.ok) runtimeRelations!.appendFailure(relation, "relate", id, target, result.error)
+      return result
+    },
+    unrelate(id, relation) {
+      getDebug()?.noteCommand("relates", relation.name)
+      world.relations!.unrelate(id, relation)
+    },
+    reorderChildren(id, relation, children) {
+      const debug = getDebug()
+      if (debug !== undefined) {
+        debug.noteRelationMutation(relation)
+        debug.noteCommand("relates", relation.name)
+      }
+      const result = world.relations!.reorderChildren(id, relation, children.map((child) => child))
+      if (!result.ok) {
+        const targetId = result.error._tag === "MissingChildEntity"
+          || result.error._tag === "DuplicateChild"
+          || result.error._tag === "ChildNotRelatedToParent"
+          ? result.error.childId
+          : id
+        runtimeRelations!.appendFailure(relation, "reorderChildren", id, targetId, result.error)
+      }
+      return result
+    }
+  }
+
+  return {
+    verbs,
+    commandWorld,
+    get pendingCommands() { return pendingCommands },
+    set pendingCommands(v) { pendingCommands = v },
+    get applyingCommands() { return applyingCommands },
+    set applyingCommands(v) { applyingCommands = v },
+    mergeVerbs: (source) => mergeVerbTables(verbs, source),
+    makeQueue: (allocateId, isValidQueryTarget, freeze) => makeFastCommands(allocateId, isValidQueryTarget, freeze),
+    makeView: (queue, serial, inv, isRunActive) => commandView(queue, serial, inv, isRunActive),
+    applyDeferred(marker = "applyDeferred") {
+      advanceTick(world)
+      const count = pendingCommands.length
+      if (count === 0) return
+      const batch = pendingCommands
+      pendingCommands = applyingCommands
+      applyingCommands = batch
+      const debug = getDebug()
+      if (debug === undefined) {
+        try {
+          applyCommandBatchFast(
+            commandWorld,
+            world,
+            verbs,
+            batch,
+            count,
+            !requirements.empty,
+            requirements.empty ? undefined : (components) => missingIn(components, () => false) === undefined
+          )
+        } finally {
+          batch.clear()
+        }
+        return
+      }
+      debug.applyDeferredDebug(batch, count, marker)
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -29,7 +29,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), 
 const Step = Game.System("Rewind/Step", {
   services: { plans: Game.System.consumeService(Plans) },
   queries: { sprites: Game.Query({ selection: { position: Game.Query.write(Position), sprite: Game.Query.read(Sprite) } }) },
-  commands: Game.System.commands(Game.System.spawns(Position, Sprite), Game.System.despawns(Sprite))
+  commands: Command.allow(Command.spawns(Position, Sprite), Command.despawns(Sprite))
 }, ({ services, queries, commands }) => {
   const plan = services.plans.snapshot()
   if (plan._tag === "Spawn") commands.spawn(Game.Command.spawn([Sprite, { label: "shot" }], [Position, { x: plan.x }]))

@@ -1,5 +1,5 @@
 // Rule (Query.each JSDoc): "a batch's rows are 0 to count - 1; its columns are as long as the chunk's storage." The oxlint rule no-row-index-past-count reads a loop over a batch's own count; a helper that is handed the column and a row count is out of its sight.
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Health = Descriptor.ConstructedComponent(z.number())("Game/Health")
@@ -9,7 +9,7 @@ const Units = Game.Query({ selection: { health: Game.Query.write(Health) } })
 
 const Spawn = Game.System(
   "Game/Spawn",
-  { commands: Game.System.commands(Game.System.spawns(Health)) },
+  { commands: Command.allow(Command.spawns(Health)) },
   ({ commands }) => {
     for (let unit = 0; unit < 3; unit++) commands.spawn(Game.Command.spawn([Health, 10]))
   }

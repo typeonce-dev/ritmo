@@ -111,7 +111,7 @@ writeFileSync(path.join(consumer, "tsconfig.json"), JSON.stringify({
 }, null, 2))
 
 const program = `
-import { Clock, Debug, Descriptor, Entity, FixedLoop, HostClock, Ops, Random, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, Entity, FixedLoop, HostClock, Ops, Random, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Result from "@typeonce/ritmo/Result"
 import { Angle, Collide2, FlowField, Segment2, Vec2 } from "@typeonce/ritmo-math"
 import { BrowserHostClock, BrowserTickSource, Controls, Keyboard } from "@typeonce/ritmo-browser"
@@ -137,7 +137,7 @@ if (!repeated.ok) throw new Error(JSON.stringify(repeated))
 const Seed = Descriptor.ConstructedComponent(Random.codec)("Consumer/Seed")
 const Root = Schema.defineRoot("Consumer")
 const Game = Schema.bind(Schema.fragment({ components: { Seed } }), Root)
-const Spawn = Game.System("Consumer/Spawn", { commands: Game.System.commands(Game.System.spawns(Seed)) }, ({ commands }) => {
+const Spawn = Game.System("Consumer/Spawn", { commands: Command.allow(Command.spawns(Seed)) }, ({ commands }) => {
   const draft = Game.Command.spawn(Game.Command.entryRaw(Seed, 7))
   if (draft.ok) commands.spawn(draft.value)
 })

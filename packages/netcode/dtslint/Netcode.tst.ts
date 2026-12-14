@@ -1,4 +1,4 @@
-import { Clock, Descriptor, FixedLoop, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, FixedLoop, HostClock, Inspector, Result, Schema } from "@typeonce/ritmo"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { BrowserVisibility, InputCapture } from "@typeonce/ritmo-browser"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"

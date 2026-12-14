@@ -1,4 +1,4 @@
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { QueryBatch, QueryEntity, ReadonlyColumn } from "@typeonce/ritmo/Query"
@@ -34,7 +34,7 @@ describe("queries.x.eachById()", () => {
   it("passes the query's QueryBatch, numeric row index, and stop callback", () => {
     Game.System("EachById/Types", {
       queries: { units: Units },
-      commands: Game.System.commands(Game.System.despawns(Health))
+      commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
       const result = queries.units.eachById((batch, i, stop) => {
         expect(batch).type.toBe<QueryBatch<typeof Units>>()

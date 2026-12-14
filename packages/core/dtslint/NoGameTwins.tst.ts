@@ -59,29 +59,13 @@ describe("public core modules export no value that Game.* also exposes", () => {
     void System.readTransitionEvent
     // @ts-expect-error Property 'readTransition' does not exist
     void System.readTransition
-    // @ts-expect-error Property 'readRemoved' does not exist
-    void System.readRemoved
-    // @ts-expect-error Property 'readDespawned' does not exist
-    void System.readDespawned
     // @ts-expect-error Property 'readRelationFailures' does not exist
     void System.readRelationFailures
     // @ts-expect-error Property 'readDroppedRelations' does not exist
     void System.readDroppedRelations
-    // Command: Game.* holds these.
+    // Command: Game.* holds the builder verbs (spawn/extend/entryRaw/relate); permission builders live on Command.*.
     // @ts-expect-error Property 'commands' does not exist
     void Command.commands
-    // @ts-expect-error Property 'spawns' does not exist
-    void Command.spawns
-    // @ts-expect-error Property 'inserts' does not exist
-    void Command.inserts
-    // @ts-expect-error Property 'removes' does not exist
-    void Command.removes
-    // @ts-expect-error Property 'despawns' does not exist
-    void Command.despawns
-    // @ts-expect-error Property 'despawnsScope' does not exist
-    void Command.despawnsScope
-    // @ts-expect-error Property 'relates' does not exist
-    void Command.relates
     // @ts-expect-error Property 'spawn' does not exist
     void Command.spawn
     // @ts-expect-error Property 'extend' does not exist
@@ -129,10 +113,7 @@ describe("public core modules export no value that Game.* also exposes", () => {
     void Schedule.applyDeferred
     // @ts-expect-error Property 'applyStateTransitions' does not exist
     void Schedule.applyStateTransitions
-    // Condition: Game.* holds these.
-    // @ts-expect-error Property 'check' does not exist
-    void Condition.check
-    // Machine: Game.* holds these.
+    // Machine: condition constructors live on Condition.*, not Machine.*.
     // @ts-expect-error Property 'inState' does not exist
     void Machine.inState
     // @ts-expect-error Property 'stateChanged' does not exist
@@ -146,12 +127,9 @@ describe("public core modules export no value that Game.* also exposes", () => {
     // Entity: Game.* holds these.
     // @ts-expect-error Property 'handle' does not exist
     void Entity.handle
-    // Inspector: Game.* holds these.
+    // Inspector: Game.* holds make; Inspector.run runs an inspector on a runtime.
     // @ts-expect-error Property 'make' does not exist
     void Inspector.make
-    // EntityScope: Game.* holds these.
-    // @ts-expect-error Property 'make' does not exist
-    void EntityScope.make
     // The types stay where they were.
     expect<Runtime.RuntimeServices>().type.not.toBe<never>()
     expect<typeof Runtime.make>().type.not.toBe<never>()

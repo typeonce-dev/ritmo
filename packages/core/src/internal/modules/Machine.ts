@@ -48,7 +48,7 @@ export interface SubStateParent {
  *
  * @example
  * ```ts
- * const Mode = Game.StateMachine("Town/Mode", {
+ * const Mode = Machine.make(Game, "Town/Mode", {
  *   Exploring: {},
  *   Talking: z.object({ speaker: z.string(), page: z.int() })
  * })
@@ -352,8 +352,8 @@ export type SameGame<M, Root> =
     ? [Root] extends [MachineRoot]
       ? [MachineRoot] extends [Root]
         ? unknown
-        : ForeignMachine<`${Name} is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)`>
-      : ForeignMachine<`${Name} is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)`>
+        : ForeignMachine<`${Name} is a state machine of another game: use a machine defined with Machine.make(Game, ...)`>
+      : ForeignMachine<`${Name} is a state machine of another game: use a machine defined with Machine.make(Game, ...)`>
     : unknown
 
 /** The message type `SameGame` resolves to: a type error prints `Message`. */

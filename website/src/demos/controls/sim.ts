@@ -4,7 +4,7 @@
 // never keys. The browser host (game.ts) and the determinism fingerprint
 // (fingerprint.ts) build this same world.
 import type { HostClock } from "@typeonce/ritmo"
-import { Clock, Debug, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Debug, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import { Controls, Gamepad, InputCapture, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { Schema as S } from "effect"
@@ -99,13 +99,13 @@ export const Game = Schema.bind(
   Schema.defineRoot("Controls")
 )
 
-export const Mode = Game.StateMachine("Controls/Mode", { Playing: {}, Paused: {} })
+export const Mode = Machine.make(Game, "Controls/Mode", { Playing: {}, Paused: {} })
 
 // ── Rules ───────────────────────────────────────────────────────────────
 
 const SpawnBall = Game.System(
   "Controls/SpawnBall",
-  { commands: Game.System.commands(Game.System.spawns(Ball)) },
+  { commands: Command.allow(Command.spawns(Ball)) },
   ({ commands }) => {
     commands.spawn(Game.Command.spawn(
       [Ball, { heading: 0, cooldown: 0 }],
@@ -180,7 +180,7 @@ const MoveBall = Game.System(
 )
 
 // The clock holds while paused, so nothing that reads it moves.
-const AdvanceTime = Clock.system(Game, { name: "Controls/AdvanceTime", resource: Time, hold: [Game.Condition.inState(Mode, "Paused")] })
+const AdvanceTime = Clock.system(Game, { name: "Controls/AdvanceTime", resource: Time, hold: [Condition.inState(Mode, "Paused")] })
 const CaptureInput = InputCapture.system(Game, { name: "Controls/CaptureInput", source: ControlsInput, resource: Input })
 
 export const setupSchedule = Game.Schedule(SpawnBall, Game.Schedule.applyDeferred())

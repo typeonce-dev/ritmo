@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Health = Descriptor.TransientComponent(0)("Numbers/Health")
@@ -9,7 +9,7 @@ const Target = Descriptor.TransientComponent<number | { readonly x: number }>()(
 const Label = Descriptor.ConstructedComponent(Codecs.string)("Numbers/Label")
 const Root = Schema.defineRoot("Numbers")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Speed, Shield, Target, Label } }), Root)
-const Flow = Game.StateMachine("Numbers/Flow", { Playing: {}, Menu: {} })
+const Flow = Machine.make(Game, "Numbers/Flow", { Playing: {}, Menu: {} })
 
 const makeRuntime = (debug = false) => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -20,7 +20,7 @@ const makeRuntime = (debug = false) => Game.Runtime.make({
 const Speeds = Game.Query({ selection: { speed: Game.Query.write(Speed) } })
 
 const spawner = (count: number) =>
-  Game.System("Numbers/Spawn", { commands: Game.System.commands(Game.System.spawns(Speed, Label)) }, ({ commands }) => {
+  Game.System("Numbers/Spawn", { commands: Command.allow(Command.spawns(Speed, Label)) }, ({ commands }) => {
     for (let index = 0; index < count; index++) {
       commands.spawn(Game.Command.spawn([Speed, index], [Label, `n${index}`]))
     }
@@ -47,7 +47,7 @@ describe("number values", () => {
     })
     runtime.tick(Game.Schedule(Raw))
     expect(results).toEqual([true, false, true])
-    expect(runtime.inspect(AllSpeeds)).toEqual([5])
+    expect(Inspector.run(runtime, AllSpeeds)).toEqual([5])
   })
 
   it("roll a transition phase back with its change ticks", () => {
@@ -64,9 +64,9 @@ describe("number values", () => {
     }, ({ queries }) => {
       seen.push(queries.changed.rows().map((row) => row.values.speed))
     })
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Slow]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Fail])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Slow]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Fail])
     )
     const ToMenu = Game.System("Numbers/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
@@ -76,7 +76,7 @@ describe("number values", () => {
     runtime.tick(Game.Schedule(Watch))
     expect(failed.ok).toBe(false)
     expect(seen).toEqual([[0, 1], []])
-    expect(runtime.inspect(AllSpeeds)).toEqual([0, 1])
+    expect(Inspector.run(runtime, AllSpeeds)).toEqual([0, 1])
   })
 
   it("traces the same scaled pass in debug and restores a failed phase", () => {
@@ -94,15 +94,15 @@ describe("number values", () => {
     expect(run.writes).toHaveLength(299)
     expect(run.writes).toContainEqual({ entity: 300, component: "Numbers/Speed", before: 299, after: 448.5 })
     const Fail = Game.System("Numbers/Reject", {}, () => Result.failure("busy"))
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Scale]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Fail])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Scale]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Fail])
     )
     const Exit = Game.System("Numbers/Exit", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
     expect(runtime.tick(Game.Schedule(Exit, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
-    expect(runtime.inspect(AllSpeeds)).toEqual(Array.from({ length: 300 }, (_, i) => i * 1.5))
+    expect(Inspector.run(runtime, AllSpeeds)).toEqual(Array.from({ length: 300 }, (_, i) => i * 1.5))
   })
 
   it("trace a changed number with its value before and after", () => {
@@ -133,7 +133,7 @@ describe("number values", () => {
     }, ({ queries }) => {
       changed.push(queries.changed.count())
     })
-    const Spawn = Game.System("Numbers/SpawnTargets", { commands: Game.System.commands(Game.System.spawns(Target)) }, ({ commands }) => {
+    const Spawn = Game.System("Numbers/SpawnTargets", { commands: Command.allow(Command.spawns(Target)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Target, 1]))
       commands.spawn(Game.Command.spawn([Target, { x: 2 }]))
     })
@@ -162,21 +162,21 @@ describe("number values", () => {
       }
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Watch))
-    expect(runtime.inspect(AllTargets)).toEqual([1, { x: 2 }])
+    expect(Inspector.run(runtime, AllTargets)).toEqual([1, { x: 2 }])
     runtime.tick(Game.Schedule(Swap, Watch))
-    expect(runtime.inspect(AllTargets)).toEqual([{ x: 1 }, 2])
+    expect(Inspector.run(runtime, AllTargets)).toEqual([{ x: 1 }, 2])
     expect(runtime.tick(Game.Schedule(SwapAndFail)).ok).toBe(false)
-    expect(runtime.inspect(AllTargets)).toEqual([{ x: 1 }, 2])
+    expect(Inspector.run(runtime, AllTargets)).toEqual([{ x: 1 }, 2])
     runtime.tick(Game.Schedule(Watch))
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onExit(Flow, "Playing", [Swap]),
-      Game.Schedule.onTransition(Flow, ["Playing", "Menu"], [Game.System("Numbers/FailPhase", {}, () => Result.failure("busy"))])
+    const transitions = Machine.transitions(
+      Machine.onExit(Game, Flow, "Playing", [Swap]),
+      Machine.onTransition(Game, Flow, ["Playing", "Menu"], [Game.System("Numbers/FailPhase", {}, () => Result.failure("busy"))])
     )
     const ToMenu = Game.System("Numbers/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
     expect(runtime.tick(Game.Schedule(ToMenu, Game.Schedule.applyStateTransitions(transitions))).ok).toBe(false)
-    expect(runtime.inspect(AllTargets)).toEqual([{ x: 1 }, 2])
+    expect(Inspector.run(runtime, AllTargets)).toEqual([{ x: 1 }, 2])
     runtime.tick(Game.Schedule(Watch))
     runtime.tick(Game.Schedule(Same, Watch))
     expect(changed).toEqual([2, 2, 0, 0, 0])
@@ -194,7 +194,7 @@ describe("number values", () => {
     }, ({ queries }) => {
       changed.push(queries.changed.count())
     })
-    const Spawn = Game.System("Numbers/SpawnRoundTrip", { commands: Game.System.commands(Game.System.spawns(Target)) }, ({ commands }) => {
+    const Spawn = Game.System("Numbers/SpawnRoundTrip", { commands: Command.allow(Command.spawns(Target)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Target, 1.5]))
     })
     const RoundTrip = Game.System("Numbers/RoundTrip", { queries: { all: Targets } }, ({ queries }) => {
@@ -216,6 +216,6 @@ describe("number values", () => {
     expect(runtime.tick(Game.Schedule(ReplaceAndFail)).ok).toBe(false)
     runtime.tick(Game.Schedule(Watch))
     expect(changed).toEqual([1, 0, 0])
-    expect(runtime.inspect(AllTargets)).toEqual([1.5])
+    expect(Inspector.run(runtime, AllTargets)).toEqual([1.5])
   })
 })

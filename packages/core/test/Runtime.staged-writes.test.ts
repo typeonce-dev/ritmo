@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -152,7 +152,7 @@ const makeCase = (runtimeKind: RuntimeKind, source: Source, kind: Kind, call: Ca
   const stale: Array<string> = []
 
   const Seed = Game.System("Staged/Seed", {
-    commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Game.System.relates(Owner))
+    commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Command.relates(Owner))
   }, ({ commands }) => {
     const owner = commands.spawn(Game.Command.spawn([Config, 1]))
     for (let unit = 0; unit < 6; unit++) {
@@ -163,7 +163,7 @@ const makeCase = (runtimeKind: RuntimeKind, source: Source, kind: Kind, call: Ca
   /** Makes the second tick's rows: a dose for the change filters, three more units for `added`. */
   const Stir = Game.System("Staged/Stir", {
     queries: { doses: Doses },
-    commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark))
+    commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark))
   }, ({ queries, commands }) => {
     if (source === "added") {
       for (let unit = 0; unit < 3; unit++) ids.push(commands.spawn(draft()))
@@ -319,7 +319,7 @@ describe("writes to a column held from a staged batch", () => {
           // Every call that reads the component read the value assigned just before it.
           expect(stale).toEqual([])
 
-          const { units, marks } = runtime.inspect(Read)
+          const { units, marks } = Inspector.run(runtime, Read)
           for (let unit = 0; unit < ids.length; unit++) {
             const row = units.find((candidate) => candidate.id === ids[unit])!
             // All three assignments of every run landed, on the column held and on nothing else.
@@ -342,7 +342,7 @@ const makeDosed = (runtimeKind: RuntimeKind, units: number, { every = 3, archety
   const runtime = makeRuntime(runtimeKind)
   const ids: Array<Id> = []
   const Seed = Game.System("Staged/SeedDosed", {
-    commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Elite, Mode))
+    commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Elite, Mode))
   }, ({ commands }) => {
     for (let unit = 0; unit < units; unit++) {
       // Two archetypes, so the second tick stages two batches.
@@ -402,7 +402,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
     expect(stale).toBe(0)
-    const after = runtime.inspect(Read)
+    const after = Inspector.run(runtime, Read)
     // Rows of a batch are in spawn order within their archetype: even units in one batch, odd units in the other.
     const rowOf = new Map<number, number>()
     for (const parity of [0, 1]) dosed().filter((unit) => unit % 2 === parity).forEach((unit, row) => rowOf.set(unit, row))
@@ -430,7 +430,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
     const staged = dosed()
-    expect(runtime.inspect(Read).map((values) => values.hp)).toEqual(
+    expect(Inspector.run(runtime, Read).map((values) => values.hp)).toEqual(
       ids.map((_, unit) => !staged.includes(unit) ? 100 : unit % 2 === 0 ? 1101 : 500)
     )
   })
@@ -463,7 +463,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
     expect(mismatched).toEqual([])
     const staged = dosed()
-    expect(runtime.inspect(Read).map((values) => [values.hp, values.pos.x])).toEqual(
+    expect(Inspector.run(runtime, Read).map((values) => [values.hp, values.pos.x])).toEqual(
       ids.map((_, unit) => staged.includes(unit) ? [105, 9] : [100, 0])
     )
   })
@@ -529,7 +529,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
     const staged = dosed()
-    expect(runtime.inspect(Read).map((values) => values.mode)).toEqual(
+    expect(Inspector.run(runtime, Read).map((values) => values.mode)).toEqual(
       ids.map((_, unit) => staged.includes(unit) ? { _tag: "Charging", charge: 3 } : { _tag: "Idle" })
     )
   })
@@ -564,7 +564,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
       }
     })
     const untouched = () => ids.map(() => [100, 0, 0])
-    const read = () => runtime.inspect(Read).map((values) => [values.hp, values.pos.x, values.note.hits])
+    const read = () => Inspector.run(runtime, Read).map((values) => [values.hp, values.pos.x, values.note.hits])
 
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply))).toEqual({
@@ -693,7 +693,7 @@ describe.each(cases)("a held staged column and a write of the same cell through 
       ...(rewrite === "write of an object" ? { note: { hits: 5 } } : {}),
       ...(rewrite === "transition" ? { mode: { _tag: "Charging", charge: 1 } } : {})
     }
-    expect(runtime.inspect(Read)).toEqual(ids.map((_, unit) => staged.includes(unit) ? touched : untouched))
+    expect(Inspector.run(runtime, Read)).toEqual(ids.map((_, unit) => staged.includes(unit) ? touched : untouched))
   })
 })
 
@@ -783,7 +783,7 @@ describe.each(cases)("each() called again on a staged query whose columns are he
     })
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
-    return { staged: dosed(), world: () => runtime.inspect(Read), ids }
+    return { staged: dosed(), world: () => Inspector.run(runtime, Read), ids }
   }
 
   describe.each(slotKinds)("%s column", (kind) => {
@@ -964,7 +964,7 @@ describe.each(cases)("a write column kept from before a later each() on its quer
     expect(runtime.tick(Game.Schedule(setup, Apply, Watch)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
     expect(ran).toBe(2)
-    const world = runtime.inspect(Read)
+    const world = Inspector.run(runtime, Read)
     // A tick in which nothing is assigned: no change is left to report.
     expect(runtime.tick(Game.Schedule(Apply, Watch)).ok).toBe(true)
     return { staged: dosed(), world, changed: changed[1]!, changedAfter: changed[2]!, ids }
@@ -1167,7 +1167,7 @@ describe.each(cases)("each() called again on a staged query after other queries 
     // Rows of a batch are in spawn order within their archetype: even units in one batch, odd units in the other.
     const rowOf = new Map<number, number>()
     for (const parity of [0, 1]) staged.filter((unit) => unit % 2 === parity).forEach((unit, row) => rowOf.set(unit, row))
-    expect(runtime.inspect(Read).map((values) => [values.hp, values.pos.x])).toEqual(
+    expect(Inspector.run(runtime, Read).map((values) => [values.hp, values.pos.x])).toEqual(
       ids.map((_, unit) => staged.includes(unit) ? [rowOf.get(unit)! % 2 === 0 ? 1 : 321, 2] : [321, 0])
     )
   })
@@ -1179,7 +1179,7 @@ describe.each(runtimes)("each() called again on a query with a relation slot (%s
     const ids: Array<Id> = []
     let owner: Id | undefined
     const Seed = Game.System("Staged/SeedOwned", {
-      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Game.System.relates(Owner))
+      commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Command.relates(Owner))
     }, ({ commands }) => {
       owner = commands.spawn(Game.Command.spawn([Config, 1]))
       for (let unit = 0; unit < 6; unit++) ids.push(commands.spawn(unit < 4 ? Game.Command.relate(draft(), Owner, owner) : draft()))
@@ -1204,7 +1204,7 @@ describe.each(runtimes)("each() called again on a query with a relation slot (%s
     })
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Apply)).ok).toBe(true)
     expect(owners).toEqual(Array.from({ length: 16 }, () => "owner"))
-    expect(runtime.inspect(Read)).toEqual([144, 144, 144, 144, 100, 100])
+    expect(Inspector.run(runtime, Read)).toEqual([144, 144, 144, 144, 100, 100])
   })
 })
 
@@ -1279,7 +1279,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     expect(matches[0]!.each.every((units) => units.join() === first.join())).toBe(true)
     expect(matches[0]!.counts.every((count) => count === first.length)).toBe(true)
     // Each of the eight calls raised every matched unit once.
-    const hp = runtime.inspect(Game.Inspector("Staged/ReadStable", { queries: { all: Units } }, ({ queries }) => {
+    const hp = Inspector.run(runtime, Game.Inspector("Staged/ReadStable", { queries: { all: Units } }, ({ queries }) => {
       const rows = queries.all.rows()
       return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
     }))
@@ -1291,7 +1291,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     const ids: Array<Id> = []
     let owner: Id | undefined
     const Seed = Game.System("Staged/SeedQueued", {
-      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Game.System.relates(Owner))
+      commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark, Config), Command.relates(Owner))
     }, ({ commands }) => {
       owner = commands.spawn(Game.Command.spawn([Config, 1]))
       for (let unit = 0; unit < 6; unit++) ids.push(commands.spawn(unit < 4 ? Game.Command.relate(draft(), Owner, owner) : draft()))
@@ -1299,7 +1299,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     const looks: Array<Array<string>> = []
     const Apply = Game.System("Staged/ApplyQueued", {
       queries: { owned: sources.withRelations, slotted: sources["relation slot"], added: sources.added },
-      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark), Game.System.relates(Owner))
+      commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark), Command.relates(Owner))
     }, ({ queries, commands }) => {
       const seen: Array<string> = []
       looks.push(seen)
@@ -1334,7 +1334,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     expect(looks).toEqual([[first, first, first], [second, second, second]])
     // Each look raised a unit once per query that matched it.
     const raises = [9, 9 + 6, 9 + 6, 9 + 6, 3, 3 + 6, 3, 0]
-    expect(runtime.inspect(Read)).toEqual(raises.map((by) => 100 + by))
+    expect(Inspector.run(runtime, Read)).toEqual(raises.map((by) => 100 + by))
   })
 
   it("are those of each run: two systems with one query in a tick, and one system in ticks run back to back, match what changed since their own previous run", () => {
@@ -1386,7 +1386,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     // Three calls a run, each raising the units the run matched.
     const raises = (unit: number): number =>
       3 + 3 + (dosedFirst.includes(unit) ? 3 + 3 + 3 : 0) + ([1, 5].includes(unit) ? 3 : 0) + ([1, 3, 5].includes(unit) ? 3 : 0)
-    expect(runtime.inspect(Read).map((values) => values.hp)).toEqual(ids.map((_, unit) => 100 + raises(unit)))
+    expect(Inspector.run(runtime, Read).map((values) => values.hp)).toEqual(ids.map((_, unit) => 100 + raises(unit)))
   })
 })
 
@@ -1416,7 +1416,7 @@ describe.each(runtimes)("the rows a staged query matches after a tick run betwee
     const runtime = makeRuntime(runtimeKind)
     const ids: Array<Id> = []
     const Seed = Game.System("Staged/SeedLooked", {
-      commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark))
+      commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Mark))
     }, ({ commands }) => {
       // One archetype, and a value of its own for every unit.
       for (let unit = 0; unit < 12; unit++) {
@@ -1431,7 +1431,7 @@ describe.each(runtimes)("the rows a staged query matches after a tick run betwee
     })
     const Cull = Game.System("Staged/Cull", {
       queries: { units: UnitHp },
-      commands: Game.System.commands(Game.System.despawns(Hp))
+      commands: Command.allow(Command.despawns(Hp))
     }, ({ queries, commands }) => {
       const found = queries.units.get(ids[3]!)
       if (found.ok) commands.despawn(found.value)
@@ -1449,14 +1449,14 @@ describe.each(runtimes)("the rows a staged query matches after a tick run betwee
     })
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
     // The inspector has seen the spawns: from here it matches what is dosed.
-    runtime.inspect(Look)
+    Inspector.run(runtime, Look)
     return {
       runtime,
       dose,
       Cull,
       look: (run: () => void) => {
         between = run
-        return runtime.inspect(Look)
+        return Inspector.run(runtime, Look)
       }
     }
   }
@@ -1532,7 +1532,7 @@ describe.each(runtimes)("a staged column kept after the run that handed it out (
     expect(kept.length).toBeGreaterThan(0)
     const staged = dosed()
     const expected = ids.map((_, unit) => [end === "a run that committed" && staged.includes(unit) ? 7 : 100, 0, 0])
-    const read = () => runtime.inspect(Read).map((values) => [values.hp, values.note.hits, values.pos.x])
+    const read = () => Inspector.run(runtime, Read).map((values) => [values.hp, values.note.hits, values.pos.x])
     // In the same tick when the run committed (`Late` ran after it), and in the ticks after in every case.
     expect(read()).toEqual(expected)
     expect(runtime.tick(Game.Schedule(Late)).ok).toBe(true)
@@ -1593,7 +1593,7 @@ describe.each(runtimes.flatMap((runtimeKind) => nanKinds.map((kind) => ({ runtim
       }
       seen.push(units.sort((a, b) => a - b))
     })
-    const stored = () => runtime.inspect(Read).map(numberOf)
+    const stored = () => Inspector.run(runtime, Read).map(numberOf)
     const start = kind === "numeric transient" ? 100 : kind === "constructed number" ? 50 : 0
     expect(runtime.tick(Game.Schedule(setup, Apply, Watch)).ok).toBe(true)
     const staged = dosed()
@@ -1666,7 +1666,7 @@ describe("object values assigned to a staged column", () => {
     })
     expect(runtime.tick(Game.Schedule(setup, Apply)).ok).toBe(true)
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
-    return { rows, threw, staged: dosed(), notes: runtime.inspect(Read).map((values) => values.note.hits) }
+    return { rows, threw, staged: dosed(), notes: Inspector.run(runtime, Read).map((values) => values.note.hits) }
   }
 
   it.each(["read", "each"] as const)("are frozen by a debug runtime on every row once a %s wrote them to the world", (lookup) => {
@@ -1730,7 +1730,7 @@ describe.each(cases)("set and setRaw of a held EntityState column ($runtimeKind 
     expect(runtime.tick(Game.Schedule(Dose, Apply)).ok).toBe(true)
     expect(wrong).toEqual([])
     const staged = dosed()
-    expect(runtime.inspect(Read).map((values) => values.mode)).toEqual(
+    expect(Inspector.run(runtime, Read).map((values) => values.mode)).toEqual(
       ids.map((_, unit) => !staged.includes(unit) ? { _tag: "Idle" } : unit % 2 === 0 ? { _tag: "Idle" } : { _tag: "Charging", charge: 9 })
     )
   })
@@ -1803,9 +1803,9 @@ describe.each(thresholds)("$rows staged rows of a $kind column, mixed with write
       seen.push(units.sort((a, b) => a - b))
     })
     expect(runtime.tick(Game.Schedule(setup, Apply, Watch)).ok).toBe(true)
-    const beforeValues = runtime.inspect(Read).map(numberOf)
+    const beforeValues = Inspector.run(runtime, Read).map(numberOf)
     expect(runtime.tick(Game.Schedule(Dose, Apply, Watch)).ok).toBe(true)
-    const afterValues = runtime.inspect(Read).map(numberOf)
+    const afterValues = Inspector.run(runtime, Read).map(numberOf)
 
     const staged = dosed()
     const last = staged[staged.length - 1]!
@@ -1872,7 +1872,7 @@ describe.each(cases)("a tick with held staged columns and lookups ($runtimeKind 
       const sum = Snapshot.checksum(runtime)
       return { checksum: sum.ok ? sum.value : "failed", world: worldOf(Snapshot.save(runtime)) }
     }
-    const state = () => ({ values: runtime.inspect(Read), ...saved() })
+    const state = () => ({ values: Inspector.run(runtime, Read), ...saved() })
     return { runtime, stale, setup: Game.Schedule(setup, Apply), frame, state, saved }
   }
 

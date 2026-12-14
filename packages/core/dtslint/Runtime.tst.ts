@@ -1,4 +1,4 @@
-import { Descriptor, Entity, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Descriptor, Entity, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import * as Schedule from "@typeonce/ritmo/Schedule"
@@ -407,7 +407,7 @@ describe("Codecs", () => {
 })
 
 describe("Runtime.services and Runtime.machines", () => {
-  const Flow = Game.StateMachine("RuntimeTypes/Flow", { Menu: {}, Playing: {} })
+  const Flow = Machine.make(Game, "RuntimeTypes/Flow", { Menu: {}, Playing: {} })
   const silent = { log: (_: string) => {} }
 
   it("collects one provision per service and machine", () => {

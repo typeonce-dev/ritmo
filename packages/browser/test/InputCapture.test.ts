@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { InputCapture, Keyboard } from "@typeonce/ritmo-browser"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Inspector, Machine, Schema } from "@typeonce/ritmo"
 
 const bindings = { jump: [" "], left: ["ArrowLeft"] } as const
 
@@ -38,13 +38,13 @@ describe("InputCapture", () => {
     const Source = Descriptor.Service<InputCapture.SourceOf<Keyboard.Actions<typeof bindings>>>()("CaptureTest/Keys")
     const Input = Descriptor.TransientResource<Keyboard.Snapshot<typeof bindings>>()("CaptureTest/Held")
     const Game = Schema.bind(Schema.fragment({ resources: { Input } }), Root)
-    const Pace = Game.StateMachine("CaptureTest/Pace", { Running: {}, Frozen: {} })
+    const Pace = Machine.make(Game, "CaptureTest/Pace", { Running: {}, Frozen: {} })
     const keyboard = Keyboard.scripted(bindings, [{ frame: 0, press: ["jump"], release: ["jump"] }])
     const Capture = InputCapture.system(Game, {
       name: "CaptureTest/Gated",
       source: Source,
       resource: Input,
-      when: [Game.Condition.inState(Pace, "Running")]
+      when: [Condition.inState(Pace, "Running")]
     })
     const Resume = Game.System("CaptureTest/Resume", { nextMachines: { pace: Game.System.nextState(Pace) } }, ({ nextMachines }) => {
       nextMachines.pace.set({ _tag: "Running" })
@@ -60,6 +60,6 @@ describe("InputCapture", () => {
     expect(keyboard.frames()).toBe(0)
     runtime.tick(Game.Schedule(Resume, Game.Schedule.applyStateTransitions(), Capture))
     // The first snapshot is taken only now, so the tap is still there.
-    expect(runtime.inspect(ReadInput).actions.jump.pressed).toBe(true)
+    expect(Inspector.run(runtime, ReadInput).actions.jump.pressed).toBe(true)
   })
 })

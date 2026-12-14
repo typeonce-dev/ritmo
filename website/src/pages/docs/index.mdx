@@ -122,7 +122,7 @@ the spawn is queued: it lands at the next `applyDeferred()`, so no system
 sees the world change shape halfway through.
 
 ```ts twoslash title="spawn.ts"
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -139,8 +139,8 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, r
 const Spawn = Game.System(
   "Example/Spawn",
   {
-    commands: Game.System.commands(
-      Game.System.spawns(Position, Velocity) // [!code highlight]
+    commands: Command.allow(
+      Command.spawns(Position, Velocity) // [!code highlight]
     )
   },
   ({ commands }) => {
@@ -160,7 +160,7 @@ A schedule lists systems in order. Making a runtime and running a tick each
 return a `Result`, so a failure is a value you check, never an exception.
 
 ```ts twoslash title="main.ts"
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -174,7 +174,7 @@ const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 const Root = Schema.defineRoot("Example")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Velocity }, resources: { Time } }), Root)
 const Move = Game.System("Example/Move", { queries: { moving: Game.Query({ selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) } }) }, resources: { time: Game.System.readResource(Time) } }, () => {})
-const Spawn = Game.System("Example/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Velocity)) }, () => {})
+const Spawn = Game.System("Example/Spawn", { commands: Command.allow(Command.spawns(Position, Velocity)) }, () => {})
 // ---cut---
 // Moves the clock forward one step per tick
 const AdvanceTime = Clock.system(Game, {
@@ -205,11 +205,11 @@ if (made.ok) {
 
 ## Read the world
 
-An inspector declares reads like a system, and `runtime.inspect` returns
+An inspector declares reads like a system, and `Inspector.run` returns
 what it computes. Tests, UIs, and saves read the world this way.
 
 ```ts twoslash title="main.ts"
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -238,7 +238,7 @@ const Positions = Game.Inspector(
 )
 
 // After the sixty ticks above
-console.log(runtime.inspect(Positions))
+console.log(Inspector.run(runtime, Positions))
 ```
 
 ```text

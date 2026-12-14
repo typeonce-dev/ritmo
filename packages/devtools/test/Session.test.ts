@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, Events, HostClock, Machine, Result, Schema } from "@typeonce/ritmo"
 import { Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -15,12 +15,12 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Score },
   events: { Hit }
 }), Root)
-const Flow = Game.StateMachine("Dev/Flow", { Playing: {}, Paused: {} })
+const Flow = Machine.make(Game, "Dev/Flow", { Playing: {}, Paused: {} })
 
 const Movers = Game.Query({ selection: { position: Game.Query.write(Position) } })
 const Healthy = Game.Query({ selection: { health: Game.Query.write(Health) } })
 
-const Spawn = Game.System("Dev/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Health)) }, ({ commands }) => {
+const Spawn = Game.System("Dev/Spawn", { commands: Command.allow(Command.spawns(Position, Health)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 0 }], [Health, 3]))
 })
 const Move = Game.System("Dev/Move", { queries: { movers: Movers } }, ({ queries }) => {
@@ -44,7 +44,7 @@ const Damage = Game.System("Dev/Damage", {
 })
 const ReadHitsWhenPaused = Game.System("Dev/ReadHitsWhenPaused", {
   events: { hit: Game.System.readEvent(Hit) },
-  when: [Game.Condition.inState(Flow, "Paused")]
+  when: [Condition.inState(Flow, "Paused")]
 }, () => {})
 
 const Play = Game.System("Dev/Play", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
@@ -83,16 +83,16 @@ describe("Session", () => {
       debug: Debug.enable({ hostClock })
     }).value
     const Read = Game.System("Dev/HeldReader", { events: { hit: Game.System.readEvent(Hit) } }, () => {})
-    const update = Game.Schedule.pauseWhile([Game.Condition.inState(Flow, "Paused")], Read)
+    const update = Game.Schedule.pauseWhile([Condition.inState(Flow, "Paused")], Read)
     const session = Session.make(runtime, { hostClock, schedules: { update } })
     session.run("update")
-    runtime.send(Hit, 7)
+    Events.send(runtime, Hit, 7)
     session.run("update")
     expect(session.report().data.systems.find((system) => system.system === Read.name)).toMatchObject({ runs: 0, skips: 0, pauses: 2 })
     expect(session.report().data.warnings).toEqual([])
     expect(session.journal({ verbose: true }).text).toContain("sent Dev/Hit 7 (runtime.send)")
     expect(session.journal({ verbose: true }).text).toContain("holding its stream entries")
-    runtime.send(Hit, Number.NaN)
+    Events.send(runtime, Hit, Number.NaN)
     expect(session.report().data.warnings.some((warning) => warning.code === "non-finite-value")).toBe(true)
   })
 
@@ -201,7 +201,7 @@ describe("Session", () => {
 
   it("summarizes systems and warnings in the report", () => {
     const { session } = makeSession()
-    const Queue = Game.System("Dev/QueueLate", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+    const Queue = Game.System("Dev/QueueLate", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Health, 1]))
     })
     const runtime2 = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value
@@ -389,7 +389,7 @@ describe("Session risk checks", () => {
   }
 
   it("warns about NaN and infinite numbers in writes, resources, events, and spawns", () => {
-    const SpawnMover = RiskGame.System("Risk/SpawnMover", { commands: RiskGame.System.commands(RiskGame.System.spawns(Velocity, Shot)) }, ({ commands }) => {
+    const SpawnMover = RiskGame.System("Risk/SpawnMover", { commands: Command.allow(Command.spawns(Velocity, Shot)) }, ({ commands }) => {
       commands.spawn(RiskGame.Command.spawn([Velocity, { x: 1 }], [Shot, { speed: Number.POSITIVE_INFINITY }]))
     })
     const Normalize = RiskGame.System("Risk/Normalize", {
@@ -420,7 +420,7 @@ describe("Session risk checks", () => {
     })
     const Tuning = Descriptor.TransientResource<{ readonly speed: number }>()("Range/Tuning", { meta: { speed: { unit: "px/s", range: [0, 400] } } })
     const RangeGame = Schema.bind(Schema.fragment({ components: { Health }, resources: { Tuning } }), Root)
-    const SpawnHero = RangeGame.System("Range/SpawnHero", { commands: RangeGame.System.commands(RangeGame.System.spawns(Health)) }, ({ commands }) => {
+    const SpawnHero = RangeGame.System("Range/SpawnHero", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
       commands.spawn(RangeGame.Command.spawn([Health, { hp: 50, name: "hero" }]))
       commands.spawn(RangeGame.Command.spawn([Health, { hp: 150, name: "giant" }]))
     })
@@ -457,7 +457,7 @@ describe("Session risk checks", () => {
   })
 
   it("warns about counts that rise through a whole run, not about bursts that are cleaned up", () => {
-    const Fire = RiskGame.System("Risk/Fire", { commands: RiskGame.System.commands(RiskGame.System.spawns(Shot)) }, ({ commands }) => {
+    const Fire = RiskGame.System("Risk/Fire", { commands: Command.allow(Command.spawns(Shot)) }, ({ commands }) => {
       commands.spawn(RiskGame.Command.spawn([Shot, { speed: 1 }]))
     })
     const leaking = makeRiskSession(RiskGame.Schedule(Fire, RiskGame.Schedule.applyDeferred()))
@@ -473,7 +473,7 @@ describe("Session risk checks", () => {
     // Shots live 20 frames, so the count rises and then stays level.
     const Expire = RiskGame.System("Risk/Expire", {
       queries: { shots: RiskGame.Query({ selection: { shot: RiskGame.Query.write(Shot) } }) },
-      commands: RiskGame.System.commands(RiskGame.System.despawns(Shot))
+      commands: Command.allow(Command.despawns(Shot))
     }, ({ queries, commands }) => {
       for (const { count, entities, shot } of queries.shots.each()) {
         for (let i = 0; i < count; i++) {

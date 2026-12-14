@@ -10,7 +10,7 @@
  * - Shots sweep against the walls and the chasers, so a fast shot hits the
  *   first thing on its path instead of skipping past it.
  */
-import { Random, type Result } from "@typeonce/ritmo"
+import { Command, Random, type Result } from "@typeonce/ritmo"
 import { Collide2, FlowField, Vec2 } from "@typeonce/ritmo-math"
 import { Body, Chaser, Frame, Game, Hits, Player, Position, Rng, Shot, Walls } from "./schema.ts"
 import * as SpatialGrid from "./spatialGrid.ts"
@@ -34,7 +34,7 @@ const chaser = { radius: 10, speed: 120 }
 
 const Spawn = Game.System("Algorithms/Spawn", {
   resources: { rng: Game.System.writeResource(Rng) },
-  commands: Game.System.commands(Game.System.spawns(Position, Body, Player, Chaser))
+  commands: Command.allow(Command.spawns(Position, Body, Player, Chaser))
 }, ({ resources, commands }) => {
   const random = Random.draw(resources.rng)
   commands.spawn(Game.Command.spawn([Position, { x: 450, y: 100 }], [Body, { radius: 12, speed: 0 }], [Player, {}]))
@@ -99,7 +99,7 @@ const MoveShots = Game.System("Algorithms/MoveShots", {
   },
   resources: { walls: Game.System.readResource(Walls), hits: Game.System.writeResource(Hits) },
   services: { frame: Game.System.service(Frame) },
-  commands: Game.System.commands(Game.System.despawns(Shot))
+  commands: Command.allow(Command.despawns(Shot))
 }, ({ queries, resources, services, commands }) => {
   const walls = resources.walls.get()
   const chaserBatches = queries.chasers.each()
@@ -148,7 +148,7 @@ export const makeSimulation = (seed: number) => {
     /** Fires a shot from `at` with `velocity` (units per second); the tick's Result says whether it spawned. */
     fire: (at: Vec2.Vec2, velocity: Vec2.Vec2) => {
       const Fire = Game.System("Algorithms/Fire", {
-        commands: Game.System.commands(Game.System.spawns(Position, Shot))
+        commands: Command.allow(Command.spawns(Position, Shot))
       }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Position, at], [Shot, { velocity, radius: 3 }]))
       })

@@ -1,5 +1,5 @@
-import { Descriptor, Schema } from "@typeonce/ritmo"
-import type * as Machine from "@typeonce/ritmo/Machine"
+import { Condition, Descriptor, EntityScope, Schema } from "@typeonce/ritmo"
+import * as Machine from "@typeonce/ritmo/Machine"
 import type * as Result from "@typeonce/ritmo/Result"
 import type * as SchemaTypes from "@typeonce/ritmo/Schema"
 import { describe, expect, it } from "tstyche"
@@ -9,9 +9,9 @@ const Root = Schema.defineRoot("SubStateTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Name } }), Root)
 const OtherRoot = Schema.defineRoot("SubStateTypes/Other")
 const OtherGame = Schema.bind(Schema.fragment({ resources: {} }), OtherRoot)
-const Session = Game.StateMachine("SubStateTypes/Session", { Menu: {}, Playing: {} })
-const Phase = Game.StateMachine("SubStateTypes/Phase", { Setup: {}, Battle: {} }, { within: [Session, "Playing"] })
-const OtherFlow = OtherGame.StateMachine("SubStateTypes/OtherFlow", { Idle: {} })
+const Session = Machine.make(Game, "SubStateTypes/Session", { Menu: {}, Playing: {} })
+const Phase = Machine.make(Game, "SubStateTypes/Phase", { Setup: {}, Battle: {} }, { within: [Session, "Playing"] })
+const OtherFlow = Machine.make(OtherGame, "SubStateTypes/OtherFlow", { Idle: {} })
 
 describe("sub-states", () => {
   it("is a bound machine that records its parent", () => {
@@ -23,7 +23,7 @@ describe("sub-states", () => {
     Game.System("SubStateTypes/Read", {
       machines: { phase: Game.System.machine(Phase), session: Game.System.machine(Session) },
       nextMachines: { phase: Game.System.nextState(Phase), session: Game.System.nextState(Session) },
-      transitionEvents: { phase: Game.System.readTransitionEvent(Phase), session: Game.System.readTransitionEvent(Session) }
+      transitionEvents: { phase: Machine.readTransitionEvent(Phase), session: Machine.readTransitionEvent(Session) }
     }, ({ machines, nextMachines, transitionEvents }) => {
       expect(machines.phase.get()).type.toBe<{ readonly _tag: "Setup" } | { readonly _tag: "Battle" } | undefined>()
       expect(machines.session.get()).type.toBe<{ readonly _tag: "Menu" } | { readonly _tag: "Playing" }>()
@@ -49,19 +49,19 @@ describe("sub-states", () => {
   })
 
   it("gates, schedules, and scopes like any machine", () => {
-    expect(Game.Condition.inState(Phase, "Battle")).type.toBe<Machine.InStateCondition<typeof Phase>>()
-    Game.Schedule.onEnter(Phase, "Battle", [])
-    Game.EntityScope("SubStateTypes/Battlefield", { despawnOnExit: [Phase, "Battle"] })
+    expect(Condition.inState(Phase, "Battle")).type.toBe<Machine.InStateCondition<typeof Phase>>()
+    Machine.onEnter(Game, Phase, "Battle", [])
+    EntityScope.make(Game, "SubStateTypes/Battlefield", { despawnOnExit: [Phase, "Battle"] })
     Game.Runtime.machine(Phase, { _tag: "Setup" })
   })
 
   it("rejects a parent state that does not exist", () => {
     // @ts-expect-error Type '"Paused"' is not assignable
-    Game.StateMachine("SubStateTypes/Typo", { A: {} }, { within: [Session, "Paused"] })
+    Machine.make(Game, "SubStateTypes/Typo", { A: {} }, { within: [Session, "Paused"] })
   })
 
   it("rejects a parent from another game, naming the fix", () => {
-    // @ts-expect-error SubStateTypes/OtherFlow is a state machine of another game: use a machine defined with this game's Game.StateMachine(...)
-    Game.StateMachine("SubStateTypes/Foreign", { A: {} }, { within: [OtherFlow, "Idle"] })
+    // @ts-expect-error SubStateTypes/OtherFlow is a state machine of another game: use a machine defined with Machine.make(Game, ...)
+    Machine.make(Game, "SubStateTypes/Foreign", { A: {} }, { within: [OtherFlow, "Idle"] })
   })
 })

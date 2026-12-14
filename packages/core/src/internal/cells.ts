@@ -4,9 +4,9 @@
  */
 import * as Result from "../Result.ts"
 import type { Construction } from "./schema.ts"
-import { deepFreeze } from "./freeze.ts"
 import { emptyStates } from "./states.ts"
 import type { Chunk, World } from "./world.ts"
+import { chunkOf, getRow, isRunActive, nameAt, refreshStagedRow, saveGenericColumn, writeChunkValueInTx } from "./world.ts"
 
 const rawAsyncFailure = Object.freeze(Result.failure({
   _tag: "SchemaIssues",
@@ -33,7 +33,7 @@ export type WatchFailure = (subject: string, failure: Result.Failure<unknown>) =
  */
 const failedComponentWrite = (world: World, ordinal: number, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
   const watch = world.failedWrite
-  return watch === undefined ? failure : watch(world.nameAt(ordinal), failure)
+  return watch === undefined ? failure : watch(nameAt(world, ordinal), failure)
 }
 
 /** Validation behavior shared by every writable cell. */
@@ -140,17 +140,17 @@ export const validateAndWriteRaw = (
   constructor: Construction,
   raw: unknown
 ): Result.Result<void, unknown> => {
-  const chunk = world.chunkOf(id)
-  if (chunk === undefined) return staleEntity(world.nameAt(ordinal), false)
-  if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(world.nameAt(ordinal), true)
+  const chunk = chunkOf(world, id)
+  if (chunk === undefined) return staleEntity(nameAt(world, ordinal), false)
+  if (chunk.arch.ordToLocal[ordinal] === -1) return staleEntity(nameAt(world, ordinal), true)
   const outcome = constructor.codec["~standard"].validate(raw)
   if (outcome instanceof Promise) {
     outcome.catch(() => {})
     return failedComponentWrite(world, ordinal, rawAsyncFailure)
   }
   if (outcome.issues !== undefined) return failedComponentWrite(world, ordinal, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
-  world.writeChunkValueInTx(chunk, world.rowOf(id), ordinal, outcome.value)
-  if (world.hasStagedWrites()) world.refreshStagedRow(ordinal, id)
+  writeChunkValueInTx(world, chunk, getRow(world, id), ordinal, outcome.value)
+  if (world.stagedWrites.length > 0) refreshStagedRow(world, ordinal, id)
   return moved
 }
 
@@ -192,7 +192,7 @@ class EntityStateColumn extends Array<unknown> {
 
   get(index: number): unknown {
     const m = this._es
-    if (m.world.invocation.serial !== m.serial && !m.world.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (m.world.invocation.serial !== m.serial && !isRunActive(m.world, m.serial)) staleRun(m.plan.component)
     // No test of the index here, unlike the methods that write: a second cold call in this method made a loop of
     // `get` up to three times slower on Node 24, and a read outside the rows changes nothing (it gives `undefined`,
     // as `column[index]` does).
@@ -202,20 +202,20 @@ class EntityStateColumn extends Array<unknown> {
   set(index: number, value: unknown): void {
     const m = this._es
     const w = m.world
-    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
     if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
     }
-    if (w.freezesValues) deepFreeze(value)
+    if (w.freezeValue !== undefined) w.freezeValue(value)
     this[index] = value
   }
 
   setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
     const m = this._es
     const w = m.world
-    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
     if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const outcome = m.validateFn(raw)
     if (outcome instanceof Promise) {
@@ -232,9 +232,9 @@ class EntityStateColumn extends Array<unknown> {
     }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
     }
-    if (w.freezesValues) deepFreeze(outcome.value)
+    if (w.freezeValue !== undefined) w.freezeValue(outcome.value)
     this[index] = outcome.value
     return moved
   }
@@ -242,7 +242,7 @@ class EntityStateColumn extends Array<unknown> {
   transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
     const m = this._es
     const w = m.world
-    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
     if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const current = this[index] as { readonly _tag: string }
     if (current._tag !== move.from) {
@@ -251,9 +251,9 @@ class EntityStateColumn extends Array<unknown> {
     const next = move.data === undefined ? m.plan.empty.get(move.to) ?? { _tag: move.to } : { _tag: move.to, ...move.data }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
     }
-    if (w.freezesValues) deepFreeze(next)
+    if (w.freezeValue !== undefined) w.freezeValue(next)
     this[index] = next
     return moved
   }
@@ -261,7 +261,7 @@ class EntityStateColumn extends Array<unknown> {
   update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
     const m = this._es
     const w = m.world
-    if (w.invocation.serial !== m.serial && !w.isRunActive(m.serial)) staleRun(m.plan.component)
+    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
     if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
     const current = this[index] as { readonly _tag: string }
     if (current._tag !== change.state) {
@@ -270,9 +270,9 @@ class EntityStateColumn extends Array<unknown> {
     const next = { _tag: change.state, ...change.data(current) }
     if (m.chunk !== undefined) {
       const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) w.saveGenericColumn(m.chunk, m.colIdx)
+      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
     }
-    if (w.freezesValues) deepFreeze(next)
+    if (w.freezeValue !== undefined) w.freezeValue(next)
     this[index] = next
     return moved
   }
@@ -523,8 +523,15 @@ class ConstructedSlotWriteCell extends SlotWriteCell {
 }
 
 class FreezingSlotWriteCell extends SlotWriteCell {
+  readonly freeze: (value: unknown) => void
+
+  constructor(store: SlotStore, slot: number, freeze: (value: unknown) => void) {
+    super(store, slot)
+    this.freeze = freeze
+  }
+
   override set(value: unknown): void {
-    deepFreeze(value)
+    this.freeze(value)
     super.set(value)
   }
 }
@@ -536,15 +543,17 @@ class FreezingSlotWriteCell extends SlotWriteCell {
 class DebugConstructedSlotWriteCell extends ConstructedSlotWriteCell {
   readonly subject: string
   readonly watch: WatchFailure
+  readonly freeze: (value: unknown) => void
 
-  constructor(store: SlotStore, slot: number, constructor: Construction, subject: string, watch: WatchFailure) {
+  constructor(store: SlotStore, slot: number, constructor: Construction, subject: string, watch: WatchFailure, freeze: (value: unknown) => void) {
     super(store, slot, constructor)
     this.subject = subject
     this.watch = watch
+    this.freeze = freeze
   }
 
   override set(value: unknown): void {
-    deepFreeze(value)
+    this.freeze(value)
     super.set(value)
   }
 
@@ -556,19 +565,19 @@ class DebugConstructedSlotWriteCell extends ConstructedSlotWriteCell {
 export const slotRead = (store: SlotStore, slot: number): { get(): unknown } =>
   new SlotReadCell(store, slot)
 
-/** `debug` is a debug runtime's name of the resource and watcher of rejected raw writes: its cells freeze what they store. A release runtime passes none. */
+/** `debug` is a debug runtime's name of the resource, watcher of rejected raw writes, and value freezer. A release runtime passes none. */
 export const slotWrite = (
   store: SlotStore,
   slot: number,
-  debug: { readonly subject: string; readonly watch: WatchFailure } | undefined,
+  debug: { readonly subject: string; readonly watch: WatchFailure; readonly freeze: (value: unknown) => void } | undefined,
   constructor: Construction | undefined
 ): WriteCellBase<unknown> => {
   if (constructor !== undefined) {
     return debug !== undefined
-      ? new DebugConstructedSlotWriteCell(store, slot, constructor, debug.subject, debug.watch)
+      ? new DebugConstructedSlotWriteCell(store, slot, constructor, debug.subject, debug.watch, debug.freeze)
       : new ConstructedSlotWriteCell(store, slot, constructor)
   }
-  return debug !== undefined ? new FreezingSlotWriteCell(store, slot) : new SlotWriteCell(store, slot)
+  return debug !== undefined ? new FreezingSlotWriteCell(store, slot, debug.freeze) : new SlotWriteCell(store, slot)
 }
 
 class StoreReadCell {

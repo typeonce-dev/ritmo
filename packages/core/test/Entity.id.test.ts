@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 
 const Health = Descriptor.TransientComponent(0)("EntityId/Health")
 const Root = Schema.defineRoot("EntityId")
@@ -10,7 +10,7 @@ describe("Game.Entity.id", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const seen: Array<boolean> = []
     runtime.tick(Game.Schedule(
-      Game.System("EntityId/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+      Game.System("EntityId/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
         commands.spawn(Game.Command.spawn([Health, 3]))
       }),
       Game.Schedule.applyDeferred(),

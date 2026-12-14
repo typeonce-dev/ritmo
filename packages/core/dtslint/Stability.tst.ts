@@ -1,4 +1,4 @@
-import { Descriptor, EntityScope, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, EntityScope, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
 import type * as Query from "@typeonce/ritmo/Query"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -89,17 +89,19 @@ describe("stability types", () => {
   })
 
   it("brands entity scopes to one bound game root", () => {
-    const scope = Game.EntityScope("Level")
+    const scope = EntityScope.make(Game, "Level")
     expect(scope).type.toBe<EntityScope.EntityScope<"Level", typeof Root>>()
 
-    const otherScope = OtherGame.EntityScope("Level")
+    const otherScope = EntityScope.make(OtherGame, "Level")
     const system = OtherGame.System("Other/Spawn", {
-      commands: OtherGame.System.commands(OtherGame.System.despawnsScope(otherScope))
+      commands: Command.allow(Command.despawnsScope(otherScope))
     }, ({ commands }) => {
       commands.despawnScope(otherScope)
     })
-    // @ts-expect-error is not assignable to parameter of type 'EntityScope<string, RootToken<"Other">>'
-    OtherGame.System.despawnsScope(scope)
+    OtherGame.System("Other/ForeignScope", {
+      // @ts-expect-error Type 'RootToken<"StabilityTypes">' is not assignable to type 'RootToken<"Other">'
+      commands: Command.allow(Command.despawnsScope(scope))
+    }, () => {})
     expect(system).type.toBeAssignableTo<Schema.Schema.BoundSystem<typeof OtherGame.schema, Schema.RootToken<"Other">>>()
   })
 
@@ -124,7 +126,7 @@ describe("stability types", () => {
       }
     )
 
-    expect(runtime.inspect(inspector)).type.toBe<{ value: number }>()
+    expect(Inspector.run(runtime, inspector)).type.toBe<{ value: number }>()
 
     Game.Inspector(
       "StabilityTypes/InvalidInspector",
@@ -166,7 +168,7 @@ describe("stability types", () => {
   })
 
   it("carries failures through state-transition bundles", () => {
-    const Mode = Game.StateMachine("StabilityTypes/Mode", { Menu: {}, Playing: {} })
+    const Mode = Machine.make(Game, "StabilityTypes/Mode", { Menu: {}, Playing: {} })
     const start = Game.System(
       "StabilityTypes/Start",
       { nextMachines: { mode: Game.System.nextState(Mode) } },
@@ -177,8 +179,8 @@ describe("stability types", () => {
       {},
       () => Result.failure("LoadFailed" as const)
     )
-    const transitions = Game.Schedule.transitions(
-      Game.Schedule.onEnter(Mode, "Playing", [load])
+    const transitions = Machine.transitions(
+      Machine.onEnter(Game, Mode, "Playing", [load])
     )
     const transitionSchedule = Game.Schedule(
       start,

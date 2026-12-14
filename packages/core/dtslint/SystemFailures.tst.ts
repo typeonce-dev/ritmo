@@ -1,4 +1,4 @@
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import type { MissingRuntimeRequirements, TickOrderViolation } from "@typeonce/ritmo/Runtime"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -78,10 +78,10 @@ it("carries entity exhaustion through spawning systems and nested schedules alon
   const Mark = Descriptor.Tag("Failures/Mark")
   const Bound = Schema.bind(Schema.fragment({ components: { Mark } }), Schema.defineRoot("Failures/Reservation"))
   const Spawn = Bound.System("Failures/Spawn", {
-    commands: Bound.System.commands(Bound.System.spawns(Mark))
+    commands: Command.allow(Command.spawns(Mark))
   }, ({ commands }) => { commands.spawn(Bound.Command.spawn([Mark, {}])) })
   const Remove = Bound.System("Failures/Remove", {
-    commands: Bound.System.commands(Bound.System.despawns(Mark))
+    commands: Command.allow(Command.despawns(Mark))
   }, () => {})
   const runtime = Bound.Runtime.make({ services: Bound.Runtime.services() }).value
   type Exhausted = System.SystemFailure<"Failures/Spawn", System.EntityIdExhausted>

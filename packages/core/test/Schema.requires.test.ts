@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Requires/Position")
 const Velocity = Descriptor.TransientComponent<{ x: number }>()("Requires/Velocity")
@@ -25,7 +25,9 @@ describe("Schema.requires", () => {
   })
 
   it("expands spawns(...) to what the components require, transitively", () => {
-    expect(Game.System.spawns(Player).values.map((descriptor) => descriptor.name)).toEqual([
+    const system = Game.System("Requires/Spawn", { commands: Command.allow(Command.spawns(Player)) }, () => {})
+    const spawns = system.spec.commands.permissions[0]!
+    expect(spawns.values.map((descriptor) => (descriptor as { readonly name: string }).name)).toEqual([
       "Requires/Player",
       "Requires/Body",
       "Requires/Position",

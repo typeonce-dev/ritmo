@@ -8,7 +8,7 @@
  * once: a staged batch finds an entity's row by binary search over its ids.
  */
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Hp = Descriptor.TransientComponent(0)("Once/Hp")
@@ -54,7 +54,7 @@ const makeWorld = (runtimeKind: RuntimeKind, filter: Filter, elite: (unit: numbe
   const runtime = makeRuntime(runtimeKind)
   const ids: Array<Id> = []
   const Seed = Game.System("Once/Seed", {
-    commands: Game.System.commands(Game.System.spawns(Hp, Poison, Venom, Elite))
+    commands: Command.allow(Command.spawns(Hp, Poison, Venom, Elite))
   }, ({ commands }) => {
     for (let unit = 0; unit < UNITS; unit++) {
       const late = filter === "added" && touched.includes(unit)
@@ -63,7 +63,7 @@ const makeWorld = (runtimeKind: RuntimeKind, filter: Filter, elite: (unit: numbe
     }
   })
   const infect = (name: string, units: ReadonlyArray<number>) => Game.System(name, {
-    commands: Game.System.commands(Game.System.inserts(Poison))
+    commands: Command.allow(Command.inserts(Poison))
   }, ({ commands }) => {
     for (const unit of units) commands.insert(ids[unit]!, [Poison, 0])
   })
@@ -143,7 +143,7 @@ describe.each(runtimes)("an entity changed twice in one frame (%s runtime)", (ru
       expect(runtime.tick(Game.Schedule(stir, Apply)).ok).toBe(true)
       expect(matched[1]!.slice().sort((a, b) => a - b)).toEqual(touched)
       const runs = ids.map((_, unit) => matched.filter((seen) => seen.includes(unit)).length)
-      expect(runtime.inspect(Read)).toEqual(ids.map((_, unit) => 100 + 990 * runs[unit]!))
+      expect(Inspector.run(runtime, Read)).toEqual(ids.map((_, unit) => 100 + 990 * runs[unit]!))
     })
   })
 })

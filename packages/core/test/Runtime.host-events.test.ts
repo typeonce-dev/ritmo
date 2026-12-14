@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, Events, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import * as Codecs from "./codecs.ts"
 
@@ -40,7 +40,7 @@ const values = (records: ReadonlyArray<Runtime.EventRecord<{ readonly value: num
 describe("runtime.events", () => {
   it("holds every step of a frame until the host takes them, each once", () => {
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     for (let index = 0; index < 4; index++) expectOk(runtime.tick(step))
     expect(values(pings.take())).toEqual([[1, 1], [2, 2], [3, 3], [4, 4]])
     expect(pings.take()).toEqual([])
@@ -51,9 +51,9 @@ describe("runtime.events", () => {
 
   it("gives two readers every event each, and a reader made mid-run only later ones", () => {
     const runtime = makeRuntime()
-    const first = runtime.events(Ping)
+    const first = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
-    const second = runtime.events(Ping)
+    const second = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
     expect(values(first.take())).toEqual([[1, 1], [2, 2]])
     expect(values(second.take())).toEqual([[2, 2]])
@@ -64,9 +64,9 @@ describe("runtime.events", () => {
 
   it("hands out only its own event, and not what the host sent", () => {
     const runtime = makeRuntime()
-    const pongs = runtime.events(Pong)
-    const pings = runtime.events(Ping)
-    runtime.send(Ping, { value: 100 })
+    const pongs = Events.reader(runtime, Pong)
+    const pings = Events.reader(runtime, Ping)
+    Events.send(runtime, Ping, { value: 100 })
     expectOk(runtime.tick(step))
     expect(values(pings.take())).toEqual([[1, 1]])
     expect(pongs.take()).toEqual([])
@@ -80,7 +80,7 @@ describe("runtime.events", () => {
       return Result.failure("boom" as const)
     })
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expect(runtime.tick(Game.Schedule(Fails)).ok).toBe(false)
     expectOk(runtime.tick(step))
     expect(values(pings.take())).toEqual([[2, 1]])
@@ -88,7 +88,7 @@ describe("runtime.events", () => {
 
   it("reports ticks dropped past the window as lost, once", () => {
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     const ticks = Runtime.eventWindow + 10
     for (let index = 0; index < ticks; index++) expectOk(runtime.tick(step))
     expect(pings.lost()).toEqual({ _tag: "EventsLost", from: 1, to: ticks - Runtime.eventWindow + 1, reason: "unread" })
@@ -103,17 +103,17 @@ describe("runtime.events", () => {
       for (let index = 0; index < Runtime.streamCapacity + 1; index++) events.pong.emit(index)
     })
     const runtime = makeRuntime()
-    const pongs = runtime.events(Pong)
+    const pongs = Events.reader(runtime, Pong)
     expectOk(runtime.tick(Game.Schedule(Flood)))
     // The host's sends trim the streams between ticks, before the reader copied the flood.
-    runtime.send(Pong, 0)
+    Events.send(runtime, Pong, 0)
     expect(pongs.take()).toEqual([])
     expect(pongs.lost()).toEqual({ _tag: "EventsLost", from: 1, to: 2, reason: "unread" })
   })
 
   it("drops what is unread on a restore, and reports it", () => {
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
     const saved = Snapshot.save(runtime)
     expectOk(saved)
@@ -131,7 +131,7 @@ describe("runtime.events", () => {
 
   it("reports nothing for a restore with nothing unread", () => {
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
     const saved = Snapshot.save(runtime)
     if (!saved.ok) throw new Error("snapshot failed")
@@ -143,7 +143,7 @@ describe("runtime.events", () => {
   it("reports the ticks a rewind undid, drops their unread events, and hands out the ticks run again", () => {
     const runtime = makeDebugRuntime()
     const checkpoints = Checkpoint.make(runtime)
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
     const checkpoint = checkpoints.take(step)
     expectOk(runtime.tick(step))
@@ -162,7 +162,7 @@ describe("runtime.events", () => {
     const checkpoints = Checkpoint.make(runtime)
     const checkpoint = checkpoints.take(step)
     expectOk(runtime.tick(step))
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expectOk(checkpoints.rewind(checkpoint))
     expect(pings.lost()).toBeUndefined()
     expectOk(runtime.tick(step))
@@ -173,7 +173,7 @@ describe("runtime.events", () => {
 
   it("holds nothing once closed", () => {
     const runtime = makeRuntime()
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expectOk(runtime.tick(step))
     pings.close()
     pings.close()
@@ -185,8 +185,8 @@ describe("runtime.events", () => {
   it("throws for an event outside the schema, and when read inside a tick", () => {
     const runtime = makeRuntime()
     const Outside = Descriptor.Event<number>()("HostEvents/Outside")
-    expect(() => runtime.events(Outside as never)).toThrow("is not an event of this runtime's schema")
-    const pings = runtime.events(Ping)
+    expect(() => Events.reader(runtime, Outside as never)).toThrow("is not an event of this runtime's schema")
+    const pings = Events.reader(runtime, Ping)
     const Inside = Game.System("HostEvents/Inside", {}, () => {
       pings.take()
     })

@@ -2,11 +2,12 @@
 import { pickupLayout, wallLayout } from "../content.ts"
 import { makePickupDraft, playerDraft, makeWallDraft } from "../drafts.ts"
 import { Collectable, Game, Player, Wall } from "../schema.ts"
+import { Command } from "@typeonce/ritmo"
 
 export const SetupWorldSystem = Game.System(
   "TopDown/SetupWorld",
   {
-    commands: Game.System.commands(Game.System.spawns(Player, Wall, Collectable))
+    commands: Command.allow(Command.spawns(Player, Wall, Collectable))
   },
   ({ commands }) =>
     {

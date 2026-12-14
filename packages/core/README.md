@@ -64,7 +64,7 @@ const step = Game.Schedule(Move, Game.Schedule.applyDeferred())
 const created = Game.Runtime.make({ services: Game.Runtime.services() })
 if (created.ok) {
   created.value.tick(step)
-  const totalX = created.value.inspect(ReadTotalX)
+  const totalX = Inspector.run(created.value, ReadTotalX)
 }
 ```
 

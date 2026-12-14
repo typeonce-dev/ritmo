@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { checksum } from "@typeonce/ritmo/internal/checksum"
 import * as Codecs from "./codecs.ts"
 
@@ -19,7 +19,7 @@ const makeRuntime = (score = 0, frame = 0) => {
   return made.value
 }
 
-const spawnAccess = { commands: Game.System.commands(Game.System.spawns(Position, Label, Cache)) }
+const spawnAccess = { commands: Command.allow(Command.spawns(Position, Label, Cache)) }
 const Spawn = Game.System("Checksum/Spawn", spawnAccess, () => {})
 const spawning = (run: (context: Parameters<typeof Spawn.run>[0]) => void) =>
   Game.Schedule(Game.System("Checksum/Spawn", spawnAccess, run), Game.Schedule.applyDeferred())
@@ -91,7 +91,7 @@ const JsonGame = Schema.bind(Schema.fragment({ components: { Stats } }), Schema.
 describe("runtime.checksum of a world read back from its JSON save", () => {
   it("is the checksum of the world that wrote it", () => {
     const make = () => JsonGame.Runtime.make({ services: JsonGame.Runtime.services() }).value
-    const SpawnStats = JsonGame.System("ChecksumJson/SpawnStats", { commands: JsonGame.System.commands(JsonGame.System.spawns(Stats)) }, ({ commands }) => {
+    const SpawnStats = JsonGame.System("ChecksumJson/SpawnStats", { commands: Command.allow(Command.spawns(Stats)) }, ({ commands }) => {
       commands.spawn(JsonGame.Command.spawn([Stats, { a: 1, b: undefined, slots: [1, undefined] }]))
     })
     const writer = make()

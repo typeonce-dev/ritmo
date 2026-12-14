@@ -3,7 +3,7 @@
 // rule every frame, stops on the frame that breaks it, and says why the ball
 // is there. The page (game.ts) draws this run; `node --import tsx` on
 // probe.ts prints the same text.
-import { HostClock } from "@typeonce/ritmo"
+import { HostClock, Inspector } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -84,7 +84,7 @@ const open = () => {
     invariants: [OutsideTheZone]
   })
   session.run("setup")
-  return { runtime, session, ball: runtime.inspect(ReadLab).ball ?? 1 }
+  return { runtime, session, ball: Inspector.run(runtime, ReadLab).ball ?? 1 }
 }
 
 export const record = (): Run => {
@@ -95,7 +95,7 @@ export const record = (): Run => {
     const ran = stepped.session.run("update", { frames: 1 })
     const frame = ran.data.range?.[1] ?? 0
     const journal = stepped.session.journal({ frames: [frame, frame], entity: stepped.ball, component: Position })
-    const lab = stepped.runtime.inspect(ReadLab)
+    const lab = Inspector.run(stepped.runtime, ReadLab)
     frames.push({
       frame,
       position: lab.position,

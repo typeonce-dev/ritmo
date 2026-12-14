@@ -18,7 +18,7 @@
  *   RITMO_FUZZ_SEEDS=2000 pnpm exec vitest run packages/core/test/Runtime.stored-values.test.ts
  */
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { isProvenNumericCodec } from "@typeonce/ritmo/internal/schema"
 import { type } from "arktype"
@@ -305,7 +305,7 @@ const all = kinds.map((kind) => kind.descriptor)
 const writers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.write(kind.descriptor) } })]))
 const stagers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.write(kind.descriptor) }, filters: [game.Query.changed(kind.descriptor)] })]))
 const readers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.read(kind.descriptor) } })]))
-const commandAccess = game.System.commands(game.System.spawns(...all), game.System.inserts(...all))
+const commandAccess = Command.allow(Command.spawns(...(all as Untyped)), Command.inserts(...(all as Untyped)))
 
 let plan: Plan | undefined
 let seeds: ReadonlyArray<ReadonlyArray<unknown>> = []
@@ -436,7 +436,7 @@ const expectOk = (what: string, result: { readonly ok: boolean; readonly error?:
 /** The stored values of every entity, read the three ways, each checked against `model`. */
 const expectStored = (runtime: Untyped, model: ReadonlyArray<ReadonlyArray<unknown>>, where: string): void => {
   expectOk(`${where}: peek`, runtime.tick(peek))
-  const rows = runtime.inspect(Rows) as Seen
+  const rows = Inspector.run(runtime, Rows) as Seen
   kinds.forEach((kind, index) => {
     const expected = model.map((values) => values[index])
     for (const [how, seen] of [["rows()", rows[kind.slot]], ["read(match)", throughRead[kind.slot]], ["a batch column", throughColumn[kind.slot]]] as const) {
@@ -489,7 +489,7 @@ const writeOnce = (debug: boolean, kind: Kind, path: Path, value: unknown, befor
   const other = makeRuntime(debug)
   expectOk(`${where}: restore`, Snapshot.restore(other, snapshot))
   // A restore keeps what a save holds: transient components come back absent.
-  const restored = other.inspect(Rows) as Seen
+  const restored = Inspector.run(other, Rows) as Seen
   for (const saved of kinds.filter((each) => each.constructed)) {
     const expected = model.map((values) => values[kinds.indexOf(saved)])
     if (!identical(restored[saved.slot], expected)) {
@@ -500,7 +500,7 @@ const writeOnce = (debug: boolean, kind: Kind, path: Path, value: unknown, befor
   plan = undefined
   expectOk(`${where}: rewind`, checkpoints.rewind(mark))
   expectStored(runtime, seeds, `${where}, after the rewind`)
-  return { rows: runtime.inspect(Rows), saved: snapshot.entities }
+  return { rows: Inspector.run(runtime, Rows), saved: snapshot.entities }
 }
 
 describe("which columns are numeric", () => {
@@ -708,7 +708,7 @@ describe("a schema that refuses a value its type names", () => {
     const Limits = Schema.bind(Schema.fragment({ components: { Limit, Gap } }), Schema.defineRoot("StoredLimit"))
     const All = Limits.Query({ selection: { since: Limits.Query.write(Limit), gap: Limits.Query.write(Gap) } })
     let numeric: ReadonlyArray<boolean> = []
-    const Spawn = Limits.System("Limit/Spawn", { commands: Limits.System.commands(Limits.System.spawns(Limit, Gap)) }, ({ commands }) => {
+    const Spawn = Limits.System("Limit/Spawn", { commands: Command.allow(Command.spawns(Limit, Gap)) }, ({ commands }) => {
       // The type takes each of these: the schema would refuse them, and a typed write does not ask it.
       commands.spawn(Limits.Command.spawn([Limit, null], [Gap, { target: undefined, on: true }]))
       commands.spawn(Limits.Command.spawn([Limit, 7], [Gap, { target: 7, on: 7 }]))
@@ -731,7 +731,7 @@ describe("a schema that refuses a value its type names", () => {
       expectOk("spawn", runtime.tick(Limits.Schedule(Spawn, Limits.Schedule.applyDeferred(), Write)))
       expect(numeric).toEqual([true, true, true])
       // null is stored as 0, undefined as NaN, true as 1, and false as 0.
-      expect(runtime.inspect(Values)).toEqual([{ since: 0, target: NaN, on: 1 }, { since: 0, target: NaN, on: 0 }])
+      expect(Inspector.run(runtime, Values)).toEqual([{ since: 0, target: NaN, on: 1 }, { since: 0, target: NaN, on: 0 }])
       // A save that holds the value does not load: the schema refuses it.
       const saved = worldOf(Snapshot.save(runtime))
       const withNull = { ...saved, entities: saved.entities.map((entity) => ({ ...entity, components: { ...entity.components, "Limit/Since": null } })) }
@@ -780,7 +780,7 @@ describe("a value is stored exactly", () => {
       for (const [before, value] of [[0, -0], [-0, 0]] as const) {
         const read: Array<unknown> = []
         let armed = false
-        const Spawn = Zero.System("Zero/Spawn", { commands: Zero.System.commands(Zero.System.spawns(Hp, Dose)) }, ({ commands }) => {
+        const Spawn = Zero.System("Zero/Spawn", { commands: Command.allow(Command.spawns(Hp, Dose)) }, ({ commands }) => {
           for (let unit = 0; unit < 4; unit++) commands.spawn(Zero.Command.spawn([Hp, before], [Dose, 0]))
         })
         // Two of the four rows change, so the batch of `Dosed` is a copy.
@@ -874,14 +874,14 @@ const program = (seed: number, debug: boolean): unknown => {
   const snapshot: Untyped = worldOf(Snapshot.save(runtime))
   const other = makeRuntime(debug)
   expectOk(`${where(STEPS)}: restore`, Snapshot.restore(other, snapshot))
-  const restored = other.inspect(Rows) as Seen
+  const restored = Inspector.run(other, Rows) as Seen
   for (const kind of kinds.filter((each) => each.constructed)) {
     const expected = model.map((values) => values[kinds.indexOf(kind)])
     if (!identical(restored[kind.slot], expected)) {
       throw new Error(`${where(STEPS)}: ${kind.name} restored as ${print(restored[kind.slot])}, expected ${print(expected)}`)
     }
   }
-  return { rows: runtime.inspect(Rows), saved: snapshot.entities }
+  return { rows: Inspector.run(runtime, Rows), saved: snapshot.entities }
 }
 
 describe("random writes through every path", () => {

@@ -22,6 +22,14 @@ export * as Checkpoint from "./Checkpoint.ts"
  */
 export * as Clock from "./Clock.ts"
 /**
+ * Deferred command permissions (`allow`, `spawns`, `despawns`, `inserts`, `removes`, `despawnsScope`, `relates`).
+ */
+export * as Command from "./Command.ts"
+/**
+ * Run conditions (`inState`, `stateChanged`, `not`, `and`, `or`, `check`).
+ */
+export * as Condition from "./Condition.ts"
+/**
  * Descriptor authoring helpers.
  */
 export * as Descriptor from "./Descriptor.ts"
@@ -32,7 +40,11 @@ export * as Entity from "./internal/modules/Entity.ts"
 /**
  * Entity lifetime scopes used by scene and level ownership patterns.
  */
-export * as EntityScope from "./internal/modules/EntityScope.ts"
+export * as EntityScope from "./EntityScope.ts"
+/**
+ * Host-side event publishing (`send`) and reading (`reader`).
+ */
+export * as Events from "./Events.ts"
 /**
  * Fixed-step timing for any host: clamping, catch-up limits, interpolation.
  */
@@ -44,7 +56,11 @@ export * as HostClock from "./HostClock.ts"
 /**
  * Read-only typed world projections.
  */
-export * as Inspector from "./internal/modules/Inspector.ts"
+export * as Inspector from "./Inspector.ts"
+/**
+ * Game-wide finite-state machines and transition schedules.
+ */
+export * as Machine from "./Machine.ts"
 /**
  * Math functions that return the same bits on every engine, for simulation code.
  */
@@ -69,3 +85,7 @@ export * as Snapshot from "./Snapshot.ts"
  * Schema authoring and binding helpers.
  */
 export * as Schema from "./Schema.ts"
+/**
+ * Opt-in system lifecycle stream accessors (`readRemoved`, `readDespawned`) and types.
+ */
+export * as System from "./System.ts"

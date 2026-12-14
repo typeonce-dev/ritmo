@@ -14,7 +14,7 @@
  * the tick being run, filled by a `Netcode` session (confirmed input, or a
  * guess) or, for the reference runtime, by the test.
  */
-import { Clock, Descriptor, Entity, Ops, Random, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Descriptor, Entity, EntityScope, Machine, Ops, Random, Schema, System } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -77,14 +77,14 @@ export const Game = Schema.bind(Schema.fragment({
   events: { Hit }
 }), Root)
 
-export const Round = Game.StateMachine("Netcode/Round", {
+export const Round = Machine.make(Game, "Netcode/Round", {
   Playing: {},
   Over: struct({ winner: integer, left: integer })
 }, { transitions: { Playing: ["Over"], Over: ["Playing"] } })
 /** Shots belong to the rally: a round that ends wipes them. */
-export const Rally = Game.EntityScope("Netcode/Rally", { despawnOnExit: [Round, "Playing"] })
+export const Rally = EntityScope.make(Game, "Netcode/Rally", { despawnOnExit: [Round, "Playing"] })
 
-const playing = Game.Condition.inState(Round, "Playing")
+const playing = Condition.inState(Round, "Playing")
 
 const Capture = InputCapture.system(Game, { name: "Netcode/Capture", source: InputSource, resource: Inputs })
 const Ticking = Clock.system(Game, { name: "Netcode/Clock", resource: Time })
@@ -114,7 +114,7 @@ const Fire = Game.System("Netcode/Fire", {
     rng: Game.System.writeResource(Rng)
   },
   queries: { players: Game.Query({ selection: { position: Game.Query.read(Position), player: Game.Query.write(Player) } }) },
-  commands: Game.System.commands(Game.System.spawns(Position, Shot))
+  commands: Command.allow(Command.spawns(Position, Shot))
 }, ({ resources, queries, commands }) => {
   const time = resources.time.get()
   const inputs = resources.inputs.get()
@@ -163,7 +163,7 @@ const Fly = Game.System("Netcode/Fly", {
   },
   resources: { score: Game.System.writeResource(Score) },
   events: { hit: Game.System.writeEvent(Hit) },
-  commands: Game.System.commands(Game.System.despawns(Shot))
+  commands: Command.allow(Command.despawns(Shot))
 }, ({ queries, resources, events, commands }) => {
   // The same share of speed lost every tick, frame-rate independent.
   const slow = Ops.exp(-drag * step.dt)
@@ -218,7 +218,7 @@ const ResetScore = Game.System("Netcode/ResetScore", {
   resources.score.set([0, 0])
 })
 
-const rounds = Game.Schedule.transitions(Game.Schedule.onEnter(Round, "Playing", [ResetScore]))
+const rounds = Machine.transitions(Machine.onEnter(Game, Round, "Playing", [ResetScore]))
 
 /** One tick of the game. Every peer runs exactly this, with the input it has for the tick. */
 export const simulate = Game.Schedule(
@@ -234,7 +234,7 @@ export const simulate = Game.Schedule(
 )
 
 const Join = Game.System("Netcode/Join", {
-  commands: Game.System.commands(Game.System.spawns(Position, Player))
+  commands: Command.allow(Command.spawns(Position, Player))
 }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 10, y: 50 }], [Player, { seat: 0, ready: null }]))
   commands.spawn(Game.Command.spawn([Position, { x: 190, y: 50 }], [Player, { seat: 1, ready: null }]))
@@ -263,7 +263,7 @@ export const ScreenService = Descriptor.Service<Screen>()("Netcode/Screen")
 
 const Draw = Game.System("Netcode/Draw", {
   services: { screen: Game.System.service(ScreenService) },
-  removed: { shots: Game.System.readRemoved(Shot), positions: Game.System.readRemoved(Position) },
+  removed: { shots: System.readRemoved(Shot), positions: System.readRemoved(Position) },
   queries: {
     sync: Game.Query({
       selection: { position: Game.Query.read(Position), shot: Game.Query.read(Shot) },

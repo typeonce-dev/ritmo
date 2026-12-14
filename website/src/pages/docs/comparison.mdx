@@ -80,7 +80,7 @@ Ritmo the stun system declared it may only insert `Stunned`, so the same
 line does not compile, and the error says where the permission goes:
 
 ```ts twoslash title="stun.ts"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -97,7 +97,7 @@ const Calm = Game.Query({ selection: {}, with: [Guard], without: [Stunned] })
 
 const Stun = Game.System("Arena/Stun", {
   queries: { calm: Calm },
-  commands: Game.System.commands(Game.System.inserts(Stunned))
+  commands: Command.allow(Command.inserts(Stunned))
 }, ({ queries, commands }) => {
   for (const { count, entities } of queries.calm.each()) {
     for (let i = 0; i < count; i++) {
@@ -230,7 +230,7 @@ Miniplex leave saving to the game. Ritmo checks every value against its
 schema and changes nothing unless all of it is valid:
 
 ```ts twoslash title="load.ts"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -418,7 +418,7 @@ export const codec = <T extends S.Top & { readonly DecodingServices: never; read
 }
 // @filename: schema.ts
 // ---cut---
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
@@ -453,7 +453,7 @@ const Stun = Game.System(
     events: { hits: Game.System.readEvent(Hit) },
 
     // The only command it may queue: adding Stunned
-    commands: Game.System.commands(Game.System.inserts(Stunned)) // [!code highlight]
+    commands: Command.allow(Command.inserts(Stunned)) // [!code highlight]
   },
   ({ queries, events, commands }) => {
     if (events.hits.all().length === 0) return
@@ -469,7 +469,7 @@ const Recover = Game.System(
     queries: {
       stunned: Game.Query({ selection: { frames: Game.Query.write(Stunned) } })
     },
-    commands: Game.System.commands(Game.System.removes(Stunned)) // [!code highlight]
+    commands: Command.allow(Command.removes(Stunned)) // [!code highlight]
   },
   ({ queries, commands }) => {
     for (const { count, entities, frames } of queries.stunned.each()) {

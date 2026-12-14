@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, System } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
@@ -19,7 +19,7 @@ const Game = Schema.bind(Schema.fragment({
   events: { Ping, Lonely },
   relations: { ChildOf }
 }), Root)
-const Flow = Game.StateMachine("Debug/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Debug/Flow", { Menu: {}, Playing: {} })
 
 const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(Game.Runtime.service(Clock, { now: () => 0 })),
@@ -31,7 +31,7 @@ const makeRuntime = () => Game.Runtime.make({
 const Moving = Game.Query({ selection: { position: Game.Query.write(Position) } })
 
 const Spawn = Game.System("Debug/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Position, Sprite, Tagged), Game.System.relates(ChildOf))
+  commands: Command.allow(Command.spawns(Position, Sprite, Tagged), Command.relates(ChildOf))
 }, ({ commands }) => {
   const parent = commands.spawn(Game.Command.spawn([Position, { x: 1 }], [Sprite, { frame: 0 }]))
   commands.spawn(Game.Command.relate(Game.Command.spawn([Tagged, {}]), ChildOf, parent))
@@ -170,7 +170,7 @@ describe("Runtime debug handle", () => {
   it("lints declared command permissions a system that ran never used, and none it used", () => {
     const runtime = makeRuntime()
     const Place = Game.System("Debug/Place", {
-      commands: Game.System.commands(Game.System.spawns(Position, Tagged), Game.System.inserts(Tagged), Game.System.removes(Tagged))
+      commands: Command.allow(Command.spawns(Position, Tagged), Command.inserts(Tagged), Command.removes(Tagged))
     }, ({ commands }) => {
       const id = commands.spawn(Game.Command.spawn([Position, { x: 0 }], [Tagged, {}]))
       commands.remove(id, Tagged)
@@ -200,7 +200,7 @@ describe("Runtime debug handle", () => {
 
   it("indexes declared spawns, inserts, and removes as component writers", () => {
     const runtime = makeRuntime()
-    const Place = Game.System("Debug/PlaceTagged", { commands: Game.System.commands(Game.System.spawns(Tagged)) }, () => {})
+    const Place = Game.System("Debug/PlaceTagged", { commands: Command.allow(Command.spawns(Tagged)) }, () => {})
     runtime.debug.nameSchedules({ setup: Game.Schedule(Place) })
     const described = runtime.debug.describe()
     expect(described.access.components.find((entry) => entry.name === "Debug/Tagged")?.writers).toEqual(["Debug/PlaceTagged"])
@@ -264,7 +264,7 @@ describe("Runtime debug handle", () => {
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     const Failing = Game.System("Debug/Failing", {
       queries: { moving: Moving },
-      commands: Game.System.commands(Game.System.spawns(Tagged))
+      commands: Command.allow(Command.spawns(Tagged))
     }, ({ queries, commands }) => {
       for (const { count, position } of queries.moving.each()) {
         for (let i = 0; i < count; i++) position[i] = { x: 99 }
@@ -291,7 +291,7 @@ describe("Runtime debug handle", () => {
     })
     const ReadWhenPlaying = Game.System("Debug/ReadWhenPlaying", {
       events: { ping: Game.System.readEvent(Ping) },
-      when: [Game.Condition.inState(Flow, "Playing")]
+      when: [Condition.inState(Flow, "Playing")]
     }, () => {})
     const Start = Game.System("Debug/Start", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Playing" })
@@ -299,8 +299,8 @@ describe("Runtime debug handle", () => {
     const Stop = Game.System("Debug/Stop", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
       nextMachines.flow.set({ _tag: "Menu" })
     })
-    const OnPlay = Game.Schedule.onEnter(Flow, "Playing", [Emit])
-    const transitions = Game.Schedule.transitions(OnPlay)
+    const OnPlay = Machine.onEnter(Game, Flow, "Playing", [Emit])
+    const transitions = Machine.transitions(OnPlay)
     const start = Game.Schedule(Start, Game.Schedule.applyStateTransitions(transitions), ReadWhenPlaying)
     const stop = Game.Schedule(Stop, Game.Schedule.applyStateTransitions(transitions), Emit, ReadWhenPlaying)
     runtime.debug.nameSchedules({ start, stop })
@@ -372,10 +372,10 @@ describe("Runtime debug handle", () => {
   it("does not report removed reads held for a slow reader as missed", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
-    const ReadRemoved = Game.System("Debug/ReadRemoved", { removed: { tagged: Game.System.readRemoved(Tagged) } }, () => {})
+    const ReadRemoved = Game.System("Debug/ReadRemoved", { removed: { tagged: System.readRemoved(Tagged) } }, () => {})
     const Untag = Game.System("Debug/Untag", {
       queries: { tagged: Game.Query({ selection: { tagged: Game.Query.read(Tagged) } }) },
-      commands: Game.System.commands(Game.System.removes(Tagged))
+      commands: Command.allow(Command.removes(Tagged))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.tagged.each()) {
         for (let i = 0; i < count; i++) commands.remove(entities[i]!, Tagged)
@@ -394,15 +394,15 @@ describe("Runtime debug handle", () => {
 
   it("reports despawned reads dropped at capacity as missed", () => {
     const runtime = makeRuntime()
-    const ReadDespawned = Game.System("Debug/ReadDespawned", { despawned: { entities: Game.System.readDespawned() } }, () => {})
+    const ReadDespawned = Game.System("Debug/ReadDespawned", { despawned: { entities: System.readDespawned() } }, () => {})
     const SpawnMany = Game.System("Debug/SpawnMany", {
-      commands: Game.System.commands(Game.System.spawns(Tagged))
+      commands: Command.allow(Command.spawns(Tagged))
     }, ({ commands }) => {
       for (let index = 0; index < 32_769; index++) commands.spawn(Game.Command.spawn([Tagged, {}]))
     })
     const DespawnAll = Game.System("Debug/DespawnAll", {
       queries: { all: Game.Query({ selection: {}, with: [Tagged] }) },
-      commands: Game.System.commands(Game.System.despawns(Tagged))
+      commands: Command.allow(Command.despawns(Tagged))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.all.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
@@ -447,7 +447,7 @@ describe("Runtime debug handle: population and ordering lints", () => {
 
   it("counts components read only inside Query.anyOf as reads", () => {
     const runtime = makeRuntime()
-    const Place = Game.System("Debug/PlaceTaggedAny", { commands: Game.System.commands(Game.System.spawns(Tagged)) }, () => {})
+    const Place = Game.System("Debug/PlaceTaggedAny", { commands: Command.allow(Command.spawns(Tagged)) }, () => {})
     const Redraw = Game.System("Debug/RedrawAny", { queries: { q: Game.Query({
       selection: { sprite: Game.Query.read(Sprite) },
       filters: [Game.Query.anyOf(Game.Query.added(Tagged), Game.Query.changed(Position))]
@@ -465,7 +465,7 @@ describe("Runtime debug handle: population and ordering lints", () => {
     const Noop = Game.System("Debug/NoopTwice", {}, () => {})
     runtime.debug.nameSchedules({
       plain: Game.Schedule(Noop),
-      gated: Game.Schedule(Game.Schedule.when([Game.Condition.inState(Flow, "Playing")], Noop))
+      gated: Game.Schedule(Game.Schedule.when([Condition.inState(Flow, "Playing")], Noop))
     })
     const entries = runtime.debug.describe().systems.filter((system) => system.name === "Debug/NoopTwice")
     expect(entries.map((system) => system.placements)).toEqual([["plain#0", "gated#0"]])

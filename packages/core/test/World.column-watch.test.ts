@@ -17,7 +17,23 @@ import { z } from "zod"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { makeWorldDebugConfig } from "@typeonce/ritmo/internal/debugWorld"
 import { makeQueryEngine } from "@typeonce/ritmo/internal/queries"
-import { makeWorld } from "@typeonce/ritmo/internal/world"
+import {
+  advanceTick,
+  allocateEntity,
+  beginRun,
+  beginTransaction,
+  chunkOf,
+  commitTransaction,
+  destroyEntity,
+  endRun,
+  insertComponents,
+  makeWorld,
+  ordinalOf,
+  removeComponents,
+  rollbackTransaction,
+  saveChunkColumn,
+  spawnEntity
+} from "@typeonce/ritmo/internal/world"
 import type { ColumnWatch } from "@typeonce/ritmo/internal/world"
 
 const Hp = Descriptor.TransientComponent(0)("ColumnWatch/Hp")
@@ -51,7 +67,7 @@ const make = (watched: boolean, units = 5) => {
   const descriptors = [Hp, Note, Pos, Shield]
   const watch: ColumnWatch = {
     pastCount: (ordinal, field, index, rows, written) => {
-      seen.push({ component: descriptors.find((descriptor) => world.ordinalOf(descriptor) === ordinal)?.name ?? String(ordinal), field, index, rows, written })
+      seen.push({ component: descriptors.find((descriptor) => ordinalOf(world, descriptor) === ordinal)?.name ?? String(ordinal), field, index, rows, written })
     },
     nonNumber: (_ordinal, _field, value) => { nonNumbers.push(value) }
   }
@@ -60,25 +76,25 @@ const make = (watched: boolean, units = 5) => {
   const bound = engine.bindQuery(Units)
   const ids: Array<number> = []
   const spawn = (n: number): number => {
-    const id = world.allocateEntity()
-    world.spawnEntity(id, [[Hp, n], [Note, { hits: n }], [Pos, { x: n, y: n }]])
+    const id = allocateEntity(world)
+    spawnEntity(world, id, [[Hp, n], [Note, { hits: n }], [Pos, { x: n, y: n }]])
     ids.push(id)
     return id
   }
-  world.advanceTick()
+  advanceTick(world)
   for (let n = 0; n < units; n++) spawn(n)
   /** One system run as a debug runtime makes it; `body` gets the batches of `Units`. */
   const run = (body: (batches: ReadonlyArray<Batch>) => void, end: "commit" | "rollback" = "commit"): void => {
-    world.advanceTick()
-    world.beginTransaction()
-    world.watchTransaction()
-    world.beginRun()
+    advanceTick(world)
+    beginTransaction(world)
+    world.debugCtrl?.watchTransaction()
+    beginRun(world)
     body(bound.each(0, undefined) as unknown as ReadonlyArray<Batch>)
-    world.endRun()
+    endRun(world)
     if (end === "commit") {
-      world.reportWritesPastCount()
-      world.commitTransaction()
-    } else world.rollbackTransaction()
+      world.debugCtrl?.reportWritesPastCount()
+      commitTransaction(world)
+    } else rollbackTransaction(world)
   }
   return { world, run, seen, nonNumbers, ids, spawn }
 }
@@ -191,7 +207,7 @@ describe("a world with a column watch", () => {
   it("tells it nothing for a run that writes its rows, and nothing once the run has committed", () => {
     const { world, run, seen } = make(true)
     run(writeRows)
-    world.reportWritesPastCount()
+    world.debugCtrl?.reportWritesPastCount()
     expect(seen).toEqual([])
   })
 
@@ -228,9 +244,9 @@ describe("a world with a column watch", () => {
     const { world, run, seen, ids } = make(true)
     run((batches) => { for (const { count, note } of batches) note[count + 1] = { hits: 9 } })
     expect(seen.map((entry) => [entry.component, entry.index])).toEqual([["ColumnWatch/Note", 6]])
-    const chunk = world.chunkOf(ids[0]!)!
-    const noteColumn = chunk.arch.compStartCol[world.ordinalOf(Note)]!
-    run(() => { world.saveChunkColumn(chunk, noteColumn) })
+    const chunk = chunkOf(world, ids[0]!)!
+    const noteColumn = chunk.arch.compStartCol[ordinalOf(world, Note)]!
+    run(() => { saveChunkColumn(world, chunk, noteColumn) })
     expect(seen).toHaveLength(1)
   })
 
@@ -238,17 +254,17 @@ describe("a world with a column watch", () => {
     const changes: ReadonlyArray<readonly [string, (made: ReturnType<typeof make>) => void]> = [
       ["a spawn into the chunk", ({ spawn }) => { spawn(50) }],
       ["spawns that grow the chunk's storage", ({ spawn }) => { for (let n = 0; n < 40; n++) spawn(60 + n) }],
-      ["a despawn of the last row", ({ world, ids }) => { world.destroyEntity(ids[ids.length - 1]!) }],
-      ["a despawn of a middle row", ({ world, ids }) => { world.destroyEntity(ids[1]!) }],
-      ["a despawn of every row", ({ world, ids }) => { for (const id of ids) world.destroyEntity(id) }],
+      ["a despawn of the last row", ({ world, ids }) => { destroyEntity(world, ids[ids.length - 1]!) }],
+      ["a despawn of a middle row", ({ world, ids }) => { destroyEntity(world, ids[1]!) }],
+      ["a despawn of every row", ({ world, ids }) => { for (const id of ids) destroyEntity(world, id) }],
       ["a despawn of every row and a refill", ({ world, ids, spawn }) => {
-        for (const id of [...ids]) world.destroyEntity(id)
+        for (const id of [...ids]) destroyEntity(world, id)
         for (let n = 0; n < 3; n++) spawn(70 + n)
       }],
-      ["an insert that moves a row to another archetype", ({ world, ids }) => { world.insertComponents(ids[1]!, [[Shield, 1]]) }],
+      ["an insert that moves a row to another archetype", ({ world, ids }) => { insertComponents(world, ids[1]!, [[Shield, 1]]) }],
       ["an insert and the remove that moves the row back", ({ world, ids }) => {
-        world.insertComponents(ids[1]!, [[Shield, 1]])
-        world.removeComponents(ids[1]!, [Shield])
+        insertComponents(world, ids[1]!, [[Shield, 1]])
+        removeComponents(world, ids[1]!, [Shield])
       }]
     ]
     for (const [name, change] of changes) {
@@ -277,7 +293,7 @@ describe("a world with a column watch", () => {
         made.run(() => {
           change(made)
           // The batches are of the world before the change: the query engine is asked again for the rows now.
-          made.world.beginRun()
+          beginRun(made.world)
         })
         made.run(writeRows)
         expect(made.seen).toEqual([])
@@ -287,13 +303,12 @@ describe("a world with a column watch", () => {
 })
 
 describe("a world with no column watch", () => {
-  it("saves an array column with the function it always had, and has nothing to tell a spawn's value to", () => {
+  it("attaches no debug controller or column watcher", () => {
     const { world } = make(false)
-    expect(world.saveGenericColumn).toBe(world.saveChunkColumn)
-    expect(world.watchSpawnedValue).toBeUndefined()
+    expect(world.debugCtrl).toBeUndefined()
     const watched = make(true).world
-    expect(watched.saveGenericColumn).not.toBe(watched.saveChunkColumn)
-    expect(watched.watchSpawnedValue).toBeTypeOf("function")
+    expect(watched.debugCtrl).toBeDefined()
+    expect(watched.debugCtrl?.columnWatch).toBeDefined()
   })
 
   it("notes no column length, whatever the runs write", () => {
@@ -308,11 +323,11 @@ describe("a world with no column watch", () => {
         }
       })
     }
-    expect(world.notedColumnLengths()).toBe(0)
+    expect(world.debugCtrl?.notedColumnLengths() ?? 0).toBe(0)
     // The same runs in a watched world note one length for each array column a run saved, and no more as runs go by.
     const watched = make(true)
     for (let turn = 0; turn < 50; turn++) watched.run(writeRows)
-    expect(watched.world.notedColumnLengths()).toBeGreaterThan(0)
-    expect(watched.world.notedColumnLengths()).toBeLessThanOrEqual(4)
+    expect(watched.world.debugCtrl?.notedColumnLengths() ?? 0).toBeGreaterThan(0)
+    expect(watched.world.debugCtrl?.notedColumnLengths() ?? 0).toBeLessThanOrEqual(4)
   })
 })

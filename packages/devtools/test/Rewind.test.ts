@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Debug, HostClock } from "@typeonce/ritmo"
+import { Clock, Command, Debug, HostClock } from "@typeonce/ritmo"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 import { Replay, Session } from "@typeonce/ritmo-devtools"
 import { Game, idle, Player, PlayerInput, pressed, Seats, simulate, step, Total } from "../../netcode/test/game.ts"
@@ -9,7 +9,7 @@ import { Game, idle, Player, PlayerInput, pressed, Seats, simulate, step, Total 
 
 type TestClock = ReturnType<typeof HostClock.test>
 
-const Join = Game.System("RewindTest/Join", { commands: Game.System.commands(Game.System.spawns(Player)) }, ({ commands }) => {
+const Join = Game.System("RewindTest/Join", { commands: Command.allow(Command.spawns(Player)) }, ({ commands }) => {
   for (let seat = 0; seat < 2; seat++) commands.spawn(Game.Command.spawn([Player, { seat, x: seat * 100 }]))
 })
 const setup = Game.Schedule(Join, Game.Schedule.applyDeferred())

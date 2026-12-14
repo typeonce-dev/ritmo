@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Condition, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 
 const Hit = Descriptor.Event<number>()("StreamLoss/Hit")
 const Root = Schema.defineRoot("StreamLoss")
 const Game = Schema.bind(Schema.fragment({ events: { Hit } }), Root)
-const Running = Game.Condition.check("StreamLoss/Running", {}, () => true)
+const Running = Condition.check(Game, "StreamLoss/Running", {}, () => true)
 
 const Emit = Game.System("StreamLoss/Emit", { events: { hit: Game.System.writeEvent(Hit) } }, ({ events }) => {
   for (let index = 0; index < Runtime.streamCapacity + 10; index++) events.hit.emit(index)
@@ -36,7 +36,7 @@ describe("the stream-loss-unread lint", () => {
   it("notes a paused reader that never checks lagged()", () => {
     const Paused = Game.System("StreamLoss/Paused", {
       events: { hit: Game.System.readEvent(Hit) },
-      pauseWhile: [Game.Condition.not(Running)]
+      pauseWhile: [Condition.not(Running)]
     }, ({ events }) => {
       events.hit.all()
     })

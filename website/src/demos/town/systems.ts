@@ -1,6 +1,6 @@
 // The town's rules. Each system declares exactly what it reads and writes;
 // the schedule (schedules.ts) decides when each runs.
-import { Clock } from "@typeonce/ritmo"
+import { Clock, Command } from "@typeonce/ritmo"
 import type { WritableColumn } from "@typeonce/ritmo/Query"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -43,7 +43,7 @@ const standing: StrideValue = { kind: "still", foot: "left", rested: true }
 /** Puts the villagers and the signs on the map. Players appear when they join. */
 export const SpawnTown = Game.System(
   "Town/SpawnTown",
-  { commands: Game.System.commands(Game.System.spawns(Villager, Patrol, Signpost)) },
+  { commands: Command.allow(Command.spawns(Villager, Patrol, Signpost)) },
   ({ commands }) => {
     for (const villager of villagers) {
       const draft = Game.Command.spawn(
@@ -126,7 +126,7 @@ export const JoinPlayers = Game.System(
       solids: Game.Query({ selection: { tile: Game.Query.read(Tile), stride: Game.Query.optional(Stride) }, with: [Solid] })
     },
     resources: { input: Game.System.readResource(Input) },
-    commands: Game.System.commands(Game.System.spawns(Player), Game.System.despawns(Player))
+    commands: Command.allow(Command.spawns(Player), Command.despawns(Player))
   },
   ({ queries, resources, commands }) => {
     const input = resources.input.get()

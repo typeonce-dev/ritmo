@@ -37,7 +37,7 @@ tester.run("no-mutate-after-write", plugin.rules["no-mutate-after-write"]!, {
       errors: [{ messageId: "mutatedAfterWrite", data: { name: "payload" } }]
     },
     {
-      code: `Game.System("Game/Spawn", { commands: Game.System.commands(Game.System.spawns(Pos)) }, ({ commands }) => { const start = { x: 0, y: 0 }; commands.spawn(Game.Command.spawn([Pos, start])); start.x = 5 })`,
+      code: `Game.System("Game/Spawn", { commands: Command.allow(Command.spawns(Pos)) }, ({ commands }) => { const start = { x: 0, y: 0 }; commands.spawn(Game.Command.spawn([Pos, start])); start.x = 5 })`,
       errors: [{ messageId: "mutatedAfterWrite", data: { name: "start" } }]
     },
     // Batches held in a variable first, picked by index, taken in a callback, and columns destructured further.

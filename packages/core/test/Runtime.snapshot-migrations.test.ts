@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
@@ -31,7 +31,7 @@ describe("save migrations", () => {
   it("runs every step after the save's game version, in order, then validates", () => {
     const runtime = unwrap(makeRuntime())
     expect(Snapshot.restore(runtime, old)).toEqual({ ok: true, value: undefined })
-    expect(runtime.inspect(Coins)).toBe(10)
+    expect(Inspector.run(runtime, Coins)).toBe(10)
     const snap = worldOf(Snapshot.save(runtime))
     expect(snap.gameVersion).toBe(2)
     expect(snap.schema).toBe("2222222222222222")
@@ -39,17 +39,17 @@ describe("save migrations", () => {
     // Older saves (even with a historic schema stamp) migrate and load cleanly.
     const fromOne = { ...old, gameVersion: 1, schema: "1111111111111111", resources: { "Migrations/Gold": 4 } }
     expect(Snapshot.restore(runtime, fromOne)).toEqual({ ok: true, value: undefined })
-    expect(runtime.inspect(Coins)).toBe(8)
+    expect(Inspector.run(runtime, Coins)).toBe(8)
 
     // A latest-version save with no schema stamp loads as before.
     const unstampedLatest = { ...old, gameVersion: 2, resources: { "Migrations/Gold": 7 } }
     expect(Snapshot.restore(runtime, unstampedLatest)).toEqual({ ok: true, value: undefined })
-    expect(runtime.inspect(Coins)).toBe(7)
+    expect(Inspector.run(runtime, Coins)).toBe(7)
 
     // A current save restores unchanged.
     const current = worldOf(Snapshot.save(runtime))
     expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(current)))).toEqual({ ok: true, value: undefined })
-    expect(runtime.inspect(Coins)).toBe(7)
+    expect(Inspector.run(runtime, Coins)).toBe(7)
   })
 
   it("rejects a save newer than the last step, checks each step's output, and catches mismatched latest fingerprints", () => {

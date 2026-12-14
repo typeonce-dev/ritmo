@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -44,7 +44,7 @@ const cart = {
 } as Descriptor.Codec<{ readonly items: ReadonlyMap<string, number> }, { readonly items: ReadonlyArray<readonly [string, number]> }> & {
   readonly "~encode": StandardSchema<{ readonly items: ReadonlyMap<string, number> }, { readonly items: ReadonlyArray<readonly [string, number]> }>
 }
-const Mode = Game.StateMachine("Codec/Mode", { Idle: {}, Shopping: cart })
+const Mode = Machine.make(Game, "Codec/Mode", { Idle: {}, Shopping: cart })
 
 const makeRuntime = (debt: number) => {
   const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Inventory: [["coin", 3]], Debt: debt } })
@@ -56,7 +56,7 @@ describe("Codecs", () => {
   it("decodes raw values from their saved form, and saves them back through encode", () => {
     const runtime = makeRuntime(0)
     const Spawn = Game.System("Codec/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Player)),
+      commands: Command.allow(Command.spawns(Player)),
       resources: { inventory: Game.System.writeResource(Inventory) }
     }, ({ commands, resources }) => {
       commands.spawn(Game.Command.spawn([Player, {}]))
@@ -75,7 +75,7 @@ describe("Codecs", () => {
       queries: { players: Game.Query({ selection: { player: Game.Query.read(Player) } }) },
       resources: { inventory: Game.System.readResource(Inventory) }
     }, ({ queries, resources }) => ({ players: queries.players.count(), inventory: resources.inventory.get() }))
-    expect(loaded.inspect(Read)).toEqual({ players: 1, inventory: new Map([["coin", 4], ["gem", 1]]) })
+    expect(Inspector.run(loaded, Read)).toEqual({ players: 1, inventory: new Map([["coin", 4], ["gem", 1]]) })
   })
 
   it("fails a snapshot and a checksum whose encode rejects a value, naming it", () => {
@@ -118,6 +118,6 @@ describe("Codecs", () => {
     expect(saved.machines["Codec/Mode"]).toEqual({ _tag: "Shopping", items: [["apple", 2]] })
     expect(Snapshot.restore(made.value, JSON.parse(JSON.stringify(saved)))).toEqual({ ok: true, value: undefined })
     const Read = Game.Inspector("Codec/ReadMode", { machines: { mode: Game.System.machine(Mode) } }, ({ machines }) => machines.mode.get())
-    expect(made.value.inspect(Read)).toEqual({ _tag: "Shopping", items: new Map([["apple", 2]]) })
+    expect(Inspector.run(made.value, Read)).toEqual({ _tag: "Shopping", items: new Map([["apple", 2]]) })
   })
 })

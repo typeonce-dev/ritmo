@@ -1,4 +1,4 @@
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, EntityScope, Machine, Schema } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import { describe, expect, it } from "tstyche"
 
@@ -9,7 +9,7 @@ declare const wide: string
 
 const Root = Schema.defineRoot("Names")
 const Game = Schema.bind(Schema.fragment({ resources: {} }), Root)
-const Flow = Game.StateMachine("Names/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "Names/Flow", { Menu: {}, Playing: {} })
 
 describe("a descriptor name typed string", () => {
   it("makes no descriptor from any constructor", () => {
@@ -26,9 +26,9 @@ describe("a descriptor name typed string", () => {
     expect(Descriptor.Service<number>()(wide)).type.toBe<Rejected>()
     expect(Descriptor.Hierarchy(wide, "Names/Children")).type.toBe<Rejected>()
     expect(Descriptor.Relation("Names/Targets", wide)).type.toBe<Rejected>()
-    expect(Game.StateMachine(wide, { A: {} })).type.toBe<Rejected>()
-    expect(Game.StateMachine(wide, { A: {} }, { within: [Flow, "Playing"] })).type.toBe<Rejected>()
-    expect(Game.EntityScope(wide)).type.toBe<Rejected>()
+    expect(Machine.make(Game, wide, { A: {} })).type.toBe<Rejected>()
+    expect(Machine.make(Game, wide, { A: {} }, { within: [Flow, "Playing"] })).type.toBe<Rejected>()
+    expect(EntityScope.make(Game, wide)).type.toBe<Rejected>()
     expect(Clock.resource(wide, Clock.hz(60))).type.toBe<Rejected>()
   })
 

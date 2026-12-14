@@ -4,7 +4,7 @@
  * machines, and schedules. It is typechecked with the repository and run by
  * `packages/core/test/Concepts.test.ts`.
  */
-import { Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import type { QueryBatch } from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
@@ -33,7 +33,7 @@ export const Game = Schema.bind(Schema.fragment({
 }), Root)
 
 // 3. State machines model modes whose transitions matter.
-const Flow = Game.StateMachine("Concepts/Flow", { Playing: {}, Won: {} })
+const Flow = Machine.make(Game, "Concepts/Flow", { Playing: {}, Won: {} })
 
 // 4. Systems declare everything they touch; the callback sees nothing else.
 const Moving = Game.Query({
@@ -58,7 +58,7 @@ const Move = Game.System("Concepts/Move", {
 
 // 5. Structural changes are commands, applied at `applyDeferred()`.
 const Spawn = Game.System("Concepts/Spawn", {
-  commands: Game.System.commands(Game.System.spawns(Health, Position, Velocity, Target), Game.System.relates(ChildOf))
+  commands: Command.allow(Command.spawns(Health, Position, Velocity, Target), Command.relates(ChildOf))
 }, ({ commands }) => {
   const enemy = commands.spawn(Game.Command.spawn([Health, 3], [Position, { x: 10, y: 0 }]))
   commands.spawn(Game.Command.spawn(
@@ -150,7 +150,7 @@ export const runLookups = () => {
     only = result.ok && result.value !== undefined
   })
   made.tick(Game.Schedule(Lookup))
-  return { found, only, ...made.inspect(InspectPosition) }
+  return { found, only, ...Inspector.run(made, InspectPosition) }
 }
 
 // 10. The runtime owns the world; the host drives it.

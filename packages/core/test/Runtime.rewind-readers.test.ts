@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Machine, Schema, System } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -19,7 +19,7 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Tick, Seen, Score, Go },
   events: { Ping }
 }), Root)
-const Flow = Game.StateMachine("RewindReaders/Flow", { Menu: {}, Playing: {} })
+const Flow = Machine.make(Game, "RewindReaders/Flow", { Menu: {}, Playing: {} })
 const SeenNow = Game.Inspector("RewindReaders/SeenNow", { resources: { seen: Game.System.readResource(Seen) } }, ({ resources }) => resources.seen.get())
 
 // The reader of each test first runs on tick 4, when the flow enters
@@ -55,7 +55,7 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
     for (let tick = 0; tick < 4; tick++) rolled.step()
     expectOk(rolled.checkpoints.rewind(checkpoint))
     for (let tick = 0; tick < 4; tick++) rolled.step()
-    return { expected: straight.runtime.inspect(SeenNow), actual: rolled.runtime.inspect(SeenNow) }
+    return { expected: Inspector.run(straight.runtime, SeenNow), actual: Inspector.run(rolled.runtime, SeenNow) }
   }
 
   it("an event reader reads what a runtime that never rewound reads", () => {
@@ -76,7 +76,7 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
       }, ({ resources, events }) => {
         resources.seen.set([`read ${events.ping.all().length} event(s), lagged=${events.ping.lagged()}`])
       })
-      const transitions = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [OnPlaying]))
+      const transitions = Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [OnPlaying]))
       const simulate = Game.Schedule(Advance, Game.Schedule.applyStateTransitions(transitions))
       const runtime = makeRuntime()
       const checkpoints = Checkpoint.make(runtime)
@@ -95,7 +95,7 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
           shown: Game.Query({ selection: { pos: Game.Query.read(Pos) } }),
           tinted: Game.Query({ selection: { tint: Game.Query.read(Tint) } })
         },
-        commands: Game.System.commands(Game.System.spawns(Pos, Tint), Game.System.removes(Pos), Game.System.despawns(Tint)),
+        commands: Command.allow(Command.spawns(Pos, Tint), Command.removes(Pos), Command.despawns(Tint)),
         nextMachines: { flow: Game.System.nextState(Flow) }
       }, ({ resources, queries, commands, nextMachines }) => {
         const tick = resources.tick.get() + 1
@@ -116,12 +116,12 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
       })
       const OnPlaying = Game.System("RewindReaders/OnPlayingLifecycle", {
         resources: { seen: Game.System.writeResource(Seen) },
-        removed: { pos: Game.System.readRemoved(Pos) },
-        despawned: { all: Game.System.readDespawned() }
+        removed: { pos: System.readRemoved(Pos) },
+        despawned: { all: System.readDespawned() }
       }, ({ resources, removed, despawned }) => {
         resources.seen.set([`removed ${removed.pos.all().join()} | despawned ${despawned.all.all().join()}`])
       })
-      const transitions = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [OnPlaying]))
+      const transitions = Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [OnPlaying]))
       const simulate = Game.Schedule(Advance, Game.Schedule.applyDeferred(), Game.Schedule.applyStateTransitions(transitions))
       const runtime = makeRuntime()
       const checkpoints = Checkpoint.make(runtime)
@@ -172,7 +172,7 @@ describe("readers outside the rewound schedule", () => {
   // Spawns one entity with `Pos` while `Go` is set, and gives it `Tint` too when `Go` is 2.
   const Spawn = Game.System("RewindReaders/Spawn", {
     resources: { go: Game.System.readResource(Go) },
-    commands: Game.System.commands(Game.System.spawns(Pos, Tint))
+    commands: Command.allow(Command.spawns(Pos, Tint))
   }, ({ resources, commands }) => {
     const go = resources.go.get()
     if (go === 1) commands.spawn(Game.Command.spawn([Pos, 1]))
@@ -201,8 +201,8 @@ describe("readers outside the rewound schedule", () => {
         added: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.added(Pos)] }),
         changed: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.changed(Pos)] })
       },
-      despawned: { all: Game.System.readDespawned() },
-      removed: { pos: Game.System.readRemoved(Pos) }
+      despawned: { all: System.readDespawned() },
+      removed: { pos: System.readRemoved(Pos) }
     }, ({ queries, despawned, removed }) => {
       const changed: Array<string> = []
       for (const batch of queries.changed.each()) {

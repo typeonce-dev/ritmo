@@ -8,7 +8,7 @@
  * Scores are normalized by the `calibration` case in `harness.ts` (see
  * `scripts/bench.ts`).
  */
-import { Checkpoint, Clock, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Clock, Command, Descriptor, Events, Machine, Schema, Snapshot, System } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type { ScheduleEntry } from "@typeonce/ritmo/Schedule"
@@ -53,7 +53,7 @@ const makeRuntime = () => Game.Runtime.make({
 type BenchRuntime = ReturnType<typeof makeRuntime>
 
 const spawnMovers = (count: number) => Game.System("Bench/SpawnMovers", {
-  commands: Game.System.commands(Game.System.spawns(Position, Velocity, Health))
+  commands: Command.allow(Command.spawns(Position, Velocity, Health))
 }, ({ commands }) => {
   for (let index = 0; index < count; index++) {
     commands.spawn(Game.Command.spawn(
@@ -65,7 +65,7 @@ const spawnMovers = (count: number) => Game.System("Bench/SpawnMovers", {
 })
 
 const spawnStatics = (count: number) => Game.System("Bench/SpawnStatics", {
-  commands: Game.System.commands(Game.System.spawns(Position, Static))
+  commands: Command.allow(Command.spawns(Position, Static))
 }, ({ commands }) => {
   for (let index = 0; index < count; index++) {
     commands.spawn(Game.Command.spawn(
@@ -118,7 +118,7 @@ const despawn: BenchCase = {
   setup: () => {
     const DespawnAll = Game.System("Bench/DespawnAll", {
       queries: { movers: ReadMovers },
-      commands: Game.System.commands(Game.System.despawns(Position))
+      commands: Command.allow(Command.despawns(Position))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.movers.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
@@ -191,7 +191,7 @@ const eachByIdBench: BenchCase = {
   setup: () => {
     const runtime = makeRuntime()
     const SeedInterleaved = Game.System("Bench/SeedInterleaved", {
-      commands: Game.System.commands(Game.System.spawns(Health, Hot, Marker))
+      commands: Command.allow(Command.spawns(Health, Hot, Marker))
     }, ({ commands }) => {
       for (let i = 0; i < N; i++) {
         let cmd = Game.Command.spawn([Health, i])
@@ -318,7 +318,7 @@ const inlineTransforms: BenchCase = {
     const G = Schema.bind(Schema.fragment({ components: { X, Y, Rate } }), Schema.defineRoot("Inline"))
     const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
     const Seed = G.System("Inline/Seed", {
-      commands: G.System.commands(G.System.spawns(X, Y, Rate))
+      commands: Command.allow(Command.spawns(X, Y, Rate))
     }, ({ commands }) => {
       for (let i = 0; i < 100_000; i++) commands.spawn(G.Command.spawn([X, i], [Y, -i], [Rate, 1 + i % 7]))
     })
@@ -368,7 +368,7 @@ const structMove: BenchCase = {
     const G = Schema.bind(Schema.fragment({ components: { Pos, Vel } }), Schema.defineRoot("StructBench"))
     const runtime = G.Runtime.make({ services: G.Runtime.services() }).value
     const Seed = G.System("StructBench/Seed", {
-      commands: G.System.commands(G.System.spawns(Pos, Vel))
+      commands: Command.allow(Command.spawns(Pos, Vel))
     }, ({ commands }) => {
       for (let i = 0; i < 100_000; i++) {
         commands.spawn(G.Command.spawn([Pos, { x: i, y: -i }], [Vel, { x: 1 + (i & 7), y: -1 - (i & 3) }]))
@@ -418,7 +418,7 @@ const sparseSingle: BenchCase = {
     const runtime = makeRuntime()
     populate(runtime, N, N)
     const SpawnPlayer = Game.System("Bench/SpawnPlayer", {
-      commands: Game.System.commands(Game.System.spawns(Position, Player))
+      commands: Command.allow(Command.spawns(Position, Player))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }], [Player, {}]))
     })
@@ -452,7 +452,7 @@ const changedFilter: BenchCase = {
     populate(runtime, N, 0)
     const TagHot = Game.System("Bench/TagHot", {
       queries: { movers: ReadMovers },
-      commands: Game.System.commands(Game.System.inserts(Hot))
+      commands: Command.allow(Command.inserts(Hot))
     }, ({ queries, commands }) => {
       let left = 100
       for (const { count, entities } of queries.movers.each()) {
@@ -598,7 +598,7 @@ const churn: BenchCase = {
     populate(runtime, N, 0)
     const TagHot = Game.System("Bench/TagChurn", {
       queries: { movers: ReadMovers },
-      commands: Game.System.commands(Game.System.inserts(Hot))
+      commands: Command.allow(Command.inserts(Hot))
     }, ({ queries, commands }) => {
       let left = 1_000
       for (const { count, entities } of queries.movers.each()) {
@@ -614,7 +614,7 @@ const churn: BenchCase = {
         unmarked: Game.Query({ selection: { hot: Game.Query.read(Hot) }, without: [Marker] }),
         marked: Game.Query({ selection: { hot: Game.Query.read(Hot), marker: Game.Query.read(Marker) } })
       },
-      commands: Game.System.commands(Game.System.inserts(Marker), Game.System.removes(Marker))
+      commands: Command.allow(Command.inserts(Marker), Command.removes(Marker))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.unmarked.each()) {
         for (let i = 0; i < count; i++) commands.insert(entities[i]!, [Marker, {}])
@@ -636,7 +636,7 @@ const rotateBlock: BenchCase = {
     populate(runtime, 256, 0)
     const Cycle = Game.System("Bench/Rotate", {
       queries: { movers: ReadMovers },
-      commands: Game.System.commands(Game.System.spawns(Position, Velocity), Game.System.despawns(Position))
+      commands: Command.allow(Command.spawns(Position, Velocity), Command.despawns(Position))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.movers.each()) {
         for (let i = 0; i < count; i++) {
@@ -702,8 +702,8 @@ const longOrdered: BenchCase = {
       for (let slot = 0; slot < 10; slot++) {
         // Only the first group changes what the readers match; the check still weighs every writer.
         entries.push(group === 0
-          ? Game.System(`Bench/Long${group}_${slot}`, { commands: Game.System.commands(Game.System.inserts(Hot), Game.System.removes(Hot)) }, () => {})
-          : Game.System(`Bench/Long${group}_${slot}`, { commands: Game.System.commands(Game.System.inserts(Static), Game.System.removes(Static)) }, () => {}))
+          ? Game.System(`Bench/Long${group}_${slot}`, { commands: Command.allow(Command.inserts(Hot), Command.removes(Hot)) }, () => {})
+          : Game.System(`Bench/Long${group}_${slot}`, { commands: Command.allow(Command.inserts(Static), Command.removes(Static)) }, () => {}))
       }
       entries.push(Game.Schedule.applyDeferred())
       for (let reader = 0; reader < 2; reader++) {
@@ -738,7 +738,7 @@ const lookupGet: BenchCase = {
     const runtime = makeRuntime()
     const ids: Array<Id> = []
     const SpawnTracked = Game.System("Bench/SpawnTracked", {
-      commands: Game.System.commands(Game.System.spawns(Position, Velocity))
+      commands: Command.allow(Command.spawns(Position, Velocity))
     }, ({ commands }) => {
       for (let index = 0; index < N; index++) {
         ids.push(commands.spawn(Game.Command.spawn([Position, { x: index, y: 0 }], [Velocity, { x: 1, y: 0 }])))
@@ -792,7 +792,7 @@ const hostEvents: BenchCase = {
       {
         for (let index = 0; index < N; index++) events.ping.emit(index)
       })
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     const schedule = Game.Schedule(Emit)
     let total = 0
     return {
@@ -812,14 +812,14 @@ const hierarchy: BenchCase = {
     const runtime = makeRuntime()
     const roots: Array<Id> = []
     const SpawnRoots = Game.System("Bench/SpawnRoots", {
-      commands: Game.System.commands(Game.System.spawns(Position))
+      commands: Command.allow(Command.spawns(Position))
     }, ({ commands }) => {
       for (let index = 0; index < 100; index++) {
         roots.push(commands.spawn(Game.Command.spawn([Position, { x: index, y: 0 }])))
       }
     })
     const SpawnChildren = Game.System("Bench/SpawnChildren", {
-      commands: Game.System.commands(Game.System.spawns(Health), Game.System.relates(ChildOf))
+      commands: Command.allow(Command.spawns(Health), Command.relates(ChildOf))
     }, ({ commands }) => {
       for (const root of roots) {
         for (let index = 0; index < 100; index++) {
@@ -942,7 +942,7 @@ const frame: BenchCase = {
       }))
     const Bullets = Game.Query({ selection: { health: Game.Query.read(Health) }, without: [Velocity] })
     const SpawnBullets = Game.System("Frame/SpawnBullets", {
-      commands: Game.System.commands(Game.System.spawns(Position, Health))
+      commands: Command.allow(Command.spawns(Position, Health))
     }, ({ commands }) => {
       for (let count = 0; count < 100; count++) {
         commands.spawn(Game.Command.spawn([Position, { x: count, y: 0 }], [Health, 1]))
@@ -950,14 +950,14 @@ const frame: BenchCase = {
     })
     const DespawnBullets = Game.System("Frame/DespawnBullets", {
       queries: { bullets: Bullets },
-      commands: Game.System.commands(Game.System.despawns(Health))
+      commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.bullets.each()) {
         for (let i = 0; i < count; i++) commands.despawn(entities[i]!)
       }
     })
     const Cleanup = Game.System("Frame/Cleanup", {
-      despawned: { entities: Game.System.readDespawned() },
+      despawned: { entities: System.readDespawned() },
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ despawned, resources }) => {
       resources.sum.set(despawned.entities.all().length)
@@ -1008,7 +1008,7 @@ const entityStates: BenchCase = {
   setup: () => {
     const runtime = StateGame.Runtime.make({ services: StateGame.Runtime.services() }).value
     const Spawn = StateGame.System("Bench/SpawnMotion", {
-      commands: StateGame.System.commands(StateGame.System.spawns(Motion))
+      commands: Command.allow(Command.spawns(Motion))
     }, ({ commands }) => {
       for (let index = 0; index < N; index++) {
         commands.spawn(StateGame.Command.spawn([Motion, index % 4 === 0 ? { _tag: "ground" } : { _tag: "air", vy: index % 10 }]))
@@ -1035,7 +1035,7 @@ const entityStates: BenchCase = {
 const MachineRoot = Schema.defineRoot("Bench/Machine")
 // A separate schema, so adding the machine leaves every other case's world unchanged.
 const MachineGame = Schema.bind(Schema.fragment({}), MachineRoot)
-const Dialogue = MachineGame.StateMachine("Bench/Dialogue", {
+const Dialogue = Machine.make(MachineGame, "Bench/Dialogue", {
   Closed: {},
   Open: Codecs.struct({ page: Codecs.integer, typed: Codecs.integer })
 })

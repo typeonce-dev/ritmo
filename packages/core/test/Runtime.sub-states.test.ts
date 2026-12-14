@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, EntityScope, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
 const Name = Descriptor.ConstructedComponent(Codecs.string)("SubStates/Name")
 const Root = Schema.defineRoot("SubStates")
 const Game = Schema.bind(Schema.fragment({ components: { Name } }), Root)
-const Session = Game.StateMachine("SubStates/Session", { Menu: {}, Playing: {} })
-const Phase = Game.StateMachine("SubStates/Phase", { Setup: {}, Battle: {} }, { within: [Session, "Playing"] })
-const Turn = Game.StateMachine("SubStates/Turn", { Mine: {}, Theirs: {} }, { within: [Phase, "Battle"] })
-const Battlefield = Game.EntityScope("SubStates/Battlefield", { despawnOnExit: [Phase, "Battle"] })
+const Session = Machine.make(Game, "SubStates/Session", { Menu: {}, Playing: {} })
+const Phase = Machine.make(Game, "SubStates/Phase", { Setup: {}, Battle: {} }, { within: [Session, "Playing"] })
+const Turn = Machine.make(Game, "SubStates/Turn", { Mine: {}, Theirs: {} }, { within: [Phase, "Battle"] })
+const Battlefield = EntityScope.make(Game, "SubStates/Battlefield", { despawnOnExit: [Phase, "Battle"] })
 
 const makeRuntime = (session: "Menu" | "Playing") => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -25,12 +25,12 @@ const note = (label: string) => Game.System(`SubStates/${label}`, {}, () => { lo
 
 const Read = Game.System("SubStates/Read", {
   machines: { phase: Game.System.machine(Phase), turn: Game.System.machine(Turn) },
-  transitionEvents: { phase: Game.System.readTransitionEvent(Phase) }
+  transitionEvents: { phase: Machine.readTransitionEvent(Phase) }
 }, ({ machines, transitionEvents }) => {
   log.push(`phase=${String(machines.phase.get()?._tag)} turn=${String(machines.turn.get()?._tag)} events=${JSON.stringify(transitionEvents.phase.all())}`)
 })
 
-const InBattle = Game.Schedule.when([Game.Condition.inState(Phase, "Battle")], note("inBattle"))
+const InBattle = Game.Schedule.when([Condition.inState(Phase, "Battle")], note("inBattle"))
 
 const sets: Array<unknown> = []
 const setPhase = (value: "Setup" | "Battle") => Game.System(`SubStates/Set${value}`, {
@@ -44,21 +44,21 @@ const setSession = (value: "Menu" | "Playing") => Game.System(`SubStates/Session
   nextMachines.session.set({ _tag: value })
 })
 
-const SpawnBattlefield = Game.System("SubStates/SpawnBattlefield", { commands: Game.System.commands(Game.System.spawns(Name)) }, ({ commands }) => {
+const SpawnBattlefield = Game.System("SubStates/SpawnBattlefield", { commands: Command.allow(Command.spawns(Name)) }, ({ commands }) => {
   commands.spawnIn(Battlefield, Game.Command.spawn([Name, "tile"]))
 })
 const Names = Game.Inspector("SubStates/Names", {
   queries: { named: Game.Query({ selection: { name: Game.Query.read(Name) } }) }
 }, ({ queries }) => queries.named.count())
 
-const transitions = Game.Schedule.transitions(
-  Game.Schedule.onEnter(Session, "Playing", [note("enter Session=Playing")]),
-  Game.Schedule.onExit(Session, "Playing", [note("exit Session=Playing")]),
-  Game.Schedule.onEnter(Phase, "Setup", [note("enter Phase=Setup")]),
-  Game.Schedule.onEnter(Phase, "Battle", [note("enter Phase=Battle"), SpawnBattlefield, Game.Schedule.applyDeferred()]),
-  Game.Schedule.onExit(Phase, "Battle", [note("exit Phase=Battle")]),
-  Game.Schedule.onEnter(Turn, "Mine", [note("enter Turn=Mine")]),
-  Game.Schedule.onExit(Turn, "Mine", [note("exit Turn=Mine")])
+const transitions = Machine.transitions(
+  Machine.onEnter(Game, Session, "Playing", [note("enter Session=Playing")]),
+  Machine.onExit(Game, Session, "Playing", [note("exit Session=Playing")]),
+  Machine.onEnter(Game, Phase, "Setup", [note("enter Phase=Setup")]),
+  Machine.onEnter(Game, Phase, "Battle", [note("enter Phase=Battle"), SpawnBattlefield, Game.Schedule.applyDeferred()]),
+  Machine.onExit(Game, Phase, "Battle", [note("exit Phase=Battle")]),
+  Machine.onEnter(Game, Turn, "Mine", [note("enter Turn=Mine")]),
+  Machine.onExit(Game, Turn, "Mine", [note("exit Turn=Mine")])
 )
 
 describe("sub-states", () => {
@@ -92,7 +92,7 @@ describe("sub-states", () => {
       "inBattle",
       "phase=Battle turn=Mine events=[{\"from\":\"Setup\",\"to\":\"Battle\"}]"
     ])
-    expect(runtime.inspect(Names)).toBe(1)
+    expect(Inspector.run(runtime, Names)).toBe(1)
 
     // Playing -> Menu: Turn exits, then Phase (its scope despawned), then the
     // parent. A Phase change queued in the same marker is discarded.
@@ -104,7 +104,7 @@ describe("sub-states", () => {
       "exit Session=Playing",
       "phase=undefined turn=undefined events=[{\"from\":\"Battle\"}]"
     ])
-    expect(runtime.inspect(Names)).toBe(0)
+    expect(Inspector.run(runtime, Names)).toBe(0)
 
     // Re-entering Playing restarts Phase at Setup.
     log.length = 0
@@ -141,7 +141,7 @@ describe("sub-states", () => {
   it("keeps the parent transition queued when a sub-state's exit fails", () => {
     let fail = true
     const FailingExit = Game.System("SubStates/FailingExit", {}, () => fail ? Result.failure("not yet" as const) : Result.success(undefined))
-    const failing = Game.Schedule.transitions(Game.Schedule.onExit(Phase, "Setup", [FailingExit]))
+    const failing = Machine.transitions(Machine.onExit(Game, Phase, "Setup", [FailingExit]))
     const runtime = makeRuntime("Playing")
     log.length = 0
     expect(runtime.tryTick(Game.Schedule(setSession("Menu"), Game.Schedule.applyStateTransitions(failing), Read)).ok).toBe(false)
@@ -153,7 +153,7 @@ describe("sub-states", () => {
   it("enters a sub-state even when an onEnter of its parent fails", () => {
     let fail = true
     const FailingEnter = Game.System("SubStates/FailingEnter", {}, () => fail ? Result.failure("not yet" as const) : Result.success(undefined))
-    const failing = Game.Schedule.transitions(Game.Schedule.onEnter(Session, "Playing", [FailingEnter]))
+    const failing = Machine.transitions(Machine.onEnter(Game, Session, "Playing", [FailingEnter]))
     const runtime = makeRuntime("Menu")
     sets.length = 0
     log.length = 0
@@ -173,18 +173,18 @@ describe("sub-states", () => {
   })
 
   it("lets a parent's onEnter spawn into a scope its sub-state despawns on enter", () => {
-    const Lobby = Game.EntityScope("SubStates/Lobby", { despawnOnEnter: [Phase, "Setup"] })
-    const SpawnLobby = Game.System("SubStates/SpawnLobby", { commands: Game.System.commands(Game.System.spawns(Name)) }, ({ commands }) => {
+    const Lobby = EntityScope.make(Game, "SubStates/Lobby", { despawnOnEnter: [Phase, "Setup"] })
+    const SpawnLobby = Game.System("SubStates/SpawnLobby", { commands: Command.allow(Command.spawns(Name)) }, ({ commands }) => {
       commands.spawnIn(Lobby, Game.Command.spawn([Name, "seat"]))
     })
-    const bundle = Game.Schedule.transitions(Game.Schedule.onEnter(Session, "Playing", [SpawnLobby, Game.Schedule.applyDeferred()]))
+    const bundle = Machine.transitions(Machine.onEnter(Game, Session, "Playing", [SpawnLobby, Game.Schedule.applyDeferred()]))
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Session, { _tag: "Menu" }), Game.Runtime.machine(Phase, { _tag: "Setup" }), Game.Runtime.machine(Turn, { _tag: "Mine" }))
     }).value
     runtime.tick(Game.Schedule(setSession("Playing"), Game.Schedule.applyStateTransitions(bundle)))
     // The sub-state enters together with its parent, before the parent's onEnter, so the spawn survives.
-    expect(runtime.inspect(Names)).toBe(1)
+    expect(Inspector.run(runtime, Names)).toBe(1)
   })
 
   it("saves no value for an inactive sub-state and restores into either side", () => {

@@ -5,7 +5,7 @@
 // - Panic: a Burning villager runs for the fountain.
 // - Douse: Burning at the fountain is removed, and Wet inserted.
 // Hiss hears each removal of Burning once, for the page's output.
-import { Descriptor, Ops, Random, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Events, Inspector, Ops, Random, Schema, System } from "@typeonce/ritmo"
 
 export const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Position")
 export const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Velocity")
@@ -38,7 +38,7 @@ const Spawn = Game.System(
   "Fire/Spawn",
   {
     resources: { rng: Game.System.writeResource(Rng) },
-    commands: Game.System.commands(Game.System.spawns(Position, Velocity, Villager))
+    commands: Command.allow(Command.spawns(Position, Velocity, Villager))
   },
   ({ resources, commands }) => {
     const rng = Random.draw(resources.rng)
@@ -61,7 +61,7 @@ const Ignite = Game.System(
   {
     queries: { villagers: Game.Query({ selection: { villager: Game.Query.read(Villager) } }) },
     events: { sparks: Game.System.readEvent(Spark) },
-    commands: Game.System.commands(Game.System.inserts(Burning))
+    commands: Command.allow(Command.inserts(Burning))
   },
   ({ queries, events, commands }) => {
     for (const spark of events.sparks.all()) {
@@ -106,7 +106,7 @@ const Spread = Game.System(
       dry: Game.Query({ selection: { position: Game.Query.read(Position) }, without: [Burning, Wet] })
     },
     resources: { fired: Game.System.writeResource(Fired) },
-    commands: Game.System.commands(Game.System.inserts(Burning))
+    commands: Command.allow(Command.inserts(Burning))
   },
   ({ queries, resources, commands }) => {
     const fires = queries.burning.rows().map((row) => row.values.position)
@@ -145,7 +145,7 @@ const Douse = Game.System(
   {
     queries: { burning: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Burning] }) },
     resources: { fired: Game.System.writeResource(Fired) },
-    commands: Game.System.commands(Game.System.removes(Burning), Game.System.inserts(Wet))
+    commands: Command.allow(Command.removes(Burning), Command.inserts(Wet))
   },
   ({ queries, resources, commands }) => {
     let doused = 0
@@ -167,7 +167,7 @@ const Douse = Game.System(
 const Hiss = Game.System(
   "Fire/Hiss",
   {
-    removed: { doused: Game.System.readRemoved(Burning) },
+    removed: { doused: System.readRemoved(Burning) },
     resources: { heard: Game.System.writeResource(Heard) }
   },
   ({ removed, resources }) => {
@@ -221,10 +221,10 @@ export const makeVillage = () => {
   return {
     step: () => {
       frame++
-      if (frame === SPARK_AT) runtime.send(Spark, { id: 0 })
+      if (frame === SPARK_AT) Events.send(runtime, Spark, { id: 0 })
       const ticked = runtime.tick(update)
       if (!ticked.ok) throw new Error("The village failed a tick.")
     },
-    read: () => runtime.inspect(ReadVillage)
+    read: () => Inspector.run(runtime, ReadVillage)
   }
 }

@@ -28,7 +28,7 @@
  *
  * // Rules
  * const player = Game.Query({ selection: { position: Game.Query.write(Position) } })
- * const Spawn = Game.System("Toy/Spawn", { commands: Game.System.commands(Game.System.spawns(Position)) }, ({ commands }) => {
+ * const Spawn = Game.System("Toy/Spawn", { commands: Command.allow(Command.spawns(Position)) }, ({ commands }) => {
  *   commands.spawn(Game.Command.spawn([Position, { x: 100, y: 100 }]))
  * })
  * const Move = Game.System("Toy/Move", {
@@ -79,7 +79,7 @@
  *   update: () => runtime.tick(update),
  *   render: () => {
  *     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
- *     for (const { x, y } of runtime.inspect(ReadSquares)) ctx.fillRect(x, y, 20, 20)
+ *     for (const { x, y } of Inspector.run(runtime, ReadSquares)) ctx.fillRect(x, y, 20, 20)
  *   },
  *   onFailure: (failure) => console.error(failure)
  * })

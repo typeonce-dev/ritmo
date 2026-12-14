@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Events, Inspector, Machine, Schema, Snapshot, System } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -16,7 +16,7 @@ const Game = Schema.bind(Schema.fragment({
   resources: { Gold, Gems, Scratch },
   events: { Hit }
 }), Root)
-const Flow = Game.StateMachine("Replaces/Flow", { Menu: {}, Playing: {}, Over: {} })
+const Flow = Machine.make(Game, "Replaces/Flow", { Menu: {}, Playing: {}, Over: {} })
 
 const make = () => {
   const made = Game.Runtime.make({
@@ -29,14 +29,14 @@ const make = () => {
 }
 type Runtime = ReturnType<typeof make>
 
-const Spawn = (count: number) => Game.System("Replaces/Spawn", { commands: Game.System.commands(Game.System.spawns(Hp, Shield)) }, ({ commands }) => {
+const Spawn = (count: number) => Game.System("Replaces/Spawn", { commands: Command.allow(Command.spawns(Hp, Shield)) }, ({ commands }) => {
   for (let index = 0; index < count; index++) commands.spawn(Game.Command.spawn([Hp, index], [Shield, 1]))
 })
 const spawn = (runtime: Runtime, count: number) =>
   expect(runtime.tick(Game.Schedule(Spawn(count), Game.Schedule.applyDeferred())).ok).toBe(true)
 const DropShields = Game.System("Replaces/DropShields", {
   queries: { shielded: Game.Query({ selection: { shield: Game.Query.read(Shield) } }) },
-  commands: Game.System.commands(Game.System.removes(Shield))
+  commands: Command.allow(Command.removes(Shield))
 }, ({ queries, commands }) => {
   for (const batch of queries.shielded.each()) {
     for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Shield)
@@ -44,7 +44,7 @@ const DropShields = Game.System("Replaces/DropShields", {
 })
 const Despawn = Game.System("Replaces/Despawn", {
   queries: { all: Game.Query({ selection: { hp: Game.Query.read(Hp) } }) },
-  commands: Game.System.commands(Game.System.despawns(Hp))
+  commands: Command.allow(Command.despawns(Hp))
 }, ({ queries, commands }) => {
   for (const batch of queries.all.each()) {
     for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
@@ -67,10 +67,10 @@ const Spend = Game.System("Replaces/Spend", {
 const watcher = () => {
   const seen: Array<{ despawned: Array<number>; removed: Array<number>; hits: Array<number>; lagged: Array<string> }> = []
   const Watch = Game.System("Replaces/Watch", {
-    despawned: { entities: Game.System.readDespawned() },
-    removed: { shields: Game.System.readRemoved(Shield) },
+    despawned: { entities: System.readDespawned() },
+    removed: { shields: System.readRemoved(Shield) },
     events: { hits: Game.System.readEvent(Hit) },
-    transitionEvents: { flow: Game.System.readTransitionEvent(Flow) }
+    transitionEvents: { flow: Machine.readTransitionEvent(Flow) }
   }, ({ despawned, removed, events, transitionEvents }) => {
     seen.push({
       despawned: despawned.entities.all().map(Number),
@@ -137,7 +137,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     const save = savedWith(() => {})
     const runtime = make()
     const { Watch, seen } = watcher()
-    runtime.send(Hit, 9)
+    Events.send(runtime, Hit, 9)
     expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(Game.Schedule(Watch))
     expect(seen.map((run) => run.hits)).toEqual([[9]])
@@ -159,9 +159,9 @@ describe("a load leaves nothing of the world it replaced", () => {
     const save = savedWith(() => {})
     const runtime = make()
     runtime.tick(Game.Schedule(Spend))
-    expect(runtime.inspect(Read).scratch).toBe(5)
+    expect(Inspector.run(runtime, Read).scratch).toBe(5)
     expect(Snapshot.restore(runtime, save).ok).toBe(true)
-    expect(runtime.inspect(Read).scratch).toBe(0)
+    expect(Inspector.run(runtime, Read).scratch).toBe(0)
   })
 
   it("gives a resource and a machine the save lacks the values the runtime was made with, whatever each runtime held", () => {
@@ -170,12 +170,12 @@ describe("a load leaves nothing of the world it replaced", () => {
     delete raw.machines["Replaces/Flow"]
     const played = make()
     played.tick(Game.Schedule(Spend, Game.Schedule.applyStateTransitions()))
-    expect(played.inspect(Read)).toEqual({ gold: 3, gems: 7, scratch: 5, flow: "Over" })
+    expect(Inspector.run(played, Read)).toEqual({ gold: 3, gems: 7, scratch: 5, flow: "Over" })
     const fresh = make()
     expect(Snapshot.restore(played, raw).ok).toBe(true)
     expect(Snapshot.restore(fresh, raw).ok).toBe(true)
-    expect(played.inspect(Read)).toEqual({ gold: 10, gems: 1, scratch: 0, flow: "Menu" })
-    expect(fresh.inspect(Read)).toEqual(played.inspect(Read))
+    expect(Inspector.run(played, Read)).toEqual({ gold: 10, gems: 1, scratch: 0, flow: "Menu" })
+    expect(Inspector.run(fresh, Read)).toEqual(Inspector.run(played, Read))
     expect(Snapshot.checksum(played)).toEqual(Snapshot.checksum(fresh))
   })
 })

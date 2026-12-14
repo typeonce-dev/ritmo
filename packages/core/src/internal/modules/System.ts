@@ -33,7 +33,7 @@ import type { ConstructedWriteCell, ReadCell, ReadonlyValue, StateExactFields, S
 import * as Requirement from "../../Requirement.ts"
 import type * as Result from "../../Result.ts"
 import type { Schema } from "../../Schema.ts"
-import type { CommandAccess, CommandsApi, NotDeclared } from "./Command.ts"
+import type { CommandAccess, CommandsApi, NotDeclared, RequiredDescriptors } from "./Command.ts"
 
 /**
  * System declarations, typed execution context, and runtime requirements.
@@ -402,7 +402,7 @@ export interface ThisTick {
  *
  * const Enemies = Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Enemy] })
  * const SpawnWave = Game.System("Game/SpawnWave", {
- *   commands: Game.System.commands(Game.System.spawns(Enemy, Health))
+ *   commands: Command.allow(Command.spawns(Enemy, Health))
  * }, ({ commands }) => {
  *   commands.spawn(Game.Command.spawn([Enemy, {}], [Health, 3]))
  * })
@@ -572,7 +572,7 @@ export interface MachineUpdateView<M extends Machine.StateMachine.Any = Machine.
    *
    * @example
    * ```ts
-   * const Mode = Game.StateMachine("Town/Mode", { Exploring: {}, Talking: z.object({ line: z.string(), typed: z.int() }) })
+   * const Mode = Machine.make(Game, "Town/Mode", { Exploring: {}, Talking: z.object({ line: z.string(), typed: z.int() }) })
    * // ---cut---
    * Game.System("Town/Typewriter", { machines: { mode: Game.System.updateMachine(Mode) } }, ({ machines }) => {
    *   machines.mode.update({ state: "Talking", data: (talking) => ({ ...talking, typed: talking.typed + 1 }) })
@@ -632,7 +632,7 @@ export interface NextMachineWriteView<M extends Machine.StateMachine.Any = Machi
    *
    * @example
    * ```ts
-   * const Round = Game.StateMachine("Game/Round", {
+   * const Round = Machine.make(Game, "Game/Round", {
    *   Lobby: {},
    *   Playing: z.object({ round: z.int() }),
    *   Over: z.object({ winner: z.int() })
@@ -781,7 +781,7 @@ export interface DroppedRelationRead<R extends Relation.Relation.Any> {
  * ```ts
  * const DestroyRenderNodesSystem = Game.System("Game/DestroyRenderNodes", {
  *   removed: {
- *     renderables: Game.System.readRemoved(Renderable)
+ *     renderables: System.readRemoved(Renderable)
  *   }
  * }, ({ removed }) => {
  *   for (const entityId of removed.renderables.all()) {
@@ -835,7 +835,7 @@ export const readRelationFailures = <R extends Relation.Relation.Any>(
  * ```ts
  * const DropTargets = Game.System("Game/DropTargets", {
  *   droppedRelations: { lost: Game.System.readDroppedRelations(Targeting) },
- *   commands: Game.System.commands(Game.System.inserts(Idle))
+ *   commands: Command.allow(Command.inserts(Idle))
  * }, ({ droppedRelations, commands }) => {
  *   for (const { source } of droppedRelations.lost.all()) commands.insert(source, [Idle, {}])
  * })
@@ -859,7 +859,7 @@ export const readDroppedRelations = <R extends Relation.Relation.Any>(
  * ```ts
  * const DestroyNodesSystem = Game.System("Game/DestroyNodes", {
  *   despawned: {
- *     entities: Game.System.readDespawned()
+ *     entities: System.readDespawned()
  *   }
  * }, ({ despawned }) => {
  *   for (const entityId of despawned.entities.all()) {
@@ -1593,9 +1593,14 @@ type QueryContext<Spec extends AnySystemSpec> = {
 type LocalValue<Factory> = Factory extends () => infer Local ? Local : undefined
 type LocalContext<Spec extends AnySystemSpec> = LocalValue<Spec["local"]>
 
+type ExpandedSpawns<S extends Schema.Any, Spawns> =
+  [Spawns] extends [never]
+    ? never
+    : Spawns | RequiredDescriptors<S, Spawns extends { readonly name: infer N extends string } ? N : never>
+
 type CommandsContext<Spec extends AnySystemSpec> =
   Spec["commands"] extends CommandAccess<infer Spawns, infer Inserts, infer Removes, infer Despawns, infer Scopes, infer Relates>
-    ? CommandsApi<Spec["schema"], Spec["__schemaRoot"], Spawns, Inserts, Removes, Despawns, Scopes, Relates>
+    ? CommandsApi<Spec["schema"], Spec["__schemaRoot"], ExpandedSpawns<Spec["schema"], Spawns>, Inserts, Removes, Despawns, Scopes, Relates>
     : NotDeclared
 
 /**

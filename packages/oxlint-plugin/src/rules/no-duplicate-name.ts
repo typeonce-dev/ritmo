@@ -3,15 +3,19 @@ import type { ESTree } from "@oxlint/plugins"
 
 import { calledMethod, docsUrl, stringValue } from "../internal/ast.ts"
 
-const kindForCall = (node: ESTree.CallExpression): { readonly category: string; readonly nameArg: ESTree.Node } | undefined => {
+const kindForCall = (node: ESTree.CallExpression): { readonly category: string; readonly ownerNode: ESTree.Node; readonly nameArg: ESTree.Node } | undefined => {
   const method = calledMethod(node)
-  if (method === "StateMachine") {
-    const first = node.arguments[0]
-    return first !== undefined ? { category: "state machine", nameArg: first } : undefined
+  if (method !== "make" || node.callee.type !== "MemberExpression" || node.callee.object.type !== "Identifier") return undefined
+  const owner = node.callee.object.name
+  if (owner === "Machine") {
+    const game = node.arguments[0]
+    const name = node.arguments[1]
+    return game !== undefined && name !== undefined ? { category: "state machine", ownerNode: game, nameArg: name } : undefined
   }
-  if (method === "EntityScope") {
-    const first = node.arguments[0]
-    return first !== undefined ? { category: "entity scope", nameArg: first } : undefined
+  if (owner === "EntityScope") {
+    const game = node.arguments[0]
+    const name = node.arguments[1]
+    return game !== undefined && name !== undefined ? { category: "entity scope", ownerNode: game, nameArg: name } : undefined
   }
   return undefined
 }
@@ -43,7 +47,7 @@ export default defineRule({
         const name = stringValue(info.nameArg)
         if (name === undefined) return
         const scope = context.sourceCode.getScope(node)
-        const owner = node.callee.type === "MemberExpression" ? context.sourceCode.getText(node.callee.object) : ""
+        const owner = context.sourceCode.getText(info.ownerNode)
         const key = `${owner}:${info.category}:${name}`
         let seen = seenByScope.get(scope)
         if (seen === undefined) {

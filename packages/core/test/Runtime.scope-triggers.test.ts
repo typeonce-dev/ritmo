@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, EntityScope, HostClock, Inspector, Machine, Schema, System } from "@typeonce/ritmo"
 
 const Name = Descriptor.TransientComponent<string>()("ScopeTriggers/Name")
 const Player = Descriptor.TransientComponent<{}>()("ScopeTriggers/Player")
@@ -8,9 +8,9 @@ const Game = Schema.bind(Schema.fragment({
   components: { Name, Player },
   requires: [Schema.requires(Player, Name)]
 }), Root)
-const Flow = Game.StateMachine("ScopeTriggers/Flow", { Menu: {}, Playing: {}, Paused: {} })
-const Run = Game.EntityScope("ScopeTriggers/Run", { despawnOnExit: [Flow, "Playing"] })
-const Overlay = Game.EntityScope("ScopeTriggers/Overlay", { despawnOnEnter: [Flow, "Menu"] })
+const Flow = Machine.make(Game, "ScopeTriggers/Flow", { Menu: {}, Playing: {}, Paused: {} })
+const Run = EntityScope.make(Game, "ScopeTriggers/Run", { despawnOnExit: [Flow, "Playing"] })
+const Overlay = EntityScope.make(Game, "ScopeTriggers/Overlay", { despawnOnEnter: [Flow, "Menu"] })
 
 const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(),
@@ -39,14 +39,14 @@ const ObserveOnExit = Game.System("ScopeTriggers/ObserveOnExit", {
   seenOnExit.push(out.sort())
 })
 
-const SpawnRun = Game.System("ScopeTriggers/SpawnRun", { commands: Game.System.commands(Game.System.spawns(Player)) }, ({ commands }) => {
+const SpawnRun = Game.System("ScopeTriggers/SpawnRun", { commands: Command.allow(Command.spawns(Player)) }, ({ commands }) => {
   commands.spawnIn(Run, Game.Command.spawn([Player, {}], [Name, "player"]))
   commands.spawnIn(Overlay, Game.Command.spawn([Name, "hud"]))
 })
 
 const despawned: Array<number> = []
 const ReadDespawned = Game.System("ScopeTriggers/ReadDespawned", {
-  despawned: { entities: Game.System.readDespawned() }
+  despawned: { entities: System.readDespawned() }
 }, ({ despawned: read }) => {
   despawned.push(read.entities.all().length)
 })
@@ -57,9 +57,9 @@ const goTo = (state: "Menu" | "Playing" | "Paused") => Game.System(`ScopeTrigger
   nextMachines.flow.set({ _tag: state })
 })
 
-const transitions = Game.Schedule.transitions(
-  Game.Schedule.onEnter(Flow, "Playing", [SpawnRun, Game.Schedule.applyDeferred()]),
-  Game.Schedule.onExit(Flow, "Playing", [ObserveOnExit])
+const transitions = Machine.transitions(
+  Machine.onEnter(Game, Flow, "Playing", [SpawnRun, Game.Schedule.applyDeferred()]),
+  Machine.onExit(Game, Flow, "Playing", [ObserveOnExit])
 )
 
 describe("entity scopes despawned by state transitions", () => {
@@ -70,22 +70,22 @@ describe("entity scopes despawned by state transitions", () => {
 
     // Menu -> Playing: onEnter spawns into Run and Overlay; nothing despawned.
     runtime.tick(Game.Schedule(goTo("Playing"), Game.Schedule.applyStateTransitions(transitions)))
-    expect(runtime.inspect(Names)).toEqual(["hud", "player"])
+    expect(Inspector.run(runtime, Names)).toEqual(["hud", "player"])
 
     // Playing -> Paused: Run despawned (exit Playing) as whole entities, so no
     // requirement breaks; onExit still saw it.
     runtime.tick(Game.Schedule(goTo("Paused"), Game.Schedule.applyStateTransitions(transitions), ReadDespawned))
     expect(seenOnExit).toEqual([["hud", "player"]])
-    expect(runtime.inspect(Names)).toEqual(["hud"])
+    expect(Inspector.run(runtime, Names)).toEqual(["hud"])
     expect(despawned).toEqual([1])
 
     // Paused -> Menu: Overlay despawned (enter Menu).
     runtime.tick(Game.Schedule(goTo("Menu"), Game.Schedule.applyStateTransitions(transitions)))
-    expect(runtime.inspect(Names)).toEqual([])
+    expect(Inspector.run(runtime, Names)).toEqual([])
 
     // Menu -> Playing again: the fresh run survives.
     runtime.tick(Game.Schedule(goTo("Playing"), Game.Schedule.applyStateTransitions(transitions)))
-    expect(runtime.inspect(Names)).toEqual(["hud", "player"])
+    expect(Inspector.run(runtime, Names)).toEqual(["hud", "player"])
 
     const scopeCommands = events.flatMap((event) =>
       event.type === "deferred" ? event.commands.filter((command) => command.tag.startsWith("despawnScope")) : []
@@ -98,14 +98,14 @@ describe("entity scopes despawned by state transitions", () => {
   })
 
   it("does not despawn what an onExit system queued without applying it", () => {
-    const SpawnOnExit = Game.System("ScopeTriggers/SpawnOnExit", { commands: Game.System.commands(Game.System.spawns(Name)) }, ({ commands }) => {
+    const SpawnOnExit = Game.System("ScopeTriggers/SpawnOnExit", { commands: Command.allow(Command.spawns(Name)) }, ({ commands }) => {
       commands.spawnIn(Run, Game.Command.spawn([Name, "late"]))
     })
-    const lateTransitions = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", [SpawnOnExit]))
+    const lateTransitions = Machine.transitions(Machine.onExit(Game, Flow, "Playing", [SpawnOnExit]))
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(goTo("Playing"), Game.Schedule.applyStateTransitions(lateTransitions)))
     runtime.tick(Game.Schedule(goTo("Menu"), Game.Schedule.applyStateTransitions(lateTransitions), Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(Names)).toEqual(["late"])
+    expect(Inspector.run(runtime, Names)).toEqual(["late"])
   })
 
   it("describes scope triggers and lints one that can never fire", () => {
@@ -141,6 +141,6 @@ describe("entity scopes despawned by state transitions", () => {
   })
 
   it("rejects a duplicate scope name", () => {
-    expect(() => Game.EntityScope("ScopeTriggers/Run")).toThrow("Duplicate entity scope name: ScopeTriggers/Run")
+    expect(() => EntityScope.make(Game, "ScopeTriggers/Run")).toThrow("Duplicate entity scope name: ScopeTriggers/Run")
   })
 })

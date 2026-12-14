@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Query from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
 
@@ -26,7 +26,7 @@ const Staged = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters
 const Doses = Game.Query({ selection: { poison: Game.Query.write(Poison) } })
 
 const seed = (name: string, count: number) => Game.System(`Rows/Seed/${name}`, {
-  commands: Game.System.commands(Game.System.spawns(Mode, Poison))
+  commands: Command.allow(Command.spawns(Mode, Poison))
 }, ({ commands }) => {
   for (let n = 0; n < count; n++) commands.spawn(Game.Command.spawn([Mode, { _tag: "Idle" }], [Poison, 0]))
 })
@@ -146,7 +146,7 @@ for (const debug of [false, true]) {
       const seen: Array<number> = []
       const Charge = Game.System("Rows/Follow", {
         queries: { direct: Direct },
-        commands: Game.System.commands(Game.System.despawns(Mode))
+        commands: Command.allow(Command.despawns(Mode))
       }, ({ queries, commands }) => {
         for (const { count, mode, entities } of queries.direct.each()) {
           seen.push(count)

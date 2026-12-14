@@ -17,7 +17,7 @@ declared it may spawn `Noise`, so the call is a red underline, and the
 message says where the permission goes.
 
 ```ts twoslash title="waves.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -34,8 +34,8 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Enemy
 Game.System(
   "Arena/SpawnWave",
   {
-    commands: Game.System.commands(
-      Game.System.spawns(Position, Health, Enemy)
+    commands: Command.allow(
+      Command.spawns(Position, Health, Enemy)
     )
   },
   ({ commands }) => {

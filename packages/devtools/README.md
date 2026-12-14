@@ -231,7 +231,7 @@ f181 update  Game/ApplyDamage  write e12 Game/Health 70 -> 40
 - The trace records writes, not reads, so every indented line is a
   possible cause, marked `(declared)`, not a read that was observed.
 - An event read lists what was published to it since the system's previous
-  run, and by whom (`runtime.send` for the host). A component in the query
+  run, and by whom (`Events.send` for the host). A component in the query
   that wrote the value is read on the same entity: its latest change before
   the run. A resource or machine: its latest change or transition.
 - A query over other entities says only how many match now: the trace does
@@ -382,7 +382,7 @@ declare const mine: { readonly snapshot: Snapshot.WorldSnapshot }, theirs: { rea
 const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Root>, string>())
 -->
 ```ts
-console.log(Desync.compare(mine.snapshot, theirs.snapshot, { labels: runtime.inspect(Labels) }))
+console.log(Desync.compare(mine.snapshot, theirs.snapshot, { labels: Inspector.run(runtime, Labels) }))
 // 2 differences (mine -> theirs):
 //   player e12 Game/Position.x: 40 -> 41
 //   resource Game/Rng: 1730 -> 2210
@@ -434,7 +434,7 @@ export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
   a compile error that names the service. Time and randomness live in the
   world, so the file holds
   everything the simulation read: periodic snapshots, each tick's source
-  values (as changes), and every `runtime.send`. On a rollback peer a
+  values (as changes), and every `Events.send`. On a rollback peer a
   `runtime.rewind` undoes recorded ticks; the recorder forgets them, so the
   file holds each tick as it last ran and replays like the session played.
 - Sinks deliver files: `Replay.memorySink()` (tests), `ReplayNodeSink`

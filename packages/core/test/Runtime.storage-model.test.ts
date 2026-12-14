@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { number as finiteNumber, struct } from "./codecs.ts"
 
@@ -81,7 +81,7 @@ const Game = Schema.bind(
   Schema.fragment({ components: { Cell, Left, Right, WideVec, OptRec, PlainConstructed, ...Pads, High, HighExcl } }),
   Root
 )
-const Flow = Game.StateMachine("Model/Flow", { A: {}, B: {} })
+const Flow = Machine.make(Game, "Model/Flow", { A: {}, B: {} })
 
 type Id = Entity.EntityId<typeof Root>
 type Via = "left" | "right"
@@ -205,11 +205,11 @@ const access = {
     everyone: Everyone,
     holders: Holders
   },
-  commands: Game.System.commands(
-    Game.System.spawns(Cell, Left, Right, WideVec, OptRec, PlainConstructed, High, HighExcl),
-    Game.System.inserts(Cell, WideVec, OptRec, High, HighExcl),
-    Game.System.removes(Cell, WideVec, OptRec, High, HighExcl),
-    Game.System.despawns(Cell)
+  commands: Command.allow(
+    Command.spawns(Cell, Left, Right, WideVec, OptRec, PlainConstructed, High, HighExcl),
+    Command.inserts(Cell, WideVec, OptRec, High, HighExcl),
+    Command.removes(Cell, WideVec, OptRec, High, HighExcl),
+    Command.despawns(Cell)
   )
 }
 
@@ -597,7 +597,7 @@ const makeHarness = (debug: boolean) => {
 
   const Run = worker("Model/Run", () => currentPlan)
   const phase = [worker("Model/Phase1", () => phasePlans.shift()!), worker("Model/Phase2", () => phasePlans.shift()!), worker("Model/Phase3", () => phasePlans.shift()!)] as const
-  const transitions = Game.Schedule.transitions(Game.Schedule.onExit(Flow, "A", phase), Game.Schedule.onExit(Flow, "B", phase))
+  const transitions = Machine.transitions(Machine.onExit(Game, Flow, "A", phase), Machine.onExit(Game, Flow, "B", phase))
   const Toggle = Game.System("Model/Toggle", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => {
     nextMachines.flow.set({ _tag: flow === "A" ? "B" : "A" })
   })
@@ -674,15 +674,15 @@ const makeHarness = (debug: boolean) => {
   const observe = () => {
     runtime.tick(readers)
     const state = {
-      left: runtime.inspect(LeftValues),
-      right: runtime.inspect(RightValues),
-      optionalCell: runtime.inspect(OptionalCell),
-      wide: runtime.inspect(WideValues),
-      optWide: runtime.inspect(OptWideValues),
-      optRec: runtime.inspect(OptRecValues),
-      plainC: runtime.inspect(PlainCValues),
-      highA: runtime.inspect(HighValuesA),
-      highB: runtime.inspect(HighValuesB),
+      left: Inspector.run(runtime, LeftValues),
+      right: Inspector.run(runtime, RightValues),
+      optionalCell: Inspector.run(runtime, OptionalCell),
+      wide: Inspector.run(runtime, WideValues),
+      optWide: Inspector.run(runtime, OptWideValues),
+      optRec: Inspector.run(runtime, OptRecValues),
+      plainC: Inspector.run(runtime, PlainCValues),
+      highA: Inspector.run(runtime, HighValuesA),
+      highB: Inspector.run(runtime, HighValuesB),
       seen: { ...seen },
       checksum: Snapshot.checksum(runtime),
       rawFailures
@@ -1037,7 +1037,7 @@ const simulateDifferential = (seed: number, steps: number) => {
             if (!c1.ok || !c2.ok || c1.value !== c2.value) {
               problems.push(`restored checksum differs: dbg=${JSON.stringify(c1)}, rel=${JSON.stringify(c2)}`)
             }
-            diffPairs("restored optRec", restoredRel.inspect(OptRecValues), restoredDbg.inspect(OptRecValues))
+            diffPairs("restored optRec", Inspector.run(restoredRel, OptRecValues), Inspector.run(restoredDbg, OptRecValues))
           }
         }
       }
@@ -1363,7 +1363,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
 
   it("stamps changes when a commit writes whole words, with no change log yet", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
-    const Spawn = Game.System("Model/SpawnNumbers", { commands: Game.System.commands(Game.System.spawns(Cell, Left)) }, ({ commands }) => {
+    const Spawn = Game.System("Model/SpawnNumbers", { commands: Command.allow(Command.spawns(Cell, Left)) }, ({ commands }) => {
       for (let index = 0; index < 300; index++) commands.spawn(Game.Command.spawn([Cell, index], [Left, true]))
     })
     const Write = Game.System("Model/WriteAll", { queries: { all: WriteLeft } }, ({ queries }) => {
@@ -1422,7 +1422,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       without: [C39]
     })
     const Spawn = BigGame.System("Over32/Spawn", {
-      commands: BigGame.System.commands(BigGame.System.spawns(C0, C31, C32, C37, C39))
+      commands: Command.allow(Command.spawns(C0, C31, C32, C37, C39))
     }, ({ commands }) => {
       commands.spawn(BigGame.Command.spawn([C0, 1], [C31, 31], [C32, 32], [C37, 37]))
       commands.spawn(BigGame.Command.spawn([C0, 2], [C37, 74], [C39, 99]))
@@ -1439,19 +1439,19 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     const sched = BigGame.Schedule(Bump)
     const checkpoints = Checkpoint.make(runtime)
     runtime.tick(BigGame.Schedule(Spawn, BigGame.Schedule.applyDeferred()))
-    expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 37]])
+    expect(Inspector.run(runtime, ReadHigh)).toEqual([[1, 1, 37]])
     const cp = checkpoints.take(sched)
     runtime.tick(sched)
-    expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 47]])
+    expect(Inspector.run(runtime, ReadHigh)).toEqual([[1, 1, 47]])
     expect(checkpoints.rewind(cp).ok).toBe(true)
-    expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 37]])
+    expect(Inspector.run(runtime, ReadHigh)).toEqual([[1, 1, 37]])
   })
 
   it("preserves copy-on-write added ticks across multi-mark rewinds", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const checkpoints = Checkpoint.make(runtime)
     const SpawnOne = Game.System("Cow/SpawnOne", {
-      commands: Game.System.commands(Game.System.spawns(Cell, Left))
+      commands: Command.allow(Command.spawns(Cell, Left))
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Cell, 1], [Left, true]))
     })
@@ -1466,7 +1466,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
 
     const mutSched = Game.Schedule(Mutate)
     runtime.tick(Game.Schedule(SpawnOne, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(AddedReader)).toEqual([1])
+    expect(Inspector.run(runtime, AddedReader)).toEqual([1])
 
     const c1 = checkpoints.take(mutSched)
     runtime.tick(mutSched)
@@ -1475,17 +1475,17 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
 
     expect(checkpoints.rewind(c2).ok).toBe(true)
     runtime.tick(Game.Schedule(SpawnOne, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(AddedReader)).toEqual([2])
+    expect(Inspector.run(runtime, AddedReader)).toEqual([2])
 
     expect(checkpoints.rewind(c1).ok).toBe(true)
-    expect(runtime.inspect(LeftValues)).toEqual([[1, 1]])
+    expect(Inspector.run(runtime, LeftValues)).toEqual([[1, 1]])
   })
 
   it("shares structural and changed caches across systems and invalidates on writes and rewinds", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const checkpoints = Checkpoint.make(runtime)
     const Spawn = Game.System("Cache/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Cell, Left))
+      commands: Command.allow(Command.spawns(Cell, Left))
     }, ({ commands }) => {
       for (let i = 0; i < 10; i++) commands.spawn(Game.Command.spawn([Cell, i], [Left, true]))
     })
@@ -1525,18 +1525,18 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
   it("maintains live page bounds and recycles pages across distant spawn/despawn waves", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     const SeedLeft = Game.System("Pages/SeedLeft", {
-      commands: Game.System.commands(Game.System.spawns(Cell, Left))
+      commands: Command.allow(Command.spawns(Cell, Left))
     }, ({ commands }) => {
       for (let i = 0; i < 5; i++) commands.spawn(Game.Command.spawn([Cell, i], [Left, true]))
     })
     const SpawnWave = Game.System("Pages/SpawnWave", {
-      commands: Game.System.commands(Game.System.spawns(Cell, Right))
+      commands: Command.allow(Command.spawns(Cell, Right))
     }, ({ commands }) => {
       for (let i = 0; i < 600; i++) commands.spawn(Game.Command.spawn([Cell, i], [Right, true]))
     })
     const DespawnWave = Game.System("Pages/DespawnWave", {
       queries: { right: ReadRight },
-      commands: Game.System.commands(Game.System.despawns(Right))
+      commands: Command.allow(Command.despawns(Right))
     }, ({ queries, commands }) => {
       for (const batch of queries.right.each()) {
         for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
@@ -1545,9 +1545,9 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     const wave = Game.Schedule(SpawnWave, Game.Schedule.applyDeferred(), DespawnWave, Game.Schedule.applyDeferred())
     runtime.tick(Game.Schedule(SeedLeft, Game.Schedule.applyDeferred()))
     for (let i = 0; i < 6; i++) runtime.tick(wave)
-    expect(runtime.inspect(LeftValues)).toEqual([[1, 0], [2, 1], [3, 2], [4, 3], [5, 4]])
-    expect(runtime.inspect(RightValues)).toEqual([])
-    expect(runtime.inspect(OptionalCell).map((r) => r.id)).toEqual([1, 2, 3, 4, 5])
+    expect(Inspector.run(runtime, LeftValues)).toEqual([[1, 0], [2, 1], [3, 2], [4, 3], [5, 4]])
+    expect(Inspector.run(runtime, RightValues)).toEqual([])
+    expect(Inspector.run(runtime, OptionalCell).map((r) => r.id)).toEqual([1, 2, 3, 4, 5])
   })
 
   it("tracks same-run spawned ids as a contiguous range and rejects stale numeric targets", () => {
@@ -1557,21 +1557,21 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     }).value
     let keptId: Id | undefined
     const SpawnAndKill = Game.System("Range/SpawnAndKill", {
-      commands: Game.System.commands(Game.System.spawns(Cell, Left), Game.System.despawns(Left))
+      commands: Command.allow(Command.spawns(Cell, Left), Command.despawns(Left))
     }, ({ commands }) => {
       keptId = commands.spawn(Game.Command.spawn([Cell, 10], [Left, true]))
       const doomed = commands.spawn(Game.Command.spawn([Cell, 20], [Left, true]))
       commands.despawn(doomed)
     })
     const StaleKill = Game.System("Range/StaleKill", {
-      commands: Game.System.commands(Game.System.despawns(Left))
+      commands: Command.allow(Command.despawns(Left))
     }, ({ commands }) => {
       ;(commands.despawn as unknown as (id: number) => void)(keptId!)
     })
     runtime.tick(Game.Schedule(SpawnAndKill, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(LeftValues)).toEqual([[1, 10]])
+    expect(Inspector.run(runtime, LeftValues)).toEqual([[1, 10]])
     runtime.tick(Game.Schedule(StaleKill, Game.Schedule.applyDeferred()))
-    expect(runtime.inspect(LeftValues)).toEqual([[1, 10]])
+    expect(Inspector.run(runtime, LeftValues)).toEqual([[1, 10]])
     expect(runtime.debug.describe().lints.filter((lint) => lint.code === "stale-target")).toHaveLength(1)
   })
 })

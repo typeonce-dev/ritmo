@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { Codec } from "@typeonce/ritmo/Descriptor"
 import { Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
@@ -53,7 +53,7 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
   const Marker = Descriptor.Tag("Matrix/Marker")
   const Kept = Descriptor.ConstructedResource(entry.schema)("Matrix/Kept")
   const Game = Schema.bind(Schema.fragment({ components: { Value, Marker }, resources: { Kept } }), Root)
-  const Flow = Game.StateMachine("Matrix/Flow", { Playing: {}, Menu: {} })
+  const Flow = Machine.make(Game, "Matrix/Flow", { Playing: {}, Menu: {} })
   const make = (debug: boolean) => {
     const made = Game.Runtime.make({
       services: Game.Runtime.services(),
@@ -64,7 +64,7 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
     if (!made.ok) throw new Error(`${entry.name}: not made: ${JSON.stringify(made.error)}`)
     return made.value
   }
-  const Spawn = Game.System("Matrix/Spawn", { commands: Game.System.commands(Game.System.spawns(Value, Marker)) }, ({ commands }) => {
+  const Spawn = Game.System("Matrix/Spawn", { commands: Command.allow(Command.spawns(Value, Marker)) }, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Value, copy(entry.stored) as never]))
     commands.spawn(Game.Command.spawn([Marker, {}]))
   })
@@ -74,7 +74,7 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
       bare: Game.Query({ selection: { marker: Game.Query.read(Marker) }, without: [Value] })
     },
     resources: { kept: Game.System.writeResource(Kept) },
-    commands: Game.System.commands(Game.System.spawns(Value), Game.System.inserts(Value))
+    commands: Command.allow(Command.spawns(Value), Command.inserts(Value))
   }, ({ queries, resources, commands }) => {
     for (const batch of queries.values.each()) {
       for (let i = 0; i < batch.count; i++) {
@@ -113,14 +113,14 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
   })
   const Despawn = Game.System("Matrix/Despawn", {
     queries: { values: Game.Query({ selection: { value: Game.Query.read(Value) } }) },
-    commands: Game.System.commands(Game.System.despawns(Value))
+    commands: Command.allow(Command.despawns(Value))
   }, ({ queries, commands }) => {
     for (const batch of queries.values.each()) for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
   })
   const ToMenu = Game.System("Matrix/ToMenu", { nextMachines: { flow: Game.System.nextState(Flow) } }, ({ nextMachines }) => { nextMachines.flow.set({ _tag: "Menu" }) })
   const Busy = Game.System("Matrix/Busy", {}, () => Result.failure("busy"))
   const apply = Game.Schedule.applyDeferred
-  const leave = (systems: ReadonlyArray<typeof Two | typeof Busy>) => Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onExit(Flow, "Playing", systems)))
+  const leave = (systems: ReadonlyArray<typeof Two | typeof Busy>) => Game.Schedule.applyStateTransitions(Machine.transitions(Machine.onExit(Game, Flow, "Playing", systems)))
   const schedules: Record<string, unknown> = { setup: Game.Schedule(Spawn, apply()) }
   const ticks: Array<string> = ["a"]
   if (shape === "one") schedules["a"] = Game.Schedule(One, apply())

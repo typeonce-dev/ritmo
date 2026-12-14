@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Stale/Position")
 const Marker = Descriptor.TransientComponent<{}>()("Stale/Marker")
@@ -9,7 +9,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Position, Marker } }), 
 const Positions = Game.Query({ selection: { position: Game.Query.write(Position) } })
 const ReadPositions = Game.Query({ selection: { position: Game.Query.read(Position) } })
 
-const spawn = Game.System("Stale/Spawn", { commands: Game.System.commands(Game.System.spawns(Position, Marker)) }, ({ commands }) => {
+const spawn = Game.System("Stale/Spawn", { commands: Command.allow(Command.spawns(Position, Marker)) }, ({ commands }) => {
   commands.spawn(Game.Command.spawn([Position, { x: 1 }], [Marker, {}]))
 })
 
@@ -19,7 +19,7 @@ describe("an entity kept past its run", () => {
     runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))
     const Despawn = Game.System("Stale/Despawn", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.despawns(Position))
+      commands: Command.allow(Command.despawns(Position))
     }, ({ queries, commands }) => {
       for (const batch of queries.positions.each()) {
         for (let i = 0; i < batch.count; i++) commands.despawn(batch.entities[i]!)
@@ -39,7 +39,7 @@ describe("an entity kept past its run", () => {
         outcomes.push((error as Error).message)
       }
     })
-    runtime.inspect(Inspect)
+    Inspector.run(runtime, Inspect)
     expect(outcomes).toEqual([
       "Stale/Position was used for an entity that was despawned: to follow an entity across runs, keep its id and resolve it again with queries.x.get(id), which is fallible"
     ])
@@ -51,7 +51,7 @@ describe("an entity kept past its run", () => {
     const outcomes: Array<string> = []
     const Keep = Game.System("Stale/KeepRemoved", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.removes(Position)),
+      commands: Command.allow(Command.removes(Position)),
       local: () => ({ held: undefined as undefined | (() => void) })
     }, ({ queries, commands, local }) => {
       if (local.held !== undefined) {
@@ -76,7 +76,7 @@ describe("an entity kept past its run", () => {
     runtime.tick(Game.Schedule(spawn, Game.Schedule.applyDeferred()))
     const Remove = Game.System("Stale/Remove", {
       queries: { positions: Positions },
-      commands: Game.System.commands(Game.System.removes(Position))
+      commands: Command.allow(Command.removes(Position))
     }, ({ queries, commands }) => {
       for (const batch of queries.positions.each()) {
         for (let i = 0; i < batch.count; i++) commands.remove(batch.entities[i]!, Position)
@@ -96,10 +96,10 @@ describe("an entity kept past its run", () => {
         removedOutcomes.push((error as Error).message.split(":")[0]!)
       }
     })
-    runtime.inspect(InspectRemoved)
+    Inspector.run(runtime, InspectRemoved)
     expect(removedOutcomes).toEqual(["Stale/Position was used for an entity that lost it"])
 
     const Count = Game.Inspector("Stale/Count", { queries: { positions: ReadPositions } }, ({ queries }) => queries.positions.count())
-    expect(runtime.inspect(Count)).toBe(0)
+    expect(Inspector.run(runtime, Count)).toBe(0)
   })
 })

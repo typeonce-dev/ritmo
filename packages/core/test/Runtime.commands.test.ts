@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import { readResourceValue } from "./utils/fixtures.ts"
 import * as Codecs from "./codecs.ts"
 
@@ -37,7 +37,7 @@ describe("Runtime commands", () => {
   it("insertMany applies entries in order with last-write-wins semantics", () => {
     const spawn = Game.System(
       "RuntimeCommands/SpawnInsertMany",
-      { commands: Game.System.commands(Game.System.spawns(Position), Game.System.inserts(Position, Velocity)) },
+      { commands: Command.allow(Command.spawns(Position), Command.inserts(Position, Velocity)) },
       ({ commands }) =>
         {
           const id = commands.spawn(Game.Command.spawn(
@@ -89,7 +89,7 @@ describe("Runtime commands", () => {
   it("despawn of an id spawned in the same run cancels the spawn at applyDeferred", () => {
     const spawnAndCancel = Game.System(
       "RuntimeCommands/SpawnAndCancel",
-      { commands: Game.System.commands(Game.System.spawns(Position, Velocity), Game.System.despawns(Velocity)) },
+      { commands: Command.allow(Command.spawns(Position, Velocity), Command.despawns(Velocity)) },
       ({ commands }) => {
         commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }] as const))
         const moving = commands.spawn(Game.Command.spawn([Position, { x: 1, y: 1 }] as const, [Velocity, { x: 1, y: 0 }] as const))
@@ -117,7 +117,7 @@ describe("Runtime commands", () => {
     const spawn = Game.System(
       "RuntimeCommands/SpawnWithResult",
       {
-        commands: Game.System.commands(Game.System.spawns(Position, SafeVelocity)),
+        commands: Command.allow(Command.spawns(Position, SafeVelocity)),
         resources: {
           count: Game.System.writeResource(Count),
           lastX: Game.System.writeResource(LastX)

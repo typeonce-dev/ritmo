@@ -1,4 +1,4 @@
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
 import type { EntityId, EntityRef } from "@typeonce/ritmo/Entity"
 import type { CheckedInspectorReturn } from "@typeonce/ritmo/Inspector"
 import type {
@@ -578,7 +578,7 @@ describe("columnar query batches and SoA struct columns", () => {
 
     Tree.System("Data/MatchSources", {
       queries: { wide: Wide, narrow: Narrow },
-      commands: Tree.System.commands(Tree.System.despawns(Position), Tree.System.removes(Velocity))
+      commands: Command.allow(Command.despawns(Position), Command.removes(Velocity))
     }, ({ queries, commands, lookup }) => {
       const single = queries.wide.single()
       if (!single.ok) return
@@ -802,7 +802,7 @@ describe("columnar query batches and SoA struct columns", () => {
   it("entities are branded numeric EntityRefs carrying proofs to commands", () => {
     Game.System("Data/Commands", {
       queries: { movers: Movers },
-      commands: Game.System.commands(Game.System.despawns(Position), Game.System.removes(Velocity))
+      commands: Command.allow(Command.despawns(Position), Command.removes(Velocity))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.movers.each()) {
         for (let i = 0; i < count; i++) {
@@ -817,7 +817,7 @@ describe("columnar query batches and SoA struct columns", () => {
     })
     Game.System("Data/CommandsWrong", {
       queries: { healths: Healths },
-      commands: Game.System.commands(Game.System.despawns(Velocity))
+      commands: Command.allow(Command.despawns(Velocity))
     }, ({ queries, commands }) => {
       for (const { count, entities } of queries.healths.each()) {
         for (let i = 0; i < count; i++) {

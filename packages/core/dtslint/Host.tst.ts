@@ -1,4 +1,4 @@
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Entity, Events, Machine, Schema } from "@typeonce/ritmo"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 
@@ -8,7 +8,7 @@ const Ready = Descriptor.TransientResource<boolean>()("Types/Ready")
 const Position = Descriptor.TransientComponent(0)("Types/Position")
 const Root = Schema.defineRoot("HostTypes")
 const Game = Schema.bind(Schema.fragment({ events: { Ping }, resources: { Ready }, components: { Position } }), Root)
-const ready = Game.Condition.check("Types/Ready", { resources: { ready: Game.System.readResource(Ready) } }, ({ resources }) => resources.ready.get())
+const ready = Condition.check(Game, "Types/Ready", { resources: { ready: Game.System.readResource(Ready) } }, ({ resources }) => resources.ready.get())
 
 describe("host APIs", () => {
   it("infers local state and requires a factory", () => {
@@ -39,48 +39,48 @@ describe("host APIs", () => {
 
   it("carries pause requirements through nesting and rejects foreign conditions", () => {
     const system = Game.System("Types/Run", {}, () => {})
-    const gated = Game.Schedule.when([ready], Game.Schedule.pauseWhile([Game.Condition.not(ready)], system))
+    const gated = Game.Schedule.when([ready], Game.Schedule.pauseWhile([Condition.not(ready)], system))
     const missing = Game.Runtime.make({ services: Game.Runtime.services() }).value
     // @ts-expect-error the runtime is missing resource
     missing.tick(gated)
     const supplied = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Ready: true } }).value
     supplied.tick(gated)
     const Other = Schema.bind(Schema.fragment({ resources: { Ready } }), Schema.defineRoot("Other"))
-    const mode = Other.StateMachine("Other/Mode", { Playing: {} })
+    const mode = Machine.make(Other, "Other/Mode", { Playing: {} })
     // @ts-expect-error Type '"Other"' is not assignable to type '"HostTypes"'.
-    Game.Schedule.pauseWhile([Other.Condition.inState(mode, "Playing")], system)
+    Game.Schedule.pauseWhile([Condition.inState(mode, "Playing")], system)
   })
 
   it("accepts only schema events and their payloads", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
-    expect(runtime.send(Ping, 1)).type.toBe<void>()
+    expect(Events.send(runtime, Ping, 1)).type.toBe<void>()
     // @ts-expect-error is not assignable to parameter of type 'number'
-    runtime.send(Ping, "bad")
+    Events.send(runtime, Ping, "bad")
     // @ts-expect-error is not assignable to parameter of type
-    runtime.send(Outside, 1)
+    Events.send(runtime, Outside, 1)
     // @ts-expect-error is not assignable to parameter of type
-    runtime.send(Ready, true)
+    Events.send(runtime, Ready, true)
   })
 
   it("reads only schema events back, as read-only records", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
-    const pings = runtime.events(Ping)
+    const pings = Events.reader(runtime, Ping)
     expect(pings).type.toBe<Runtime.EventReader<number>>()
     expect(pings.take()).type.toBe<ReadonlyArray<Runtime.EventRecord<number>>>()
     expect(pings.lost()).type.toBe<Runtime.EventsLost | undefined>()
     expect<NonNullable<ReturnType<typeof pings.lost>>["reason"]>().type.toBe<"unread" | "restore" | "rewind">()
     const Moved = Descriptor.Event<{ x: number }>()("Types/Moved")
     const Moves = Schema.bind(Schema.fragment({ events: { Moved } }), Schema.defineRoot("MovesTypes"))
-    const moves = Moves.Runtime.make({ services: Moves.Runtime.services() }).value.events(Moved)
+    const moves = Events.reader(Moves.Runtime.make({ services: Moves.Runtime.services() }).value, Moved)
     const [record] = moves.take()
     // @ts-expect-error Cannot assign to 'x' because it is a read-only property
     record!.value.x = 1
     // @ts-expect-error Cannot assign to 'tick' because it is a read-only property
     record!.tick = 1
     // @ts-expect-error parameter of type 'Descriptor<"event", "Types/Ping", number>'
-    runtime.events(Outside)
+    Events.reader(runtime, Outside)
     // @ts-expect-error parameter of type 'Descriptor<"event", "Types/Ping", number>'
-    runtime.events(Ready)
+    Events.reader(runtime, Ready)
   })
 
   it("keeps numeric brands, roots, ids, and intents distinct", () => {

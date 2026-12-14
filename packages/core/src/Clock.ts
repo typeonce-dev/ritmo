@@ -25,8 +25,8 @@
  * const Time = Clock.resource("Game/Time", step)
  * const Root = Schema.defineRoot("Game")
  * const Game = Schema.bind(Schema.fragment({ resources: { Time } }), Root)
- * const Pause = Game.StateMachine("Game/Pause", { Running: {}, Paused: {} })
- * const AdvanceTime = Clock.system(Game, { name: "Game/AdvanceTime", resource: Time, hold: [Game.Condition.inState(Pause, "Paused")] })
+ * const Pause = Machine.make(Game, "Game/Pause", { Running: {}, Paused: {} })
+ * const AdvanceTime = Clock.system(Game, { name: "Game/AdvanceTime", resource: Time, hold: [Condition.inState(Pause, "Paused")] })
  * // The clock resource is validated, so `make` returns a Result to check.
  * const runtime = Game.Runtime.make({
  *   services: Game.Runtime.services(),
@@ -39,6 +39,7 @@
  * @module Clock
  * @docGroup runtime
  */
+import * as ConditionModule from "./Condition.ts"
 import type { Descriptor } from "./Descriptor.ts"
 import * as DescriptorModule from "./Descriptor.ts"
 import type { Condition, ConditionNeeds, NotCondition, OrCondition } from "./internal/modules/Machine.ts"
@@ -209,13 +210,13 @@ export const system = <
   // Internally the descriptors are erased; the result type above carries the exact access.
   const Sys = Game.System as unknown as (name: string, spec: object, run: (context: { readonly resources: { readonly clock: { get: () => Time; set: (time: Time) => void } } }) => void) => unknown
   const Build = Game.Schedule as unknown as (...entries: ReadonlyArray<unknown>) => unknown
-  const held = Game.Condition.or(...(options.hold ?? []))
+  const held = ConditionModule.or(...(options.hold ?? []))
   const write = { clock: Game.System.writeResource(options.resource) }
   const Hold = Sys(`${options.name}/Hold`, { resources: write, when: [held] }, ({ resources }) => {
     const time = resources.clock.get()
     if (time.dt !== 0) resources.clock.set({ step: time.step, hz: time.hz, dt: 0 })
   })
-  const Advance = Sys(options.name, { resources: write, when: [Game.Condition.not(held)] }, ({ resources }) => {
+  const Advance = Sys(options.name, { resources: write, when: [ConditionModule.not(held)] }, ({ resources }) => {
     const time = resources.clock.get()
     resources.clock.set({ step: time.step + 1, hz: time.hz, dt: 1 / time.hz })
   })

@@ -1,4 +1,4 @@
-import { HostClock } from "@typeonce/ritmo"
+import { HostClock, Inspector } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { Session } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "vitest"
@@ -34,7 +34,7 @@ describe("top-down simulation", () => {
   it("runs headless and moves the player with scripted input", () => {
     const { runtime, update } = start([{ frame: 0, press: ["move.right"] }, { frame: 30, release: ["move.right"] }])
     for (let frame = 0; frame < 60; frame++) expect(runtime.tick(update).ok).toBe(true)
-    const [position] = runtime.inspect(PlayerPosition)
+    const [position] = Inspector.run(runtime, PlayerPosition)
     expect(position?.x).toBeCloseTo(640 + 280 * 30 / 60)
     expect(position?.y).toBe(260)
     expect(runtime.debug.dump().machines).toEqual({
@@ -46,7 +46,7 @@ describe("top-down simulation", () => {
   it("walks diagonally at the same speed as straight", () => {
     const { runtime, update } = start([{ frame: 0, press: ["move.right", "move.down"] }, { frame: 30, release: ["move.right", "move.down"] }])
     for (let frame = 0; frame < 60; frame++) expect(runtime.tick(update).ok).toBe(true)
-    const [position] = runtime.inspect(PlayerPosition)
+    const [position] = Inspector.run(runtime, PlayerPosition)
     // Each axis moves 1/√2 of the straight distance (down ends at a wall, so x tells it).
     expect((position?.x ?? 0) - 640).toBeCloseTo(280 * 30 / 60 * Math.SQRT1_2)
   })
@@ -54,7 +54,7 @@ describe("top-down simulation", () => {
   it("moves the player with the left stick, at its analog length", () => {
     const { runtime, update } = start([], [{ frame: 0, left: { x: 0.5, y: 0 } }, { frame: 30, left: { x: 0, y: 0 } }])
     for (let frame = 0; frame < 60; frame++) expect(runtime.tick(update).ok).toBe(true)
-    const [position] = runtime.inspect(PlayerPosition)
+    const [position] = Inspector.run(runtime, PlayerPosition)
     expect(position?.x).toBeCloseTo(640 + 0.5 * 280 * 30 / 60)
     expect(position?.y).toBe(260)
   })
@@ -62,7 +62,7 @@ describe("top-down simulation", () => {
   it("moves the player with the d-pad like the arrow keys", () => {
     const { runtime, update } = start([], [{ frame: 0, press: ["dpadRight"] }, { frame: 30, release: ["dpadRight"] }])
     for (let frame = 0; frame < 60; frame++) expect(runtime.tick(update).ok).toBe(true)
-    const [position] = runtime.inspect(PlayerPosition)
+    const [position] = Inspector.run(runtime, PlayerPosition)
     expect(position?.x).toBeCloseTo(640 + 280 * 30 / 60)
   })
 
@@ -73,7 +73,7 @@ describe("top-down simulation", () => {
       { frame: 88, press: ["south"], release: ["south"] }
     ])
     for (let frame = 0; frame < 120; frame++) expect(runtime.tick(update).ok).toBe(true)
-    expect(runtime.inspect(Collected)).toBe(1)
+    expect(Inspector.run(runtime, Collected)).toBe(1)
   })
 
   it("collects a pickup with a click while walking, keyboard and mouse as one device", () => {
@@ -85,9 +85,9 @@ describe("top-down simulation", () => {
     const lastUsed = new Set<string | null>()
     for (let frame = 0; frame < 120; frame++) {
       expect(runtime.tick(update).ok).toBe(true)
-      lastUsed.add(runtime.inspect(LastUsed))
+      lastUsed.add(Inspector.run(runtime, LastUsed))
     }
-    expect(runtime.inspect(Collected)).toBe(1)
+    expect(Inspector.run(runtime, Collected)).toBe(1)
     expect([...lastUsed]).toEqual(["desktop"])
   })
 

@@ -1,4 +1,4 @@
-import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
 
 const Actor = Descriptor.TransientComponent({ x: 0, v: 0 })("Game/Actor")
 const Progress = Descriptor.TransientResource<{
@@ -35,7 +35,7 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     Game.Command.spawn([Actor, { x: (id * 37 + seed) % 1024, v: 1 + id % 7 }])
 
   const setup = Game.System("Game/Setup", {
-    commands: Game.System.commands(Game.System.spawns(Actor))
+    commands: Command.allow(Command.spawns(Actor))
   }, ({ commands }) => {
     for (let id = 1; id <= n; id++) commands.spawn(draft(id))
   })
@@ -44,7 +44,7 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
     services: { input: Game.System.consumeService(Input) },
     resources: { progress: Game.System.writeResource(Progress) },
     queries: { actors: Game.Query({ selection: { actor: Game.Query.write(Actor) } }) },
-    commands: Game.System.commands(Game.System.spawns(Actor), Game.System.despawns(Actor))
+    commands: Command.allow(Command.spawns(Actor), Command.despawns(Actor))
   }, ({ queries: { actors }, commands, resources, services }) => {
     let { tick, score, nextId } = resources.progress.get()
     tick++
@@ -97,8 +97,8 @@ export function make(kind: "catch" | "crowd" | "arena", n: number, seed: number)
       currentInput = input
       if (!runtime.tick(simulate).ok) throw new Error("Step failed")
     },
-    rows: (): number[][] => runtime.inspect(Rows),
-    score: (): number => runtime.inspect(Score),
+    rows: (): number[][] => Inspector.run(runtime, Rows),
+    score: (): number => Inspector.run(runtime, Score),
     rewind(): void {
       if (!point || !checkpoints || !checkpoints.rewind(point).ok) throw new Error("No valid rollback point")
       point = undefined

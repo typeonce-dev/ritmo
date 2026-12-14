@@ -1,5 +1,5 @@
 import { Controls, InputCapture, Keyboard } from "@typeonce/ritmo-browser"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema } from "@typeonce/ritmo"
 import { describe, expect, it } from "tstyche"
 
 const bindings = { jump: [" "] } as const
@@ -38,12 +38,12 @@ describe("InputCapture", () => {
   })
 
   it("requires the machines its run conditions read", () => {
-    const Pace = Game.StateMachine("CaptureTypes/Pace", { Running: {}, Frozen: {} })
+    const Pace = Machine.make(Game, "CaptureTypes/Pace", { Running: {}, Frozen: {} })
     const Capture = InputCapture.system(Game, {
       name: "CaptureTypes/Gated",
       source: KeyboardInput,
       resource: Input,
-      when: [Game.Condition.inState(Pace, "Running")]
+      when: [Condition.inState(Pace, "Running")]
     })
     const services = Game.Runtime.services(Game.Runtime.service(KeyboardInput, Keyboard.actions(window, bindings)))
     const resources = { Input: Keyboard.idle(bindings), Wrong: { jump: false } }

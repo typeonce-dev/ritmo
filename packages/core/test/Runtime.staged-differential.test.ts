@@ -16,7 +16,7 @@
  * each such limit is marked `Limit:` where it is applied.
  */
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 
@@ -229,7 +229,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
   const live = (): Array<number> => ids.map((_, unit) => unit).filter((unit) => !dead.has(unit))
 
   const Seed = Game.System("Twin/Seed", {
-    commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Rage, Elite, Config))
+    commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Rage, Elite, Config))
   }, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Config, 1]))
     for (let unit = 0; unit < program.units; unit++) ids.push(commands.spawn(draft(unit)))
@@ -238,7 +238,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
   // Spawns and despawns between two runs of `Apply`: rows move, and a later match holds other rows.
   const Shuffle = Game.System("Twin/Shuffle", {
     queries: { all: All },
-    commands: Game.System.commands(Game.System.spawns(Hp, Armor, Note, Pos, Poison, Venom, Rage, Elite), Game.System.despawns(Hp))
+    commands: Command.allow(Command.spawns(Hp, Armor, Note, Pos, Poison, Venom, Rage, Elite), Command.despawns(Hp))
   }, ({ queries, commands }) => {
     const alive = live()
     for (const pick of current.despawn) {
@@ -582,7 +582,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
     const result = runtime.tick(frame)
     const sum = Snapshot.checksum(runtime)
     seen.push(`tick ${index}: ${result.ok ? "ok" : JSON.stringify(result.error)}, checksum ${sum.ok ? sum.value : "failed"}`)
-    for (const line of runtime.inspect(Read)) seen.push(`tick ${index}, world: ${line}`)
+    for (const line of Inspector.run(runtime, Read)) seen.push(`tick ${index}, world: ${line}`)
   })
   return seen
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 import { PixiNodeRegistry } from "@typeonce/ritmo-pixi"
@@ -74,7 +74,7 @@ describe("@typeonce/ritmo-pixi", () => {
     })
     const ids: Array<Id> = []
     const Spawn = Game.System("PixiTest/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Position, Body), Game.System.relates(Attached))
+      commands: Command.allow(Command.spawns(Position, Body), Command.relates(Attached))
     }, ({ commands }) => {
       const tank = commands.spawn(Game.Command.spawn([Position, { x: 100, y: 50 }], [Body, {}]))
       const turret = commands.spawn(Game.Command.relate(Game.Command.spawn([Position, { x: 4, y: -2 }], [Body, {}]), Attached, tank))
@@ -113,7 +113,7 @@ describe("@typeonce/ritmo-pixi", () => {
     })
     const ids: Array<Id> = []
     const Spawn = Game.System("PixiRemade/Spawn", {
-      commands: Game.System.commands(Game.System.spawns(Position, Body), Game.System.relates(Attached))
+      commands: Command.allow(Command.spawns(Position, Body), Command.relates(Attached))
     }, ({ commands }) => {
       const tank = commands.spawn(Game.Command.spawn([Position, { x: 100, y: 50 }], [Body, { kind: "tank" }]))
       const turret = commands.spawn(Game.Command.relate(Game.Command.spawn([Position, { x: 4, y: -2 }], [Body, { kind: "turret" }]), Attached, tank))
