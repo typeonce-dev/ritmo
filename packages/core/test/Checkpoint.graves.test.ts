@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Streams from "@typeonce/ritmo/internal/streams"
 import { keptStream, markStream, releaseStream, rewindStream } from "@typeonce/ritmo/internal/streamsCheckpoints"
-import { makeWorld } from "@typeonce/ritmo/internal/world"
+import { advanceFrame, advanceTick, allocateEntity, despawnedSince, destroyEntity, makeWorld, spawnEntity } from "@typeonce/ritmo/internal/world"
 import { attachWorldCheckpoints } from "@typeonce/ritmo/internal/worldCheckpoints"
 
 /**
@@ -68,14 +68,14 @@ describe("a held checkpoint keeps of the message log", () => {
 describe("a held checkpoint keeps of the despawn log", () => {
   it("only the records made before it", () => {
     const world = makeWorld(Game.schema, 1024)
-    const cp = attachWorldCheckpoints(world._checkpointHost)
+    const cp = attachWorldCheckpoints(world)
     /** One frame with no reader: despawns one entity, and drops all but the newest record. */
     const despawnOne = (): number => {
-      world.advanceTick()
-      const id = world.allocateEntity()
-      world.spawnEntity(id, [])
-      world.destroyEntity(id)
-      world.advanceFrame()
+      advanceTick(world)
+      const id = allocateEntity(world)
+      spawnEntity(world, id, [])
+      destroyEntity(world, id)
+      advanceFrame(world)
       return id
     }
     despawnOne()
@@ -85,7 +85,7 @@ describe("a held checkpoint keeps of the despawn log", () => {
     for (let frame = 0; frame < 50; frame++) despawnOne()
     expect(cp.keptLifecycleEntries()).toBe(1)
     cp.rewindToMark(mark)
-    expect(world.despawnedSince(0)).toEqual([before])
+    expect(despawnedSince(world, 0)).toEqual([before])
     expect(cp.keptLifecycleEntries()).toBe(0)
   })
 })

@@ -3,8 +3,8 @@
  * is used. A release runtime never bundles this module or `freeze.ts`.
  */
 import { deepFreeze } from "./freeze.ts"
-import { COMP_SCALAR, COMP_STRUCT, REPR_F64 } from "./world.ts"
-import type { Chunk, ColumnWatch, StagedWrite } from "./world.ts"
+import { COMP_SCALAR, COMP_STRUCT, REPR_F64, saveChunkColumn } from "./world.ts"
+import type { Chunk, ColumnWatch, WorldState } from "./world.ts"
 
 /**
  * Index of the first element in `[from, end)` where `before` and `after` hold
@@ -45,21 +45,6 @@ const firstRowChanged = (before: Float64Array, after: Float64Array, from: number
   return -1
 }
 
-/** Host access `debugWorld` needs from `world.ts`. */
-export interface WorldDebugHost {
-  readonly compKinds: ReadonlyArray<number>
-  readonly compProvenNumeric: ReadonlyArray<boolean>
-  readonly compStructFieldNumeric: ReadonlyArray<ReadonlyArray<boolean> | undefined>
-  readonly compStructFields: ReadonlyArray<ReadonlyArray<string> | undefined>
-  readonly stagedWrites: ReadonlyArray<StagedWrite>
-  readonly dirtyChunks: ReadonlyArray<Chunk>
-  readonly dirtyCols: ReadonlyArray<number>
-  readonly getDirtyColCount: () => number
-  readonly getTransaction: () => number
-  readonly getStructEpoch: () => number
-  readonly saveChunkColumn: (chunk: Chunk, colIdx: number) => void
-}
-
 /** Attached debug controller held by a debug world; `undefined` on release worlds. */
 export interface WorldDebugController {
   readonly freeze: (value: unknown) => void
@@ -74,46 +59,46 @@ export interface WorldDebugController {
 export interface WorldDebugConfig {
   readonly freezesValues: boolean
   readonly columnWatch?: ColumnWatch | undefined
-  readonly attach: (host: WorldDebugHost) => WorldDebugController
+  readonly attach: (w: WorldState) => WorldDebugController
 }
 
 export const makeWorldDebugConfig = (columnWatch?: ColumnWatch): WorldDebugConfig => ({
   freezesValues: true,
   columnWatch,
-  attach: (host) => attachWorldDebug(host, columnWatch)
+  attach: (w) => attachWorldDebug(w, columnWatch)
 })
 
-const attachWorldDebug = (host: WorldDebugHost, columnWatch: ColumnWatch | undefined): WorldDebugController => {
+const attachWorldDebug = (w: WorldState, columnWatch: ColumnWatch | undefined): WorldDebugController => {
   const savedLengths: Array<number> = []
   const savedLengthTx: Array<number> = []
   let watchedStructEpoch = -1
 
   const saveGenericColumn = columnWatch === undefined
-    ? host.saveChunkColumn
+    ? (chunk: Chunk, colIdx: number): void => saveChunkColumn(w, chunk, colIdx)
     : (chunk: Chunk, colIdx: number): void => {
         if (chunk.arch.colRepr[colIdx] !== REPR_F64) {
-          const idx = host.getDirtyColCount()
+          const idx = w.dirtyColCount
           savedLengths[idx] = chunk.cols[colIdx]!.length
-          savedLengthTx[idx] = host.getTransaction()
+          savedLengthTx[idx] = w.transaction
         }
-        host.saveChunkColumn(chunk, colIdx)
+        saveChunkColumn(w, chunk, colIdx)
       }
 
   const watchTransaction = (): void => {
-    watchedStructEpoch = host.getStructEpoch()
+    watchedStructEpoch = w.structEpoch
   }
 
   const reportWritesPastCount = (): void => {
     const watch = columnWatch
     if (watch === undefined) return
-    const staged = host.stagedWrites
+    const staged = w.stagedWrites
     for (let i = 0; i < staged.length; i++) staged[i]!.reportPastCount(watch)
-    const dirtyColCount = host.getDirtyColCount()
+    const dirtyColCount = w.dirtyColCount
     if (dirtyColCount === 0) return
-    if (watchedStructEpoch !== host.getStructEpoch()) return
-    const tx = host.getTransaction()
-    const dirtyChunks = host.dirtyChunks
-    const dirtyCols = host.dirtyCols
+    if (watchedStructEpoch !== w.structEpoch) return
+    const tx = w.transaction
+    const dirtyChunks = w.dirtyChunks
+    const dirtyCols = w.dirtyCols
     for (let d = 0; d < dirtyColCount; d++) {
       const chunk = dirtyChunks[d]!
       const c = dirtyCols[d]!
@@ -152,14 +137,14 @@ const attachWorldDebug = (host: WorldDebugHost, columnWatch: ColumnWatch | undef
   const watchNumberWrite = (ordinal: number, value: unknown, inRun: boolean): void => {
     const watch = columnWatch
     if (watch === undefined) return
-    const kind = host.compKinds[ordinal]!
+    const kind = w.compKinds[ordinal]!
     if (kind === COMP_SCALAR) {
-      if (host.compProvenNumeric[ordinal] === true && typeof value !== "number") watch.nonNumber(ordinal, -1, value, value, inRun)
+      if (w.compProvenNumeric[ordinal] === true && typeof value !== "number") watch.nonNumber(ordinal, -1, value, value, inRun)
       return
     }
     if (kind !== COMP_STRUCT) return
-    const numeric = host.compStructFieldNumeric[ordinal]!
-    const fields = host.compStructFields[ordinal]!
+    const numeric = w.compStructFieldNumeric[ordinal]!
+    const fields = w.compStructFields[ordinal]!
     if (typeof value !== "object" || value === null) return
     const rec = value as Record<string, unknown>
     for (let f = 0; f < fields.length; f++) {

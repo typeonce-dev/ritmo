@@ -111,7 +111,7 @@ export const attachRuntimeCheckpoints = (
     throw new Error(`Checkpoint.make: window must be a positive whole number, got ${checkpointWindow}`)
   }
 
-  const worldCp = attachWorldCheckpoints(internals.world._checkpointHost)
+  const worldCp = attachWorldCheckpoints(internals.world)
   const {
     world,
     providedServices,
@@ -429,7 +429,7 @@ export const attachRuntimeCheckpoints = (
   const rewind = (value: Checkpoint.Checkpoint<any>): Result.Result<void, Checkpoint.RewindError> => {
     const debug = internals.getDebug()
     if (debug === undefined) return doRewind(value)
-    const from = world.currentTick()
+    const from = world.tick
     const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
     const result = doRewind(value)
     const toTick = mark?.owner === checkpointOwner ? mark.world.tick : from

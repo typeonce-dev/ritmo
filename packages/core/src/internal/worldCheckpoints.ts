@@ -12,19 +12,28 @@ import type {
   KeptLog,
   TickLog,
   WorldMark,
-  WorldRewind
+  WorldRewind,
+  WorldState
 } from "./world.ts"
 import {
   REPR_F64,
   REPR_OBJ,
   addTo,
   appendLog,
+  bumpRelation,
+  chunkOf,
+  clearLoc,
   copyColumn,
   copyIds,
   differs,
   getAddedTick,
   getChangedTick,
-  nextChunkCap
+  nextChunkCap,
+  popF64,
+  pushF64,
+  replaySparseIntoBefore,
+  retireChunk,
+  setLoc
 } from "./world.ts"
 
 const EMPTY_KEPT_LOG: KeptLog = /*#__PURE__*/ Object.freeze({ base: 0, end: 0, droppedThrough: 0 })
@@ -143,49 +152,6 @@ const releaseLog = (log: TickLog, kept: ReadonlyArray<KeptLog | undefined>, held
   grave.ticks.splice(0, drop)
 }
 
-/** Host access `worldCheckpoints` needs from `world.ts`. */
-export interface WorldCheckpointHost {
-  readonly archetypes: ReadonlyArray<Archetype>
-  readonly chunksById: Array<Chunk | undefined>
-  readonly freeChunkIds: Array<number>
-  readonly retiredChunkIds: Map<number, number>
-  readonly spareArrCols: Array<Array<unknown>>
-  readonly removedLogs: Array<TickLog | undefined>
-  readonly despawnedLog: TickLog
-  readonly memberCounts: Array<number>
-  readonly componentVersions: Array<number>
-  readonly relationTargets: Map<symbol, Map<number, number>>
-  readonly relatedSources: Map<symbol, Map<number, Array<number>>>
-  readonly scopeMembers: Map<symbol, Set<number>>
-  readonly scopeByEntity: Map<number, symbol>
-  readonly getAnyRemovedLog: () => boolean
-  readonly getTick: () => number
-  readonly incTick: () => number
-  readonly getFrameStart: () => number
-  readonly setFrameStart: (v: number) => void
-  readonly getNextEntity: () => number
-  readonly setNextEntity: (v: number) => void
-  readonly bumpTimeline: () => void
-  readonly bumpEntitiesVersion: () => void
-  readonly bumpStructEpoch: () => void
-  readonly getDirtyRowChunkCount: () => number
-  readonly setDirtyRowChunkCount: (v: number) => void
-  readonly getActiveRelations: () => number
-  readonly setActiveRelations: (v: number) => void
-  readonly getTransaction: () => number
-  readonly getSparseCount: () => number
-  readonly setNewestMark: (mark: WorldMark | undefined) => void
-  readonly setController: (ctrl: WorldCheckpointController) => void
-  readonly popF64: (cap: number) => Float64Array
-  readonly pushF64: (buf: Float64Array) => void
-  readonly replaySparseIntoBefore: (chunk: Chunk, c: number, copied: Float64Array | Array<unknown>) => void
-  readonly clearLoc: (id: number) => void
-  readonly setLoc: (id: number, chunkId: number, row: number) => void
-  readonly chunkOf: (id: number) => Chunk | undefined
-  readonly retireChunk: (ch: Chunk) => void
-  readonly bumpRelation: (key: symbol) => void
-}
-
 /** Per-world checkpoint controller attached only when `Checkpoint` is used. */
 export interface WorldCheckpointController {
   readonly keepChunkColumnValue: (chunk: Chunk, c: number, fromTx: boolean) => void
@@ -204,7 +170,7 @@ export interface WorldCheckpointController {
   readonly keptLifecycleEntries: () => number
 }
 
-export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpointController => {
+export const attachWorldCheckpoints = (w: WorldState): WorldCheckpointController => {
   const marks: Array<WorldMark> = []
   let newestMark: WorldMark | undefined
   let markCount = 0
@@ -213,16 +179,16 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
 
   const setNewest = (mark: WorldMark | undefined): void => {
     newestMark = mark
-    host.setNewestMark(mark)
+    w.newestMark = mark
   }
 
   const reclaimChunkIds = (): void => {
-    if (host.retiredChunkIds.size === 0) return
+    if (w.retiredChunkIds.size === 0) return
     const oldest = marks[0]?.id ?? Infinity
-    for (const [id, retiredAt] of host.retiredChunkIds) {
+    for (const [id, retiredAt] of w.retiredChunkIds) {
       if (retiredAt < oldest) {
-        host.retiredChunkIds.delete(id)
-        host.freeChunkIds.push(id)
+        w.retiredChunkIds.delete(id)
+        w.freeChunkIds.push(id)
       }
     }
   }
@@ -235,10 +201,10 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       if (col === undefined) continue
       cols[c] = undefined
       if (col instanceof Float64Array) {
-        host.pushF64(col)
-      } else if (reprs[c] === REPR_OBJ && host.spareArrCols.length < 16) {
+        pushF64(w, col)
+      } else if (reprs[c] === REPR_OBJ && w.spareArrCols.length < 16) {
         col.length = 0
-        host.spareArrCols.push(col)
+        w.spareArrCols.push(col)
       }
     }
     const ch = kept.changed
@@ -280,13 +246,13 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
 
   const allocPooledCopy = (src: Float64Array | Array<unknown>, repr: number, len: number, cap: number): Float64Array | Array<unknown> => {
     if (repr === REPR_F64) {
-      const dst = host.popF64(cap)
+      const dst = popF64(w, cap)
       const s = src as Float64Array
       if (s.length <= cap) dst.set(s)
       else dst.set(s.subarray(0, len))
       return dst
     }
-    const reuse = repr === REPR_OBJ && host.spareArrCols.length > 0 ? host.spareArrCols.pop()! : undefined
+    const reuse = repr === REPR_OBJ && w.spareArrCols.length > 0 ? w.spareArrCols.pop()! : undefined
     return copyColumn(src, repr, len, cap, reuse)
   }
 
@@ -323,15 +289,15 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       }
     }
     if (entry.cols[c] !== undefined) return
-    const tx = host.getTransaction()
+    const tx = w.transaction
     const repr = arch.colRepr[c]!
     if (fromTx && chunk.colSavedIn[c] === tx && chunk.before[c] !== undefined) {
       entry.cols[c] = chunk.before[c]!
       chunk.before[c] = undefined
     } else {
       const copied = allocPooledCopy(chunk.cols[c]!, repr, chunk.len, chunk.cap)
-      if (fromTx && chunk.colSavedIn[c] !== tx && host.getSparseCount() > 0) {
-        host.replaySparseIntoBefore(chunk, c, copied)
+      if (fromTx && chunk.colSavedIn[c] !== tx && w.sparseCount > 0) {
+        replaySparseIntoBefore(w, chunk, c, copied)
       }
       entry.cols[c] = copied
     }
@@ -427,7 +393,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     if (targetsMap === undefined) mark.targets = targetsMap = new Map()
     let kept = targetsMap.get(key)
     if (kept === undefined) targetsMap.set(key, kept = new Map())
-    if (!kept.has(sourceId)) kept.set(sourceId, host.relationTargets.get(key)?.get(sourceId))
+    if (!kept.has(sourceId)) kept.set(sourceId, w.relationTargets.get(key)?.get(sourceId))
   }
 
   const keepSources = (key: symbol, targetId: number): void => {
@@ -437,7 +403,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     if (sourcesMap === undefined) mark.sources = sourcesMap = new Map()
     let kept = sourcesMap.get(key)
     if (kept === undefined) sourcesMap.set(key, kept = new Map())
-    if (!kept.has(targetId)) kept.set(targetId, host.relatedSources.get(key)?.get(targetId)?.slice())
+    if (!kept.has(targetId)) kept.set(targetId, w.relatedSources.get(key)?.get(targetId)?.slice())
   }
 
   const keepScope = (id: number, scopeKey: symbol): void => {
@@ -445,32 +411,32 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     if (mark === undefined) return
     let entityScopesMap = mark.entityScopes
     if (entityScopesMap === undefined) mark.entityScopes = entityScopesMap = new Map()
-    if (!entityScopesMap.has(id)) entityScopesMap.set(id, host.scopeByEntity.get(id))
+    if (!entityScopesMap.has(id)) entityScopesMap.set(id, w.scopeByEntity.get(id))
     let scopesMap = mark.scopes
     if (scopesMap === undefined) mark.scopes = scopesMap = new Map()
     if (!scopesMap.has(scopeKey)) {
-      const members = host.scopeMembers.get(scopeKey)
+      const members = w.scopeMembers.get(scopeKey)
       scopesMap.set(scopeKey, members === undefined ? undefined : new Set(members))
     }
   }
 
   const takeMark = (): WorldMark => {
-    const tick = host.incTick()
+    const tick = ++w.tick
     markCount += 1
     let keptRemoved: Array<KeptLog | undefined> | undefined
-    if (host.getAnyRemovedLog()) {
-      keptRemoved = new Array<KeptLog | undefined>(host.removedLogs.length)
-      for (let i = 0; i < host.removedLogs.length; i++) {
-        const log = host.removedLogs[i]
+    if (w.anyRemovedLog) {
+      keptRemoved = new Array<KeptLog | undefined>(w.removedLogs.length)
+      for (let i = 0; i < w.removedLogs.length; i++) {
+        const log = w.removedLogs[i]
         keptRemoved[i] = log === undefined ? undefined : keptLog(log)
       }
     }
-    const despawnedLog = host.despawnedLog
+    const despawnedLog = w.despawnedLog
     const mark: WorldMark = {
       id: markCount,
       tick,
-      frameStart: host.getFrameStart(),
-      nextEntity: host.getNextEntity(),
+      frameStart: w.frameStart,
+      nextEntity: w.nextEntity,
       singleChunk: undefined,
       singleKept: undefined,
       valueChunks: undefined,
@@ -492,16 +458,16 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
 
   const releaseLogs = (): void => {
     const held = marks.length > 0
-    if (host.getAnyRemovedLog()) {
-      for (let ordinal = 0; ordinal < host.removedLogs.length; ordinal++) {
-        const log = host.removedLogs[ordinal]
+    if (w.anyRemovedLog) {
+      for (let ordinal = 0; ordinal < w.removedLogs.length; ordinal++) {
+        const log = w.removedLogs[ordinal]
         if (log !== undefined && (!held || log.grave !== undefined)) {
           releaseLog(log, marks.map((mark) => mark.removedLogs?.[ordinal]), held)
         }
       }
     }
-    if (host.despawnedLog.grave !== undefined) {
-      releaseLog(host.despawnedLog, marks.map((mark) => mark.despawnedLog), held)
+    if (w.despawnedLog.grave !== undefined) {
+      releaseLog(w.despawnedLog, marks.map((mark) => mark.despawnedLog), held)
     }
   }
 
@@ -556,7 +522,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
   }
 
   const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
-    host.bumpTimeline()
+    w.timeline += 1
     const index = marks.indexOf(mark)
 
     if (
@@ -574,18 +540,18 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       } else if (mark.valueChunks !== undefined) {
         for (const [ch, kept] of mark.valueChunks) restoreKeptChunkValuesDirect(ch, kept)
       }
-      host.setNextEntity(mark.nextEntity)
-      host.setFrameStart(mark.frameStart)
-      if (host.getAnyRemovedLog()) {
-        for (let ordinal = 0; ordinal < host.removedLogs.length; ordinal++) {
-          const log = host.removedLogs[ordinal]
+      w.nextEntity = mark.nextEntity
+      w.frameStart = mark.frameStart
+      if (w.anyRemovedLog) {
+        for (let ordinal = 0; ordinal < w.removedLogs.length; ordinal++) {
+          const log = w.removedLogs[ordinal]
           if (log !== undefined) rewindLog(log, mark.removedLogs?.[ordinal], false)
         }
       }
-      rewindLog(host.despawnedLog, mark.despawnedLog, false)
+      rewindLog(w.despawnedLog, mark.despawnedLog, false)
       releaseKeptValuesPool(mark)
       setNewest(mark)
-      if (host.retiredChunkIds.size > 0) reclaimChunkIds()
+      if (w.retiredChunkIds.size > 0) reclaimChunkIds()
       return {
         tick: mark.tick,
         written: emptyMap,
@@ -627,6 +593,8 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       }
     }
 
+    let structMarkId: Map<Chunk, number> | undefined
+    let valueMarkId: Map<Chunk, number> | undefined
     for (let at = marks.length - 1; at >= index; at--) {
       const held = marks[at]!
       if (held.archs !== undefined) {
@@ -635,12 +603,21 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       }
       if (held.structChunks !== undefined) {
         mergedStructs ??= new Map()
-        for (const [ch, kept] of held.structChunks) mergedStructs.set(ch, kept)
+        structMarkId ??= new Map()
+        for (const [ch, kept] of held.structChunks) {
+          mergedStructs.set(ch, kept)
+          structMarkId.set(ch, held.id)
+        }
       }
       if (held.singleChunk !== undefined) {
         mergeValueEntry(held.singleChunk, held.singleKept!)
+        ;(valueMarkId ??= new Map()).set(held.singleChunk, held.id)
       } else if (held.valueChunks !== undefined) {
-        for (const [ch, kept] of held.valueChunks) mergeValueEntry(ch, kept)
+        valueMarkId ??= new Map()
+        for (const [ch, kept] of held.valueChunks) {
+          mergeValueEntry(ch, kept)
+          valueMarkId.set(ch, held.id)
+        }
       }
       if (held.targets !== undefined) {
         targets ??= new Map()
@@ -665,22 +642,6 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       if (held.entityScopes !== undefined) {
         entityScopes ??= new Map()
         for (const [id, key] of held.entityScopes) entityScopes.set(id, key)
-      }
-    }
-
-    const structMarkId = new Map<Chunk, number>()
-    const valueMarkId = new Map<Chunk, number>()
-    if (mergedStructs !== undefined || mergedValues !== undefined) {
-      for (let at = marks.length - 1; at >= index; at--) {
-        const held = marks[at]!
-        if (held.structChunks !== undefined) {
-          for (const ch of held.structChunks.keys()) structMarkId.set(ch, held.id)
-        }
-        if (held.singleChunk !== undefined) {
-          valueMarkId.set(held.singleChunk, held.id)
-        } else if (held.valueChunks !== undefined) {
-          for (const ch of held.valueChunks.keys()) valueMarkId.set(ch, held.id)
-        }
       }
     }
 
@@ -719,7 +680,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       for (const arch of mergedArchs.keys()) {
         for (let ci = 0; ci < arch.chunks.length; ci++) {
           const ch = arch.chunks[ci]!
-          for (let r = 0; r < ch.len; r++) host.clearLoc(ch.ids[r]!)
+          for (let r = 0; r < ch.len; r++) clearLoc(w, ch.ids[r]!)
         }
       }
       if (mergedStructs !== undefined) {
@@ -744,17 +705,17 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
           ch.valueKeptIn = 0
           ch.structVersion += 1
           ch.live = true
-          host.chunksById[ch.id] = ch
-          host.retiredChunkIds.delete(ch.id)
+          w.chunksById[ch.id] = ch
+          w.retiredChunkIds.delete(ch.id)
         }
       }
       const touchedOrds = new Set<number>()
-      let dirtyRowChunkCount = host.getDirtyRowChunkCount()
+      let dirtyRowChunkCount = w.dirtyRowChunkCount
       for (const [arch, kept] of mergedArchs) {
         const keptSet = new Set(kept.chunks)
         for (let ci = 0; ci < arch.chunks.length; ci++) {
           const ch = arch.chunks[ci]!
-          if (!keptSet.has(ch)) host.retireChunk(ch)
+          if (!keptSet.has(ch)) retireChunk(w, ch)
         }
         arch.chunks = kept.chunks.slice()
         arch.entityCount = kept.entityCount
@@ -767,33 +728,33 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
             ch.rowDirLookups = 0
             dirtyRowChunkCount -= 1
           }
-          host.chunksById[ch.id] = ch
-          host.retiredChunkIds.delete(ch.id)
+          w.chunksById[ch.id] = ch
+          w.retiredChunkIds.delete(ch.id)
           for (let r = 0; r < ch.len; r++) {
-            host.setLoc(ch.ids[r]!, ch.id, r)
+            setLoc(w, ch.ids[r]!, ch.id, r)
           }
         }
         for (let k = 0; k < arch.ordinals.length; k++) touchedOrds.add(arch.ordinals[k]!)
       }
-      host.setDirtyRowChunkCount(dirtyRowChunkCount)
+      w.dirtyRowChunkCount = dirtyRowChunkCount
       for (const ord of touchedOrds) {
         let total = 0
-        for (let a = 0; a < host.archetypes.length; a++) {
-          const arch = host.archetypes[a]!
+        for (let a = 0; a < w.archetypes.length; a++) {
+          const arch = w.archetypes[a]!
           if (arch.ordToLocal[ord] !== -1) total += arch.entityCount
         }
-        host.memberCounts[ord] = total
-        host.componentVersions[ord] = host.componentVersions[ord]! + 1
+        w.memberCounts[ord] = total
+        w.componentVersions[ord] = w.componentVersions[ord]! + 1
       }
-      host.bumpEntitiesVersion()
-      host.bumpStructEpoch()
+      w.entitiesVersion += 1
+      w.structEpoch += 1
     }
 
     const diffWritten: Array<readonly [ord: number, id: number]> | undefined = collectDiff ? [] : undefined
     if (mergedValues !== undefined) {
       for (const [ch, kept] of mergedValues) {
-        const sId = structMarkId.get(ch)
-        const vId = valueMarkId.get(ch)!
+        const sId = structMarkId?.get(ch)
+        const vId = valueMarkId!.get(ch)!
         if (sId !== undefined && sId <= vId) continue
         const len = ch.len
         const cap = ch.cap
@@ -821,9 +782,9 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     }
 
     if (targets !== undefined) {
-      let activeRelations = host.getActiveRelations()
+      let activeRelations = w.activeRelations
       for (const [key, entries] of targets) {
-        let live = host.relationTargets.get(key)
+        let live = w.relationTargets.get(key)
         for (const [id, target] of entries) {
           const had = live?.has(id) === true
           if (target === undefined) {
@@ -832,48 +793,48 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
               activeRelations -= 1
             }
           } else {
-            if (live === undefined) host.relationTargets.set(key, live = new Map())
+            if (live === undefined) w.relationTargets.set(key, live = new Map())
             if (!had) activeRelations += 1
             live.set(id, target)
           }
         }
-        host.bumpRelation(key)
+        bumpRelation(w, key)
       }
-      host.setActiveRelations(activeRelations)
+      w.activeRelations = activeRelations
     }
     if (sources !== undefined) {
       for (const [key, entries] of sources) {
-        let live = host.relatedSources.get(key)
+        let live = w.relatedSources.get(key)
         for (const [id, list] of entries) {
           if (list === undefined) live?.delete(id)
           else {
-            if (live === undefined) host.relatedSources.set(key, live = new Map())
+            if (live === undefined) w.relatedSources.set(key, live = new Map())
             live.set(id, list as Array<number>)
           }
         }
-        host.bumpRelation(key)
+        bumpRelation(w, key)
       }
     }
     if (scopes !== undefined) {
       for (const [key, list] of scopes) {
-        if (list === undefined) host.scopeMembers.delete(key)
-        else host.scopeMembers.set(key, list as Set<number>)
+        if (list === undefined) w.scopeMembers.delete(key)
+        else w.scopeMembers.set(key, list as Set<number>)
       }
     }
     if (entityScopes !== undefined) {
       for (const [id, key] of entityScopes) {
-        if (key === undefined) host.scopeByEntity.delete(id)
-        else host.scopeByEntity.set(id, key)
+        if (key === undefined) w.scopeByEntity.delete(id)
+        else w.scopeByEntity.set(id, key)
       }
     }
 
-    host.setNextEntity(mark.nextEntity)
-    host.setFrameStart(mark.frameStart)
+    w.nextEntity = mark.nextEntity
+    w.frameStart = mark.frameStart
 
     const removedAfter: Array<readonly [number, number, number]> = []
-    if (host.getAnyRemovedLog()) {
-      for (let ordinal = 0; ordinal < host.removedLogs.length; ordinal++) {
-        const log = host.removedLogs[ordinal]
+    if (w.anyRemovedLog) {
+      for (let ordinal = 0; ordinal < w.removedLogs.length; ordinal++) {
+        const log = w.removedLogs[ordinal]
         if (log === undefined) continue
         const entries = rewindLog(log, mark.removedLogs?.[ordinal], collectDiff)
         if (collectDiff) {
@@ -884,7 +845,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
         }
       }
     }
-    const despawnedAfter = rewindLog(host.despawnedLog, mark.despawnedLog, collectDiff)
+    const despawnedAfter = rewindLog(w.despawnedLog, mark.despawnedLog, collectDiff)
 
     let written: Map<number, Set<number>> | undefined
     let back: Map<number, Set<number>> | undefined
@@ -912,7 +873,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
       const markTick = mark.tick
       for (const id of affectedIds!) {
         const pre = preEntities!.get(id)
-        const postChunk = host.chunkOf(id)
+        const postChunk = chunkOf(w, id)
         if (postChunk === undefined) {
           if (pre !== undefined) {
             despawned.add(id)
@@ -955,7 +916,7 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     mark.entityScopes = undefined
     setNewest(mark)
     releaseLogs()
-    if (host.retiredChunkIds.size > 0) reclaimChunkIds()
+    if (w.retiredChunkIds.size > 0) reclaimChunkIds()
 
     if (!collectDiff) {
       return {
@@ -986,8 +947,8 @@ export const attachWorldCheckpoints = (host: WorldCheckpointHost): WorldCheckpoi
     dropMarks,
     markCount: () => marks.length,
     keptLifecycleEntries: () =>
-      host.removedLogs.reduce((count, log) => count + (log?.grave?.positions.length ?? 0), host.despawnedLog.grave?.positions.length ?? 0)
+      w.removedLogs.reduce((count, log) => count + (log?.grave?.positions.length ?? 0), w.despawnedLog.grave?.positions.length ?? 0)
   }
-  host.setController(controller)
+  w.cp = controller
   return controller
 }

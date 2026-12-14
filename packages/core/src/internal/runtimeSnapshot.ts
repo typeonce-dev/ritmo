@@ -1,3 +1,4 @@
+import { advanceTick as world_advanceTick, assignEntityScope as world_assignEntityScope, ordinalOf as world_ordinalOf, setNextEntity as world_setNextEntity, tryRelate as world_tryRelate } from "./world.ts"
 /**
  * Standalone `Snapshot.save` and `Snapshot.restore` runtime implementation,
  * imported only by `Snapshot.ts`. A game that never calls `Snapshot.save` or
@@ -47,7 +48,7 @@ const cacheOf = (internals: RuntimeInternals): SnapshotCache => {
     if (ctor?.encode !== undefined) anyComponentEncoder = true
     componentsByName.set(descriptor.name, {
       descriptor,
-      ordinal: world.ordinalOf(descriptor),
+      ordinal: world_ordinalOf(world, descriptor),
       validateFn: ctor?.codec["~standard"].validate,
       encode: ctor?.encode
     })
@@ -135,7 +136,7 @@ export const saveInternals = (internals: RuntimeInternals): Result.Result<Snapsh
   const pendingCommands = internals.getPendingCommands()
   if (pendingCommands.length > 0) return Result.failure({ _tag: "QueuedCommands", count: pendingCommands.length })
   const cache = cacheOf(internals)
-  const snapshotHost = internals.world._snapshotHost
+  const snapshotHost = internals.world
   const savedEntities = exportEntities(snapshotHost, DescriptorModule.isTransient)
   if (cache.anyComponentEncoder) {
     for (let i = 0; i < savedEntities.length; i++) {
@@ -190,7 +191,7 @@ export const saveInternals = (internals: RuntimeInternals): Result.Result<Snapsh
     return Result.success({
       version: Snapshot.version,
       gameVersion: 0,
-      nextEntity: internals.world.nextEntityValue(),
+      nextEntity: internals.world.nextEntity,
       entities: savedEntities,
       relations: exportRelations(snapshotHost),
       resources: savedResources,
@@ -203,7 +204,7 @@ export const saveInternals = (internals: RuntimeInternals): Result.Result<Snapsh
     version: Snapshot.version,
     gameVersion: saves.latest,
     schema: saves.schema,
-    nextEntity: internals.world.nextEntityValue(),
+    nextEntity: internals.world.nextEntity,
     entities: savedEntities,
     relations: exportRelations(snapshotHost),
     resources: savedResources,
@@ -411,15 +412,15 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
   if (internals.pendingMachines.size > 0) internals.pendingMachines.clear()
   for (const [key, value] of restoredNextStates) internals.pendingMachines.set(key, value)
   if (internals.previousMachines.size > 0) internals.previousMachines.clear()
-  const loadedAt = internals.world.advanceTick()
+  const loadedAt = world_advanceTick(internals.world)
   internals.events.clear(loadedAt)
   internals.transitionEvents.clear(loadedAt)
   internals.relationFailures.clear(loadedAt)
   internals.droppedRelations.clear(loadedAt)
   for (const reader of internals.allReaders) reader.reverts = undefined
-  const snapshotHost = internals.world._snapshotHost
+  const snapshotHost = internals.world
   replaceAll(snapshotHost)
-  internals.world.setNextEntity(nextEntity)
+  world_setNextEntity(internals.world, nextEntity)
   let start = 0
   for (let i = 0; i < entityCount; i++) {
     const end = entityEnds[i]!
@@ -428,11 +429,11 @@ const restoreInternals = (internals: RuntimeInternals, data: unknown): Result.Re
   }
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i]!
-    internals.world.tryRelate(edge[1], edge[0], edge[2])
+    world_tryRelate(internals.world, edge[1], edge[0], edge[2])
   }
   for (let i = 0; i < memberships.length; i++) {
     const membership = memberships[i]!
-    internals.world.assignEntityScope(membership[0], membership[1])
+    world_assignEntityScope(internals.world, membership[0], membership[1])
   }
   const { resourceDescriptors, resourceStore, initialResourceValues, initialResourceNumbers, initialResourcePresent, resourceChangedAt } = internals
   for (let slot = 0; slot < resourceDescriptors.length; slot++) {

@@ -28,11 +28,11 @@ import * as Query from "./modules/Query.ts"
 import type * as Relation from "./modules/Relation.ts"
 import * as Result from "../Result.ts"
 import * as Cells from "./cells.ts"
-import { deepFreeze } from "./freeze.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
 import type { Archetype, Chunk, ColumnWatch, StagedWrite, World } from "./world.ts"
-import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN } from "./world.ts"
+import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN, saveChunkColumn as world_saveChunkColumn, saveF64Column as world_saveF64Column } from "./world.ts"
+import { addedSinceChunk as world_addedSinceChunk, changedCandidatesView as world_changedCandidatesView, changedSinceChunk as world_changedSinceChunk, chunkOf as world_chunkOf, entityIdOf as world_entityIdOf, flushStagedColumn as world_flushStagedColumn, flushStagedComponent as world_flushStagedComponent, flushStagedRow as world_flushStagedRow, flushStagedWrites as world_flushStagedWrites, getChunkId as world_getChunkId, getRow as world_getRow, isColumnF64 as world_isColumnF64, isLive as world_isLive, isRunActive as world_isRunActive, nameAt as world_nameAt, ordinalOf as world_ordinalOf, readChunkValue as world_readChunkValue, refreshStagedRow as world_refreshStagedRow, registerStagedWrite as world_registerStagedWrite, relatedSourceIds as world_relatedSourceIds, relationTarget as world_relationTarget, relationVersion as world_relationVersion, saveGenericColumn as world_saveGenericColumn, trackChanges as world_trackChanges, writeChunkValueInTx as world_writeChunkValueInTx } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
 
@@ -220,8 +220,8 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const registeredOrdinal = (descriptor: Descriptor.Any): number => {
-    const ordinal = world.ordinalOf(descriptor as never)
-    const registered = world.descriptorAt(ordinal) as Descriptor.Any
+    const ordinal = world_ordinalOf(world, descriptor as never)
+    const registered = world.descriptors[ordinal]! as Descriptor.Any
     if (registered === descriptor) return ordinal
     const traits = (candidate: Descriptor.Any) => [
       DescriptorModule.isEntityState(candidate as never) ? "an entity state" : undefined,
@@ -244,16 +244,16 @@ export const makeQueryEngine = (world: World) => {
       const filter = filters[i]!
       if (filter.kind === "anyOf") {
         for (let j = 0; j < filter.filters.length; j++) {
-          world.trackChanges(world.ordinalOf(filter.filters[j]!.descriptor))
+          world_trackChanges(world, world_ordinalOf(world, filter.filters[j]!.descriptor))
         }
       } else {
-        world.trackChanges(world.ordinalOf(filter.descriptor))
+        world_trackChanges(world, world_ordinalOf(world, filter.descriptor))
       }
     }
   }
 
   const compile = (query: AnyQuery): QueryState => {
-    const required: Array<number> = query.with.map((descriptor) => world.ordinalOf(descriptor))
+    const required: Array<number> = query.with.map((descriptor) => world_ordinalOf(world, descriptor))
     const withRelations: Array<Relation.Relation.Any> = [...query.withRelations]
     const withRelated: Array<Relation.Relation.Any> = [...query.withRelated]
     const slots: Array<SlotPlan> = []
@@ -266,7 +266,7 @@ export const makeQueryEngine = (world: World) => {
         case "read": {
           const ordinal = registeredOrdinal(access.descriptor)
           required.push(ordinal)
-          plan = { slot, mode: "read", ordinal, kind: world.compKindAt(ordinal), fields: world.structFieldsAt(ordinal) }
+          plan = { slot, mode: "read", ordinal, kind: world.compKinds[ordinal]!, fields: world.compStructFields[ordinal] }
           break
         }
         case "write": {
@@ -276,8 +276,8 @@ export const makeQueryEngine = (world: World) => {
             slot,
             mode: "write",
             ordinal,
-            kind: world.compKindAt(ordinal),
-            fields: world.structFieldsAt(ordinal),
+            kind: world.compKinds[ordinal]!,
+            fields: world.compStructFields[ordinal],
             constructor: constructionOf(access.descriptor),
             entityState: DescriptorModule.isEntityState(access.descriptor)
               ? Cells.entityStatePlan(access.descriptor.name, access.descriptor.states)
@@ -287,7 +287,7 @@ export const makeQueryEngine = (world: World) => {
         }
         case "optional": {
           const ordinal = registeredOrdinal(access.descriptor)
-          plan = { slot, mode: "optional", ordinal, kind: world.compKindAt(ordinal), fields: world.structFieldsAt(ordinal) }
+          plan = { slot, mode: "optional", ordinal, kind: world.compKinds[ordinal]!, fields: world.compStructFields[ordinal] }
           break
         }
         case "readRelation":
@@ -312,8 +312,8 @@ export const makeQueryEngine = (world: World) => {
 
     const filters: Array<FilterPlan> = query.filters.map((filter) =>
       (filter.kind === "anyOf" ? filter.filters : [filter]).map((member) => {
-        const ordinal = world.ordinalOf(member.descriptor)
-        world.trackChanges(ordinal)
+        const ordinal = world_ordinalOf(world, member.descriptor)
+        world_trackChanges(world, ordinal)
         return { kind: member.kind, ordinal }
       })
     )
@@ -323,7 +323,7 @@ export const makeQueryEngine = (world: World) => {
     }
 
     const uniqueRequired = unique(required)
-    const uniqueWithout = unique(query.without.map((descriptor) => world.ordinalOf(descriptor)))
+    const uniqueWithout = unique(query.without.map((descriptor) => world_ordinalOf(world, descriptor)))
     const uniqueWithRelations = unique(withRelations)
     const uniqueWithRelated = unique(withRelated)
 
@@ -356,7 +356,7 @@ export const makeQueryEngine = (world: World) => {
     const singleFilter = filters.length === 1 && filters[0]!.length === 1 ? filters[0]![0]! : undefined
     const firstSlot = slots[0]
     const firstSlotName = firstSlot !== undefined
-      ? ("relation" in firstSlot ? firstSlot.relation.name : world.nameAt(firstSlot.ordinal))
+      ? ("relation" in firstSlot ? firstSlot.relation.name : world_nameAt(world, firstSlot.ordinal))
       : "query"
 
     const isPureRelation =
@@ -461,7 +461,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const refreshArchetypes = (state: QueryState): void => {
-    const epoch = world.archetypeEpoch()
+    const epoch = world.archetypeEpoch
     if (state.seenArchetypeEpoch === epoch) return
     const all = world.archetypes
     const matched: Array<Archetype> = []
@@ -477,16 +477,16 @@ export const makeQueryEngine = (world: World) => {
 
   const matchesRelations = (state: QueryState, id: number): boolean => {
     for (let i = 0; i < state.withRelations.length; i++) {
-      if (world.relationTarget(state.withRelations[i]!, id) === undefined) return false
+      if (world_relationTarget(world, state.withRelations[i]!, id) === undefined) return false
     }
     for (let i = 0; i < state.withoutRelations.length; i++) {
-      if (world.relationTarget(state.withoutRelations[i]!, id) !== undefined) return false
+      if (world_relationTarget(world, state.withoutRelations[i]!, id) !== undefined) return false
     }
     for (let i = 0; i < state.withRelated.length; i++) {
-      if (world.relatedSourceIds(state.withRelated[i]!, id).length === 0) return false
+      if (world_relatedSourceIds(world, state.withRelated[i]!, id).length === 0) return false
     }
     for (let i = 0; i < state.withoutRelated.length; i++) {
-      if (world.relatedSourceIds(state.withoutRelated[i]!, id).length > 0) return false
+      if (world_relatedSourceIds(world, state.withoutRelated[i]!, id).length > 0) return false
     }
     return true
   }
@@ -507,8 +507,8 @@ export const makeQueryEngine = (world: World) => {
       for (let m = 0; m < group.length; m++) {
         const member = group[m]!
         matched = member.kind === "added"
-          ? world.addedSinceChunk(chunk, row, member.ordinal, since)
-          : world.changedSinceChunk(chunk, row, member.ordinal, since)
+          ? world_addedSinceChunk(world, chunk, row, member.ordinal, since)
+          : world_changedSinceChunk(world, chunk, row, member.ordinal, since)
         if (reverts !== undefined) matched = reverted(reverts, member, chunk, id, matched)
         if (matched) break
       }
@@ -518,7 +518,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> =>
-    world.relatedSourceIds(relation, id).map(world.entityIdOf)
+    world_relatedSourceIds(world, relation, id).map(world_entityIdOf)
 
   const relatedOrNone = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> | undefined => {
     const ids = relatedIds(relation, id)
@@ -567,14 +567,14 @@ export const makeQueryEngine = (world: World) => {
         Object.defineProperty(proto, "count", {
           enumerable: true,
           get(this: BatchSelf) {
-            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(firstName)
+            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(firstName)
             return this._chunk.len
           }
         })
         Object.defineProperty(proto, "entities", {
           enumerable: true,
           get(this: BatchSelf) {
-            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(firstName)
+            if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(firstName)
             return this._chunk.ids
           }
         })
@@ -583,7 +583,7 @@ export const makeQueryEngine = (world: World) => {
           enumerable: true,
           get(this: BatchSelf) {
             const s = this._serial
-            if (!this._chunk.live || (inv.serial !== s && !world.isRunActive(s))) Cells.staleRun(firstName)
+            if (!this._chunk.live || (inv.serial !== s && !world_isRunActive(world, s))) Cells.staleRun(firstName)
             return this._chunk.len
           }
         })
@@ -591,7 +591,7 @@ export const makeQueryEngine = (world: World) => {
           enumerable: true,
           get(this: BatchSelf) {
             const s = this._serial
-            if (!this._chunk.live || (inv.serial !== s && !world.isRunActive(s))) Cells.staleRun(firstName)
+            if (!this._chunk.live || (inv.serial !== s && !world_isRunActive(world, s))) Cells.staleRun(firstName)
             return this._chunk.ids
           }
         })
@@ -604,14 +604,14 @@ export const makeQueryEngine = (world: World) => {
         if (plan.mode === "read" || plan.mode === "optional") {
           const ord = plan.ordinal
           const slotName = plan.slot
-          const compName = world.nameAt(ord)
+          const compName = world_nameAt(world, ord)
           if (plan.kind === COMP_TAG) {
             if (plan.mode === "read") {
               Object.defineProperty(proto, slotName, {
                 enumerable: true,
                 get(this: BatchSelf) {
                   const ser = direct ? state.activeSerial : this._serial
-                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                   return TAG_COLUMN
                 }
               })
@@ -620,7 +620,7 @@ export const makeQueryEngine = (world: World) => {
                 enumerable: true,
                 get(this: BatchSelf) {
                   const ser = direct ? state.activeSerial : this._serial
-                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                   return this._cols[slotIdx] === -1 ? undefined : TAG_COLUMN
                 }
               })
@@ -631,7 +631,7 @@ export const makeQueryEngine = (world: World) => {
                 Object.defineProperty(proto, slotName, {
                   enumerable: true,
                   get(this: BatchSelf) {
-                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                     return this._chunk.cols[this._c0]
                   }
                 })
@@ -639,7 +639,7 @@ export const makeQueryEngine = (world: World) => {
                 Object.defineProperty(proto, slotName, {
                   enumerable: true,
                   get(this: BatchSelf) {
-                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                     return this._chunk.cols[this._c1]
                   }
                 })
@@ -648,7 +648,7 @@ export const makeQueryEngine = (world: World) => {
                   enumerable: true,
                   get(this: BatchSelf) {
                     const ser = direct ? state.activeSerial : this._serial
-                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                     return this._chunk.cols[this._cols[slotIdx]!]
                   }
                 })
@@ -658,7 +658,7 @@ export const makeQueryEngine = (world: World) => {
                 enumerable: true,
                 get(this: BatchSelf) {
                   const ser = direct ? state.activeSerial : this._serial
-                  if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                   const colIdx = this._cols[slotIdx]!
                   return colIdx < 0 ? undefined : this._chunk.cols[colIdx]
                 }
@@ -673,12 +673,12 @@ export const makeQueryEngine = (world: World) => {
                 enumerable: true,
                 get: direct
                   ? function (this: StructSelf) {
-                      if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                      if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                       return this._chunk.cols[this._startCol + fieldOffset]
                     }
                   : function (this: StructSelf) {
                       const ser = this._serial
-                      if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                      if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                       return this._chunk.cols[this._startCol + fieldOffset]
                     }
               })
@@ -697,12 +697,12 @@ export const makeQueryEngine = (world: World) => {
               enumerable: true,
               get: direct
                 ? function (this: BatchSelf) {
-                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                     return this._sub![subIdx]
                   }
                 : function (this: BatchSelf) {
                     const ser = this._serial
-                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                     return this._sub![subIdx]
                   }
             })
@@ -710,7 +710,7 @@ export const makeQueryEngine = (world: World) => {
         } else if (plan.mode === "write") {
           const ord = plan.ordinal
           const slotName = plan.slot
-          const compName = world.nameAt(ord)
+          const compName = world_nameAt(world, ord)
           if (plan.entityState !== undefined && plan.constructor !== undefined) {
             const ctor = plan.constructor
             const esPlan = plan.entityState
@@ -719,7 +719,7 @@ export const makeQueryEngine = (world: World) => {
               get(this: BatchSelf) {
                 const ser = direct ? state.activeSerial : this._serial
                 const ch = this._chunk
-                if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                if (!ch.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                 const colIdx = this._cols[slotIdx]!
                 return Cells.bindDirectEntityStateColumn(
                   ch.cols[colIdx] as Array<unknown>,
@@ -734,15 +734,16 @@ export const makeQueryEngine = (world: World) => {
               }
             })
           } else if (plan.kind === COMP_SCALAR) {
-            const saveCol = world.isColumnF64(ord) ? world.saveF64Column : world.saveGenericColumn
+            const saveGeneric = world.debugCtrl === undefined ? world_saveChunkColumn : world_saveGenericColumn
+            const saveCol = world_isColumnF64(world, ord) ? world_saveF64Column : saveGeneric
             if (direct && slotIdx === 0) {
               Object.defineProperty(proto, slotName, {
                 enumerable: true,
                 get(this: BatchSelf) {
                   const ch = this._chunk
-                  if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                  if (!ch.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                   const colIdx = this._c0
-                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(world, ch, colIdx)
                   return ch.cols[colIdx]
                 }
               })
@@ -751,9 +752,9 @@ export const makeQueryEngine = (world: World) => {
                 enumerable: true,
                 get(this: BatchSelf) {
                   const ch = this._chunk
-                  if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                  if (!ch.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                   const colIdx = this._c1
-                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(world, ch, colIdx)
                   return ch.cols[colIdx]
                 }
               })
@@ -763,9 +764,9 @@ export const makeQueryEngine = (world: World) => {
                 get(this: BatchSelf) {
                   const ser = direct ? state.activeSerial : this._serial
                   const ch = this._chunk
-                  if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                  if (!ch.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                   const colIdx = this._cols[slotIdx]!
-                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                  if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(world, ch, colIdx)
                   return ch.cols[colIdx]
                 }
               })
@@ -773,25 +774,26 @@ export const makeQueryEngine = (world: World) => {
           } else if (plan.kind === COMP_STRUCT) {
             const fields = plan.fields!
             const sProto: Record<string, unknown> = {}
+            const saveGeneric = world.debugCtrl === undefined ? world_saveChunkColumn : world_saveGenericColumn
             for (let f = 0; f < fields.length; f++) {
               const fieldOffset = f
-              const saveCol = world.isColumnF64(ord, f) ? world.saveF64Column : world.saveGenericColumn
+              const saveCol = world_isColumnF64(world, ord, f) ? world_saveF64Column : saveGeneric
               Object.defineProperty(sProto, fields[f]!, {
                 enumerable: true,
                 get: direct
                   ? function (this: StructSelf) {
                       const ch = this._chunk
-                      if (!ch.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                      if (!ch.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                       const colIdx = this._startCol + fieldOffset
-                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(world, ch, colIdx)
                       return ch.cols[colIdx]
                     }
                   : function (this: StructSelf) {
                       const ser = this._serial
                       const ch = this._chunk
-                      if (!ch.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                      if (!ch.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                       const colIdx = this._startCol + fieldOffset
-                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(ch, colIdx)
+                      if (tx.active && ch.colSavedIn[colIdx] !== tx.id) saveCol(world, ch, colIdx)
                       return ch.cols[colIdx]
                     }
               })
@@ -808,12 +810,12 @@ export const makeQueryEngine = (world: World) => {
               enumerable: true,
               get: direct
                 ? function (this: BatchSelf) {
-                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world.isRunActive(state.activeSerial))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== state.activeSerial && !world_isRunActive(world, state.activeSerial))) Cells.staleRun(compName)
                     return this._sub![subIdx]
                   }
                 : function (this: BatchSelf) {
                     const ser = this._serial
-                    if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                    if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                     return this._sub![subIdx]
                   }
             })
@@ -822,7 +824,7 @@ export const makeQueryEngine = (world: World) => {
               enumerable: true,
               get(this: BatchSelf) {
                 const ser = direct ? state.activeSerial : this._serial
-                if (!this._chunk.live || (inv.serial !== ser && !world.isRunActive(ser))) Cells.staleRun(compName)
+                if (!this._chunk.live || (inv.serial !== ser && !world_isRunActive(world, ser))) Cells.staleRun(compName)
                 return TAG_COLUMN
               }
             })
@@ -861,7 +863,7 @@ export const makeQueryEngine = (world: World) => {
 
   const refreshDirectBatches = (state: QueryState): void => {
     refreshArchetypes(state)
-    const se = world.structEpoch()
+    const se = world.structEpoch
     if (state.seenStructEpoch === se) return
     const batches: Array<Record<string, unknown>> = []
     const archs = state.matchingArchetypes
@@ -954,12 +956,12 @@ export const makeQueryEngine = (world: World) => {
       const row = this.batch._srcRows[i]!
       if (this.kind === COMP_SCALAR && (this.sparse < STAGED_SPARSE_ROWS || !tx.active)) {
         this.sparse += 1
-        world.writeChunkValueInTx(ch, row, this.ordinal, after)
+        world_writeChunkValueInTx(world, ch, row, this.ordinal, after)
       } else {
         const colIdx = this.colIdx
-        if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveGenericColumn(ch, colIdx)
+        if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world_saveGenericColumn(world, ch, colIdx)
         // A debug runtime freezes a value as it enters the world, as `writeChunkValueInTx` does for the rows above.
-        if (world.freezesValues) deepFreeze(after)
+        if (world.freezeValue !== undefined) world.freezeValue(after)
         ;(ch.cols[colIdx] as Array<unknown>)[row] = after
       }
       this.orig[i] = after
@@ -1061,7 +1063,7 @@ export const makeQueryEngine = (world: World) => {
       enumerable: true,
       get(this: StagedBatchSelf) {
         const ser = this._serial === 0 ? state.activeSerial : this._serial
-        if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(firstName)
+        if (inv.serial !== ser && !world_isRunActive(world, ser)) Cells.staleRun(firstName)
         return this._ids.length
       }
     })
@@ -1069,7 +1071,7 @@ export const makeQueryEngine = (world: World) => {
       enumerable: true,
       get(this: StagedBatchSelf) {
         const ser = this._serial === 0 ? state.activeSerial : this._serial
-        if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(firstName)
+        if (inv.serial !== ser && !world_isRunActive(world, ser)) Cells.staleRun(firstName)
         return this._ids
       }
     })
@@ -1081,7 +1083,7 @@ export const makeQueryEngine = (world: World) => {
       if (buf === undefined) {
         // The copy is made now, not when `each()` ran: it must show what the system staged for these cells since.
         // Only a staged column of this physical column of this archetype can hold them (`flushStagedColumn`).
-        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
+        if ((world.stagedWrites.length > 0)) world_flushStagedColumn(world, ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
@@ -1132,7 +1134,7 @@ export const makeQueryEngine = (world: World) => {
         // As for a read column: a staged column of these cells may hold rows not written yet. That includes this
         // slot's own column when `each()` returned the batch again since it was handed out (`forgetCopies`): the
         // system may have kept it and assigned into it, and the copy below would overwrite those rows.
-        if (world.hasStagedWrites()) world.flushStagedColumn(ord, self._arch, colIdx)
+        if ((world.stagedWrites.length > 0)) world_flushStagedColumn(world, ord, self._arch, colIdx)
         const srcChunks = self._srcChunks
         const srcRows = self._srcRows
         const count = self._ids.length
@@ -1168,7 +1170,7 @@ export const makeQueryEngine = (world: World) => {
           // point of its run, and no later access goes through this getter to say so.
           const column = new StagedWriteColumn(self, buf, orig, colIdx, ord, kind)
           writes[bufIdx] = column
-          world.registerStagedWrite(column)
+          world_registerStagedWrite(world, column)
         }
       }
       return buf
@@ -1180,12 +1182,12 @@ export const makeQueryEngine = (world: World) => {
       const slotName = plan.slot
       if (plan.mode === "read" || plan.mode === "optional") {
         const ord = plan.ordinal
-        const compName = world.nameAt(ord)
+        const compName = world_nameAt(world, ord)
         if (plan.kind === COMP_TAG) {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               return this._arch.compStartCol[ord] === -1 ? undefined : TAG_COLUMN
             }
           })
@@ -1194,7 +1196,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
               if (startCol < 0) return undefined
               return readPhysicalCol(this, bufIdx, startCol, ord)
@@ -1210,7 +1212,7 @@ export const makeQueryEngine = (world: World) => {
               enumerable: true,
               get(this: StagedStructSelf) {
                 const b = this._batch
-                if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
+                if (inv.serial !== b._serial && !world_isRunActive(world, b._serial)) Cells.staleRun(compName)
                 return readPhysicalCol(b, bufIdx, this._startCol + fieldOffset, ord)
               }
             })
@@ -1219,7 +1221,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
               if (startCol < 0) return undefined
               let structs = this._structs
@@ -1237,7 +1239,7 @@ export const makeQueryEngine = (world: World) => {
         }
       } else if (plan.mode === "write") {
         const ord = plan.ordinal
-        const compName = world.nameAt(ord)
+        const compName = world_nameAt(world, ord)
         if (plan.entityState !== undefined && plan.constructor !== undefined) {
           const bufIdx = bufCount++
           const ctor = plan.constructor
@@ -1245,7 +1247,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
               const buf = writePhysicalCol(this, bufIdx, startCol, ord, COMP_SCALAR) as Array<unknown>
               return Cells.bindStagedEntityStateColumn(buf, world, this._serial, ctor, esPlan, this._ids.length)
@@ -1256,7 +1258,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               return writePhysicalCol(this, bufIdx, this._arch.compStartCol[ord]!, ord, COMP_SCALAR)
             }
           })
@@ -1270,7 +1272,7 @@ export const makeQueryEngine = (world: World) => {
               enumerable: true,
               get(this: StagedStructSelf) {
                 const b = this._batch
-                if (inv.serial !== b._serial && !world.isRunActive(b._serial)) Cells.staleRun(compName)
+                if (inv.serial !== b._serial && !world_isRunActive(world, b._serial)) Cells.staleRun(compName)
                 return writePhysicalCol(b, bufIdx, this._startCol + fieldOffset, ord, COMP_STRUCT)
               }
             })
@@ -1279,7 +1281,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               let structs = this._structs
               if (structs === undefined) this._structs = structs = new Array<unknown>(structCount)
               let obj = structs[structIdx] as StagedStructSelf | undefined
@@ -1296,7 +1298,7 @@ export const makeQueryEngine = (world: World) => {
           Object.defineProperty(proto, slotName, {
             enumerable: true,
             get(this: StagedBatchSelf) {
-              if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
+              if (inv.serial !== this._serial && !world_isRunActive(world, this._serial)) Cells.staleRun(compName)
               return TAG_COLUMN
             }
           })
@@ -1310,7 +1312,7 @@ export const makeQueryEngine = (world: World) => {
           enumerable: true,
           get(this: StagedBatchSelf) {
             const ser = this._serial === 0 ? state.activeSerial : this._serial
-            if (inv.serial !== ser && !world.isRunActive(ser)) Cells.staleRun(relName)
+            if (inv.serial !== ser && !world_isRunActive(world, ser)) Cells.staleRun(relName)
             let bufs = this._bufs
             if (bufs === undefined) this._bufs = bufs = new Array<unknown>(bufCount)
             let relBuf = bufs[bufIdx] as Array<unknown> | undefined
@@ -1320,8 +1322,8 @@ export const makeQueryEngine = (world: World) => {
               relBuf = new Array<unknown>(count)
               if (isTarget) {
                 for (let i = 0; i < count; i++) {
-                  const t = world.relationTarget(rel, ids[i]!)
-                  relBuf[i] = t === undefined ? undefined : world.entityIdOf(t)
+                  const t = world_relationTarget(world, rel, ids[i]!)
+                  relBuf[i] = t === undefined ? undefined : world_entityIdOf(t)
                 }
               } else {
                 for (let i = 0; i < count; i++) {
@@ -1408,12 +1410,12 @@ export const makeQueryEngine = (world: World) => {
           if (seen.has(id)) continue
           seen.add(id)
         }
-        const ch = world.chunkOf(id)
+        const ch = world_chunkOf(world, id)
         if (ch === undefined || ch.arch !== onlyArch) continue
-        const row = world.rowOf(id)
+        const row = world_getRow(world, id)
         const pass = checkAllFilters
           ? matchesFilters(state, ch, row, id, since, undefined)
-          : (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since))
+          : (isAdded ? world_addedSinceChunk(world, ch, row, ord, since) : world_changedSinceChunk(world, ch, row, ord, since))
         if (!pass) continue
         if (id < lastAdded) sorted = false
         lastAdded = id
@@ -1452,12 +1454,12 @@ export const makeQueryEngine = (world: World) => {
         if (seen.has(id)) continue
         seen.add(id)
       }
-      const ch = world.chunkOf(id)
+      const ch = world_chunkOf(world, id)
       if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
-      const row = world.rowOf(id)
+      const row = world_getRow(world, id)
       const pass = checkAllFilters
         ? matchesFilters(state, ch, row, id, since, undefined)
-        : (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since))
+        : (isAdded ? world_addedSinceChunk(world, ch, row, ord, since) : world_changedSinceChunk(world, ch, row, ord, since))
       if (!pass) continue
       let bucket = byArch.get(ch.arch)
       if (bucket === undefined) {
@@ -1495,7 +1497,7 @@ export const makeQueryEngine = (world: World) => {
       const group = state.filters[0]!
       if (group.length === 1) {
         const member = group[0]!
-        const view = world.changedCandidatesView(member.ordinal, since)
+        const view = world_changedCandidatesView(world, member.ordinal, since)
         if (view !== undefined) {
           const candCount = view.end - view.start
           if (candCount === 0) return []
@@ -1513,7 +1515,7 @@ export const makeQueryEngine = (world: World) => {
         let singleNonEmptyIdx = -1
         const views: Array<{ readonly ids: ReadonlyArray<number>; readonly start: number; readonly end: number }> = new Array(group.length)
         for (let m = 0; m < group.length; m++) {
-          const v = world.changedCandidatesView(group[m]!.ordinal, since)
+          const v = world_changedCandidatesView(world, group[m]!.ordinal, since)
           if (v === undefined) {
             allValid = false
             break
@@ -1543,9 +1545,9 @@ export const makeQueryEngine = (world: World) => {
                 const id = v.ids[i]!
                 if (seen.has(id)) continue
                 seen.add(id)
-                const ch = world.chunkOf(id)
+                const ch = world_chunkOf(world, id)
                 if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
-                const row = world.rowOf(id)
+                const row = world_getRow(world, id)
                 if (!matchesFilters(state, ch, row, id, since, undefined)) continue
                 let bucket = byArch.get(ch.arch)
                 if (bucket === undefined) {
@@ -1654,7 +1656,7 @@ export const makeQueryEngine = (world: World) => {
         const member = group[0]!
         const isAdded = member.kind === "added"
         const ord = member.ordinal
-        const view = world.changedCandidatesView(ord, since)
+        const view = world_changedCandidatesView(world, ord, since)
         if (view !== undefined) {
           const candCount = view.end - view.start
           if (candCount === 0) return 0
@@ -1678,10 +1680,10 @@ export const makeQueryEngine = (world: World) => {
                 if (seen.has(id)) continue
                 seen.add(id)
               }
-              const ch = world.chunkOf(id)
+              const ch = world_chunkOf(world, id)
               if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
-              const row = world.rowOf(id)
-              if (isAdded ? world.addedSinceChunk(ch, row, ord, since) : world.changedSinceChunk(ch, row, ord, since)) {
+              const row = world_getRow(world, id)
+              if (isAdded ? world_addedSinceChunk(world, ch, row, ord, since) : world_changedSinceChunk(world, ch, row, ord, since)) {
                 matched += 1
               }
             }
@@ -1731,7 +1733,7 @@ export const makeQueryEngine = (world: World) => {
         let candTotal = 0
         const views: Array<{ readonly ids: ReadonlyArray<number>; readonly start: number; readonly end: number }> = new Array(group.length)
         for (let m = 0; m < group.length; m++) {
-          const v = world.changedCandidatesView(group[m]!.ordinal, since)
+          const v = world_changedCandidatesView(world, group[m]!.ordinal, since)
           if (v === undefined) {
             allValid = false
             break
@@ -1752,9 +1754,9 @@ export const makeQueryEngine = (world: World) => {
                 const id = v.ids[i]!
                 if (seen.has(id)) continue
                 seen.add(id)
-                const ch = world.chunkOf(id)
+                const ch = world_chunkOf(world, id)
                 if (ch === undefined || !archMatchesMask(state, ch.arch)) continue
-                if (matchesFilters(state, ch, world.rowOf(id), id, since, undefined)) matched += 1
+                if (matchesFilters(state, ch, world_getRow(world, id), id, since, undefined)) matched += 1
               }
             }
             return matched
@@ -1816,7 +1818,7 @@ export const makeQueryEngine = (world: World) => {
 
   const flushStagedSlots = (state: QueryState): void => {
     const ordinals = state.slotOrdinals
-    for (let i = 0; i < ordinals.length; i++) world.flushStagedComponent(ordinals[i]!)
+    for (let i = 0; i < ordinals.length; i++) world_flushStagedComponent(world, ordinals[i]!)
   }
 
   const each = (state: QueryState, since: number, reverts: Reverts | undefined): ReadonlyArray<Record<string, unknown>> => {
@@ -1825,8 +1827,8 @@ export const makeQueryEngine = (world: World) => {
 
     // Ultra-fast steady-state path: unfiltered direct query, no structural change, depth 1.
     if (state.isDirect && inv.depth === 1) {
-      if (world.hasStagedWrites()) flushStagedSlots(state)
-      if (state.seenStructEpoch !== world.structEpoch()) {
+      if ((world.stagedWrites.length > 0)) flushStagedSlots(state)
+      if (state.seenStructEpoch !== world.structEpoch) {
         refreshDirectBatches(state)
       }
       if (state.directBatches.length === 0) return emptyBatches
@@ -1834,17 +1836,17 @@ export const makeQueryEngine = (world: World) => {
       return state.directBatches
     }
 
-    if (world.hasStagedWrites()) flushStagedSlots(state)
+    if ((world.stagedWrites.length > 0)) flushStagedSlots(state)
 
     // Cached pure-relation query path (e.g. RenderSync hierarchy `parented` query): zero allocations when unchanged!
     if (state.isPureRelation && inv.depth === 1) {
-      const se = world.structEpoch()
+      const se = world.structEpoch
       const keys = state.relationKeys
       const seenVers = state.relSeenVersions
       let fresh = state.relBatches !== undefined && state.relSeenStructEpoch === se
       if (fresh) {
         for (let k = 0; k < keys.length; k++) {
-          if (world.relationVersion(keys[k]!) !== seenVers[k]) {
+          if (world_relationVersion(world, keys[k]!) !== seenVers[k]) {
             fresh = false
             break
           }
@@ -1864,7 +1866,7 @@ export const makeQueryEngine = (world: World) => {
           state.relBatches = batches
         }
         state.relSeenStructEpoch = se
-        for (let k = 0; k < keys.length; k++) seenVers[k] = world.relationVersion(keys[k]!)
+        for (let k = 0; k < keys.length; k++) seenVers[k] = world_relationVersion(world, keys[k]!)
       }
       if (state.relBatches!.length === 0) return emptyBatches
       state.activeSerial = serial
@@ -2055,7 +2057,7 @@ export const makeQueryEngine = (world: World) => {
     const plan = state.slotByName.get(slotName)
     if (plan === undefined) return slotName
     if ("relation" in plan) return plan.mode === "readRelated" || plan.mode === "optionalRelated" ? plan.relation.relatedName : plan.relation.name
-    return world.nameAt(plan.ordinal)
+    return world_nameAt(world, plan.ordinal)
   }
 
   const recordResolved = (state: QueryState, id: number, serial: number): void => {
@@ -2097,15 +2099,15 @@ export const makeQueryEngine = (world: World) => {
 
   /** The chunk that holds component `ordinal` of entity `id`, for a method that replaces the cell without reading it. */
   const slotChunkOf = (id: number, ordinal: number): Chunk => {
-    const chunk = world.chunkOf(id)
-    if (chunk === undefined) return Cells.staleEntity(world.nameAt(ordinal), false)
-    if (chunk.arch.ordToLocal[ordinal] === -1) return Cells.staleEntity(world.nameAt(ordinal), true)
+    const chunk = world_chunkOf(world, id)
+    if (chunk === undefined) return Cells.staleEntity(world_nameAt(world, ordinal), false)
+    if (chunk.arch.ordToLocal[ordinal] === -1) return Cells.staleEntity(world_nameAt(world, ordinal), true)
     return chunk
   }
 
   /** The same, for a method that reads the cell: what a staged column holds for it is written first. */
   const resolveSlotChunk = (id: number, ordinal: number): Chunk => {
-    if (world.hasStagedWrites()) world.flushStagedRow(ordinal, id)
+    if ((world.stagedWrites.length > 0)) world_flushStagedRow(world, ordinal, id)
     return slotChunkOf(id, ordinal)
   }
 
@@ -2115,25 +2117,25 @@ export const makeQueryEngine = (world: World) => {
     if (plan === undefined) throw new Error(`Unknown query slot: ${slotName}`)
     if (plan.mode === "read" || plan.mode === "write") {
       const chunk = resolveSlotChunk(id, plan.ordinal)
-      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+      return world_readChunkValue(world, chunk, world_getRow(world, id), plan.ordinal)
     }
     if (plan.mode === "optional") {
-      if (world.hasStagedWrites()) world.flushStagedRow(plan.ordinal, id)
-      const chunk = world.chunkOf(id)
-      if (chunk === undefined) return Cells.staleEntity(world.nameAt(plan.ordinal), false)
+      if ((world.stagedWrites.length > 0)) world_flushStagedRow(world, plan.ordinal, id)
+      const chunk = world_chunkOf(world, id)
+      if (chunk === undefined) return Cells.staleEntity(world_nameAt(world, plan.ordinal), false)
       if (chunk.arch.ordToLocal[plan.ordinal] === -1) return undefined
-      return world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+      return world_readChunkValue(world, chunk, world_getRow(world, id), plan.ordinal)
     }
     if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
-      if (!world.isLive(id)) Cells.staleEntity(plan.relation.name, false)
-      const target = world.relationTarget(plan.relation, id)
+      if (!world_isLive(world, id)) Cells.staleEntity(plan.relation.name, false)
+      const target = world_relationTarget(world, plan.relation, id)
       if (target === undefined) {
         if (plan.mode === "readRelation") Cells.staleEntity(plan.relation.name, true)
         return undefined
       }
-      return world.entityIdOf(target)
+      return world_entityIdOf(target)
     }
-    if (!world.isLive(id)) Cells.staleEntity(plan.relation.relatedName, false)
+    if (!world_isLive(world, id)) Cells.staleEntity(plan.relation.relatedName, false)
     const related = relatedOrNone(plan.relation, id)
     if (related === undefined && plan.mode === "readRelated") Cells.staleEntity(plan.relation.relatedName, true)
     return related
@@ -2146,8 +2148,8 @@ export const makeQueryEngine = (world: World) => {
       throw new Error(`write requires a writable slot on this query (got ${slotName})`)
     }
     const chunk = slotChunkOf(id, plan.ordinal)
-    world.writeChunkValueInTx(chunk, world.rowOf(id), plan.ordinal, value)
-    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
+    world_writeChunkValueInTx(world, chunk, world_getRow(world, id), plan.ordinal, value)
+    if ((world.stagedWrites.length > 0)) world_refreshStagedRow(world, plan.ordinal, id)
   }
 
   const updateSlot = (state: QueryState, id: number, slotName: string, fnOrChange: unknown): unknown => {
@@ -2157,10 +2159,10 @@ export const makeQueryEngine = (world: World) => {
       throw new Error(`update requires a writable slot on this query (got ${slotName})`)
     }
     const chunk = resolveSlotChunk(id, plan.ordinal)
-    const row = world.rowOf(id)
+    const row = world_getRow(world, id)
     if (plan.entityState !== undefined) {
       const req = fnOrChange as { readonly state: string; readonly data: (current: object) => object }
-      const current = world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string }
+      const current = world_readChunkValue(world, chunk, row, plan.ordinal) as { readonly _tag: string }
       if (current._tag !== req.state) {
         return Result.failure({
           _tag: "EntityStateMismatch",
@@ -2169,14 +2171,14 @@ export const makeQueryEngine = (world: World) => {
           actual: current._tag
         })
       }
-      world.writeChunkValueInTx(chunk, row, plan.ordinal, { _tag: req.state, ...req.data(current) })
-      if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
+      world_writeChunkValueInTx(world, chunk, row, plan.ordinal, { _tag: req.state, ...req.data(current) })
+      if ((world.stagedWrites.length > 0)) world_refreshStagedRow(world, plan.ordinal, id)
       return moved
     }
-    const current = world.readChunkValue(chunk, row, plan.ordinal)
+    const current = world_readChunkValue(world, chunk, row, plan.ordinal)
     const next = (fnOrChange as (cur: unknown) => unknown)(current)
-    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
-    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
+    world_writeChunkValueInTx(world, chunk, row, plan.ordinal, next)
+    if ((world.stagedWrites.length > 0)) world_refreshStagedRow(world, plan.ordinal, id)
     return undefined
   }
 
@@ -2192,8 +2194,8 @@ export const makeQueryEngine = (world: World) => {
       throw new Error(`transition requires a writable EntityState slot on this query (got ${slotName})`)
     }
     const chunk = resolveSlotChunk(id, plan.ordinal)
-    const row = world.rowOf(id)
-    const actual = (world.readChunkValue(chunk, row, plan.ordinal) as { readonly _tag: string })._tag
+    const row = world_getRow(world, id)
+    const actual = (world_readChunkValue(world, chunk, row, plan.ordinal) as { readonly _tag: string })._tag
     if (actual !== move.from) {
       return Result.failure({
         _tag: "EntityStateMismatch",
@@ -2205,8 +2207,8 @@ export const makeQueryEngine = (world: World) => {
     const next = move.data === undefined
       ? plan.entityState.empty.get(move.to) ?? { _tag: move.to }
       : { _tag: move.to, ...move.data }
-    world.writeChunkValueInTx(chunk, row, plan.ordinal, next)
-    if (world.hasStagedWrites()) world.refreshStagedRow(plan.ordinal, id)
+    world_writeChunkValueInTx(world, chunk, row, plan.ordinal, next)
+    if ((world.stagedWrites.length > 0)) world_refreshStagedRow(world, plan.ordinal, id)
     return moved
   }
 
@@ -2222,7 +2224,7 @@ export const makeQueryEngine = (world: World) => {
       throw new Error(`updateRaw requires a writable constructed slot on this query (got ${slotName})`)
     }
     const chunk = resolveSlotChunk(id, plan.ordinal)
-    const current = world.readChunkValue(chunk, world.rowOf(id), plan.ordinal)
+    const current = world_readChunkValue(world, chunk, world_getRow(world, id), plan.ordinal)
     return Cells.validateAndWriteRaw(world, id, plan.ordinal, plan.constructor, fn(current))
   }
 
@@ -2232,16 +2234,16 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Result.Result<number, Query.Query.LookupError> => {
-    const chunk = world.chunkOf(id)
+    const chunk = world_chunkOf(world, id)
     if (chunk === undefined) return Result.failure(Query.missingEntityError(id))
     if (!archMatchesMask(state, chunk.arch)) return Result.failure(Query.queryMismatchError(id))
     if (state.hasRelationFilters && !matchesRelations(state, id)) return Result.failure(Query.queryMismatchError(id))
-    if (state.filters.length > 0 && !matchesFilters(state, chunk, world.rowOf(id), id, since, reverts)) {
+    if (state.filters.length > 0 && !matchesFilters(state, chunk, world_getRow(world, id), id, since, reverts)) {
       return Result.failure(Query.queryMismatchError(id))
     }
     const serial = inv.serial
     if (serial === 0) throw new Error("Query data requires a running system or inspector")
-    const eid = world.entityIdOf(id)
+    const eid = world_entityIdOf(id)
     recordResolved(state, eid, serial)
     return Result.success(eid)
   }
@@ -2275,7 +2277,7 @@ export const makeQueryEngine = (world: World) => {
       }
       if (total === 0) return Result.failure(Query.noEntitiesError())
       if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
-      const eid = world.entityIdOf(foundChunk!.ids[0]!)
+      const eid = world_entityIdOf(foundChunk!.ids[0]!)
       recordResolved(state, eid, serial)
       return Result.success(eid)
     }
@@ -2285,7 +2287,7 @@ export const makeQueryEngine = (world: World) => {
     if (total === 0) return Result.failure(Query.noEntitiesError())
     if (total > 1) return Result.failure(Query.multipleEntitiesError(total))
     const g = groups[0]!
-    const eid = world.entityIdOf(g.ids[0]!)
+    const eid = world_entityIdOf(g.ids[0]!)
     recordResolved(state, eid, serial)
     return Result.success(eid)
   }
@@ -2323,17 +2325,17 @@ export const makeQueryEngine = (world: World) => {
       switch (plan.mode) {
         case "read":
         case "write":
-          values[plan.slot] = world.readChunkValue(chunk, row, plan.ordinal)
+          values[plan.slot] = world_readChunkValue(world, chunk, row, plan.ordinal)
           break
         case "optional":
           values[plan.slot] = arch.ordToLocal[plan.ordinal] === -1
             ? undefined
-            : world.readChunkValue(chunk, row, plan.ordinal)
+            : world_readChunkValue(world, chunk, row, plan.ordinal)
           break
         case "readRelation":
         case "optionalRelation": {
-          const found = world.relationTarget(plan.relation, id)
-          values[plan.slot] = found === undefined ? undefined : world.entityIdOf(found)
+          const found = world_relationTarget(world, plan.relation, id)
+          values[plan.slot] = found === undefined ? undefined : world_entityIdOf(found)
           break
         }
         case "readRelated":
@@ -2376,14 +2378,14 @@ export const makeQueryEngine = (world: World) => {
             }]
           } else {
             const ord = plan.ordinal
-            readers[s] = [plan.slot, (ch, r) => world.readChunkValue(ch, r, ord)]
+            readers[s] = [plan.slot, (ch, r) => world_readChunkValue(world, ch, r, ord)]
           }
         }
       } else if (plan.mode === "readRelation" || plan.mode === "optionalRelation") {
         const rel = plan.relation
         readers[s] = [plan.slot, (_ch, _r, id) => {
-          const found = world.relationTarget(rel, id)
-          return found === undefined ? undefined : world.entityIdOf(found)
+          const found = world_relationTarget(world, rel, id)
+          return found === undefined ? undefined : world_entityIdOf(found)
         }]
       } else {
         const rel = plan.relation
@@ -2479,7 +2481,7 @@ export const makeQueryEngine = (world: World) => {
     since: number,
     reverts: Reverts | undefined
   ): Array<{ readonly id: number; readonly values: Record<string, unknown> }> => {
-    if (world.hasStagedWrites()) world.flushStagedWrites()
+    if ((world.stagedWrites.length > 0)) world_flushStagedWrites(world)
     const state = stateOf(query)
     if (state.filters.length === 0 && !state.hasRelationFilters) {
       refreshArchetypes(state)
@@ -2574,7 +2576,7 @@ export const makeQueryEngine = (world: World) => {
   }
 
   const matchesQueryStructure = (query: AnyQuery, id: number): boolean => {
-    const chunk = world.chunkOf(id)
+    const chunk = world_chunkOf(world, id)
     if (chunk === undefined) return false
     const state = stateOf(query)
     if (!archMatchesMask(state, chunk.arch)) return false
@@ -2589,11 +2591,11 @@ export const makeQueryEngine = (world: World) => {
       let lastStructEpoch = -1
       let lastArch: Archetype | undefined
       return (id: number): boolean => {
-        const cid = world.chunkIdOf(id)
+        const cid = world_getChunkId(world, id)
         if (cid < 0) return false
-        const se = world.structEpoch()
+        const se = world.structEpoch
         if (cid === lastChunkId && se === lastStructEpoch) return true
-        const chunk = world.chunkOf(id)
+        const chunk = world_chunkOf(world, id)
         if (chunk === undefined) return false
         const arch = chunk.arch
         if (arch !== lastArch) {
@@ -2606,7 +2608,7 @@ export const makeQueryEngine = (world: World) => {
       }
     }
     return (id: number): boolean => {
-      const chunk = world.chunkOf(id)
+      const chunk = world_chunkOf(world, id)
       if (chunk === undefined) return false
       if (!archMatchesMask(state, chunk.arch)) return false
       return matchesRelations(state, id)
@@ -2674,11 +2676,11 @@ export const makeQueryEngine = (world: World) => {
         const first = slot === k0 && p0Scalar
         if (first || (slot === k1 && p1Scalar)) {
           const ord = first ? ord0 : ord1
-          world.flushStagedRow(ord, id)
-          const ch = world.chunkOf(id)
+          world_flushStagedRow(world, ord, id)
+          const ch = world_chunkOf(world, id)
           if (ch !== undefined) {
             const colIdx = ch.arch.compStartCol[ord]!
-            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (colIdx >= 0) return ch.cols[colIdx]![world_getRow(world, id)]
             if (first ? p0Opt : p1Opt) return undefined
           }
         }
@@ -2688,10 +2690,10 @@ export const makeQueryEngine = (world: World) => {
 
     const stagedWrite = (id: number, slot: string, value: unknown): void => {
       if (fastWhileStaged() && slot === k0 && p0WriteScalar) {
-        const ch = world.chunkOf(id)
+        const ch = world_chunkOf(world, id)
         if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
-          world.writeChunkValueInTx(ch, world.rowOf(id), ord0, value)
-          world.refreshStagedRow(ord0, id)
+          world_writeChunkValueInTx(world, ch, world_getRow(world, id), ord0, value)
+          world_refreshStagedRow(world, ord0, id)
           return
         }
       }
@@ -2700,16 +2702,16 @@ export const makeQueryEngine = (world: World) => {
 
     const stagedUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
       if (fastWhileStaged() && slot === k0 && p0WriteScalar) {
-        world.flushStagedRow(ord0, id)
-        const ch = world.chunkOf(id)
+        world_flushStagedRow(world, ord0, id)
+        const ch = world_chunkOf(world, id)
         if (ch !== undefined) {
           const colIdx = ch.arch.compStartCol[ord0]!
           if (colIdx >= 0) {
-            const row = world.rowOf(id)
+            const row = world_getRow(world, id)
             const cur = ch.cols[colIdx]![row]
             const next = (fnOrChange as (v: unknown) => unknown)(cur)
-            world.writeChunkValueInTx(ch, row, ord0, next)
-            world.refreshStagedRow(ord0, id)
+            world_writeChunkValueInTx(world, ch, row, ord0, next)
+            world_refreshStagedRow(world, ord0, id)
             return undefined
           }
         }
@@ -2718,58 +2720,58 @@ export const makeQueryEngine = (world: World) => {
     }
 
     const fastRead = (id: number, slot: string): unknown => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !(world.stagedWrites.length > 0)) {
         if (slot === k0 && p0Scalar) {
-          const ch = world.chunkOf(id)
+          const ch = world_chunkOf(world, id)
           if (ch !== undefined) {
             const colIdx = ch.arch.compStartCol[ord0]!
-            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (colIdx >= 0) return ch.cols[colIdx]![world_getRow(world, id)]
             if (p0Opt) return undefined
           }
         } else if (slot === k1 && p1Scalar) {
-          const ch = world.chunkOf(id)
+          const ch = world_chunkOf(world, id)
           if (ch !== undefined) {
             const colIdx = ch.arch.compStartCol[ord1]!
-            if (colIdx >= 0) return ch.cols[colIdx]![world.rowOf(id)]
+            if (colIdx >= 0) return ch.cols[colIdx]![world_getRow(world, id)]
             if (p1Opt) return undefined
           }
         }
       }
-      if (world.hasStagedWrites()) return stagedRead(id, slot)
+      if ((world.stagedWrites.length > 0)) return stagedRead(id, slot)
       return readSlot(state, id, slot)
     }
 
     const fastWrite = (id: number, slot: string, value: unknown): void => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !(world.stagedWrites.length > 0)) {
         if (slot === k0 && p0WriteScalar) {
-          const ch = world.chunkOf(id)
+          const ch = world_chunkOf(world, id)
           if (ch !== undefined && ch.arch.ordToLocal[ord0] !== -1) {
-            world.writeChunkValueInTx(ch, world.rowOf(id), ord0, value)
+            world_writeChunkValueInTx(world, ch, world_getRow(world, id), ord0, value)
             return
           }
         }
       }
-      if (world.hasStagedWrites()) return stagedWrite(id, slot, value)
+      if ((world.stagedWrites.length > 0)) return stagedWrite(id, slot, value)
       writeSlot(state, id, slot, value)
     }
 
     const fastUpdate = (id: number, slot: string, fnOrChange: unknown): unknown => {
-      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !world.hasStagedWrites()) {
+      if (inv.depth === 1 && !isDebug && inv.serial !== 0 && state.resolvedSerial === inv.serial && !(world.stagedWrites.length > 0)) {
         if (slot === k0 && p0WriteScalar) {
-          const ch = world.chunkOf(id)
+          const ch = world_chunkOf(world, id)
           if (ch !== undefined) {
             const colIdx = ch.arch.compStartCol[ord0]!
             if (colIdx >= 0) {
-              const row = world.rowOf(id)
+              const row = world_getRow(world, id)
               const cur = ch.cols[colIdx]![row]
               const next = (fnOrChange as (v: unknown) => unknown)(cur)
-              world.writeChunkValueInTx(ch, row, ord0, next)
+              world_writeChunkValueInTx(world, ch, row, ord0, next)
               return undefined
             }
           }
         }
       }
-      if (world.hasStagedWrites()) return stagedUpdate(id, slot, fnOrChange)
+      if ((world.stagedWrites.length > 0)) return stagedUpdate(id, slot, fnOrChange)
       return updateSlot(state, id, slot, fnOrChange)
     }
 
@@ -2785,7 +2787,7 @@ export const makeQueryEngine = (world: World) => {
       const req0 = state.reqMask0
       const wo0 = state.withoutMask0
       const fastGet = (id: number): Result.Result<number, Query.Query.LookupError> => {
-        const chunk = world.chunkOf(id)
+        const chunk = world_chunkOf(world, id)
         if (chunk === undefined) return failGetMissing(id)
         const m0 = chunk.arch.mask0
         if ((m0 & req0) !== req0 || (m0 & wo0) !== 0) return failGetMismatch(id)

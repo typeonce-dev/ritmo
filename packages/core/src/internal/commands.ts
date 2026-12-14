@@ -12,6 +12,8 @@ import type * as Entity from "./modules/Entity.ts"
 import type * as EntityScope from "./modules/EntityScope.ts"
 import type * as Relation from "./modules/Relation.ts"
 import type { Schema } from "../Schema.ts"
+import type { WorldState } from "./world.ts"
+import { destroyBatch, insertSingleBatch, removeSingleBatch, spawnBatch } from "./world.ts"
 
 export const CmdKind = {
   Spawn: 0,
@@ -225,13 +227,6 @@ export const applyCommand = (
   }
 }
 
-export interface BatchWorldOps {
-  readonly spawnBatch: (ids: ReadonlyArray<number>, drafts: ReadonlyArray<Entity.EntityDraft<any, any, any>>, start: number, end: number) => void
-  readonly destroyBatch: (ids: ReadonlyArray<number>, start: number, end: number) => void
-  readonly insertSingleBatch: (ids: ReadonlyArray<number>, vals: ReadonlyArray<unknown>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
-  readonly removeSingleBatch: (ids: ReadonlyArray<number>, start: number, end: number, descriptor: Descriptor<"component", string, any>) => void
-}
-
 const batchScratchVals: Array<unknown> = []
 const batchDespawnIds: Array<number> = []
 const batchSpawnIds: Array<number> = []
@@ -246,7 +241,7 @@ const batchSpawnDrafts: Array<Entity.EntityDraft<any, any, any>> = []
  */
 export const applyCommandBatchFast = <S extends Schema.Any>(
   commandWorld: Command.InternalWorld,
-  batchOps: BatchWorldOps,
+  world: WorldState,
   batch: CommandBuffer<S>,
   count: number,
   hasRequirements: boolean,
@@ -265,7 +260,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
       // Pure contiguous Despawn run (not immediately interleaved with Spawn after a single Despawn):
       if (end === count || kinds[end] !== CmdKind.Spawn || end - i >= 2) {
         if (end - i >= 2) {
-          batchOps.destroyBatch(ids, i, end)
+          destroyBatch(world, ids, i, end)
         } else {
           commandWorld.destroyEntity(ids[i]! as Entity.EntityId<any>)
         }
@@ -285,7 +280,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
         }
         if (end > i && (end === count || kinds[end] !== CmdKind.Despawn)) {
           if (end - i >= 2) {
-            batchOps.spawnBatch(ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any>>, i, end)
+            spawnBatch(world, ids, argA as ReadonlyArray<Entity.EntityDraft<any, any, any>>, i, end)
           } else {
             const draft = argA[i] as Entity.EntityDraft<any, any, any>
             commandWorld.spawnEntity(ids[i]! as Entity.EntityId<any>, draft.components)
@@ -321,10 +316,10 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
         }
       }
       if (cur > i) {
-        if (despawnCount >= 2) batchOps.destroyBatch(batchDespawnIds, 0, despawnCount)
+        if (despawnCount >= 2) destroyBatch(world, batchDespawnIds, 0, despawnCount)
         else if (despawnCount === 1) commandWorld.destroyEntity(batchDespawnIds[0]! as Entity.EntityId<any>)
         if (spawnCount >= 2) {
-          batchOps.spawnBatch(batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
+          spawnBatch(world, batchSpawnIds, batchSpawnDrafts, 0, spawnCount)
         } else if (spawnCount === 1) {
           commandWorld.spawnEntity(batchSpawnIds[0]! as Entity.EntityId<any>, batchSpawnDrafts[0]!.components)
         }
@@ -351,7 +346,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
           end++
         }
         if (end - i >= 2) {
-          batchOps.removeSingleBatch(ids, i, end, desc)
+          removeSingleBatch(world, ids, i, end, desc)
           i = end
           continue
         }
@@ -373,7 +368,7 @@ export const applyCommandBatchFast = <S extends Schema.Any>(
           for (let k = i; k < end; k++) {
             batchScratchVals[k] = (argA[k] as ReadonlyArray<Entity.StagedComponent>)[0]![1]
           }
-          batchOps.insertSingleBatch(ids, batchScratchVals, i, end, desc)
+          insertSingleBatch(world, ids, batchScratchVals, i, end, desc)
           for (let k = i; k < end; k++) batchScratchVals[k] = undefined
           if (len > 4096) batchScratchVals.length = 0
           i = end

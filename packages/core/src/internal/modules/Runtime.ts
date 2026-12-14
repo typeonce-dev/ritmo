@@ -19,7 +19,8 @@ import { makeQueryEngine } from "../queries.ts"
 import { requirementIndex } from "../requirements.ts"
 import * as Streams from "../streams.ts"
 import * as HostReadersInternal from "../hostReaders.ts"
-import { makeWorld } from "../world.ts"
+import { allocateEntity as world_allocateEntity, isRunActive as world_isRunActive, makeWorld } from "../world.ts"
+import { advanceFrame as world_advanceFrame, advanceTick as world_advanceTick, assignEntityScope as world_assignEntityScope, beginPhase as world_beginPhase, beginRun as world_beginRun, beginTransaction as world_beginTransaction, clearPhase as world_clearPhase, commitTransaction as world_commitTransaction, despawnedLagged as world_despawnedLagged, despawnedSince as world_despawnedSince, destroyEntity as world_destroyEntity, destroyEntityScope as world_destroyEntityScope, endRun as world_endRun, enterStep as world_enterStep, entityIdOf as world_entityIdOf, exitStep as world_exitStep, forEachHeld as world_forEachHeld, has as world_has, insertComponents as world_insertComponents, isLive as world_isLive, ordinalOf as world_ordinalOf, registerDespawnedReader as world_registerDespawnedReader, registerRemovedReader as world_registerRemovedReader, relatedSourceIds as world_relatedSourceIds, relatedSourcesMap as world_relatedSourcesMap, relationTarget as world_relationTarget, removeComponents as world_removeComponents, removedLagged as world_removedLagged, removedSince as world_removedSince, reorderChildren as world_reorderChildren, rollbackPhase as world_rollbackPhase, rollbackTransaction as world_rollbackTransaction, spawnEntity as world_spawnEntity, tryRelate as world_tryRelate, unregisterLifecycleReader as world_unregisterLifecycleReader, unrelate as world_unrelate } from "../world.ts"
 import type * as Machine from "./Machine.ts"
 import type * as Query from "./Query.ts"
 import type { QueryBatch, QueryMatch, QueryRow, ReadonlyValue } from "./Query.ts"
@@ -1017,12 +1018,12 @@ const makeValidatedRuntime = <
     if (debug !== undefined && debug.isTracing()) {
       debug.recordEffect({ kind: "relationFailure", entity: sourceId, relation: relation.name, error: error._tag })
     }
-    relationFailures.append(relation.key, world.currentTick(), [
+    relationFailures.append(relation.key, world.tick, [
       RelationErrors.mutationFailure(
         relation,
         operation,
-        world.entityIdOf(sourceId),
-        world.entityIdOf(targetId),
+        world_entityIdOf(sourceId),
+        world_entityIdOf(targetId),
         error
       )
     ])
@@ -1030,16 +1031,16 @@ const makeValidatedRuntime = <
 
   // Every edge a target's despawn removes, however the despawn was queued:
   // one record per edge, read by `Game.System.readDroppedRelations`.
-  world.setDroppedEdge((sourceId, relation, targetId) => {
+  world.droppedEdge = (sourceId, relation, targetId) => {
     if (debug !== undefined && debug.isTracing()) {
       debug.recordEffect({ kind: "relationDropped", entity: sourceId, relation: relation.name, target: targetId })
     }
-    droppedRelations.append(relation.key, world.currentTick(), [{
+    droppedRelations.append(relation.key, world.tick, [{
       relation,
-      source: world.entityIdOf(sourceId),
-      target: world.entityIdOf(targetId)
+      source: world_entityIdOf(sourceId),
+      target: world_entityIdOf(targetId)
     }])
-  })
+  }
 
   /**
    * `Schema.requires`, checked when commands are applied. Types reject a
@@ -1050,9 +1051,9 @@ const makeValidatedRuntime = <
    */
   const requirements = requirementIndex(options.schema)
   const holds = (id: number) => {
-    const live = world.isLive(id)
+    const live = world_isLive(world, id)
     return (descriptor: Descriptor<"component", string, any>): boolean =>
-      live && world.has(id, world.ordinalOf(descriptor))
+      live && world_has(world, id, world_ordinalOf(world, descriptor))
   }
   /** The first requirement `components` break, as `[requirer, missing]`. */
   const missingIn = (
@@ -1085,24 +1086,24 @@ const makeValidatedRuntime = <
         for (let i = 0; i < components.length; i++) debug.noteCommand("spawns", components[i]![0].name)
         debug.watchAppliedValues(components)
       }
-      world.spawnEntity(id, components)
+      world_spawnEntity(world, id, components)
       return true
     },
     destroyEntity(id) {
       if (debug !== undefined) {
-        if (world.isLive(id)) world.forEachHeld(id, (ordinal) => debug!.noteCommand("despawns", world.descriptorAt(ordinal).name))
+        if (world_isLive(world, id)) world_forEachHeld(world, id, (ordinal) => debug!.noteCommand("despawns", world.descriptors[ordinal]!.name))
       }
-      world.destroyEntity(id)
+      world_destroyEntity(world, id)
     },
     assignEntityScope(id, scope) {
-      world.assignEntityScope(id, scope.key)
+      world_assignEntityScope(world, id, scope.key)
     },
     destroyEntityScope(scope) {
       if (debug !== undefined) debug.noteCommand("despawnsScope", scope.name)
-      world.destroyEntityScope(scope.key)
+      world_destroyEntityScope(world, scope.key)
     },
     removeComponents(id, descriptors) {
-      if (!requirements.empty && world.isLive(id)) {
+      if (!requirements.empty && world_isLive(world, id)) {
         const held = holds(id)
         for (const descriptor of descriptors) {
           for (const requirer of requirements.requiredBy.get(descriptor.name) ?? []) {
@@ -1116,10 +1117,10 @@ const makeValidatedRuntime = <
       if (debug !== undefined) {
         for (let i = 0; i < descriptors.length; i++) debug.noteCommand("removes", descriptors[i]!.name)
       }
-      world.removeComponents(id, descriptors)
+      world_removeComponents(world, id, descriptors)
     },
     insertComponents(id, entries) {
-      if (!requirements.empty && world.isLive(id)) {
+      if (!requirements.empty && world_isLive(world, id)) {
         const missing = missingIn(entries, holds(id))
         if (missing !== undefined) {
           debug?.violateRequirement("insert", id, missing)
@@ -1128,9 +1129,9 @@ const makeValidatedRuntime = <
       }
       if (debug !== undefined) {
         for (let i = 0; i < entries.length; i++) debug.noteCommand("inserts", entries[i]![0].name)
-        if (world.isLive(id)) debug.watchAppliedValues(entries)
+        if (world_isLive(world, id)) debug.watchAppliedValues(entries)
       }
-      world.insertComponents(id, entries)
+      world_insertComponents(world, id, entries)
     },
     reportStaleTarget(command, id) {
       debug?.reportStaleTarget(command, id)
@@ -1140,7 +1141,7 @@ const makeValidatedRuntime = <
         debug.noteRelationMutation(relation)
         debug.noteCommand("relates", relation.name)
       }
-      const result = world.tryRelate(id, relation, target)
+      const result = world_tryRelate(world, id, relation, target)
       if (!result.ok) {
         appendRelationFailure(relation, "relate", id, target, result.error)
       }
@@ -1148,14 +1149,14 @@ const makeValidatedRuntime = <
     },
     unrelate(id, relation) {
       if (debug !== undefined) debug.noteCommand("relates", relation.name)
-      world.unrelate(id, relation)
+      world_unrelate(world, id, relation)
     },
     reorderChildren(id, relation, children) {
       if (debug !== undefined) {
         debug.noteRelationMutation(relation)
         debug.noteCommand("relates", relation.name)
       }
-      const result = world.reorderChildren(id, relation, children.map((child) => child))
+      const result = world_reorderChildren(world, id, relation, children.map((child) => child))
       if (!result.ok) {
         const targetId = result.error._tag === "MissingChildEntity"
           || result.error._tag === "DuplicateChild"
@@ -1168,7 +1169,7 @@ const makeValidatedRuntime = <
     }
   }
 
-  const entityId = (id: number): Entity.EntityId<Root> => world.entityIdOf(id)
+  const entityId = (id: number): Entity.EntityId<Root> => world_entityIdOf(id)
 
   /**
    * Change-detection state of one system (or inspector): `since` is the tick
@@ -1183,10 +1184,10 @@ const makeValidatedRuntime = <
     target: Entity.EntityId<Root>,
     relation: Relation.Relation.Any
   ): Result.Result<Entity.EntityId<Root>, Relation.Relation.LookupError> => {
-    if (!world.hasRecord(target)) {
+    if (!world_isLive(world, target)) {
       return Result.failure(RelationErrors.missingEntityError(target))
     }
-    const targetId = world.relationTarget(relation, target)
+    const targetId = world_relationTarget(world, relation, target)
     if (targetId === undefined) {
       return Result.failure(RelationErrors.missingRelationError(target, relation.name))
     }
@@ -1198,28 +1199,28 @@ const makeValidatedRuntime = <
     const lookup = {
     related: relatedTarget,
     relatedSources(target: Entity.EntityId<Root>, relation: Relation.Relation.Any) {
-      if (!world.hasRecord(target)) {
+      if (!world_isLive(world, target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
-      return Result.success(world.relatedSourceIds(relation, target).map(entityId))
+      return Result.success(world_relatedSourceIds(world, relation, target).map(entityId))
     },
     ancestors(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy) {
-      if (!world.hasRecord(target)) {
+      if (!world_isLive(world, target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       const ancestors: Array<Entity.EntityId<Root>> = []
-      let current = world.relationTarget(relation, target)
+      let current = world_relationTarget(world, relation, target)
       while (current !== undefined) {
         ancestors.push(entityId(current))
-        current = world.relationTarget(relation, current)
+        current = world_relationTarget(world, relation, current)
       }
       return Result.success(ancestors)
     },
     descendants(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "breadth" | "depth" }) {
-      if (!world.hasRecord(target)) {
+      if (!world_isLive(world, target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
-      const sourcesMap = world.relatedSourcesMap(relation)
+      const sourcesMap = world_relatedSourcesMap(world, relation)
       if (sourcesMap === undefined) return Result.success([])
       const rootChildren = sourcesMap.get(target)
       if (rootChildren === undefined || rootChildren.length === 0) return Result.success([])
@@ -1252,14 +1253,14 @@ const makeValidatedRuntime = <
       return Result.success(descendants)
     },
     root(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy) {
-      if (!world.hasRecord(target)) {
+      if (!world_isLive(world, target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       let current: number = target
-      let parentId = world.relationTarget(relation, current)
+      let parentId = world_relationTarget(world, relation, current)
       while (parentId !== undefined) {
         current = parentId
-        parentId = world.relationTarget(relation, current)
+        parentId = world_relationTarget(world, relation, current)
       }
       return Result.success(entityId(current))
     }
@@ -1349,8 +1350,8 @@ const makeValidatedRuntime = <
 
     children(target: Entity.EntityId<Query.Query.Root<Q>>, relation: Relation.Relation.Any) {
       this.queried.accessed = true
-      if (!world.hasRecord(target)) return Result.failure(RelationErrors.missingEntityError(target))
-      return Result.success(this.matching(world.relatedSourceIds(relation, target).map(entityId)))
+      if (!world_isLive(world, target)) return Result.failure(RelationErrors.missingEntityError(target))
+      return Result.success(this.matching(world_relatedSourceIds(world, relation, target).map(entityId)))
     }
 
     descendants(target: Entity.EntityId<Query.Query.Root<Q>>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "depth" | "breadth" }) {
@@ -1438,14 +1439,14 @@ const makeValidatedRuntime = <
   // A compiled system without queries or commands cannot access component
   // pages. Resource, stream and machine journals are still independent.
   const beginSystemTransaction = (components = true): void => {
-    if (components) world.beginTransaction()
+    if (components) world_beginTransaction(world)
     resourceStore.txId += 1
     resourceStore.dirtyCount = 0
     machineDirtyCount = 0
   }
 
   const commitSystemTransaction = (components = true): void => {
-    if (components) world.commitTransaction()
+    if (components) world_commitTransaction(world)
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -1459,7 +1460,7 @@ const makeValidatedRuntime = <
         }
       }
       if (anyWatchedResource) {
-        const nowTick = world.currentTick()
+        const nowTick = world.tick
         for (let i = 0; i < rDirty; i++) {
           const slot = dirty[i]!
           if (watchedResourceSlots[slot] === 0) continue
@@ -1492,7 +1493,7 @@ const makeValidatedRuntime = <
       machineOriginals.clear()
     }
     if (dirtyEventCount > 0) {
-      const published = world.advanceTick()
+      const published = world_advanceTick(world)
       for (let i = 0; i < dirtyEventCount; i++) {
         const slot = dirtyEventSlots[i]!
         events.append(slot.key, published, slot.batch!)
@@ -1503,7 +1504,7 @@ const makeValidatedRuntime = <
   }
 
   const rollbackSystemTransaction = (components = true): void => {
-    if (components) world.rollbackTransaction()
+    if (components) world_rollbackTransaction(world)
     const rDirty = resourceStore.dirtyCount
     if (rDirty > 0) {
       const dirty = resourceStore.dirty
@@ -1552,7 +1553,7 @@ const makeValidatedRuntime = <
    */
   const runAsPhase = (run: () => Result.Result<void, SystemFailure>): Result.Result<void, SystemFailure> => {
     const opened: Phase = {
-      tick: world.currentTick(),
+      tick: world.tick,
       commands: pendingCommands.length,
       origins: debug?.onPhaseBegin() ?? 0,
       resources: new Map(),
@@ -1562,16 +1563,16 @@ const makeValidatedRuntime = <
       readers: new Map()
     }
     phase = opened
-    world.beginPhase()
+    world_beginPhase(world)
     let result: Result.Result<void, SystemFailure> | undefined
     try {
       result = run()
     } finally {
       phase = undefined
       if (result?.ok === true) {
-        world.commitPhase()
+        world_clearPhase(world)
       } else {
-        world.rollbackPhase()
+        world_rollbackPhase(world)
         if (debug !== undefined) debug.onPhaseRollback(opened, opened.origins)
         for (const [slot, [present, value]] of opened.resources) {
           if (present === 0) {
@@ -1616,7 +1617,9 @@ const makeValidatedRuntime = <
     return Cells.slotWrite(
       resourceStore,
       slot,
-      watchWrite === undefined ? undefined : { subject: descriptor.name, watch: watchWrite },
+      watchWrite !== undefined && world.freezeValue !== undefined
+        ? { subject: descriptor.name, watch: watchWrite, freeze: world.freezeValue }
+        : undefined,
       constructionOf(descriptor)
     )
   }
@@ -1671,45 +1674,45 @@ const makeValidatedRuntime = <
   })
 
   const makeRemovedReadView = (descriptor: Descriptor<"component", string, any>, reader: ReaderState): RemovedReadView<Root> => {
-    const ordinal = world.ordinalOf(descriptor)
+    const ordinal = world_ordinalOf(world, descriptor)
     return {
       all() {
-        const logged = world.removedSince(ordinal, reader.since)
+        const logged = world_removedSince(world, ordinal, reader.since)
         const reverted = reader.reverts?.removed.get(ordinal)
         if (reverted === undefined) return logged.map(entityId)
         // A rewind's removals count only for what is still without the component.
         const ids = [...logged]
         const seen = new Set(logged)
         for (const id of [...reverted].sort((left, right) => left - right)) {
-          if (seen.has(id) || world.has(id, ordinal)) continue
+          if (seen.has(id) || world_has(world, id, ordinal)) continue
           seen.add(id)
           ids.push(id)
         }
         return ids.map(entityId)
       },
       lagged() {
-        return world.removedLagged(ordinal, reader.since, reader.registeredAt)
+        return world_removedLagged(world, ordinal, reader.since, reader.registeredAt)
       }
     }
   }
 
   const makeDespawnedReadView = (reader: ReaderState): DespawnedReadView<Root> => ({
     all() {
-      const logged = world.despawnedSince(reader.since)
+      const logged = world_despawnedSince(world, reader.since)
       const reverted = reader.reverts?.despawned
       if (reverted === undefined) return logged.map(entityId)
       // A rewind's despawns count only for entities that are still gone.
       const ids = [...logged]
       const seen = new Set(logged)
       for (const id of [...reverted].sort((left, right) => left - right)) {
-        if (seen.has(id) || world.hasRecord(id)) continue
+        if (seen.has(id) || world_isLive(world, id)) continue
         seen.add(id)
         ids.push(id)
       }
       return ids.map(entityId)
     },
     lagged() {
-      return world.despawnedLagged(reader.since, reader.registeredAt)
+      return world_despawnedLagged(world, reader.since, reader.registeredAt)
     }
   })
 
@@ -1917,11 +1920,11 @@ const makeValidatedRuntime = <
         // Read-only and cursor-free by construction: evaluating it never
         // advances the world tick or any reader position.
         const { context } = slotOf(condition.projection.system, false)
-        world.beginRun()
+        world_beginRun(world)
         try {
           return condition.projection.read(context as never) === true
         } finally {
-          world.endRun()
+          world_endRun(world)
         }
       }
     }
@@ -2013,7 +2016,7 @@ const makeValidatedRuntime = <
           if (serial === 0) throw new Error("Use commands only in the system invocation that supplied them")
           if (commandSerial !== serial) {
             commandSerial = serial
-            commands = commandView(queue, serial, world.invocation, world.isRunActive)
+            commands = commandView(queue, serial, world.invocation, (s) => world_isRunActive(world, s))
           }
           return commands
         }
@@ -2053,9 +2056,9 @@ const makeValidatedRuntime = <
     // Removed/despawned reads use the change-detection cursor, so a system
     // skipped by its run conditions keeps them, like `added`/`changed`.
     for (const access of Object.values(spec.removed as Record<string, { readonly descriptor: Descriptor<"component", string, any> }>)) {
-      world.registerRemovedReader(world.ordinalOf(access.descriptor), reader)
+      world_registerRemovedReader(world, world_ordinalOf(world, access.descriptor), reader)
     }
-    if (Object.keys(spec.despawned).length > 0) world.registerDespawnedReader(reader)
+    if (Object.keys(spec.despawned).length > 0) world_registerDespawnedReader(world, reader)
   }
 
   /** Gated copies (`Schedule.when`) share the state of the system they copy. */
@@ -2065,7 +2068,7 @@ const makeValidatedRuntime = <
     const key = stateKey(system)
     let slot = slots.get(key)
     if (!slot) {
-      const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.currentTick(), reverts: undefined, rewindMark: 0 }
+      const reader: ReaderState = { since: 0, lastRun: 0, streamSince: 0, streamLastRun: 0, registeredAt: world.tick, reverts: undefined, rewindMark: 0 }
       const queried = { accessed: false }
       const queryValues = Object.values(system.spec.queries as Record<string, Query.Query.Any<Root>>)
       const isValidQueryTarget: (id: number) => boolean =
@@ -2086,7 +2089,7 @@ const makeValidatedRuntime = <
                   return false
                 }
               })()
-      const commands = makeFastCommands<S, Root>(world.allocateEntity, isValidQueryTarget, debug?.freeze)
+      const commands = makeFastCommands<S, Root>(() => world_allocateEntity(world), isValidQueryTarget, debug?.freeze)
       slot = { context: makeContext(system, reader, commands, queried), commands, reader, queried }
       slots.set(key, slot)
       allReaders.add(reader)
@@ -2107,13 +2110,13 @@ const makeValidatedRuntime = <
     transitionEvents.unregister(reader)
     relationFailures.unregister(reader)
     droppedRelations.unregister(reader)
-    world.unregisterLifecycleReader(reader)
+    world_unregisterLifecycleReader(world, reader)
   }
 
   const succeeded = Result.success(undefined)
 
   const applyDeferred = (marker: Debug.DeferredEvent["marker"] = "applyDeferred"): void => {
-    world.advanceTick()
+    world_advanceTick(world)
     const count = pendingCommands.length
     if (count === 0) return
     // Swap buffers so `pendingCommands` is empty during execution with zero allocations.
@@ -2325,7 +2328,7 @@ const makeValidatedRuntime = <
       setMachine(machineKey, to)
     }
     changedMachines.add(machineKey)
-    transitionEvents.append(machineKey, world.advanceTick(), [snapshot])
+    transitionEvents.append(machineKey, world_advanceTick(world), [snapshot])
     if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, snapshot, "applied")
     despawnTriggeredScopes(machineKey, snapshot)
   }
@@ -2536,7 +2539,7 @@ const makeValidatedRuntime = <
       if (step.hasStreams) {
         const slot = resolveCompiledSlot(step)
         if (phase !== undefined) journalReader(slot.reader)
-        slot.reader.streamLastRun = world.currentTick()
+        slot.reader.streamLastRun = world.tick
       }
       return true
     }
@@ -2546,7 +2549,7 @@ const makeValidatedRuntime = <
         if (!evaluateCompiledCondition(when[w]!)) {
           const slot = resolveCompiledSlot(step)
           if (phase !== undefined) journalReader(slot.reader)
-          slot.reader.streamLastRun = world.currentTick()
+          slot.reader.streamLastRun = world.tick
           return true
         }
       }
@@ -2571,7 +2574,7 @@ const makeValidatedRuntime = <
     if (phase !== undefined) journalReader(reader)
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
-    const thisRun = world.enterStep(step.needsInvocation)
+    const thisRun = world_enterStep(world, step.needsInvocation)
     const nonComp = step.hasNonComponentWrites
     if (nonComp) {
       resourceStore.txId += 1
@@ -2581,25 +2584,25 @@ const makeValidatedRuntime = <
     let outcome: Result.Result<unknown, unknown>
     try {
       outcome = step.system.run(slot.context) ?? succeeded
-      if (step.hasCommands && world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
+      if (step.hasCommands && (world.exhausted !== undefined)) outcome = Result.failure({ _tag: "EntityIdExhausted" })
     } catch (defect) {
-      if (!world.isExhaustion(defect)) {
-        if (step.needsInvocation) world.endRun()
+      if (!(world.exhausted !== undefined && world.exhausted === defect)) {
+        if (step.needsInvocation) world_endRun(world)
         if (nonComp) rollbackSystemTransaction(step.needsInvocation)
-        else if (step.needsInvocation) world.rollbackTransaction()
+        else if (step.needsInvocation) world_rollbackTransaction(world)
         if (step.hasCommands) slot.commands.discard()
         throw defect
       }
       outcome = Result.failure({ _tag: "EntityIdExhausted" })
     }
     if (!outcome.ok) {
-      if (step.needsInvocation) world.endRun()
+      if (step.needsInvocation) world_endRun(world)
       if (nonComp) rollbackSystemTransaction(step.needsInvocation)
-      else if (step.needsInvocation) world.rollbackTransaction()
+      else if (step.needsInvocation) world_rollbackTransaction(world)
       if (step.hasCommands) slot.commands.discard()
       return Result.failure({ kind: "SystemFailure", system: step.system.name, error: outcome.error })
     }
-    world.exitStep(step.needsInvocation)
+    world_exitStep(world, step.needsInvocation)
     if (nonComp) {
       if (
         phase === undefined
@@ -2644,7 +2647,7 @@ const makeValidatedRuntime = <
         continue
       }
       if (step.kind === 1) {
-        if (pendingCommands.length === 0) world.advanceTick()
+        if (pendingCommands.length === 0) world_advanceTick(world)
         else applyDeferred()
       } else {
         const result = applyStateTransitions(step.bundle as never)
@@ -2695,7 +2698,7 @@ const makeValidatedRuntime = <
     assertBetweenTicks(`runtime.send(${descriptor.name})`, `runtime.send(${descriptor.name}) was called while a schedule is running: emit from a system instead`)
     if (!eventsByKey.has(descriptor.key)) throw new Error(`runtime.send: ${descriptor.name} is not an event of this runtime's schema`)
     if (debug !== undefined) debug.freeze(value)
-    const published = world.advanceTick()
+    const published = world_advanceTick(world)
     events.append(descriptor.key, published, [value], true)
     // Bound host traffic even when it sends repeatedly without ticking.
     events.trim(0)
@@ -2705,7 +2708,7 @@ const makeValidatedRuntime = <
   /** `runtime.events(...)` readers: copied from the event streams between ticks, before the streams trim. */
   const hostReaders = HostReadersInternal.make({
     streams: events,
-    currentTick: () => world.currentTick(),
+    currentTick: () => world.tick,
     frame: () => frameCount,
     between: (call) => {
       assertBetweenTicks(call, `${call} was called while a schedule is running: read the events from a system instead`)
@@ -2722,7 +2725,7 @@ const makeValidatedRuntime = <
   const advanceFrame = (): void => {
     if (hasHostReaders && hostReaders.active()) hostReaders.pull()
     frameCount += 1
-    const boundary = world.advanceFrame()
+    const boundary = world_advanceFrame(world)
     if (debug !== undefined) debug.onFrame()
     if (events.hasLogs()) events.trim(boundary)
     if (transitionEvents.hasLogs()) transitionEvents.trim(boundary)
@@ -2837,14 +2840,14 @@ const makeValidatedRuntime = <
     const { context, reader } = slotOf(inspector.system, false)
     reader.since = reader.lastRun
     reader.streamSince = reader.streamLastRun
-    world.beginRun()
+    world_beginRun(world)
     let value: Inspector.Inspector.Value<Selected>
     try {
       value = inspector.read(context) as Inspector.Inspector.Value<Selected>
     } finally {
-      world.endRun()
+      world_endRun(world)
     }
-    reader.lastRun = world.advanceTick()
+    reader.lastRun = world_advanceTick(world)
     reader.streamLastRun = reader.lastRun
     reader.reverts = undefined
     return value
@@ -2909,7 +2912,7 @@ const makeValidatedRuntime = <
         try {
           if (!hasHostReaders && !events.hasLogs() && !transitionEvents.hasLogs() && !relationFailures.hasLogs() && !droppedRelations.hasLogs()) {
             frameCount += 1
-            world.advanceFrame()
+            world_advanceFrame(world)
           } else {
             advanceFrame()
           }
