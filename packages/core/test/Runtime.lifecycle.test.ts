@@ -8,7 +8,7 @@ const Tag = Descriptor.TransientComponent<{}>()("Lifecycle/Tag")
 const Root = Schema.defineRoot("Lifecycle")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Tag } }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services() }).value
 

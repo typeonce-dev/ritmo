@@ -39,7 +39,7 @@ const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("RenderT
 
 const Root = Schema.defineRoot("RenderTest")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite } }), Root)
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 describe("@typeonce/ritmo-render", () => {
   it("keeps one attached node per entity and destroys it on removal", () => {

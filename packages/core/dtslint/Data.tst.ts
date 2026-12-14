@@ -389,14 +389,14 @@ describe("query selections and CheckedSelection", () => {
 describe("columnar query batches and SoA struct columns", () => {
   it("exposes QueryBatch from each() and removes data and transform from QueryHandle", () => {
     Game.System("Data/Batches", { queries: { movers: Movers, healths: Healths } }, ({ queries }) => {
-      expect(queries.movers.each()).type.toBe<ReadonlyArray<QueryBatch<typeof Game.schema, typeof Movers>>>()
+      expect(queries.movers.each()).type.toBe<ReadonlyArray<QueryBatch<typeof Movers>>>()
       expect(queries.movers.count()).type.toBe<number>()
       expect(queries.movers).type.not.toHaveProperty("data")
       expect(queries.movers).type.not.toHaveProperty("transform")
 
       for (const batch of queries.movers.each()) {
         expect(batch.count).type.toBe<number>()
-        expect(batch.entities).type.toBe<ReadonlyColumn<QueryEntity<typeof Game.schema, typeof Movers>>>()
+        expect(batch.entities).type.toBe<ReadonlyColumn<QueryEntity<typeof Movers>>>()
         // SoA struct write vs read vs optional columns
         expect(batch.position).type.toBe<StructWriteColumns<{ readonly x: number; readonly y: number }>>()
         expect(batch.position.x).type.toBe<WritableColumn<number>>()
@@ -505,9 +505,9 @@ describe("columnar query batches and SoA struct columns", () => {
       const single = queries.movers.single()
       if (single.ok) {
         const match = single.value
-        expect(match).type.toBe<QueryMatch<typeof Game.schema, typeof Movers>>()
-        expect(match).type.toBeAssignableTo<QueryEntity<typeof Game.schema, typeof Movers>>()
-        expect(match).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
+        expect(match).type.toBe<QueryMatch<typeof Movers>>()
+        expect(match).type.toBeAssignableTo<QueryEntity<typeof Movers>>()
+        expect(match).type.toBeAssignableTo<EntityId<typeof Root>>()
         expect(match).type.not.toHaveProperty("id")
         expect(match).type.not.toHaveProperty("data")
         expect(queries.movers.read(match, "position")).type.toBe<{ readonly x: number; readonly y: number }>()
@@ -574,7 +574,7 @@ describe("columnar query batches and SoA struct columns", () => {
     const Narrow = Tree.Query({ selection: { position: Tree.Query.write(Position) } })
     const Same = Tree.Query({ selection: { position: Tree.Query.write(Position) } })
     // A helper a game writes names the query whose matches it takes.
-    const nudge = (match: QueryMatch<typeof Tree.schema, typeof Narrow>): void => void match
+    const nudge = (match: QueryMatch<typeof Narrow>): void => void match
 
     Tree.System("Data/MatchSources", {
       queries: { wide: Wide, narrow: Narrow },
@@ -674,7 +674,7 @@ describe("columnar query batches and SoA struct columns", () => {
         // Copying out: a loop to count, or rows().
         const ids: Array<number> = []
         for (let i = 0; i < count; i++) ids.push(entities[i]!)
-        expect(queries.movers.rows()[0]!.id).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+        expect(queries.movers.rows()[0]!.id).type.toBe<EntityId<typeof Root>>()
       }
       for (const { health } of queries.healths.each()) {
         expect(health).type.not.toHaveProperty("length")
@@ -807,8 +807,8 @@ describe("columnar query batches and SoA struct columns", () => {
       for (const { count, entities } of queries.movers.each()) {
         for (let i = 0; i < count; i++) {
           const entity = entities[i]!
-          expect(entity).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
-          expect(entity).type.toBeAssignableTo<EntityRef<typeof Game.schema, typeof Root, typeof Position>>()
+          expect(entity).type.toBeAssignableTo<EntityId<typeof Root>>()
+          expect(entity).type.toBeAssignableTo<EntityRef<typeof Root, typeof Position>>()
           expect(entity).type.not.toHaveProperty("id")
           commands.despawn(entity)
           commands.remove(entity, Velocity)
@@ -908,8 +908,8 @@ describe("CheckedInspectorReturn", () => {
 
     type StateBatchSlot = EntityStateBatchSlot<{ readonly a: {} }, { readonly a: readonly [] }>
     expect<CheckedInspectorReturn<StateBatchSlot>>().type.toHaveProperty("__fixInspector__")
-    expect<CheckedInspectorReturn<QueryBatch<typeof WithCounter.schema, typeof ReadHealths>>>().type.toHaveProperty("__fixInspector__")
-    expect<CheckedInspectorReturn<QueryMatch<typeof WithCounter.schema, typeof ReadHealths>>>().type.toBe<unknown>()
+    expect<CheckedInspectorReturn<QueryBatch<typeof ReadHealths>>>().type.toHaveProperty("__fixInspector__")
+    expect<CheckedInspectorReturn<QueryMatch<typeof ReadHealths>>>().type.toBe<unknown>()
     expect<CheckedInspectorReturn<ReadCell<number>>>().type.toHaveProperty("__fixInspector__")
     expect<CheckedInspectorReturn<number>>().type.toBe<unknown>()
   })

@@ -188,7 +188,7 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3 }).value
   const ids = Array.from({ length: 768 }, (_, i) => i + 1)
   expect(runtime.restore(save(ids)).ok).toBe(true)
-  let original: Array<QueryEntity<typeof Game.schema, typeof All>> = []
+  let original: Array<QueryEntity<typeof All>> = []
   runtime.inspect(Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => {
     original = []
     for (const batch of queries.all.each()) {
@@ -202,7 +202,7 @@ it("recycles whole blocks without losing order, stale references or rewind histo
     queries: { all: All },
     commands: Game.System.commands(Game.System.spawns(Value), Game.System.despawns(Value))
   }, ({ commands, queries }) => {
-    const all: Array<QueryEntity<typeof Game.schema, typeof All>> = []
+    const all: Array<QueryEntity<typeof All>> = []
     for (const batch of queries.all.each()) {
       for (let i = 0; i < batch.count; i++) all.push(batch.entities[i]!)
     }

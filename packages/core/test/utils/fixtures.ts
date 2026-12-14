@@ -42,5 +42,5 @@ export const readResourceValue = <
  * an entity which never existed. Games cannot brand one: the constructor is
  * the runtime's own.
  */
-export const unknownEntityId = <S extends Schema.Any, Root = unknown>(value: number): Entity.EntityId<S, Root> =>
-  value as Entity.EntityId<S, Root>
+export const unknownEntityId = <Root = unknown>(value: number): Entity.EntityId<Root> =>
+  value as Entity.EntityId<Root>

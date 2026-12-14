@@ -29,7 +29,7 @@ const Body = Descriptor.ConstructedComponent(Label)("RestoreRender/Body")
 const { relation: Attached } = Descriptor.Hierarchy("RestoreRender/Attached", "RestoreRender/Attachments")
 const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("RestoreRender/Nodes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 /** What a test spawns: a body with its label, at its index, under the entity spawned at `parent`. */
 interface Spawned {

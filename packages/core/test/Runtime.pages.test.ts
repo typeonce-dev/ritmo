@@ -7,7 +7,7 @@ const Position = Descriptor.TransientComponent<{ readonly x: number }>()("Pages/
 const Root = Schema.defineRoot("Pages")
 const Game = Schema.bind(Schema.fragment({ components: { Health, Position } }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services() }).value
 

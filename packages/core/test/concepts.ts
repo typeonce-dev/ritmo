@@ -40,7 +40,7 @@ const Moving = Game.Query({
   selection: { position: Game.Query.write(Position), velocity: Game.Query.read(Velocity) }
 })
 
-const positionOf = (batch: QueryBatch<typeof Game.schema, typeof Moving>, index: number) => batch.position[index]!
+const positionOf = (batch: QueryBatch<typeof Moving>, index: number) => batch.position[index]!
 
 const Move = Game.System("Concepts/Move", {
   queries: { moving: Moving },

@@ -158,7 +158,7 @@ const Position = Descriptor.ConstructedComponent({ x: codec(S.Finite), y: codec(
 const Guard = Descriptor.Tag("Arena/Guard")
 const Root = Schema.defineRoot("Arena")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Guard } }), Root)
-type GuardId = Entity.EntityId<typeof Game.schema, typeof Root>
+type GuardId = Entity.EntityId<typeof Root>
 const Guards = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Guard] })
 // ---cut---
 const Follow = Game.System("Arena/Follow", {

@@ -26,7 +26,7 @@ const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>
 
 const Root = Schema.defineRoot("Hierarchy")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body, Heavy }, relations: { Attached } }), Root)
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 // The edits a test makes in one frame; each spawned entity's x is its label's length.
 interface Edit {

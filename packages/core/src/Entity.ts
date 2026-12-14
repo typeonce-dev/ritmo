@@ -12,7 +12,7 @@
  *
  * @example
  * ```ts
- * declare const playerId: Entity.EntityId<typeof Game.schema, typeof Root>
+ * declare const playerId: Entity.EntityId<typeof Root>
  * // ---cut---
  * // Turn a current frame entity id into a durable reference.
  * const handle = Game.Entity.handle(playerId)

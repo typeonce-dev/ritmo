@@ -23,9 +23,9 @@ describe("queries.x.rows()", () => {
   it("holds each entity's id and the values its slots read", () => {
     Game.System("Rows/Values", { queries: { units: Units } }, ({ queries }) => {
       const rows = queries.units.rows()
-      expect(rows).type.toBe<ReadonlyArray<QueryRow<typeof Game.schema, typeof Units>>>()
+      expect(rows).type.toBe<ReadonlyArray<QueryRow<typeof Units>>>()
       const row = rows[0]!
-      expect(row.id).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+      expect(row.id).type.toBe<EntityId<typeof Root>>()
       expect(row.values).type.toBe<QueryValues<typeof Units>>()
       expect(row.values.position).type.toBe<{ readonly x: number; readonly y: number }>()
       expect(row.values.health).type.toBe<number>()

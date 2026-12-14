@@ -106,6 +106,21 @@ The world now stores entities in chunked, ordered Structure-of-Arrays (SoA) arch
    - Numeric transient components require passing `0` (`Descriptor.TransientComponent(0)("Name")`) instead of `Descriptor.TransientComponent<number>()("Name")` so Ritmo stores them in packed `Float64Array` columns automatically.
    - Selection slot names `count` and `entities` are reserved on `Game.Query({ selection })`.
 
-8. **Shorter query errors and cross-query id comparisons:**
-   - Bound query handles, batches, entities, matches, rows, and relation lookups no longer embed the full `SchemaDefinition<...>` in their printed types, keeping query errors short even without a manual `GameSchema` interface.
+8. **Root-scoped entity and query types (shorter errors) and cross-query id comparisons:**
+   - **Breaking:** entity, query, relation-slot, and lifecycle-view types no longer take the whole schema `S` as a type parameter — they carry only `Root` (or `Q`, which already carries its `Root`, plus the relation/hierarchy union where needed). This removes `SchemaDefinition<...>` from query, lookup, and entity errors without duplicating the type surface (this replaces 0.14's `EntityId<typeof Game.schema, typeof Root>` and 0.16's `QueryRow<GameSchema, typeof Q>` fixes):
+
+     ```diff
+     - type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+     - type Batch = Query.QueryBatch<typeof Game.schema, typeof Units>
+     - type Row = Query.QueryRow<typeof Game.schema, typeof Units>
+     - type Match = Query.QueryMatch<typeof Game.schema, typeof Units>
+     - type Handle = System.QueryIteration<typeof Game.schema, typeof Units>
+     + type Id = Entity.EntityId<typeof Root>
+     + type Batch = Query.QueryBatch<typeof Units>
+     + type Row = Query.QueryRow<typeof Units>
+     + type Match = Query.QueryMatch<typeof Units>
+     + type Handle = System.QueryIteration<typeof Units>
+     ```
+
+     The same applies to `Entity.EntityRef<Root, ...>`, `Entity.EntityDraft<P, Root, Relates>`, `Command.SpawnedId<Root, Components>`, `Query.QueryEntity<Q>`, `System.QueryHandle<Q, Hierarchies>`, `System.QueryLookups<Q, Hierarchies>`, `System.LookupApi<Root, Relations>`, `System.RemovedReadView<Root>`, `System.DespawnedReadView<Root>`, `System.RelationFailureReadView<R, Root>`, `System.DroppedRelationReadView<R, Root>`, `Relation.RelationReadAccess<R, Root>` (and its optional/related siblings), `Relation.Relation.MutationFailure<R, Root>`, and `Relation.Relation.Dropped<R, Root>`.
    - Comparing entity ids across different queries, matches, spawns, or handles of the same game (`a === b` / `a !== b`) compiles without TS2367, while still rejecting comparisons between an `EntityId` and a `Handle` or across different game roots.

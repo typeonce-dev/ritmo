@@ -30,7 +30,7 @@ const Enemies = Game.Query({ selection: { position: Game.Query.read(Position) },
 /** Keeps the first living entity id in `local` and resolves it with `get(id)` on every later run. */
 const homingId = (outcomes: Array<string>) => Game.System("Kept/HomingId", {
   queries: { living: Living },
-  local: () => ({ target: undefined as QueryEntity<typeof Game.schema, typeof Living> | undefined })
+  local: () => ({ target: undefined as QueryEntity<typeof Living> | undefined })
 }, ({ queries, local }) => {
   if (local.target === undefined) {
     local.target = queries.living.each()[0]?.entities[0]
@@ -44,8 +44,8 @@ const homingId = (outcomes: Array<string>) => Game.System("Kept/HomingId", {
 const homingKept = (outcomes: Array<string>) => Game.System("Kept/HomingKept", {
   queries: { living: Living },
   local: () => ({
-    batch: undefined as QueryBatch<typeof Game.schema, typeof Living> | undefined,
-    match: undefined as QueryMatch<typeof Game.schema, typeof Living> | undefined
+    batch: undefined as QueryBatch<typeof Living> | undefined,
+    match: undefined as QueryMatch<typeof Living> | undefined
   })
 }, ({ queries, local }) => {
   if (local.batch === undefined) {
@@ -120,7 +120,7 @@ describe("a kept id, batch, or match past its run", () => {
     const outcomes: Array<string> = []
     const Track = Game.System("Kept/Track", {
       queries: { enemies: Enemies },
-      local: () => ({ target: undefined as QueryEntity<typeof Game.schema, typeof Enemies> | undefined })
+      local: () => ({ target: undefined as QueryEntity<typeof Enemies> | undefined })
     }, ({ queries, local }) => {
       if (local.target === undefined) {
         local.target = queries.enemies.each()[0]?.entities[0]
@@ -202,8 +202,8 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
   const Healths = Saved.Query({ selection: { health: Saved.Query.write(Health) } })
   /** Keeps the first batch and match in a closure (a restore rebuilds `local`), then tries to read and heal on every run. */
   const healer = (outcomes: Array<string>) => {
-    let batch: QueryBatch<typeof Saved.schema, typeof Healths> | undefined
-    let match: QueryMatch<typeof Saved.schema, typeof Healths> | undefined
+    let batch: QueryBatch<typeof Healths> | undefined
+    let match: QueryMatch<typeof Healths> | undefined
     return Saved.System("Kept/Healer", { queries: { healths: Healths } }, ({ queries }) => {
       if (batch === undefined) {
         const first = queries.healths.each()[0]

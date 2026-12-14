@@ -53,7 +53,7 @@ const make = (debug: boolean, units: number) => {
 }
 
 /** The `mode` column of a batch of either query. */
-type Column = Query.QueryBatch<typeof Game.schema, typeof Direct>["mode"]
+type Column = Query.QueryBatch<typeof Direct>["mode"]
 
 /** Each method, called at row `i`. */
 const methods: ReadonlyArray<readonly [string, (mode: Column, i: number) => unknown]> = [

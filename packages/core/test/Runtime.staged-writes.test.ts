@@ -35,7 +35,7 @@ const Game = Schema.bind(Schema.fragment({
   relations: { Owner }
 }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]

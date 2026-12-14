@@ -246,7 +246,7 @@ describe("Schema", () => {
         {
           const result = queries.moving.singleOptional()
           expect(result).type.toBe<Result.Result<
-            QueryTypes.QueryMatch<typeof schema, typeof MovingQuery> | undefined,
+            QueryTypes.QueryMatch<typeof MovingQuery> | undefined,
             QueryTypes.Query.MultipleEntitiesError
           >>()
 
@@ -344,8 +344,8 @@ describe("Schema", () => {
             }
           }
 
-          expect(removed.positions.all()).type.toBe<ReadonlyArray<EntityId<typeof schema, typeof Root>>>()
-          expect(despawned.entities.all()).type.toBe<ReadonlyArray<EntityId<typeof schema, typeof Root>>>()
+          expect(removed.positions.all()).type.toBe<ReadonlyArray<EntityId<typeof Root>>>()
+          expect(despawned.entities.all()).type.toBe<ReadonlyArray<EntityId<typeof Root>>>()
           expect(removed.positions.lagged()).type.toBe<boolean>()
           expect(despawned.entities.lagged()).type.toBe<boolean>()
         }
@@ -462,7 +462,7 @@ describe("Schema", () => {
       }
     })
     const Game = Schema.bind(schema, Root)
-    const entityId = 1 as Entity.EntityId<typeof schema, typeof Root>
+    const entityId = 1 as Entity.EntityId<typeof Root>
 
     const query = Game.Query({
       selection: {
@@ -474,9 +474,9 @@ describe("Schema", () => {
     })
 
     expect(query).type.toBeAssignableTo<QueryTypes.QuerySpec<{
-      readonly parent: Relation.RelationReadAccess<typeof ChildOf, typeof schema, typeof Root>
-      readonly children: Relation.OptionalRelatedReadAccess<typeof ChildOf, typeof schema, typeof Root>
-      readonly target: Relation.OptionalRelationReadAccess<typeof Targeting, typeof schema, typeof Root>
+      readonly parent: Relation.RelationReadAccess<typeof ChildOf, typeof Root>
+      readonly children: Relation.OptionalRelatedReadAccess<typeof ChildOf, typeof Root>
+      readonly target: Relation.OptionalRelationReadAccess<typeof Targeting, typeof Root>
     }, readonly [], readonly [], readonly [], readonly [typeof ChildOf], readonly [], readonly [], readonly [], typeof Root>>()
 
     const ObserveSystem = Game.System(
@@ -503,20 +503,18 @@ describe("Schema", () => {
 
           expect(relationFailures.targeting.all()).type.toBeAssignableTo<ReadonlyArray<Relation.Relation.MutationFailure<
             typeof Targeting,
-            typeof schema,
             typeof Root
           >>>()
           expect(relationFailures.childOf.all()).type.toBeAssignableTo<ReadonlyArray<Relation.Relation.MutationFailure<
             typeof ChildOf,
-            typeof schema,
             typeof Root
           >>>()
           expect(queries.nodes.children(entityId, ChildOf)).type.toBeAssignableTo<Result.Result<
-            ReadonlyArray<QueryTypes.QueryMatch<typeof schema, typeof query>>,
+            ReadonlyArray<QueryTypes.QueryMatch<typeof query>>,
             Relation.Relation.MissingEntityError
           >>()
           expect(queries.nodes.descendants(entityId, ChildOf, { order: "breadth" })).type.toBeAssignableTo<Result.Result<
-            ReadonlyArray<QueryTypes.QueryMatch<typeof schema, typeof query>>,
+            ReadonlyArray<QueryTypes.QueryMatch<typeof query>>,
             Relation.Relation.MissingEntityError
           >>()
 
@@ -557,7 +555,7 @@ describe("Schema", () => {
       }
     }), Root)
     const schema = Game.schema
-    const entityId = 1 as Entity.EntityId<typeof schema, typeof Root>
+    const entityId = 1 as Entity.EntityId<typeof Root>
 
     const CameraTargetQuery = Game.Query({
       selection: {
@@ -677,8 +675,8 @@ describe("Schema", () => {
               }
 
               // One get takes an id or a handle.
-              expect(queries.positions.get(entity)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
-              expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof schema, typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+              expect(queries.positions.get(entity)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof PositionQuery>, QueryTypes.Query.LookupError>>()
+              expect(queries.positions.get(current)).type.toBe<Result.Result<QueryTypes.QueryMatch<typeof PositionQuery>, QueryTypes.Query.LookupError>>()
               queries.withPosition.get(current)
 
               const unqualified = Game.Entity.handle(entity)
@@ -711,7 +709,7 @@ describe("Schema", () => {
   it("cannot write through a query the system did not declare", () => {
     const Hp = Descriptor.TransientComponent(0)("UndeclaredWrite/Hp")
     const Game = Schema.bind(Schema.fragment({ components: { Hp } }), Root)
-    const entityId = 1 as Entity.EntityId<typeof Game.schema, typeof Root>
+    const entityId = 1 as Entity.EntityId<typeof Root>
     Game.System("UndeclaredWrite/Probe", {
       queries: { readers: Game.Query({ selection: { hp: Game.Query.read(Hp) } }) }
     }, ({ queries, lookup }) => {

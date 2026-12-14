@@ -6,7 +6,7 @@ import type { Brand } from "../brand.ts"
 import { makeHandle } from "../entity.ts"
 import type { Descriptor } from "../../Descriptor.ts"
 import type { StagedRelation } from "./Relation.ts"
-import type { RootToken, Schema } from "../../Schema.ts"
+import type { RootToken } from "../../Schema.ts"
 
 /**
  * Entity identities, proofs, and long-lived handles.
@@ -55,34 +55,18 @@ const entityHandleTypeId = "~ritmo/EntityHandle" as const
 export type ComponentProof = Record<string, unknown>
 
 /**
- * Root-scoped brand carried by an {@link EntityId} of a bound game.
+ * Root-scoped brand carried by an {@link EntityId}.
  * Kept as a named interface so errors print `RootToken<"Game">` instead of
- * expanding the full schema definition.
+ * expanding an inline object type.
  */
-export interface RootEntityIdBrand<Root> {
+export interface EntityIdBrand<Root> {
   readonly __root?: Root
 }
 
 /**
- * Schema-scoped brand carried by an {@link EntityId} when no `RootToken` is
- * given (unbound `EntityId<typeof Game.schema>`).
- */
-export interface SchemaEntityIdBrand<S extends Schema.Any, Root> {
-  readonly __schema?: S
-  readonly __root?: Root
-}
-
-/**
- * An opaque entity identity scoped to one game's `RootToken`.
- * Structurally identical to `EntityId<typeof Game.schema, typeof Root>`,
- * without carrying the full `SchemaDefinition` in printed types.
- */
-export type RootEntityId<Root> = Brand<typeof entityTypeId, number & RootEntityIdBrand<Root>>
-
-/**
- * An opaque schema-bound entity identity.
+ * An opaque game-bound entity identity.
  *
- * `EntityId` proves only that the id belongs to a runtime built from schema `S`.
+ * `EntityId` proves only that the id belongs to a runtime built under `Root`.
  * It does not prove anything about the entity's current component set.
  *
  * It is a branded number. Committed ids stay unique along one timeline.
@@ -93,10 +77,7 @@ export type RootEntityId<Root> = Brand<typeof entityTypeId, number & RootEntityI
  * keeps it apart from a plain number and from a `Handle` at compile time; at
  * runtime it is the number.
  */
-export type EntityId<S extends Schema.Any, Root = unknown> =
-  [Root] extends [RootToken]
-    ? RootEntityId<Root>
-    : Brand<typeof entityTypeId, number & SchemaEntityIdBrand<S, Root>>
+export type EntityId<Root = unknown> = Brand<typeof entityTypeId, number & EntityIdBrand<Root>>
 
 /**
  * Named brand carried by a {@link Handle}. `__intent` includes `undefined`
@@ -143,15 +124,15 @@ export namespace Handle {
  * Drafts exist before the command queue is flushed. This is the place where the
  * API can safely carry exact structural information.
  */
-export interface EntityDraft<S extends Schema.Any, out P extends ComponentProof, Root = unknown, out Relates = never> {
+export interface EntityDraft<out P extends ComponentProof, Root = unknown, out Relates = never> {
   /**
    * Runtime tag for debugging and pattern matching.
    */
   readonly kind: "EntityDraft"
   /**
-   * The schema-bound entity identity associated with the draft.
+   * The game-bound entity identity associated with the draft.
    */
-  readonly id: EntityId<S, Root>
+  readonly id: EntityId<Root>
   readonly __schemaRoot?: Root | undefined
   /**
    * Exact staged component proof.
@@ -167,7 +148,7 @@ export interface EntityDraft<S extends Schema.Any, out P extends ComponentProof,
   /**
    * Staged relationship edges attached to the entity before spawn.
    */
-  readonly relations: ReadonlyArray<StagedRelation<S, Root>>
+  readonly relations: ReadonlyArray<StagedRelation<Root>>
   /**
    * The relations `Game.Command.relate(...)` staged on this draft: spawning
    * it needs them in the system's `Game.System.relates(...)`. Type-level only.
@@ -228,30 +209,27 @@ export interface EntityProofs<Proves = never, Lacks = never, Relates = never> {
  * keys. To follow an entity across runs, keep it as a `Game.Entity.handle(...)`
  * and resolve it with `queries.x.get(...)` in each run, which is fallible.
  */
-export type EntityRef<S extends Schema.Any, Root = unknown, Proves = never, Lacks = never, Relates = never> =
-  EntityId<S, Root> & EntityProofs<Proves, Lacks, Relates>
+export type EntityRef<Root = unknown, Proves = never, Lacks = never, Relates = never> =
+  EntityId<Root> & EntityProofs<Proves, Lacks, Relates>
 
 /**
  * The parameter of a lookup or command that takes an id (`queries.x.get`,
  * `lookup.related`, `commands.relate`): an `EntityId` (or `EntityRef` /
  * `QueryMatch`, both subtypes of `EntityId`).
  */
-export type IdParameter<S extends Schema.Any, Root = unknown> =
-  EntityId<S, Root>
+export type IdParameter<Root = unknown> =
+  EntityId<Root>
 
-type IdArgRejection<S extends Schema.Any, Root, Target> =
-  0 extends 1 & Target ? EntityId<S, Root>
+type IdArgRejection<Root, Target> =
+  0 extends 1 & Target ? EntityId<Root>
   : Target extends unknown
-    ? [Target] extends [EntityId<S, Root>] ? Target
-    : [Target] extends [EntityId<any, any>] ? EntityId<S, Root>
+    ? [Target] extends [EntityId<Root>] ? Target
+    : [Target] extends [EntityId<any>] ? EntityId<Root>
     : [Target] extends [Handle<Root, any>] ? "pass an entity id, not a Handle: resolve the handle with queries.x.get(handle) or unwrap it with Game.Entity.id(handle)"
-    : [Target] extends [Handle<any, any>] ? EntityId<S, Root>
+    : [Target] extends [Handle<any, any>] ? EntityId<Root>
     : [Target] extends [number] ? "a plain number is not an entity id: pass entities[i] from a query, or check a stored number with Entity.isHandle(Root) and resolve it with queries.x.get(handle) or Game.Entity.id(handle)"
-    : EntityId<S, Root>
+    : EntityId<Root>
   : never
-
-type IdArgCheck<S extends Schema.Any, Root, Target> =
-  [Target] extends [EntityId<S, Root>] ? unknown : IdArgRejection<S, Root, Target>
 
 /**
  * Checked entity-id argument for lookups and commands that take an `EntityId`:
@@ -259,47 +237,26 @@ type IdArgCheck<S extends Schema.Any, Root, Target> =
  * same game, and names `Entity.isHandle(Root)` (or `queries.x.get` /
  * `Game.Entity.id`) when given a plain `number` or a `Handle`.
  */
-export type IdArg<S extends Schema.Any, Root, Target> =
-  unknown extends IdArgCheck<S, Root, Target> ? Target : IdArgCheck<S, Root, Target>
+export type IdArg<Root, Target> =
+  [Target] extends [EntityId<Root>] ? Target : IdArgRejection<Root, Target>
 
-type RootIdArgRejection<Root, Target> =
-  0 extends 1 & Target ? RootEntityId<Root>
+type HandleTargetArgRejection<Root, Target> =
+  0 extends 1 & Target ? HandleTarget<Root>
   : Target extends unknown
-    ? [Target] extends [RootEntityId<Root>] ? Target
-    : [Target] extends [EntityId<any, any>] ? RootEntityId<Root>
-    : [Target] extends [Handle<Root, any>] ? "pass an entity id, not a Handle: resolve the handle with queries.x.get(handle) or unwrap it with Game.Entity.id(handle)"
-    : [Target] extends [Handle<any, any>] ? RootEntityId<Root>
-    : [Target] extends [number] ? "a plain number is not an entity id: pass entities[i] from a query, or check a stored number with Entity.isHandle(Root) and resolve it with queries.x.get(handle) or Game.Entity.id(handle)"
-    : RootEntityId<Root>
-  : never
-
-type RootIdArgCheck<Root, Target> =
-  [Target] extends [RootEntityId<Root>] ? unknown : RootIdArgRejection<Root, Target>
-
-/** Bound form of {@link IdArg} for a game with a `RootToken` (skips `SchemaDefinition`). */
-export type RootIdArg<Root, Target> =
-  unknown extends RootIdArgCheck<Root, Target> ? Target : RootIdArgCheck<Root, Target>
-
-type HandleTargetArgRejection<S extends Schema.Any, Root, Target> =
-  0 extends 1 & Target ? HandleTarget<S, Root>
-  : Target extends unknown
-    ? [Target] extends [HandleTarget<S, Root>] ? Target
-    : [Target] extends [EntityId<any, any> | { readonly id: EntityId<any, any> }] ? HandleTarget<S, Root>
+    ? [Target] extends [HandleTarget<Root>] ? Target
+    : [Target] extends [EntityId<any> | { readonly id: EntityId<any> }] ? HandleTarget<Root>
     : [Target] extends [Handle<Root, any>] ? "this is already a Handle: pass it directly to queries.x.get(handle), or pass an entity id from a query to Game.Entity.handle(...)"
     : [Target] extends [number] ? "a plain number is not an entity id: pass entities[i] from a query, or check a stored number with Entity.isHandle(Root) to narrow it to a Handle"
-    : HandleTarget<S, Root>
+    : HandleTarget<Root>
   : never
-
-type HandleTargetArgCheck<S extends Schema.Any, Root, Target> =
-  [Target] extends [HandleTarget<S, Root>] ? unknown : HandleTargetArgRejection<S, Root, Target>
 
 /**
  * Checked target argument for `Game.Entity.handle(target, intent?)`: accepts
  * an `EntityId` or `{ id }` row of the same game, and names
  * `Entity.isHandle(Root)` when given a plain `number`.
  */
-export type HandleTargetArg<S extends Schema.Any, Root, Target> =
-  unknown extends HandleTargetArgCheck<S, Root, Target> ? Target : HandleTargetArgCheck<S, Root, Target>
+export type HandleTargetArg<Root, Target> =
+  [Target] extends [HandleTarget<Root>] ? Target : HandleTargetArgRejection<Root, Target>
 
 type HandleArgRejection<Root, Intent extends Descriptor<"component", string, any>, Target> =
   0 extends 1 & Target ? Handle<Root, Intent | undefined>
@@ -310,24 +267,21 @@ type HandleArgRejection<Root, Intent extends Descriptor<"component", string, any
     : Handle<Root, Intent | undefined>
   : never
 
-type HandleArgCheck<Root, Intent extends Descriptor<"component", string, any>, Target> =
-  [Target] extends [Handle<Root, Intent | undefined>] ? unknown : HandleArgRejection<Root, Intent, Target>
-
 /**
  * Checked handle argument for `Game.Entity.id(handle)`: accepts a `Handle` of
  * the same game, and names `Entity.isHandle(Root)` when given a plain `number`.
  */
 export type HandleArg<Root, Intent extends Descriptor<"component", string, any>, Target> =
-  unknown extends HandleArgCheck<Root, Intent, Target> ? Target : HandleArgCheck<Root, Intent, Target>
+  [Target] extends [Handle<Root, Intent | undefined>] ? Target : HandleArgRejection<Root, Intent, Target>
 
 /**
  * Anything that identifies one current-runtime entity: an `EntityId`
  * (including `EntityRef` / `QueryMatch` from a query), or a `{ id }` row from
  * `queries.x.rows()`.
  */
-export type HandleTarget<S extends Schema.Any, Root = unknown> =
-  | EntityId<S, Root>
-  | { readonly id: EntityId<S, Root> }
+export type HandleTarget<Root = unknown> =
+  | EntityId<Root>
+  | { readonly id: EntityId<Root> }
 
 /**
  * Converts a current entity into a durable handle for storage.
@@ -341,24 +295,23 @@ export type HandleTarget<S extends Schema.Any, Root = unknown> =
  *
  * @example
  * ```ts
- * declare const playerId: Entity.EntityId<typeof Game.schema, typeof Root>
+ * declare const playerId: Entity.EntityId<typeof Root>
  * const Players = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] })
- * declare const entity: Query.QueryEntity<typeof Game.schema, typeof Players>
+ * declare const entity: Query.QueryEntity<typeof Players>
  * // ---cut---
  * const any = Game.Entity.handle(entity)
  * const player = Game.Entity.handle(playerId, Player)
  * ```
  */
 export const handle = <
-  S extends Schema.Any,
   Root = unknown,
-  const Target = HandleTarget<S, Root>,
+  const Target = HandleTarget<Root>,
   const Intent extends Descriptor<"component", string, any> | undefined = undefined
 >(
-  target: HandleTargetArg<S, Root, Target>,
+  target: HandleTargetArg<Root, Target>,
   _intent?: Intent
 ): Handle<Root, Intent> =>
-  makeHandle<Root, Intent>(typeof target === "number" ? target : (target as { readonly id: EntityId<S, Root> }).id)
+  makeHandle<Root, Intent>(typeof target === "number" ? target : (target as { readonly id: EntityId<Root> }).id)
 
 /**
  * Checks that untrusted data is a stored handle for schema root `Root`

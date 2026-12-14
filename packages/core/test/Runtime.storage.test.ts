@@ -14,7 +14,7 @@ const Game = Schema.bind(Schema.fragment({
   relations: { ChildOf }
 }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(),

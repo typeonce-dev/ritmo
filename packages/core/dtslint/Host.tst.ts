@@ -84,7 +84,7 @@ describe("host APIs", () => {
   })
 
   it("keeps numeric brands, roots, ids, and intents distinct", () => {
-    const id = 1 as Entity.EntityId<typeof Game.schema, typeof Root>
+    const id = 1 as Entity.EntityId<typeof Root>
     const handle = Game.Entity.handle(id, Position)
     expect(id).type.toBeAssignableTo<number>()
     expect(handle).type.toBe<Entity.Handle<typeof Root, typeof Position>>()

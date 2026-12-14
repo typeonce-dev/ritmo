@@ -37,7 +37,7 @@ const Game = Schema.bind(Schema.fragment({
 }), Root)
 const Flow = Game.StateMachine("Past/Flow", { Playing: {}, Menu: {} })
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const written = {
   hp: Game.Query.write(Hp),

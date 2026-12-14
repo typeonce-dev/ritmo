@@ -14,7 +14,6 @@ const Game = Schema.bind(Schema.fragment({
   components: { Name, Idle },
   relations: { Targeting, ChildOf }
 }), Root)
-type S = typeof Game.schema
 
 describe("Game.System.readDroppedRelations", () => {
   it("declares the access for one relation of the schema", () => {
@@ -26,7 +25,7 @@ describe("Game.System.readDroppedRelations", () => {
       droppedRelations: { lost: Game.System.readDroppedRelations(Targeting) },
       commands: Game.System.commands(Game.System.inserts(Idle), Game.System.relates(Targeting))
     }, ({ droppedRelations, commands }) => {
-      expect(droppedRelations.lost.all()).type.toBe<ReadonlyArray<Relation.Relation.Dropped<typeof Targeting, S, typeof Root>>>()
+      expect(droppedRelations.lost.all()).type.toBe<ReadonlyArray<Relation.Relation.Dropped<typeof Targeting, typeof Root>>>()
       expect(droppedRelations.lost.lagged()).type.toBe<boolean>()
       for (const { source, target } of droppedRelations.lost.all()) {
         // A system that writes the relation may read its dropped edges too.

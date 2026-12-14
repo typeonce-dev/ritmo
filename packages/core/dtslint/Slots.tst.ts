@@ -122,16 +122,16 @@ describe("query slots", () => {
       }
     }, ({ queries }) => {
       for (const { count, parent, children } of queries.items.each()) {
-        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Linked.schema, typeof Root> | undefined>>()
-        expect(children).type.toBe<ReadonlyColumn<ReadonlyArray<EntityId<typeof Linked.schema, typeof Root>> | undefined>>()
+        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Root> | undefined>>()
+        expect(children).type.toBe<ReadonlyColumn<ReadonlyArray<EntityId<typeof Root>> | undefined>>()
         for (let i = 0; i < count; i++) {
-          expect(parent[i]).type.toBe<EntityId<typeof Linked.schema, typeof Root> | undefined>()
+          expect(parent[i]).type.toBe<EntityId<typeof Root> | undefined>()
         }
       }
       for (const { count, parent } of queries.parented.each()) {
-        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Linked.schema, typeof Root>>>()
+        expect(parent).type.toBe<ReadonlyColumn<EntityId<typeof Root>>>()
         for (let i = 0; i < count; i++) {
-          expect(parent[i]!).type.toBe<EntityId<typeof Linked.schema, typeof Root>>()
+          expect(parent[i]!).type.toBe<EntityId<typeof Root>>()
         }
       }
     })
@@ -145,9 +145,9 @@ describe("query slots", () => {
       for (const batch of queries.items.each()) {
         expect(batch).type.not.toHaveProperty("frozen")
         expect(batch).type.not.toHaveProperty("position")
-        expect(batch.entities[0]!).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
+        expect(batch.entities[0]!).type.toBeAssignableTo<EntityId<typeof Root>>()
       }
-      expect(queries.items.single()).type.toBe<Result.Result<QueryMatch<typeof Game.schema, typeof Items>, Query.SingleError>>()
+      expect(queries.items.single()).type.toBe<Result.Result<QueryMatch<typeof Items>, Query.SingleError>>()
     })
   })
 
@@ -168,8 +168,8 @@ describe("commands", () => {
       )
     }, ({ commands }) => {
       const id = commands.spawn(Game.Command.spawn([Health, 1]))
-      expect(id).type.toBe<SpawnedId<typeof Game.schema, typeof Root, "Cells/Health">>()
-      expect(id).type.toBeAssignableTo<EntityId<typeof Game.schema, typeof Root>>()
+      expect(id).type.toBe<SpawnedId<typeof Root, "Cells/Health">>()
+      expect(id).type.toBeAssignableTo<EntityId<typeof Root>>()
       expect(commands.insert).type.toBeCallableWith(id, [Health, 2], [Position, { x: 0, y: 0 }])
       expect(commands.insert).type.not.toBeCallableWith(id, [Health, "2"])
       expect(commands.insert).type.not.toBeCallableWith(id, [Position, 2])

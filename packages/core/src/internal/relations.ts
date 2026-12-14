@@ -4,7 +4,6 @@
  */
 import type { EntityId } from "./modules/Entity.ts"
 import type { PairBrand, RelatedDefinition, Relation as RelationTypes, RelationDefinition, RelationKind } from "./modules/Relation.ts"
-import type { Schema } from "../Schema.ts"
 
 const relationTypeId = "~ritmo/Relation"
 
@@ -145,16 +144,15 @@ export const childSetMismatchError = (
 
 export const mutationFailure = <
   R extends RelationTypes.Any,
-  S extends Schema.Any,
   Root,
   Operation extends RelationTypes.MutationOperation
 >(
   relation: R,
   operation: Operation,
-  source: EntityId<S, Root>,
-  target: EntityId<S, Root>,
+  source: EntityId<Root>,
+  target: EntityId<Root>,
   error: RelationTypes.MutationError
-): RelationTypes.MutationFailure<R, S, Root, Operation> => ({
+): RelationTypes.MutationFailure<R, Root, Operation> => ({
   relation,
   operation,
   source,

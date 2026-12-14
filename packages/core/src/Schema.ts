@@ -439,7 +439,7 @@ type MissingRoot = {
  *
  * Name the schema's type with an interface before binding the game, so type
  * errors print `GameSchema` instead of every component, resource, and event
- * of the game (`QueryEntity<GameSchema, ...>`), and helpers type it as
+ * of the game, and helpers type it as
  * `GameSchema`. Bind the fragments once to merge them, or name a single
  * `Schema.fragment(...)` the same way.
  *
@@ -501,7 +501,7 @@ type RelatesPairs<Relations extends ReadonlyArray<unknown>> = {
 
 type QuerySelectionAccess<S extends Schema.Any, Root> =
   | QueryModule.Access<ComponentDescriptor<S>>
-  | Relation.SelectionAccess<S, Root>
+  | Relation.SelectionAccess<Root>
 
 interface BoundSystemAccess<S extends Schema.Any, Root> extends System.SystemAccessInput {
   readonly queries?: Record<string, Query.Any<Root>>
@@ -714,7 +714,7 @@ export namespace Schema {
   /**
    * One fully bound public authoring surface.
    */
-  export interface Game<S extends Any, Root> {
+  export interface Game<in out S extends Any, in out Root> {
     readonly schema: S
     /**
      * Creates a typed ownership scope for scene or level entities: a flat
@@ -766,7 +766,7 @@ export namespace Schema {
        * with an intent component that later resolution must prove.
        */
       handle: <const Target, const D extends ComponentDescriptor<S> | undefined = undefined>(
-        target: Entity.HandleTargetArg<S, Root, Target>,
+        target: Entity.HandleTargetArg<Root, Target>,
         intent?: D
       ) => Entity.Handle<Root, D>
       /**
@@ -776,7 +776,7 @@ export namespace Schema {
        * the handle itself to `queries.x.get(handle)`, which also checks its
        * intent component. Two handles of the same entity are `===`.
        */
-      id: <const Target>(handle: Entity.HandleArg<Root, ComponentDescriptor<S>, Target>) => Entity.EntityId<S, Root>
+      id: <const Target>(handle: Entity.HandleArg<Root, ComponentDescriptor<S>, Target>) => Entity.EntityId<Root>
     }
     readonly Query: {
       /**
@@ -823,13 +823,13 @@ export namespace Schema {
         ]
       >(...filters: Filters) => QueryModule.AnyOfFilter<Filters[number]["descriptor"]>
       /** The entity's target in the relation; matches only entities that have one. See `Relation.read`. */
-      readRelation: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundRelationReadAccess<R, Root> : Relation.RelationReadAccess<R, S, Root>
+      readRelation: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.RelationReadAccess<R, Root>
       /** Like `readRelation`, but entities without a target still match: their slot is `undefined`. */
-      optionalRelation: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundOptionalRelationReadAccess<R, Root> : Relation.OptionalRelationReadAccess<R, S, Root>
+      optionalRelation: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.OptionalRelationReadAccess<R, Root>
       /** The ids of the entities related to this one (`ChildOf` gives the children); matches only entities with at least one. */
-      readRelated: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundRelatedReadAccess<R, Root> : Relation.RelatedReadAccess<R, S, Root>
+      readRelated: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.RelatedReadAccess<R, Root>
       /** Like `readRelated`, but entities with none still match: their slot is `undefined`. */
-      optionalRelated: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundOptionalRelatedReadAccess<R, Root> : Relation.OptionalRelatedReadAccess<R, S, Root>
+      optionalRelated: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.OptionalRelatedReadAccess<R, Root>
     }
     readonly Command: {
       /**
@@ -838,15 +838,15 @@ export namespace Schema {
        */
       spawn: <const Entries extends ReadonlyArray<Command.SpawnEntry<S> | Command.UncheckedEntry> = readonly []>(
         ...entries: Command.ExactEntries<S, Entries>
-      ) => Command.DraftFor<S, Entries, {}, Root>
+      ) => Command.DraftFor<Entries, {}, Root>
       /**
        * Adds entries to a draft (a value not yet spawned). Use
        * `commands.insert` for an entity that already exists.
        */
       extend: <P extends Entity.ComponentProof, const Entries extends ReadonlyArray<Command.SpawnEntry<S> | Command.UncheckedEntry>, Relates = never>(
-        draft: Entity.EntityDraft<S, P, Root, Relates>,
+        draft: Entity.EntityDraft<P, Root, Relates>,
         ...entries: Command.ExactEntries<S, Entries>
-      ) => Command.DraftFor<S, Entries, P, Root, Relates>
+      ) => Command.DraftFor<Entries, P, Root, Relates>
       /** Decodes raw input through a constructed descriptor's schema; check the result before spawning. See `Command.entryRaw`. */
       entryRaw: <D extends Extract<ComponentDescriptor<S>, ConstructedDescriptor<"component", string, any, any, any>>>(
         descriptor: D,
@@ -858,10 +858,10 @@ export namespace Schema {
        * `commands.relate`.
        */
       relate: <P extends Entity.ComponentProof, R extends RelationDescriptor<S>, const Target, Relates = never>(
-        draft: Entity.EntityDraft<S, P, Root, Relates>,
+        draft: Entity.EntityDraft<P, Root, Relates>,
         relation: R,
-        target: Entity.IdArg<S, Root, Target>
-      ) => Entity.EntityDraft<S, P, Root, Relates | R>
+        target: Entity.IdArg<Root, Target>
+      ) => Entity.EntityDraft<P, Root, Relates | R>
     }
     /**
      * Declares one game-wide mode (menu, playing, paused, game over): queued

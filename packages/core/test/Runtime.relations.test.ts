@@ -32,9 +32,9 @@ const makeRuntime = () =>
 
 describe("Runtime relationships", () => {
   it("supports relation-aware queries and hierarchy traversal", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
-    let childId: Entity.EntityId<typeof schema, any> | undefined
-    let archerId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
+    let childId: Entity.EntityId<any> | undefined
+    let archerId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnRelations",
@@ -120,9 +120,9 @@ describe("Runtime relationships", () => {
   })
 
   it("recursively despawns hierarchy descendants and clears non-hierarchy incoming edges", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
-    let childId: Entity.EntityId<typeof schema, any> | undefined
-    let archerId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
+    let childId: Entity.EntityId<any> | undefined
+    let archerId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnHierarchyForDespawn",
@@ -202,8 +202,8 @@ describe("Runtime relationships", () => {
   })
 
   it("allows general relation cycles and keeps optional relation slots non-matching-safe", () => {
-    let alphaId: Entity.EntityId<typeof schema, any> | undefined
-    let betaId: Entity.EntityId<typeof schema, any> | undefined
+    let alphaId: Entity.EntityId<any> | undefined
+    let betaId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnGeneralCycle",
@@ -285,10 +285,10 @@ describe("Runtime relationships", () => {
   })
 
   it("reorders hierarchy children through deferred commands", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
-    let firstId: Entity.EntityId<typeof schema, any> | undefined
-    let secondId: Entity.EntityId<typeof schema, any> | undefined
-    let thirdId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
+    let firstId: Entity.EntityId<any> | undefined
+    let secondId: Entity.EntityId<any> | undefined
+    let thirdId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnHierarchyForReorder",
@@ -376,8 +376,8 @@ describe("Runtime relationships", () => {
   })
 
   it("returns ordered typed hierarchy matches while skipping non-matching entities", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
-    let branchId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
+    let branchId: Entity.EntityId<any> | undefined
 
     const NamedQuery = Game.Query({
       selection: {
@@ -435,7 +435,7 @@ describe("Runtime relationships", () => {
           const children = queries.named.children(rootId, ChildOf)
           const descendants = queries.named.descendants(rootId, ChildOf, { order: "breadth" })
           const missing = queries.named.descendants(
-            unknownEntityId<typeof schema, typeof Root>(999),
+            unknownEntityId<typeof Root>(999),
             ChildOf
           )
 
@@ -461,8 +461,8 @@ describe("Runtime relationships", () => {
   })
 
   it("makes successful deferred relation mutations visible through lookup and keeps failure streams empty", () => {
-    let alphaId: Entity.EntityId<typeof schema, any> | undefined
-    let betaId: Entity.EntityId<typeof schema, any> | undefined
+    let alphaId: Entity.EntityId<any> | undefined
+    let betaId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnSuccessfulRelationMutation",
@@ -548,8 +548,8 @@ describe("Runtime relationships", () => {
   })
 
   it("keeps unrelate total and benign when repeated or when no edge exists", () => {
-    let alphaId: Entity.EntityId<typeof schema, any> | undefined
-    let betaId: Entity.EntityId<typeof schema, any> | undefined
+    let alphaId: Entity.EntityId<any> | undefined
+    let betaId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnForRepeatedUnrelate",
@@ -577,7 +577,7 @@ describe("Runtime relationships", () => {
           }
           commands.unrelate(alphaId, Targeting)
           commands.unrelate(alphaId, Targeting)
-          commands.unrelate(unknownEntityId<typeof schema, typeof Root>(999), Targeting)
+          commands.unrelate(unknownEntityId<typeof Root>(999), Targeting)
         }
     )
 
@@ -617,8 +617,8 @@ describe("Runtime relationships", () => {
   })
 
   it("surfaces failed deferred relation mutations to readers after applyDeferred and leaves world state unchanged", () => {
-    let alphaId: Entity.EntityId<typeof schema, any> | undefined
-    let betaId: Entity.EntityId<typeof schema, any> | undefined
+    let alphaId: Entity.EntityId<any> | undefined
+    let betaId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnFailureEntities",
@@ -638,7 +638,7 @@ describe("Runtime relationships", () => {
           if (!alphaId || !betaId) {
             return
           }
-          commands.relate(alphaId, Targeting, unknownEntityId<typeof schema, typeof Root>(999))
+          commands.relate(alphaId, Targeting, unknownEntityId<typeof Root>(999))
           commands.relate(alphaId, ChildOf, betaId)
           commands.relate(betaId, ChildOf, alphaId)
         }
@@ -709,10 +709,10 @@ describe("Runtime relationships", () => {
   })
 
   it("surfaces failed hierarchy reorders to readers after applyDeferred and keeps child order unchanged", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
-    let firstId: Entity.EntityId<typeof schema, any> | undefined
-    let secondId: Entity.EntityId<typeof schema, any> | undefined
-    let unrelatedId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
+    let firstId: Entity.EntityId<any> | undefined
+    let secondId: Entity.EntityId<any> | undefined
+    let unrelatedId: Entity.EntityId<any> | undefined
 
     const spawn = Game.System(
       "SpawnHierarchyForReorderFailure",
@@ -749,7 +749,7 @@ describe("Runtime relationships", () => {
           commands.reorderChildren(rootId, ChildOf, [secondId, secondId])
           commands.reorderChildren(rootId, ChildOf, [firstId])
           commands.reorderChildren(rootId, ChildOf, [firstId, unrelatedId])
-          commands.reorderChildren(unknownEntityId<typeof schema, typeof Root>(999), ChildOf, [firstId, secondId])
+          commands.reorderChildren(unknownEntityId<typeof Root>(999), ChildOf, [firstId, secondId])
         }
     )
 
@@ -811,10 +811,10 @@ describe("Runtime relationships", () => {
   })
 
   it("lists a child once when it is related to its parent again, and last when it comes back from another", () => {
-    let firstId: Entity.EntityId<typeof schema, any> | undefined
-    let secondId: Entity.EntityId<typeof schema, any> | undefined
-    let aId: Entity.EntityId<typeof schema, any> | undefined
-    let bId: Entity.EntityId<typeof schema, any> | undefined
+    let firstId: Entity.EntityId<any> | undefined
+    let secondId: Entity.EntityId<any> | undefined
+    let aId: Entity.EntityId<any> | undefined
+    let bId: Entity.EntityId<any> | undefined
     let step: "spawn" | "again" | "away" | "back" = "spawn"
     const act = Game.System(
       "RelateAgain/Act",
@@ -834,7 +834,7 @@ describe("Runtime relationships", () => {
     let children = ""
     const observe = Game.System("RelateAgain/Observe", {}, ({ lookup }) => {
       const name = (id: number) => (id === aId ? "a" : id === bId ? "b" : "?")
-      const of = (parent: Entity.EntityId<typeof schema, any>) => {
+      const of = (parent: Entity.EntityId<any>) => {
         const sources = lookup.relatedSources(parent, ChildOf)
         return sources.ok ? sources.value.map(name).join(",") : sources.error._tag
       }
@@ -854,8 +854,8 @@ describe("Runtime relationships", () => {
   })
 
   it("puts a despawned parent's children and a despawned target's sources back in their order when the tick is rewound", () => {
-    let parentId: Entity.EntityId<typeof schema, any> | undefined
-    let targetId: Entity.EntityId<typeof schema, any> | undefined
+    let parentId: Entity.EntityId<any> | undefined
+    let targetId: Entity.EntityId<any> | undefined
     const childIds: Array<number> = []
     const watcherIds: Array<number> = []
     let step: "spawn" | "despawn" | "watch" = "spawn"
@@ -915,7 +915,7 @@ describe("Runtime relationships", () => {
   })
 
   it("lists the descendants of a parent with 200,000 children in breadth order, and despawns them with it", () => {
-    let rootId: Entity.EntityId<typeof schema, any> | undefined
+    let rootId: Entity.EntityId<any> | undefined
     const spawn = Game.System(
       "WideHierarchy/Spawn",
       { commands: Game.System.commands(Game.System.spawns(Name), Game.System.relates(ChildOf)) },

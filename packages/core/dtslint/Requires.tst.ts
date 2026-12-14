@@ -130,7 +130,7 @@ describe("commands.spawn with requirements", () => {
   it("returns the id with what the draft holds", () => {
     Game.System("Req/SpawnId", { commands: Game.System.commands(Game.System.spawns(Player)) }, ({ commands }) => {
       const id = commands.spawn(Game.Command.spawn([Player, {}], [Body, {}], [Velocity, { x: 0 }], [Position, { x: 0 }]))
-      expect(id).type.toBe<Command.SpawnedId<typeof Game.schema, typeof Root, "Req/Player" | "Req/Body" | "Req/Velocity" | "Req/Position">>()
+      expect(id).type.toBe<Command.SpawnedId<typeof Root, "Req/Player" | "Req/Body" | "Req/Velocity" | "Req/Position">>()
     })
   })
 })
@@ -148,8 +148,8 @@ describe("commands.insert with requirements", () => {
       for (const { count, entities } of queries.bodies.each()) {
         for (let i = 0; i < count; i++) {
           const entity = entities[i]!
-          const raw: EntityId<typeof Game.schema, typeof Root> = entity
-          expect(commands.insert(entity, [Player, {}], [Velocity, { x: 0 }])).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+          const raw: EntityId<typeof Root> = entity
+          expect(commands.insert(entity, [Player, {}], [Velocity, { x: 0 }])).type.toBe<EntityId<typeof Root>>()
           // @ts-expect-error Req/Player requires Req/Velocity: insert it in the same call, or pass an entity from a query that proves it
           commands.insert(entity, [Player, {}])
           // a raw id proves nothing
@@ -179,7 +179,7 @@ describe("commands.insert with requirements", () => {
       for (const { count, entities } of queries.bodies.each()) {
         for (let i = 0; i < count; i++) {
           const entity = entities[i]!
-          const raw: EntityId<typeof Game.schema, typeof Root> = entity
+          const raw: EntityId<typeof Root> = entity
           // Velocity may be among the parts, or not.
           // @ts-expect-error Req/Player requires Req/Velocity
           commands.insert(entity, ...parts)
@@ -217,7 +217,7 @@ describe("commands.remove with requirements", () => {
           commands.remove(match, Velocity)
           commands.remove(match, Noise)
           commands.remove(match, Player)
-          expect(commands.remove(match, Player, Velocity)).type.toBe<EntityId<typeof Game.schema, typeof Root>>()
+          expect(commands.remove(match, Player, Velocity)).type.toBe<EntityId<typeof Root>>()
         }
       }
       // The query proves Velocity but not Player: the entity may still hold Player.
@@ -272,8 +272,8 @@ describe("command targets chosen from several queries", () => {
       const alsoNotPlayer = queries.alsoNotPlayers.each()[0]!.entities[0]!
       const noisy = queries.noisy.each()[0]!.entities[0]!
       const alsoNoisy = queries.alsoNoisy.each()[0]!.entities[0]!
-      const rawNoisy: EntityId<typeof Game.schema, typeof Root> = noisy
-      const rawNotPlayer: EntityId<typeof Game.schema, typeof Root> = notPlayer
+      const rawNoisy: EntityId<typeof Root> = noisy
+      const rawNotPlayer: EntityId<typeof Root> = notPlayer
 
       // insert: only what every target proves counts.
       commands.insert(either ? body : player, [Player, {}], [Velocity, { x: 0 }])

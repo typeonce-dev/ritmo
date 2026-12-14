@@ -83,7 +83,7 @@ const Game = Schema.bind(
 )
 const Flow = Game.StateMachine("Model/Flow", { A: {}, B: {} })
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 type Via = "left" | "right"
 type FlowState = "A" | "B"
 
