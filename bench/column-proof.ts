@@ -1,6 +1,6 @@
 // Compare the public columnar batch operations with a direct model in a production build.
 // Multiple chunks plus a partial tail, then holes and a fresh block of IDs.
-import { Checkpoint, Command, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Schema, Query } from "@typeonce/ritmo"
 
 const X = Descriptor.TransientComponent(0)("Proof/X")
 const V = Descriptor.TransientComponent(0)("Proof/V")
@@ -51,7 +51,7 @@ export function verify() {
         selection: { x: G.Query.read(X), pair: G.Query.read(Pair), point: G.Query.read(Point) }
       })
     }
-  }, ({ queries }) => queries.all.rows())
+  }, ({ queries }) => Query.rows(queries.all))
   const check = (tick: number) => {
     const rows = Inspector.run(world, read)
     let i = 0

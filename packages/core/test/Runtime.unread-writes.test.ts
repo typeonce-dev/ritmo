@@ -2,7 +2,7 @@ import { Console } from "node:console"
 import { Writable } from "node:stream"
 import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
@@ -26,13 +26,13 @@ const Doors = Game.Query({ selection: { door: Game.Query.write(Door), score: Gam
 /** A staged batch: a `changed` filter hands out copies written back at the end of the run. */
 const ChangedDoors = Game.Query({
   selection: { door: Game.Query.write(Door), score: Game.Query.write(Score) },
-  filters: [Game.Query.changed(Score)]
+  filters: [Query.changed(Score)]
 })
 const Read = Game.Inspector("Unread/Read", {
   queries: { doors: Game.Query({ selection: { door: Game.Query.read(Door), score: Game.Query.read(Score) } }) },
   resources: { best: Game.System.readResource(Best) }
 }, ({ queries, resources }) => ({
-  rows: queries.doors.rows().map((row) => ({ door: row.values.door._tag, score: row.values.score })),
+  rows: Query.rows(queries.doors).map((row) => ({ door: row.values.door._tag, score: row.values.score })),
   best: resources.best.get()
 }))
 

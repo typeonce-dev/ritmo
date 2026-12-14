@@ -79,6 +79,7 @@ import type { Relation } from "@typeonce/ritmo/Relation"
 import type { OptionalReadAccess, ReadAccess, ReadCell, ReadonlyValue } from "@typeonce/ritmo/Query"
 import type { Schema } from "@typeonce/ritmo/Schema"
 import type { HierarchicalNodeRegistry, NodeRegistry } from "./NodeRegistry.ts"
+import { added as queryAdded, anyOf as queryAnyOf, changed as queryChanged } from "@typeonce/ritmo/Query"
 import { readRemoved } from "@typeonce/ritmo/System"
 
 type RegistryService = Descriptor<"service", string, any>
@@ -280,7 +281,7 @@ export const system = <
   // above carries the exact requirements (the registry and extra services).
   const System = Game.System as unknown as (name: string, spec: object, run: (context: any) => void) => unknown
   const Query = Game.Query as unknown as (spec: object) => object
-  const anyOf = Game.Query.anyOf as unknown as (...filters: ReadonlyArray<object>) => object
+  const anyOf = queryAnyOf as unknown as (...filters: ReadonlyArray<object>) => object
   const transform = options.transform as Schema.ComponentDescriptor<S> | undefined
   const hierarchy = options.hierarchy as Schema.RelationDescriptor<S> | undefined
   const selection = {
@@ -363,13 +364,13 @@ export const system = <
   })
   // When `apply` runs: a required component was added, or a trigger changed.
   const applyFilters = [
-    ...additions.map((descriptor) => Game.Query.added(descriptor)),
-    ...triggers.map((trigger) => Game.Query.changed(trigger))
+    ...additions.map((descriptor) => queryAdded(descriptor)),
+    ...triggers.map((trigger) => queryChanged(trigger))
   ]
   // A node follows its renderable, so the sync also meets every entity whose
   // renderable changed, to compare it with the value its node was made from.
   const renderableTriggers = triggers.includes(options.renderable)
-  const syncFilters = renderableTriggers ? applyFilters : [...applyFilters, Game.Query.changed(options.renderable)]
+  const syncFilters = renderableTriggers ? applyFilters : [...applyFilters, queryChanged(options.renderable)]
   // One query: an entity whose required component was added, or whose
   // trigger or renderable changed, is synced once.
   queries["sync"] = Query({ selection, filters: [syncFilters.length === 1 ? syncFilters[0] : anyOf(...syncFilters)] })
@@ -386,7 +387,7 @@ export const system = <
     with: required.filter((descriptor) => descriptor !== options.renderable)
   })
   // Every entity added since the last run: read only after removals were lost.
-  queries["added"] = Query({ selection: { __renderable: Game.Query.read(options.renderable) }, filters: [Game.Query.added(options.renderable)] })
+  queries["added"] = Query({ selection: { __renderable: Game.Query.read(options.renderable) }, filters: [queryAdded(options.renderable)] })
   // Every renderable entity with a parent: checked each run against where
   // its node is attached. There is no per-reader filter for relation edges.
   if (hierarchy !== undefined) {

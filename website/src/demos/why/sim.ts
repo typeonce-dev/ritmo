@@ -3,7 +3,7 @@
 // rule every frame, stops on the frame that breaks it, and says why the ball
 // is there. The page (game.ts) draws this run; `node --import tsx` on
 // probe.ts prints the same text.
-import { HostClock, Inspector } from "@typeonce/ritmo"
+import { HostClock, Inspector, Query } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -33,7 +33,7 @@ const OutsideTheZone = Invariant.fromInspector(
     "ball outside the red zone",
     { queries: { ball: Game.Query({ selection: { position: Game.Query.read(Position) } }) } },
     ({ queries }) => {
-      const position = queries.ball.rows()[0]?.values.position
+      const position = Query.rows(queries.ball)[0]?.values.position
       return position !== undefined && inZone(position)
         ? `ball at ${Math.round(position.x)}, ${Math.round(position.y)}`
         : undefined

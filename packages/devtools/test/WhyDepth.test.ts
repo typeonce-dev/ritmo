@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Schema, Query } from "@typeonce/ritmo"
 import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -163,7 +163,7 @@ describe("why with depth", () => {
   it("names entities in read lines with the session's labels", () => {
     const Labels = Game.Inspector("labels", {
       queries: { armored: Game.Query({ selection: { armor: Game.Query.read(Armor) } }) }
-    }, ({ queries }) => new Map(queries.armored.rows().map((row) => [row.id, "hero"] as const)))
+    }, ({ queries }) => new Map(Query.rows(queries.armored).map((row) => [row.id, "hero"] as const)))
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Aim: { target: 0 }, Heat: 0, Cool: 0 },

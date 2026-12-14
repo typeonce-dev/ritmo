@@ -133,7 +133,7 @@ type ContainsLiveQuery<T, Depth extends ReadonlyArray<0> = []> =
 /** Rejects returning live query batches, matches, or cells from an inspector: they expire after the read. */
 export type CheckedInspectorReturn<Value> =
   true extends ContainsLiveQuery<Value>
-    ? { readonly __fixInspector__: "return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells" }
+    ? { readonly __fixInspector__: "return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells" }
     : unknown
 
 /** Low-level constructor used by the schema-bound `Game.Inspector` interface. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Descriptor, Inspector, Machine, Schema, System } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Machine, Schema, System, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -198,8 +198,8 @@ describe("readers outside the rewound schedule", () => {
     const log: Array<string> = []
     const Draw = Game.System("RewindReaders/Draw", {
       queries: {
-        added: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.added(Pos)] }),
-        changed: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.changed(Pos)] })
+        added: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Query.added(Pos)] }),
+        changed: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Query.changed(Pos)] })
       },
       despawned: { all: System.readDespawned() },
       removed: { pos: System.readRemoved(Pos) }
@@ -229,8 +229,8 @@ describe("readers outside the rewound schedule", () => {
     const log: Array<string> = []
     const Draw = Game.System("RewindReaders/DrawTint", {
       queries: {
-        pos: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.added(Pos)] }),
-        tint: Game.Query({ selection: { tint: Game.Query.read(Tint) }, filters: [Game.Query.added(Tint)] })
+        pos: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Query.added(Pos)] }),
+        tint: Game.Query({ selection: { tint: Game.Query.read(Tint) }, filters: [Query.added(Tint)] })
       }
     }, ({ queries }) => {
       const posIds: Array<number> = []

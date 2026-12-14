@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot, Query } from "@typeonce/ritmo"
 
 // A transient component set only at spawn is gone for good after a load:
 // restored entities keep their saved components and have none of it.
@@ -24,7 +24,7 @@ const Move = Game.System("Lost/Move", {
 })
 // Puts Position back on every entity that gains Health, a restored one included.
 const Place = Game.System("Lost/Place", {
-  queries: { placed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)], without: [Position] }) },
+  queries: { placed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.added(Health)], without: [Position] }) },
   commands: Command.allow(Command.inserts(Position))
 }, ({ queries, commands }) => {
   for (const batch of queries.placed.each()) {

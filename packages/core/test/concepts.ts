@@ -4,7 +4,7 @@
  * machines, and schedules. It is typechecked with the repository and run by
  * `packages/core/test/Concepts.test.ts`.
  */
-import { Command, Descriptor, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import type { QueryBatch } from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
@@ -105,7 +105,7 @@ const ApplyHits = Game.System("Concepts/ApplyHits", {
 
 // 8. Change detection is per system: each run sees changes since its last run.
 const Report = Game.System("Concepts/Report", {
-  queries: { moved: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] }) },
+  queries: { moved: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] }) },
   machines: { flow: Game.System.machine(Flow) },
   services: { log: Game.System.service(Log) }
 }, ({ queries, machines, services }) => {
@@ -130,7 +130,7 @@ const InspectPosition = Game.Inspector("Concepts/InspectPosition", {
   ...movementAccess,
   machines: { flow: Game.System.machine(Flow) }
 }, ({ queries, machines }) => ({
-  position: queries.moving.rows().map((row) => row.values.position),
+  position: Query.rows(queries.moving).map((row) => row.values.position),
   flow: machines.flow.get()._tag
 }))
 

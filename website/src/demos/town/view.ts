@@ -1,4 +1,5 @@
 // The world read as plain data, for the page, the renderer, and the check.
+import { Query } from "@typeonce/ritmo"
 import { Facing, Game, Mode, Player, Position, Seat, Stride, Tile } from "./schema.ts"
 import type { SeatValue } from "./schema.ts"
 
@@ -27,7 +28,7 @@ export const ReadScreen = Game.Inspector("Town/ReadScreen", {
       complete: mode.typed >= page.length,
       more: mode.page + 1 < mode.pages.length
     }
-  const seats: ReadonlyArray<SeatValue> = queries.players.rows().map((row) => row.values.seat)
+  const seats: ReadonlyArray<SeatValue> = Query.rows(queries.players).map((row) => row.values.seat)
   return { mode: mode._tag, dialogue: box, seats }
 })
 
@@ -47,7 +48,7 @@ export const ReadPlayers = Game.Inspector("Town/ReadPlayers", {
   }
 }, ({ queries }) => {
   const players: Partial<Record<SeatValue, { tile: { col: number; row: number }; position: { x: number; y: number }; facing: string; stride: string }>> = {}
-  for (const { values } of queries.players.rows()) {
+  for (const { values } of Query.rows(queries.players)) {
     players[values.seat] = { tile: values.tile, position: values.position, facing: values.facing, stride: values.stride.kind }
   }
   return players

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay, Verify } from "@typeonce/ritmo-devtools"
@@ -33,7 +33,7 @@ const Hear = Game.System("Window/Hear", {
   if (total !== 0) resources.heard.update((heard) => heard + total)
 })
 const CountBorn = Game.System("Window/CountBorn", {
-  queries: { born: Game.Query({ selection: { thing: Game.Query.read(Thing) }, filters: [Game.Query.added(Thing)] }) },
+  queries: { born: Game.Query({ selection: { thing: Game.Query.read(Thing) }, filters: [Query.added(Thing)] }) },
   resources: { born: Game.System.writeResource(Born) }
 }, ({ queries, resources }) => {
   const count = queries.born.count()

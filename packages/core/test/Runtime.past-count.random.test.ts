@@ -21,7 +21,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 const Hp = Descriptor.ConstructedComponent(z.number())("Rand/Hp")
@@ -37,7 +37,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Hp, Note, Pos, Label, S
 
 const written = { hp: Game.Query.write(Hp), note: Game.Query.write(Note), pos: Game.Query.write(Pos), label: Game.Query.write(Label) }
 const Units = Game.Query({ selection: written })
-const Poisoned = Game.Query({ selection: written, filters: [Game.Query.changed(Poison)] })
+const Poisoned = Game.Query({ selection: written, filters: [Query.changed(Poison)] })
 const Owned = Game.Query({ selection: { ...written, owner: Game.Query.readRelation(Owner) } })
 const Doses = Game.Query({ selection: { poison: Game.Query.write(Poison) } })
 const Shielded = Game.Query({ selection: { shield: Game.Query.read(Shield), hp: Game.Query.read(Hp) } })

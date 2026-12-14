@@ -3,7 +3,7 @@
 // `grounded` true, and gravity skips a grounded body, so it drifts up for
 // good. The Ritmo fighter keeps its body in a `Descriptor.EntityState`: on the
 // ground there is no `vy` to set, so the same guard cannot lift it.
-import { Command, Descriptor, Events, Inspector, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Events, Inspector, Schema, Query } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 
 import { codec } from "../codec.ts"
@@ -120,7 +120,7 @@ const Seen = Game.Query({
 })
 
 export const ReadBody = Game.Inspector("States/ReadBody", { queries: { bodies: Seen } }, ({ queries }) => {
-  const found = queries.bodies.rows()[0]
+  const found = Query.rows(queries.bodies)[0]
   if (found === undefined) return { y: 0, contact: { _tag: "ground" as const, platform: null } }
   return { y: found.values.height, contact: found.values.contact }
 })

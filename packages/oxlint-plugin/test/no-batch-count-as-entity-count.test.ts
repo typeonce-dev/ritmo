@@ -17,7 +17,7 @@ tester.run("no-batch-count-as-entity-count", rule, {
     ...correctShapes["no-batch-count-as-entity-count"],
     // The number of entities.
     system("resources.total.set(queries.enemies.count())"),
-    system("resources.total.set(queries.enemies.rows().length)"),
+    system("resources.total.set(Query.rows(queries.enemies).length)"),
     system("let total = 0\nfor (const { count } of queries.enemies.each()) total += count\nresources.total.set(total)"),
     // None or some, which is true of entities too.
     system("if (queries.enemies.each().length === 0) return"),

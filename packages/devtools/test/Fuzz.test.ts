@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Result, Schema, Query } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
@@ -46,7 +46,7 @@ const update = Game.Schedule(Combo)
 const Alive = Invariant.fromInspector(Game.Inspector("health never negative", {
   queries: { players: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
 }, ({ queries }) => {
-  const low = queries.players.rows().map((row) => row.values.health).filter((health) => health < 0)
+  const low = Query.rows(queries.players).map((row) => row.values.health).filter((health) => health < 0)
   return low.length > 0 ? `health ${low.join(", ")}` : undefined
 }))
 

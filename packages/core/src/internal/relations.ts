@@ -4,7 +4,8 @@
  */
 import type { EntityId } from "./modules/Entity.ts"
 import type { PairBrand, RelatedDefinition, Relation as RelationTypes, RelationDefinition, RelationKind } from "./modules/Relation.ts"
-import { relationAttachSymbol } from "./featureSymbols.ts"
+import { queryFilteredAttachSymbol, relationAttachSymbol } from "./featureSymbols.ts"
+import { attachQueryFiltered } from "./queryFiltered.ts"
 import { attachWorldRelations } from "./worldRelations.ts"
 
 const relationTypeId = "~ritmo/Relation"
@@ -49,6 +50,7 @@ export const makePair = <
   } as RelationDefinition<Name, RelatedName, Kind, Pair>
 
   Object.defineProperty(relation, relationAttachSymbol, { value: attachWorldRelations, enumerable: false })
+  Object.defineProperty(relation, queryFilteredAttachSymbol, { value: attachQueryFiltered, enumerable: false })
 
   return {
     relation,

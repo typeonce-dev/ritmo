@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { worldOf } from "./saved.ts"
 
@@ -49,7 +49,7 @@ const written = {
 /** Every unit, a chunk at a time: direct batches. */
 const Units = Game.Query({ selection: written })
 /** The units whose `Poison` changed: a staged batch (copies) unless that is a whole chunk. */
-const Poisoned = Game.Query({ selection: written, filters: [Game.Query.changed(Poison)] })
+const Poisoned = Game.Query({ selection: written, filters: [Query.changed(Poison)] })
 /** The units with an owner, with the owner: always a staged batch. */
 const Owned = Game.Query({ selection: { ...written, owner: Game.Query.readRelation(Owner) } })
 const Doses = Game.Query({ selection: { poison: Game.Query.write(Poison) } })

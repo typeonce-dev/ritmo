@@ -28,7 +28,7 @@ describe("a query that can never match", () => {
     })
     Game.Query({
       selection: { position: Game.Query.read(Position) },
-      filters: [Game.Query.added(Tag)],
+      filters: [Query.added(Tag)],
       // @ts-expect-error QueryShape/Tag is both required and excluded (without)
       without: [Tag]
     })
@@ -44,15 +44,15 @@ describe("a query that can never match", () => {
     // An optional slot never requires its component.
     Game.Query({ selection: { position: Game.Query.read(Position), frozen: Game.Query.optional(Frozen) }, without: [Frozen] })
     // anyOf needs one of its members: the other can match.
-    Game.Query({ selection: {}, filters: [Game.Query.anyOf(Game.Query.added(Tag), Game.Query.added(Paved))], without: [Tag] })
+    Game.Query({ selection: {}, filters: [Query.anyOf(Query.added(Tag), Query.added(Paved))], without: [Tag] })
   })
 })
 
 describe("what a filtered query proves", () => {
   it("proves a component an added or changed filter needs, not one inside anyOf", () => {
-    const Tagged = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.added(Tag)] })
+    const Tagged = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.added(Tag)] })
     expect<Query.Query.ProvesComponent<typeof Tagged, typeof Tag>>().type.toBe<true>()
-    const Either = Game.Query({ selection: {}, filters: [Game.Query.anyOf(Game.Query.added(Tag), Game.Query.changed(Paved))] })
+    const Either = Game.Query({ selection: {}, filters: [Query.anyOf(Query.added(Tag), Query.changed(Paved))] })
     expect<Query.Query.ProvesComponent<typeof Either, typeof Tag>>().type.toBe<false>()
     Game.System("QueryShape/DespawnTagged", {
       queries: { tagged: Tagged },
@@ -66,7 +66,7 @@ describe("what a filtered query proves", () => {
 })
 
 describe("lookups through a filtered query", () => {
-  const Moved = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] })
+  const Moved = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] })
   const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
 
   it("iterates a filtered query and resolves through an unfiltered one", () => {

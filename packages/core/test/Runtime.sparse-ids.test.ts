@@ -1,6 +1,6 @@
 import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -46,7 +46,7 @@ it("publishes each high-id change to a primed sparse reader once", () => {
   expect(Snapshot.restore(runtime, save(ids)).ok).toBe(true)
   const seen: number[][] = []
   const Watch = Game.System("Sparse/Watch", {
-    queries: { changed: Game.Query({ selection: { v: Game.Query.read(Value) }, filters: [Game.Query.changed(Value)] }) }
+    queries: { changed: Game.Query({ selection: { v: Game.Query.read(Value) }, filters: [Query.changed(Value)] }) }
   }, ({ queries }) => {
     const out: Array<number> = []
     for (const batch of queries.changed.each()) {
@@ -154,7 +154,7 @@ it("reuses a reservation after rewind without reviving a discarded reference", (
     if (abandoned !== undefined) {
       expect(abandoned).toThrow(/after the run/)
     }
-    const rows = queries.all.rows()
+    const rows = Query.rows(queries.all)
     const targetId = rows[2]!.id
     const match = queries.all.get(targetId)
     if (!match.ok) throw new Error("missing")

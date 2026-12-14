@@ -3,7 +3,7 @@
 // until the rule breaks, the page replays that run fast, then the fuzzer
 // shrinks it and the page replays the few frames that are left. Everything
 // runs in this tab, headless, with the same code a test runs in Node.
-import { HostClock, Inspector } from "@typeonce/ritmo"
+import { HostClock, Inspector, Query } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 
@@ -35,7 +35,7 @@ const OutsideTheZone = Invariant.fromInspector(
     "the ball never enters the red zone",
     { queries: { ball: Game.Query({ selection: { position: Game.Query.read(Position) } }) } },
     ({ queries }) => {
-      const position = queries.ball.rows()[0]?.values.position
+      const position = Query.rows(queries.ball)[0]?.values.position
       return position !== undefined && inZone(position)
         ? `ball at ${Math.round(position.x)}, ${Math.round(position.y)}`
         : undefined

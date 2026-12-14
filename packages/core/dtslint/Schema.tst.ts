@@ -1,4 +1,4 @@
-import { Command, Descriptor, Entity, Result, Schema, System } from "@typeonce/ritmo"
+import { Command, Descriptor, Entity, Result, Schema, System, Query } from "@typeonce/ritmo"
 import * as Public from "@typeonce/ritmo"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import * as QueryTypes from "@typeonce/ritmo/Query"
@@ -22,8 +22,6 @@ describe("Schema", () => {
     Public.Schedule
     // @ts-expect-error Property 'Runtime' does not exist on type
     Public.Runtime
-    // @ts-expect-error Property 'Query' does not exist on type
-    Public.Query
     // @ts-expect-error Property 'StateMachine' does not exist on type
     Public.StateMachine
   })
@@ -319,7 +317,7 @@ describe("Schema", () => {
               position: Game.Query.read(Position),
               velocity: Game.Query.optional(Velocity)
             },
-            filters: [Game.Query.changed(Position)] as const
+            filters: [Query.changed(Position)] as const
           })
         },
         removed: {
@@ -368,9 +366,9 @@ describe("Schema", () => {
     const Game = Schema.bind(schema, Root)
 
     // @ts-expect-error Type '"resource"' is not assignable to type '"component"'.
-    Game.Query.added(Time)
+    Query.added(Time)
     // @ts-expect-error Type '"resource"' is not assignable to type '"component"'.
-    Game.Query.changed(Time)
+    Query.changed(Time)
     // @ts-expect-error Type '"resource"' is not assignable to type '"component"'.
     System.readRemoved(Time)
   })
@@ -646,7 +644,7 @@ describe("Schema", () => {
     const WithQuery = Game.Query({ selection: { target: Game.Query.read(Target) }, with: [Position] as const })
     const WrongQuery = Game.Query({ selection: { target: Game.Query.read(Target) } })
     const OptionalOnlyQuery = Game.Query({ selection: { target: Game.Query.read(Target), position: Game.Query.optional(Position) } })
-    const LifecycleOnlyQuery = Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Game.Query.changed(Position)] as const })
+    const LifecycleOnlyQuery = Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Query.changed(Position)] as const })
 
     const ObserveSystem = Game.System(
       "ObserveHandles",

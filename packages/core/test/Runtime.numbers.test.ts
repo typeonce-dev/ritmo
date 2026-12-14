@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Health = Descriptor.TransientComponent(0)("Numbers/Health")
@@ -28,7 +28,7 @@ const spawner = (count: number) =>
 
 const AllSpeeds = Game.Inspector("Numbers/AllSpeeds", {
   queries: { all: Game.Query({ selection: { speed: Game.Query.read(Speed) } }) }
-}, ({ queries }) => queries.all.rows().map((row) => row.values.speed))
+}, ({ queries }) => Query.rows(queries.all).map((row) => row.values.speed))
 
 describe("number values", () => {
   it("validate raw input through the component's codec", () => {
@@ -60,9 +60,9 @@ describe("number values", () => {
     })
     const Fail = Game.System("Numbers/Fail", {}, () => Result.failure("busy"))
     const Watch = Game.System("Numbers/Watch", {
-      queries: { changed: Game.Query({ selection: { speed: Game.Query.read(Speed) }, filters: [Game.Query.changed(Speed)] }) }
+      queries: { changed: Game.Query({ selection: { speed: Game.Query.read(Speed) }, filters: [Query.changed(Speed)] }) }
     }, ({ queries }) => {
-      seen.push(queries.changed.rows().map((row) => row.values.speed))
+      seen.push(Query.rows(queries.changed).map((row) => row.values.speed))
     })
     const transitions = Machine.transitions(
       Machine.onExit(Game, Flow, "Playing", [Slow]),
@@ -126,10 +126,10 @@ describe("number values", () => {
     const Targets = Game.Query({ selection: { target: Game.Query.write(Target) } })
     const AllTargets = Game.Inspector("Numbers/AllTargets", {
       queries: { all: Game.Query({ selection: { target: Game.Query.read(Target) } }) }
-    }, ({ queries }) => queries.all.rows().map((row) => row.values.target))
+    }, ({ queries }) => Query.rows(queries.all).map((row) => row.values.target))
     const changed: Array<number> = []
     const Watch = Game.System("Numbers/WatchTargets", {
-      queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Game.Query.changed(Target)] }) }
+      queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Query.changed(Target)] }) }
     }, ({ queries }) => {
       changed.push(queries.changed.count())
     })
@@ -187,10 +187,10 @@ describe("number values", () => {
     const Targets = Game.Query({ selection: { target: Game.Query.write(Target) } })
     const AllTargets = Game.Inspector("Numbers/RoundTripTargets", {
       queries: { all: Game.Query({ selection: { target: Game.Query.read(Target) } }) }
-    }, ({ queries }) => queries.all.rows().map((row) => row.values.target))
+    }, ({ queries }) => Query.rows(queries.all).map((row) => row.values.target))
     const changed: Array<number> = []
     const Watch = Game.System("Numbers/WatchRoundTrip", {
-      queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Game.Query.changed(Target)] }) }
+      queries: { changed: Game.Query({ selection: { target: Game.Query.read(Target) }, filters: [Query.changed(Target)] }) }
     }, ({ queries }) => {
       changed.push(queries.changed.count())
     })

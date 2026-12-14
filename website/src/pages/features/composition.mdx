@@ -122,7 +122,7 @@ const update = Game.Schedule(Ignite, Wander, Panic, Game.Schedule.applyDeferred(
 
 <Claim title="Each system hears each change once">
 
-`Game.Query.added(Burning)` matches the entities that gained the component
+`Query.added(Burning)` matches the entities that gained the component
 since this system last ran; `System.readRemoved` lists the ones that
 lost it. The demo counts every removal it hears: the first villager is
 doused on tick 433, and counted once.
@@ -138,7 +138,7 @@ tick 435  x 497.5  Villager, Position, Velocity, Wet  heard 10
 right behind the first.
 
 ```ts twoslash title="hiss.ts"
-import { Descriptor, Schema, System } from "@typeonce/ritmo"
+import { Descriptor, Query, Schema, System } from "@typeonce/ritmo"
 const Burning = Descriptor.Tag("Village/Burning")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ components: { Burning } }), Root)
@@ -150,7 +150,7 @@ const Hiss = Game.System(
       lit: Game.Query({
         selection: {},
         with: [Burning],
-        filters: [Game.Query.added(Burning)] // [!code highlight]
+        filters: [Query.added(Burning)] // [!code highlight]
       })
     },
     removed: { doused: System.readRemoved(Burning) } // [!code highlight]

@@ -1,4 +1,4 @@
-import { Command, Condition, Descriptor, Events, Machine, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Descriptor, Events, Machine, Schema, Query } from "@typeonce/ritmo"
 import type { QuerySpec } from "@typeonce/ritmo/Query"
 import type * as System from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -119,7 +119,7 @@ describe("Game.System.thisTick on queries", () => {
     const Redraw = Game.System("Tick/RedrawAnyOf", {
       queries: { changed: Game.System.thisTick(Game.Query({
         selection: { health: Game.Query.read(Health) },
-        filters: [Game.Query.anyOf(Game.Query.added(Stunned), Game.Query.changed(Position))]
+        filters: [Query.anyOf(Query.added(Stunned), Query.changed(Position))]
       })) }
     }, () => {})
     // @ts-expect-error Tick/RedrawAnyOf needs this tick's commands for queries.changed, but Tick/Stun queues them with no applyDeferred() in between

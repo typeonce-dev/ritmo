@@ -638,6 +638,7 @@ export class WorldState {
   scopes: WorldScopes | undefined = undefined
   lifecycle: WorldLifecycle | undefined = undefined
   phaseCtrl: WorldPhase | undefined = undefined
+  refreshStaged: ((w: WorldState, ordinal: number, id: number) => void) | undefined = undefined
   hookDepth = 0
   exhausted: object | undefined = undefined
 

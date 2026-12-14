@@ -250,7 +250,7 @@ export const optional = <D extends ComponentDescriptor>(descriptor: D): Optional
  *     position: Game.Query.read(Position),
  *     renderable: Game.Query.read(Renderable)
  *   },
- *   filters: [Game.Query.added(Renderable)]
+ *   filters: [Query.added(Renderable)]
  * })
  * ```
  */
@@ -278,7 +278,7 @@ export const added = <D extends ComponentDescriptor>(descriptor: D): AddedFilter
  *   selection: {
  *     position: Game.Query.read(Position)
  *   },
- *   filters: [Game.Query.changed(Position)]
+ *   filters: [Query.changed(Position)]
  * })
  * ```
  */
@@ -300,7 +300,7 @@ export const changed = <D extends ComponentDescriptor>(descriptor: D): ChangedFi
  * ```ts
  * const RedrawQuery = Game.Query({
  *   selection: { position: Game.Query.read(Position), sprite: Game.Query.read(Sprite) },
- *   filters: [Game.Query.anyOf(Game.Query.changed(Position), Game.Query.changed(Sprite))]
+ *   filters: [Query.anyOf(Query.changed(Position), Query.changed(Sprite))]
  * })
  * ```
  */
@@ -671,7 +671,7 @@ export type ReadOnlyColumnFix = "this column is read-only: write a component thr
  * It has no `length` and is not iterable: the storage behind it is longer
  * than the batch, so loop `for (let i = 0; i < count; i++)` and never past
  * `count`. To keep values past the run, push them into an array in that loop,
- * or call `queries.x.rows()`.
+ * or call `Query.rows(queries.x)`.
  *
  * A helper that only reads takes this type: it accepts read columns, write
  * columns, and (in a unit test) a plain array. A helper that writes takes
@@ -898,7 +898,7 @@ type RelationQueryValue<Access> =
 /**
  * The plain values of one entity of a query: one field per entry of its
  * `selection`, each what that slot holds (`undefined` for an optional slot
- * whose entity lacks the component). What `queries.x.rows()` holds in `values`,
+ * whose entity lacks the component). What `Query.rows(queries.x)` holds in `values`,
  * and what `queries.x.read(match, slot)` returns.
  */
 export type QueryValues<T extends Query.Any> = {
@@ -911,7 +911,7 @@ export type QueryValues<T extends Query.Any> = {
 
 /**
  * One entity of a query read into plain values: its id and its
- * {@link QueryValues}. What `queries.x.rows()` returns.
+ * {@link QueryValues}. What `Query.rows(queries.x)` returns.
  */
 export interface QueryRow<Q extends Query.Any> {
   readonly id: EntityId<Query.Root<Q>>

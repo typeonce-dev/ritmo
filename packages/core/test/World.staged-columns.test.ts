@@ -16,7 +16,7 @@
  * system run, to count the columns between the steps.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Query } from "@typeonce/ritmo"
 import { makeQueryEngine } from "@typeonce/ritmo/internal/queries"
 import type { Reverts } from "@typeonce/ritmo/internal/queries"
 import {
@@ -47,7 +47,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Hp, Pos, Poison, Elite 
 /** Three write columns: `hp`, `pos.x` and `pos.y`. */
 const Poisoned = Game.Query({
   selection: { hp: Game.Query.write(Hp), pos: Game.Query.write(Pos) },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 
 interface Batch {

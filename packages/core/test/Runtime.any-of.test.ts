@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Schema, Query } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("AnyOf/Position")
 const Sprite = Descriptor.TransientComponent<string>()("AnyOf/Sprite")
@@ -12,13 +12,13 @@ const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(),
 
 const Redraw = Game.Query({
   selection: { position: Game.Query.read(Position) },
-  filters: [Game.Query.anyOf(Game.Query.changed(Position), Game.Query.changed(Sprite))]
+  filters: [Query.anyOf(Query.changed(Position), Query.changed(Sprite))]
 })
 
 const observer = () => {
   const runs: Array<Array<number>> = []
   const system = Game.System("AnyOf/Observer", { queries: { redraw: Redraw } }, ({ queries }) => {
-    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
+    runs.push(Query.rows(queries.redraw).map((row) => row.values.position.x))
   })
   return { system, runs }
 }
@@ -69,11 +69,11 @@ describe("Game.Query.anyOf", () => {
       queries: {
         tiles: Game.Query({
           selection: { position: Game.Query.read(Position) },
-          filters: [Game.Query.anyOf(Game.Query.added(Paved), Game.Query.changed(Sprite)), Game.Query.changed(Position)]
+          filters: [Query.anyOf(Query.added(Paved), Query.changed(Sprite)), Query.changed(Position)]
         })
       }
     }, ({ queries }) => {
-      seen.push(queries.tiles.rows().map((row) => row.values.position.x))
+      seen.push(Query.rows(queries.tiles).map((row) => row.values.position.x))
     })
     const Pave = Game.System("AnyOf/Pave", {
       queries: { all: Game.Query({ selection: { position: Game.Query.read(Position) } }) },
@@ -112,7 +112,7 @@ it("shares exact anyOf intervals without sharing reader progress or branch histo
   const fast = observer()
   const runs: number[][] = []
   const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
-    runs.push(queries.redraw.rows().map((row) => row.values.position.x))
+    runs.push(Query.rows(queries.redraw).map((row) => row.values.position.x))
   })
   const paused = { system: other, runs }
   const frame = Game.Schedule(fast.system, paused.system)

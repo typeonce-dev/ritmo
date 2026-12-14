@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, EntityScope, HostClock, Inspector, Machine, Schema, System } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, EntityScope, HostClock, Inspector, Machine, Schema, System, Query } from "@typeonce/ritmo"
 import type { Source } from "@typeonce/ritmo/Schedule"
 import { internalOf } from "@typeonce/ritmo/internal/checkpoint"
 import * as Codecs from "./codecs.ts"
@@ -114,8 +114,8 @@ const Flip = Game.System("Checkpoint/Flip", {
 // whose position did not rewind exactly writes a different log.
 const Watcher = Game.System("Checkpoint/Watcher", {
   queries: {
-    added: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.added(Pos)] }),
-    changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] })
+    added: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Query.added(Pos)] }),
+    changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.changed(Health)] })
   },
   resources: { log: Game.System.writeResource(Log), counter: Game.System.changedResource(Counter) },
   events: { hit: Game.System.readEvent(Hit) },
@@ -124,8 +124,8 @@ const Watcher = Game.System("Checkpoint/Watcher", {
   transitionEvents: { phase: Machine.readTransitionEvent(Phase) }
 }, ({ queries, resources, events, removed, despawned, transitionEvents }) => {
   const parts = [
-    `added ${queries.added.rows().map((row) => row.id).join(",")}`,
-    `changed ${queries.changed.rows().map((row) => `${row.id}=${row.values.health}`).join(",")}`,
+    `added ${Query.rows(queries.added).map((row) => row.id).join(",")}`,
+    `changed ${Query.rows(queries.changed).map((row) => `${row.id}=${row.values.health}`).join(",")}`,
     `hits ${events.hit.all().map((hit) => `${hit.id}:${hit.left}`).join(",")}`,
     `unshielded ${removed.shield.all().join(",")}`,
     `despawned ${despawned.all.all().join(",")}`,
@@ -167,7 +167,7 @@ const simulate = Game.Schedule(
 // alone, the way render sync keeps nodes.
 const Mirror = Descriptor.Service<{ readonly nodes: Map<number, number>; created: number; destroyed: number }>()("Checkpoint/Mirror")
 const Draw = Game.System("Checkpoint/Draw", {
-  queries: { shown: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Game.Query.anyOf(Game.Query.added(Pos), Game.Query.changed(Pos))] }) },
+  queries: { shown: Game.Query({ selection: { pos: Game.Query.read(Pos) }, filters: [Query.anyOf(Query.added(Pos), Query.changed(Pos))] }) },
   removed: { pos: System.readRemoved(Pos) },
   services: { mirror: Game.System.service(Mirror) }
 }, ({ queries, removed, services }) => {
@@ -189,7 +189,7 @@ const ReadWorld = Game.Inspector("Checkpoint/ReadWorld", {
   queries: {
     all: Game.Query({ selection: { pos: Game.Query.optional(Pos), health: Game.Query.optional(Health), shield: Game.Query.optional(Shield), children: Game.Query.optionalRelated(ChildOf) } })
   }
-}, ({ queries }) => queries.all.rows().map((row) => ({
+}, ({ queries }) => Query.rows(queries.all).map((row) => ({
   id: row.id,
   pos: row.values.pos,
   health: row.values.health,
@@ -473,7 +473,7 @@ describe("Runtime checkpoints of mixed pages", () => {
     })
     const ReadTargets = Mixed.Inspector("CheckpointSwap/Read", {
       queries: { targets: Mixed.Query({ selection: { target: Mixed.Query.read(Target) } }) }
-    }, ({ queries }) => queries.targets.rows().map((row) => [row.id, row.values.target] as const))
+    }, ({ queries }) => Query.rows(queries.targets).map((row) => [row.id, row.values.target] as const))
     const schedule = Mixed.Schedule(Swap, Mixed.Schedule.applyDeferred())
     const runtime = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Turn: 0 }, debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     const cpController = Checkpoint.make(runtime)

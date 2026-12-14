@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, Events, HostClock, Inspector, Machine, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, Events, HostClock, Inspector, Machine, Schema, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 // A game's own types are often mutable; the world owns what it is handed.
@@ -41,7 +41,7 @@ const setting = (body: Body) => Game.System("Ownership/Set", {
 
 const ReadX = Game.Inspector("Ownership/ReadX", {
   queries: { bodies: Game.Query({ selection: { body: Game.Query.read(BodyC) } }) }
-}, ({ queries }) => queries.bodies.rows().map((row) => row.values.body.x))
+}, ({ queries }) => Query.rows(queries.bodies).map((row) => row.values.body.x))
 
 describe("values handed to the world", () => {
   it("are frozen in a debug runtime, so mutating a spawned value throws where it mutates", () => {

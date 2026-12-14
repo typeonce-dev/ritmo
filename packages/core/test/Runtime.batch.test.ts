@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 describe("columnar batch API and struct SoA components", () => {
@@ -157,7 +157,7 @@ describe("columnar batch API and struct SoA components", () => {
           }
           batches.push(group)
         }
-        return { batches, rows: queries.movers.rows() }
+        return { batches, rows: Query.rows(queries.movers) }
       })
 
       const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
@@ -221,7 +221,7 @@ describe("columnar batch API and struct SoA components", () => {
       queries: {
         all: Game.Query({ selection: { pos: Game.Query.read(Pos), vel: Game.Query.optional(Vel), tag: Game.Query.read(Tag) } })
       }
-    }, ({ queries }) => queries.all.rows())
+    }, ({ queries }) => Query.rows(queries.all))
 
     for (const debug of [false, true]) {
       const runtime = make(debug)
@@ -399,7 +399,7 @@ describe("columnar batch API and struct SoA components", () => {
 
     const Read = Game.Inspector("BatchES/Read", {
       queries: { all: Game.Query({ selection: { guarded: Game.Query.read(Guarded), free: Game.Query.read(Free) } }) }
-    }, ({ queries }) => queries.all.rows().map((row) => row.values))
+    }, ({ queries }) => Query.rows(queries.all).map((row) => row.values))
 
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Step)).ok).toBe(true)
@@ -451,7 +451,7 @@ describe("columnar batch API and struct SoA components", () => {
       queries: {
         changed: Game.Query({
           selection: { val: Game.Query.read(Val) },
-          filters: [Game.Query.changed(Val)]
+          filters: [Query.changed(Val)]
         })
       }
     }, ({ queries }) => {
@@ -515,7 +515,7 @@ describe("columnar batch API and struct SoA components", () => {
       commands.spawn(Game.Command.spawn([Position, { x: 1, y: 2 }], [Velocity, { x: 0, y: 0 }]))
     })
     const stale = "The data of ForeignMatch/Position was used after the run that handed it out, or with a match of another query: "
-      + "resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
+      + "resolve the entity with this query's get(id) in each run, or keep plain values from Query.rows(queries.x)"
     const outcomes: Array<unknown> = []
     const Use = Game.System("ForeignMatch/Use", { queries: { wide: Wide, narrow: Narrow } }, ({ queries }) => {
       const wide = queries.wide.single()

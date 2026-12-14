@@ -1,4 +1,4 @@
-import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema, Query } from "@typeonce/ritmo"
 import type { EntityId, EntityRef } from "@typeonce/ritmo/Entity"
 import type { CheckedInspectorReturn } from "@typeonce/ritmo/Inspector"
 import type {
@@ -674,7 +674,7 @@ describe("columnar query batches and SoA struct columns", () => {
         // Copying out: a loop to count, or rows().
         const ids: Array<number> = []
         for (let i = 0; i < count; i++) ids.push(entities[i]!)
-        expect(queries.movers.rows()[0]!.id).type.toBe<EntityId<typeof Root>>()
+        expect(Query.rows(queries.movers)[0]!.id).type.toBe<EntityId<typeof Root>>()
       }
       for (const { health } of queries.healths.each()) {
         expect(health).type.not.toHaveProperty("length")
@@ -835,44 +835,44 @@ describe("CheckedInspectorReturn", () => {
     const WithCounter = Schema.bind(Schema.fragment({ components: { Health, Position }, resources: { Counter } }), Schema.defineRoot("DataInspector"))
     const ReadHealths = WithCounter.Query({ selection: { health: WithCounter.Query.read(Health), position: WithCounter.Query.read(Position) } })
     expect(WithCounter.Inspector("Data/OkPlain", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.count())).type.not.toRaiseError()
-    expect(WithCounter.Inspector("Data/OkRows", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.rows())).type.not.toRaiseError()
+    expect(WithCounter.Inspector("Data/OkRows", { queries: { h: ReadHealths } }, ({ queries }) => Query.rows(queries.h))).type.not.toRaiseError()
     expect(WithCounter.Inspector("Data/OkIds", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.each()[0]?.entities[0])).type.not.toRaiseError()
     expect(WithCounter.Inspector("Data/OkMatch", { queries: { h: ReadHealths } }, ({ queries }) => queries.h.single())).type.not.toRaiseError()
 
     WithCounter.Inspector(
       "Data/BadBatches",
       { queries: { h: ReadHealths } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => queries.h.each()
     )
     WithCounter.Inspector(
       "Data/BadSingleBatch",
       { queries: { h: ReadHealths } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => ({ batch: queries.h.each()[0]! })
     )
     WithCounter.Inspector(
       "Data/BadCell",
       { resources: { counter: WithCounter.System.readResource(Counter) } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
       ({ resources }) => resources.counter
     )
 
     // A column, alone or inside plain data, is live: the host could read dead rows from it, or write the world.
     const spec = { queries: { h: ReadHealths } }
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
     WithCounter.Inspector("Data/BadFieldColumn", spec, ({ queries }) => queries.h.each()[0]!.position.x)
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadStructColumns", spec, ({ queries }) => queries.h.each()[0]!.position)
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadEntities", spec, ({ queries }) => queries.h.each()[0]!.entities)
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadScalarColumn", spec, ({ queries }) => queries.h.each()[0]?.health)
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadMapped", spec, ({ queries }) => queries.h.each().map((batch) => ({ xs: batch.position.x })))
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadMappedEntities", spec, ({ queries }) => queries.h.each().map((batch) => ({ count: batch.count, ids: batch.entities })))
-    // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector
+    // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector
     WithCounter.Inspector("Data/BadRecordOfColumns", spec, ({ queries }): Record<string, ReadonlyColumn<number> | undefined> => ({ xs: queries.h.each()[0]?.position.x }))
     expect<CheckedInspectorReturn<ReadonlyColumn<number>>>().type.toHaveProperty("__fixInspector__")
     expect<CheckedInspectorReturn<WritableColumn<number>>>().type.toHaveProperty("__fixInspector__")

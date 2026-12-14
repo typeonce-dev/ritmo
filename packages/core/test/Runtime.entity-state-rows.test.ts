@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { Command, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
-import type * as Query from "@typeonce/ritmo/Query"
+import * as Query from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
 
 const Mode = Descriptor.EntityState("Rows/Mode", { Idle: {}, Charging: z.object({ charge: z.number() }) })
@@ -22,7 +22,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Mode, Poison } }), Root
 /** Every unit, a chunk at a time: the column is the chunk's own. */
 const Direct = Game.Query({ selection: { mode: Game.Query.write(Mode) } })
 /** The units whose `Poison` changed: the column is a copy of their rows. */
-const Staged = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Game.Query.changed(Poison)] })
+const Staged = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Query.changed(Poison)] })
 const Doses = Game.Query({ selection: { poison: Game.Query.write(Poison) } })
 
 const seed = (name: string, count: number) => Game.System(`Rows/Seed/${name}`, {

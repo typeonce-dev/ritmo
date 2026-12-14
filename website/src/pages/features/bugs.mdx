@@ -24,11 +24,12 @@ random input, from the same controls a player uses, and checks the rule
 after every frame.
 
 ```ts twoslash title="fuzz.test.ts"
+import { Query } from "@typeonce/ritmo"
 import { Game } from "@typeonce/ritmo-integration-top-down/schema.ts"
 import { PlayerPositionQuery } from "@typeonce/ritmo-integration-top-down/queries.ts"
 import { Invariant } from "@typeonce/ritmo-devtools"
 const NeverLeftOfStart = Invariant.fromInspector(Game.Inspector("never left of start", { queries: { player: PlayerPositionQuery } }, ({ queries }) => {
-  const position = queries.player.rows()[0]?.values.position
+  const position = Query.rows(queries.player)[0]?.values.position
   return position === undefined || position.x >= 640 ? undefined : `player at x ${position.x}`
 }))
 // ---cut---
@@ -71,12 +72,13 @@ Save it next to the tests: it fails until the bug is fixed, and guards the
 fix after.
 
 ```ts twoslash title="regression.test.ts"
+import { Query } from "@typeonce/ritmo"
 import { Invariant, Replay } from "@typeonce/ritmo-devtools"
 import { makeReplaySimulation } from "@typeonce/ritmo-integration-top-down/simulation.ts"
 import { Game } from "@typeonce/ritmo-integration-top-down/schema.ts"
 import { PlayerPositionQuery } from "@typeonce/ritmo-integration-top-down/queries.ts"
 const NeverLeftOfStart = Invariant.fromInspector(Game.Inspector("never left of start", { queries: { player: PlayerPositionQuery } }, ({ queries }) => {
-  const position = queries.player.rows()[0]?.values.position
+  const position = Query.rows(queries.player)[0]?.values.position
   return position === undefined || position.x >= 640 ? undefined : `player at x ${position.x}`
 }))
 declare const file: Replay.ReplayFile

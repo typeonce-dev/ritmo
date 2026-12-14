@@ -18,7 +18,7 @@
  *   RITMO_FUZZ_SEEDS=2000 pnpm exec vitest run packages/core/test/Runtime.stored-values.test.ts
  */
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { isProvenNumericCodec } from "@typeonce/ritmo/internal/schema"
 import { type } from "arktype"
@@ -303,7 +303,7 @@ type Untyped = any
 const game: Untyped = Game
 const all = kinds.map((kind) => kind.descriptor)
 const writers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.write(kind.descriptor) } })]))
-const stagers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.write(kind.descriptor) }, filters: [game.Query.changed(kind.descriptor)] })]))
+const stagers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.write(kind.descriptor) }, filters: [Query.changed(kind.descriptor as Untyped)] })]))
 const readers = Object.fromEntries(kinds.map((kind) => [kind.slot, game.Query({ selection: { v: game.Query.read(kind.descriptor) } })]))
 const commandAccess = Command.allow(Command.spawns(...(all as Untyped)), Command.inserts(...(all as Untyped)))
 
@@ -418,7 +418,7 @@ const Peek = game.System("Stored/Peek", { queries: readers }, ({ queries }: Unty
 })
 
 const Rows = game.Inspector("Stored/Rows", { queries: readers }, ({ queries }: Untyped) =>
-  Object.fromEntries(kinds.map((kind) => [kind.slot, queries[kind.slot].rows().map((row: Untyped) => row.values.v)])))
+  Object.fromEntries(kinds.map((kind) => [kind.slot, Query.rows(queries[kind.slot]).map((row: Untyped) => row.values.v)])))
 
 const spawn = game.Schedule(Spawn, game.Schedule.applyDeferred())
 const change = game.Schedule(Touch, Settle, Apply, game.Schedule.applyDeferred())
@@ -725,7 +725,7 @@ describe("a schema that refuses a value its type names", () => {
       }
     })
     const Values = Limits.Inspector("Limit/Values", { queries: { all: Limits.Query({ selection: { since: Limits.Query.read(Limit), gap: Limits.Query.read(Gap) } }) } }, ({ queries }) =>
-      queries.all.rows().map((row) => ({ since: row.values.since, ...row.values.gap })))
+      Query.rows(queries.all).map((row) => ({ since: row.values.since, ...row.values.gap })))
     for (const debug of [false, true]) {
       const runtime = Limits.Runtime.make({ services: Limits.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) }).value
       expectOk("spawn", runtime.tick(Limits.Schedule(Spawn, Limits.Schedule.applyDeferred(), Write)))
@@ -774,7 +774,7 @@ describe("a value is stored exactly", () => {
     const Hp = Descriptor.TransientComponent(0)("Zero/Hp")
     const Dose = Descriptor.TransientComponent(0)("Zero/Dose")
     const Zero = Schema.bind(Schema.fragment({ components: { Hp, Dose } }), Schema.defineRoot("Zero"))
-    const Dosed = Zero.Query({ selection: { hp: Zero.Query.write(Hp) }, filters: [Zero.Query.changed(Dose)] })
+    const Dosed = Zero.Query({ selection: { hp: Zero.Query.write(Hp) }, filters: [Query.changed(Dose)] })
     const All = Zero.Query({ selection: { hp: Zero.Query.read(Hp), dose: Zero.Query.write(Dose) } })
     for (const debug of [false, true]) {
       for (const [before, value] of [[0, -0], [-0, 0]] as const) {

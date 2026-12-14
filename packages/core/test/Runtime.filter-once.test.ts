@@ -8,7 +8,7 @@
  * once: a staged batch finds an entity's row by binary search over its ids.
  */
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Hp = Descriptor.TransientComponent(0)("Once/Hp")
@@ -29,9 +29,9 @@ const makeRuntime = (kind: RuntimeKind) => kind === "debug"
   : Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 const filters = {
-  changed: Game.Query.changed(Poison),
-  added: Game.Query.added(Poison),
-  anyOf: Game.Query.anyOf(Game.Query.changed(Poison), Game.Query.changed(Venom))
+  changed: Query.changed(Poison),
+  added: Query.added(Poison),
+  anyOf: Query.anyOf(Query.changed(Poison), Query.changed(Venom))
 }
 type Filter = keyof typeof filters
 const filterNames = Object.keys(filters) as ReadonlyArray<Filter>
@@ -85,7 +85,7 @@ const makeWorld = (runtimeKind: RuntimeKind, filter: Filter, elite: (unit: numbe
     )
     : Game.Schedule(dose("Once/DoseA", firstVisit), dose("Once/DoseB", secondVisit))
   const Read = Game.Inspector("Once/Read", { queries: { units: UnitsRead } }, ({ queries }) => {
-    const rows = queries.units.rows()
+    const rows = Query.rows(queries.units)
     return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
   })
   return { runtime, ids, setup, stir, Read }
@@ -106,7 +106,7 @@ describe.each(runtimes)("an entity changed twice in one frame (%s runtime)", (ru
         frames.push({
           count: queries.matched.count(),
           batches: queries.matched.each().map((batch) => Array.from({ length: batch.count }, (_, row) => ids.indexOf(batch.entities[row]!))),
-          rows: queries.matched.rows().map((row) => ids.indexOf(row.id))
+          rows: Query.rows(queries.matched).map((row) => ids.indexOf(row.id))
         })
       })
       expect(runtime.tick(Game.Schedule(setup, Watch)).ok).toBe(true)

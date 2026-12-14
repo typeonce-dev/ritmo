@@ -14,7 +14,7 @@ tester.run("no-kept-query-values", rule, {
     system("for (const { count, entities } of queries.targets.each()) { for (let i = 0; i < count; i++) local.ids.push(entities[i]!) }"),
     system("for (const { count } of queries.targets.each()) local.total += count"),
     system("for (const batch of queries.targets.each()) local.total += batch.count"),
-    system("local.rows = queries.targets.rows()"),
+    system("local.rows = Query.rows(queries.targets)"),
     system("for (const { count, position } of queries.targets.each()) { for (let i = 0; i < count; i++) local.positions.push(position[i]!) }"),
     // Struct SoA field columns: indexing a field column reads a plain number.
     system("for (const { count, position } of queries.targets.each()) { const { x, y } = position; for (let i = 0; i < count; i++) local.points.push({ x: x[i]!, y: y[i]! }) }"),

@@ -21,7 +21,6 @@ import type {
   Query,
   QueryBatch,
   QueryMatch,
-  QueryRow,
   QueryValues,
   RegularWriteSlotName,
   WriteSlotDescriptorName,
@@ -235,7 +234,7 @@ export type ResourceChanged<D extends Descriptor<"resource", string, any>> = {
  *
  * A write that leaves an equal value is not a change: primitives compare
  * with `Object.is`, plain objects and arrays by their entries, other objects
- * by reference. This differs from `Game.Query.changed`, where every write
+ * by reference. This differs from `Query.changed`, where every write
  * through a component write slot counts. The first run reports `true`; a
  * failed run (rolled back) is not a change, and a failed reader sees the same
  * change again next run. Its own writes are not reported to the writer.
@@ -951,19 +950,21 @@ export interface QueryHandle<
 > extends QueryIteration<Q>, QueryLookups<Q, Hierarchies> {}
 
 /**
- * A runtime query handle for a query with `added` / `changed` filters: it
- * iterates (`each`, `eachById`, `singleOptional`, `rows`) and rejects lookups
- * with a message naming the fix.
+ * A runtime query handle for a query with `Query.added` / `Query.changed`
+ * filters: it iterates (`each`, `eachById`, `singleOptional`, or
+ * `Query.rows(queries.x)`) and rejects lookups with a message naming the fix.
  */
 export interface FilteredQueryHandle<Q extends Query.Any>
   extends QueryIteration<Q>, FilteredQueryLookups {}
 
 /**
  * What every query handle has: contiguous columnar batch iteration (`each()`),
- * ascending-id visit (`eachById(...)`), total match count (`count()`), optional
- * single match (`singleOptional()`), and detached plain rows (`rows()`).
+ * ascending-id visit (`eachById(...)`), total match count (`count()`), and
+ * optional single match (`singleOptional()`). For detached plain rows (for
+ * views, inspectors, or tests), pass the handle to `Query.rows(queries.x)`.
  */
 export interface QueryIteration<Q extends Query.Any> {
+  readonly __querySpec?: Q | undefined
   /**
    * Returns the query's matching entities as contiguous columnar batches, one
    * per matching archetype chunk (or one per matching archetype for filtered
@@ -1032,8 +1033,8 @@ export interface QueryIteration<Q extends Query.Any> {
    * whenever a system's outcome depends on entity visit order across archetypes
    * (shared budgets, `Random` draws, spawns, tie-breaking, or floating-point
    * accumulation). Use {@link each} when batch order does not affect the
-   * outcome, and {@link rows} when you need detached read-only plain values
-   * that outlive the run.
+   * outcome, and `Query.rows(queries.x)` when you need detached read-only plain
+   * values that outlive the run.
    *
    * @example
    * ```ts
@@ -1153,14 +1154,6 @@ export interface QueryIteration<Q extends Query.Any> {
    * an explicit `MultipleEntities` failure.
    */
   singleOptional(): Result.Result<QueryMatch<Q> | undefined, Query.MultipleEntitiesError>
-  /**
-   * Reads every entity of the query into detached, read-only plain
-   * `{ id, values }` rows in strictly ascending entity id order across all
-   * matching archetypes. Use it for views, inspector outputs, or tests that
-   * keep values past the run. Inside a per-tick system, use {@link each} (or
-   * {@link eachById} when ascending entity id order matters) instead.
-   */
-  rows(): ReadonlyArray<QueryRow<Q>>
 }
 
 type FilteredLookupMessage = "lookups need a query without added/changed filters: declare a second query for resolving entities"

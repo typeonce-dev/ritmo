@@ -3,7 +3,7 @@
 // links with the latency picked in the corner. You play seat 0; a bot plays
 // seat 1. Both views run the same match: when your input reaches the other
 // peer late, it rolls back and runs the ticks again, and the HUD counts it.
-import { type HostClock, Random } from "@typeonce/ritmo"
+import { type HostClock, Random, Query } from "@typeonce/ritmo"
 import * as FixedLoop from "@typeonce/ritmo/FixedLoop"
 import * as Result from "@typeonce/ritmo/Result"
 import { BrowserHostClock, BrowserTickSource, Keyboard } from "@typeonce/ritmo-browser"
@@ -30,7 +30,7 @@ const bindings = {
 
 const ReadPlayers = Game.Inspector("Rollback/ReadPlayers", {
   queries: { players: Game.Query({ selection: { position: Game.Query.read(Position), player: Game.Query.read(Player) } }) }
-}, ({ queries }) => queries.players.rows().map(({ values }) => ({ seat: values.player.seat, ...values.position })))
+}, ({ queries }) => Query.rows(queries.players).map(({ values }) => ({ seat: values.player.seat, ...values.position })))
 
 const axis = (value: number): -1 | 0 | 1 => value > 0.5 ? 1 : value < -0.5 ? -1 : 0
 

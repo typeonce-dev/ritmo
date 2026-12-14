@@ -51,7 +51,7 @@
  * }))
  * const Labels = Game.Inspector("labels", {
  *   queries: { players: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) }
- * }, ({ queries }) => new Map(queries.players.rows().map((row) => [row.id, "player"] as const)))
+ * }, ({ queries }) => new Map(Query.rows(queries.players).map((row) => [row.id, "player"] as const)))
  * // ---cut---
  * const session = Session.make(runtime, {
  *   hostClock: HostClock.test(),
@@ -121,7 +121,7 @@ export type ValidateInvariants<
  * ```ts
  * const Labels = Game.Inspector("labels", {
  *   queries: { players: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) }
- * }, ({ queries }) => new Map(queries.players.rows().map((row) => [row.id, "player"] as const)))
+ * }, ({ queries }) => new Map(Query.rows(queries.players).map((row) => [row.id, "player"] as const)))
  * Session.make(runtime, { hostClock: HostClock.test(), schedules: { update }, labels: Labels })
  * ```
  */

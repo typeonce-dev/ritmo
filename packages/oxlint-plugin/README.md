@@ -86,13 +86,13 @@ const started = performance.now()
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
 | [`no-module-state-in-simulation`](#ritmono-module-state-in-simulation) | simulation | mutating module-level or closed-over variables inside `Game.System` / `Game.Inspector` | components, resources, `local`, or reading `Checkpoint.rewindable`'s `.current` fresh each run |
 | [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `write`, `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
-| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` (or `queries.x.eachById(...)` when entity id order matters), or a `Game.Inspector` |
+| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `Query.rows(queries.x)` inside a `Game.System` | `queries.x.each()` (or `queries.x.eachById(...)` when entity id order matters), or a `Game.Inspector` |
 | [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
 | [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
 | [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Machine.make` or `EntityScope.make` values with the same literal name in one scope | give each state machine and entity scope a unique name |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `batch.state.transition(i, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
-| [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.col = batch.position` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `queries.x.rows()` |
+| [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.col = batch.position` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `Query.rows(queries.x)` |
 | [`no-batch-count-as-entity-count`](#ritmono-batch-count-as-entity-count) | everywhere | `queries.x.each().length` read as how many entities match | `queries.x.count()`, or `count` added up over the batches |
 | [`no-row-index-past-count`](#ritmono-row-index-past-count) | everywhere | `for (let i = 0; i <= count; i++) hp[i]`, `for (let i = count; i >= 0; i--) hp[i]`, one batch's column at a row of another | `i < count`, `i = count - 1`, and each batch's columns in the loop over its own `count` |
 | [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
@@ -355,12 +355,12 @@ pos[i] = next
 
 ### `ritmo/no-rows-in-system`
 
-`queries.x.rows()` allocates a plain row object for every matching entity on each call. Inside a per-tick `Game.System`, that creates garbage every frame; `each()` yields packed columnar batches with zero per-entity allocation, and `eachById((batch, i) => ...)` visits the same batches in ascending entity id order when visit order across archetypes matters.
+`Query.rows(queries.x)` allocates a plain row object for every matching entity on each call. Inside a per-tick `Game.System`, that creates garbage every frame; `each()` yields packed columnar batches with zero per-entity allocation, and `eachById((batch, i) => ...)` visits the same batches in ascending entity id order when visit order across archetypes matters.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const Move = Game.System("Game/Move", { queries: { bodies } }, ({ queries }) => {
-  for (const row of queries.bodies.rows()) {         // reported
+  for (const row of Query.rows(queries.bodies)) {    // reported
     ...
   }
 })
@@ -376,7 +376,7 @@ const MoveFast = Game.System("Game/Move", { queries: { bodies } }, ({ queries })
 })
 ```
 
-Reports `queries.<slot>.rows()` inside `Game.System` callbacks only; `Game.Inspector` callbacks are intentionally allowed to return plain rows.
+Reports `Query.rows(queries.<slot>)` inside `Game.System` callbacks only; `Game.Inspector` callbacks are intentionally allowed to return plain rows.
 
 ### `ritmo/check-stream-lagged`
 
@@ -503,7 +503,7 @@ local.positions = batch.position                   // reported
 local.target ??= queries.targets.each()[0]?.entities[0]
 const found = local.target === undefined ? undefined : queries.targets.get(local.target)
 if (found?.ok) aimAt(queries.targets.read(found.value, "position"))
-local.rows = queries.targets.rows()                // plain values, safe to keep
+local.rows = Query.rows(queries.targets)           // plain values, safe to keep
 ```
 
 Ids (`batch.entities[i]!`, resolved matches from `get(id)` / `single()`), values read from columns (`batch.position[i]!`), and rows are not reported, nor are variables of the run itself (`let best` in the system's body). To keep the ids of a batch, copy `count` of them (`for (let i = 0; i < count; i++) ids.push(entities[i]!)`): the `entities` column is as long as its chunk. A value handed to a service (`services.cache.remember(x)`) is not judged: the rule cannot see what the service keeps. `each()` counts when it is called on a query of the system's context (`queries.x`, or `x` destructured from `queries`); an `each()` of the game's own objects, or of a `queries` the file declares or imports, is not a query's.

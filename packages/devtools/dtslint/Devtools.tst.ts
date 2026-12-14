@@ -1,4 +1,4 @@
-import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema, Query } from "@typeonce/ritmo"
 import type * as Result from "@typeonce/ritmo/Result"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
@@ -72,7 +72,7 @@ describe("Invariant.fromInspector", () => {
 
   it("builds an invariant named after an inspector that returns a message or undefined", () => {
     const inspector = Game.Inspector("DevtoolsTypes/NonNegative", { queries: { positions: Positions } }, ({ queries }) =>
-      queries.positions.rows().some((row) => row.values.position.x < 0) ? "negative x" : undefined)
+      Query.rows(queries.positions).some((row) => row.values.position.x < 0) ? "negative x" : undefined)
     const invariant = Invariant.fromInspector(inspector)
     expect(invariant).type.toBe<Invariant.Invariant<typeof inspector>>()
     expect(invariant.name).type.toBe<"DevtoolsTypes/NonNegative">()
@@ -90,7 +90,7 @@ describe("Invariant.fromInspector", () => {
       queries: { positions: Positions },
       resources: { limit: Game.System.readResource(Limit) }
     }, ({ queries, resources }) =>
-      queries.positions.rows().some((row) => row.values.position.x > resources.limit.get()) ? "over limit" : undefined))
+      Query.rows(queries.positions).some((row) => row.values.position.x > resources.limit.get()) ? "over limit" : undefined))
 
     const provided = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 10 }, debug: Debug.enable({ hostClock }) }).value
     Session.make(provided, { hostClock, schedules: { update }, invariants: [UnderLimit] })
@@ -111,7 +111,7 @@ describe("Invariant.fromInspector", () => {
 describe("Session labels", () => {
   const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
   const Labels = Game.Inspector("DevtoolsTypes/Labels", { queries: { positions: Positions } }, ({ queries }) =>
-    new Map(queries.positions.rows().map((row) => [row.id, "mover"] as const)))
+    new Map(Query.rows(queries.positions).map((row) => [row.id, "mover"] as const)))
 
   it("takes an inspector of entity id to label", () => {
     const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
@@ -123,7 +123,7 @@ describe("Session labels", () => {
   it("rejects an inspector that returns anything else", () => {
     const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const Names = Game.Inspector("DevtoolsTypes/Names", { queries: { positions: Positions } }, ({ queries }) =>
-      new Map(queries.positions.rows().map((row) => [String(row.id), "mover"] as const)))
+      new Map(Query.rows(queries.positions).map((row) => [String(row.id), "mover"] as const)))
     // @ts-expect-error labels must return a ReadonlyMap<number, string> from entity id to label
     Session.make(debugged, { hostClock, schedules: { update }, labels: Names })
     const Text = Game.Inspector("DevtoolsTypes/Text", {}, () => "player")

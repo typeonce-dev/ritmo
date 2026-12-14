@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Descriptor, Entity, Inspector, Machine, Schema, Snapshot, System } from "@typeonce/ritmo"
+import { Command, Descriptor, Entity, Inspector, Machine, Schema, Snapshot, System, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -37,7 +37,7 @@ const readWorld = (runtime: ReturnType<typeof makeRuntime>) => {
     resources: { score: Game.System.readResource(Score) },
     machines: { flow: Game.System.machine(Flow) }
   }, ({ queries, resources, machines }) => ({
-    names: queries.named.rows().map((row) => [row.id, row.values.name] as const),
+    names: Query.rows(queries.named).map((row) => [row.id, row.values.name] as const),
     score: resources.score.get(),
     flow: machines.flow.get()
   }))
@@ -193,7 +193,7 @@ describe("Runtime snapshots", () => {
     populate(runtime)
     const seen: Array<{ added: number; despawned: number; lagged: boolean }> = []
     const Observe = Game.System("Snapshot/Observe", {
-      queries: { added: Game.Query({ selection: { name: Game.Query.read(Name) }, filters: [Game.Query.added(Name)] }) },
+      queries: { added: Game.Query({ selection: { name: Game.Query.read(Name) }, filters: [Query.added(Name)] }) },
       despawned: { entities: System.readDespawned() }
     }, ({ queries, despawned }) => {
       seen.push({ added: queries.added.count(), despawned: despawned.entities.all().length, lagged: despawned.entities.lagged() })

@@ -16,7 +16,7 @@ ascending entity ID order across archetypes (shared budgets, `Random` draws, spa
 floating-point sums), use `queries.movers.eachById((batch, i, stop) => ...)` instead — it merges the
 batches in O(n log k) with reused buffers (zero per-entity allocation) and exposes the exact same read
 and write columns. For detached read-only plain values in ascending entity ID order that outlive the
-run (views, inspectors, tests), use `queries.movers.rows()`.
+run (views, inspectors, tests), use `Query.rows(queries.movers)`.
 Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })` or
 `Descriptor.TransientComponent({ x: 0, y: 0 })`) store each field in its own packed column (SoA)
 with `Float64Array` backing for numeric fields, and scalar numeric transient components pass `0`

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -81,9 +81,9 @@ const kill = Game.Schedule(
 )
 
 const staleBatch =
-  "The data of Kept/Position was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()"
+  "The data of Kept/Position was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from Query.rows(queries.x)"
 const staleMatch =
-  "The data of Kept/Position was used after the run that handed it out, or with a match of another query: resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
+  "The data of Kept/Position was used after the run that handed it out, or with a match of another query: resolve the entity with this query's get(id) in each run, or keep plain values from Query.rows(queries.x)"
 
 describe("a kept id, batch, or match past its run", () => {
   it("reports QueryMismatch once a kept id leaves the query through without (debug and release)", () => {
@@ -230,7 +230,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
     })
   }
   const AllHealth = Saved.Inspector("Kept/AllHealth", { queries: { healths: Saved.Query({ selection: { health: Saved.Query.read(Health) } }) } }, ({ queries }) =>
-    queries.healths.rows().map((row) => [row.id, row.values.health] as const))
+    Query.rows(queries.healths).map((row) => [row.id, row.values.health] as const))
 
   it("throws staleRun once a restore gives its id to another entity", () => {
     const other = makeSaved(false)

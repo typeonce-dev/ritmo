@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Position = Descriptor.ConstructedComponent({ x: Codecs.number, y: Codecs.number })("Order/Position")
@@ -240,7 +240,7 @@ describe("queries.x.eachById()", () => {
           }
         })
       }
-    }, ({ queries }) => queries.units.rows())
+    }, ({ queries }) => Query.rows(queries.units))
 
     const afterRollback = Inspector.run(runtime, ReadUnits)
     expect(afterRollback.map((r) => r.values.pos.x)).toEqual([0, 1, 2, 3, 4, 5])
@@ -278,7 +278,7 @@ describe("queries.x.eachById()", () => {
       queries: {
         changed: Game.Query({
           selection: { note: Game.Query.read(Note) },
-          filters: [Game.Query.changed(Health)]
+          filters: [Query.changed(Health)]
         })
       }
     }, ({ queries }) => {
@@ -362,7 +362,7 @@ describe("queries.x.eachById()", () => {
         pos: Game.Query.read(Position),
         a: Game.Query.optional(TagA)
       },
-      filters: [Game.Query.changed(Health)]
+      filters: [Query.changed(Health)]
     })
 
     // Mutate out of id order (reverse via a separate query), then verify `eachById` on the filtered query sees ascending id order and writes back!
@@ -407,7 +407,7 @@ describe("queries.x.eachById()", () => {
 
     const ReadHps = Game.Inspector("Order/ReadHps", {
       queries: { all: Game.Query({ selection: { hp: Game.Query.read(Health), pos: Game.Query.read(Position) } }) }
-    }, ({ queries }) => queries.all.rows().map((r) => [r.values.pos.x, r.values.hp]))
+    }, ({ queries }) => Query.rows(queries.all).map((r) => [r.values.pos.x, r.values.hp]))
     // None of them became 777 because the system rolled back!
     expect(Inspector.run(runtime, ReadHps).some(([, hp]) => hp === 777)).toBe(false)
 

@@ -66,6 +66,11 @@ export * as Machine from "./Machine.ts"
  */
 export * as Ops from "./Ops.ts"
 /**
+ * Opt-in query change filters (`added`, `changed`, `anyOf`), detached row
+ * materialization (`rows`), and query types/errors.
+ */
+export * as Query from "./Query.ts"
+/**
  * Deterministic random numbers whose whole state is one integer, kept in a resource.
  */
 export * as Random from "./Random.ts"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, System } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, System, Query } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
@@ -450,7 +450,7 @@ describe("Runtime debug handle: population and ordering lints", () => {
     const Place = Game.System("Debug/PlaceTaggedAny", { commands: Command.allow(Command.spawns(Tagged)) }, () => {})
     const Redraw = Game.System("Debug/RedrawAny", { queries: { q: Game.Query({
       selection: { sprite: Game.Query.read(Sprite) },
-      filters: [Game.Query.anyOf(Game.Query.added(Tagged), Game.Query.changed(Position))]
+      filters: [Query.anyOf(Query.added(Tagged), Query.changed(Position))]
     }) } }, () => {})
     runtime.debug.nameSchedules({ update: Game.Schedule(Redraw, Place, Move) })
     const described = runtime.debug.describe()

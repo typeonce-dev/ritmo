@@ -60,7 +60,7 @@
  * // What the page draws: plain data, read once per frame.
  * const ReadSquares = Game.Inspector("Toy/ReadSquares", {
  *   queries: { squares: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
- * }, ({ queries }) => queries.squares.rows().map((row) => row.values.position))
+ * }, ({ queries }) => Query.rows(queries.squares).map((row) => row.values.position))
  *
  * // The page
  * const keyboard = Keyboard.actions(window, keys)
