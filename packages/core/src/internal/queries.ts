@@ -176,16 +176,15 @@ export const makeQueryEngine = (world: World) => {
   const inv = world.invocation
   const tx = world.transactionState
 
-  // Reusable O(k) k-way merge buffers for `eachById` (shared across queries on this world; nested calls use local buffers).
+  /** The heap `eachById` merges with, kept between calls; a call made inside another's `visit` makes its own. */
   let mergeDepth = 0
-  let mergeCap = 0
-  let mergeHeapBatch = new Int32Array(0)
-  let mergeHeapRow = new Int32Array(0)
-  let mergeHeapId = new Float64Array(0)
-  let mergeCounts = new Int32Array(0)
-  let mergeEnts: Array<ArrayLike<number> | undefined> = []
-  let stopped0 = false
-  const stop0 = (): void => { stopped0 = true }
+  /** Per nesting depth of `eachById`: whether its `visit` called `stop`, and that `stop`, made once. */
+  const mergeStopped: Array<boolean> = []
+  const mergeStops: Array<() => void> = []
+  let mergeBatch = new Int32Array(16)
+  let mergeRow = new Int32Array(16)
+  let mergeId = new Float64Array(16)
+  let mergeEntities: Array<ArrayLike<number> | undefined> = new Array(16)
 
   const siftDown = (
     pos: number,
@@ -1955,178 +1954,12 @@ export const makeQueryEngine = (world: World) => {
   }
 
   /**
-   * Visits every matching entity in strictly ascending entity id order across
-   * all batches returned by `each()`, reusing O(k) merge buffers in steady state.
+   * Visits every entity of the query's batches in ascending id order. Each batch
+   * is already in id order, so batches whose id ranges do not overlap are
+   * visited one after another, and the rest are merged with a heap of one
+   * cursor per batch: O(n log k) for k batches, allocating nothing once the
+   * heap is as large as the query's batch count.
    */
-  const eachByIdNested = (
-    batches: ReadonlyArray<Record<string, unknown>>,
-    visit: (batch: Record<string, unknown>, index: number, stop: () => void) => void
-  ): void => {
-    const k = batches.length
-    let stopped = false
-    const stop = (): void => { stopped = true }
-    if (k === 1) {
-      const b0 = batches[0]!
-      const n0 = b0.count as number
-      for (let i = 0; i < n0; i++) {
-        visit(b0, i, stop)
-        if (stopped) return
-      }
-      return
-    }
-    if (k === 2) {
-      const b0 = batches[0]!
-      const b1 = batches[1]!
-      const n0 = b0.count as number
-      const n1 = b1.count as number
-      if (n0 === 0) {
-        for (let i = 0; i < n1; i++) {
-          visit(b1, i, stop)
-          if (stopped) return
-        }
-        return
-      }
-      if (n1 === 0) {
-        for (let i = 0; i < n0; i++) {
-          visit(b0, i, stop)
-          if (stopped) return
-        }
-        return
-      }
-      const e0 = b0.entities as ArrayLike<number>
-      const e1 = b1.entities as ArrayLike<number>
-      if (e0[n0 - 1]! < e1[0]!) {
-        for (let i = 0; i < n0; i++) {
-          visit(b0, i, stop)
-          if (stopped) return
-        }
-        for (let i = 0; i < n1; i++) {
-          visit(b1, i, stop)
-          if (stopped) return
-        }
-        return
-      }
-      if (e1[n1 - 1]! < e0[0]!) {
-        for (let i = 0; i < n1; i++) {
-          visit(b1, i, stop)
-          if (stopped) return
-        }
-        for (let i = 0; i < n0; i++) {
-          visit(b0, i, stop)
-          if (stopped) return
-        }
-        return
-      }
-      let i0 = 0
-      let i1 = 0
-      let id0 = e0[0]!
-      let id1 = e1[0]!
-      while (true) {
-        if (id0 < id1) {
-          visit(b0, i0, stop)
-          if (stopped) return
-          if (++i0 === n0) break
-          id0 = e0[i0]!
-        } else {
-          visit(b1, i1, stop)
-          if (stopped) return
-          if (++i1 === n1) break
-          id1 = e1[i1]!
-        }
-      }
-      while (i0 < n0) {
-        visit(b0, i0++, stop)
-        if (stopped) return
-      }
-      while (i1 < n1) {
-        visit(b1, i1++, stop)
-        if (stopped) return
-      }
-      return
-    }
-    const heapBatch = new Int32Array(k)
-    const heapRow = new Int32Array(k)
-    const heapId = new Float64Array(k)
-    const counts = new Int32Array(k)
-    const entsList = new Array<ArrayLike<number> | undefined>(k)
-    let heapSize = 0
-    let inOrder = true
-    let prevMax = -1
-    for (let bi = 0; bi < k; bi++) {
-      const b = batches[bi]!
-      const n = b.count as number
-      if (n === 0) continue
-      const ents = b.entities as ArrayLike<number>
-      const first = ents[0]!
-      if (first <= prevMax) inOrder = false
-      prevMax = ents[n - 1]!
-      counts[bi] = n
-      entsList[bi] = ents
-      heapBatch[heapSize] = bi
-      heapRow[heapSize] = 0
-      heapId[heapSize] = first
-      heapSize += 1
-    }
-    if (heapSize === 0) return
-    if (inOrder) {
-      for (let h = 0; h < heapSize; h++) {
-        const bi = heapBatch[h]!
-        const b = batches[bi]!
-        const n = counts[bi]!
-        for (let r = 0; r < n; r++) {
-          visit(b, r, stop)
-          if (stopped) return
-        }
-      }
-      return
-    }
-    for (let start = (heapSize - 2) >> 1; start >= 0; start--) {
-      siftDown(start, heapSize, heapBatch[start]!, heapRow[start]!, heapId[start]!, heapBatch, heapRow, heapId)
-    }
-    while (heapSize > 1) {
-      const bi = heapBatch[0]!
-      const row = heapRow[0]!
-      visit(batches[bi]!, row, stop)
-      if (stopped) return
-      const nextRow = row + 1
-      if (nextRow < counts[bi]!) {
-        const nextId = entsList[bi]![nextRow]!
-        const leftId = heapId[1]!
-        if (nextId <= leftId && (heapSize === 2 || nextId <= heapId[2]!)) {
-          heapRow[0] = nextRow
-          heapId[0] = nextId
-        } else {
-          siftDown(0, heapSize, bi, nextRow, nextId, heapBatch, heapRow, heapId)
-        }
-      } else {
-        heapSize -= 1
-        if (heapSize > 1) {
-          siftDown(0, heapSize, heapBatch[heapSize]!, heapRow[heapSize]!, heapId[heapSize]!, heapBatch, heapRow, heapId)
-        } else {
-          const lastBi = heapBatch[1]!
-          let lastRow = heapRow[1]!
-          const lastBatch = batches[lastBi]!
-          const lastCount = counts[lastBi]!
-          while (lastRow < lastCount) {
-            visit(lastBatch, lastRow++, stop)
-            if (stopped) return
-          }
-          return
-        }
-      }
-    }
-    if (heapSize === 1) {
-      const lastBi = heapBatch[0]!
-      let lastRow = heapRow[0]!
-      const lastBatch = batches[lastBi]!
-      const lastCount = counts[lastBi]!
-      while (lastRow < lastCount) {
-        visit(lastBatch, lastRow++, stop)
-        if (stopped) return
-      }
-    }
-  }
-
   const eachById = (
     state: QueryState,
     since: number,
@@ -2136,197 +1969,69 @@ export const makeQueryEngine = (world: World) => {
     const batches = each(state, since, reverts)
     const k = batches.length
     if (k === 0) return
-
-    if (mergeDepth > 0) {
-      mergeDepth += 1
-      try {
-        eachByIdNested(batches, visit)
-      } finally {
-        mergeDepth -= 1
-      }
-      return
+    const depth = mergeDepth
+    let stop = mergeStops[depth]
+    if (stop === undefined) mergeStops[depth] = stop = () => {
+      mergeStopped[depth] = true
     }
-
-    stopped0 = false
-    mergeDepth = 1
-    let usedEnts = 0
+    mergeStopped[depth] = false
+    const shared = depth === 0
+    if (shared && mergeBatch.length < k) {
+      let size = mergeBatch.length
+      while (size < k) size <<= 1
+      mergeBatch = new Int32Array(size)
+      mergeRow = new Int32Array(size)
+      mergeId = new Float64Array(size)
+      mergeEntities = new Array(size)
+    }
+    const heapBatch = shared ? mergeBatch : new Int32Array(k)
+    const heapRow = shared ? mergeRow : new Int32Array(k)
+    const heapId = shared ? mergeId : new Float64Array(k)
+    const entities = shared ? mergeEntities : new Array<ArrayLike<number> | undefined>(k)
+    mergeDepth = depth + 1
     try {
-      if (k === 1) {
-        const b0 = batches[0]!
-        const n0 = b0.count as number
-        for (let i = 0; i < n0; i++) {
-          visit(b0, i, stop0)
-          if (stopped0) return
-        }
-        return
-      }
-      if (k === 2) {
-        const b0 = batches[0]!
-        const b1 = batches[1]!
-        const n0 = b0.count as number
-        const n1 = b1.count as number
-        if (n0 === 0) {
-          for (let i = 0; i < n1; i++) {
-            visit(b1, i, stop0)
-            if (stopped0) return
-          }
-          return
-        }
-        if (n1 === 0) {
-          for (let i = 0; i < n0; i++) {
-            visit(b0, i, stop0)
-            if (stopped0) return
-          }
-          return
-        }
-        const e0 = b0.entities as ArrayLike<number>
-        const e1 = b1.entities as ArrayLike<number>
-        if (e0[n0 - 1]! < e1[0]!) {
-          for (let i = 0; i < n0; i++) {
-            visit(b0, i, stop0)
-            if (stopped0) return
-          }
-          for (let i = 0; i < n1; i++) {
-            visit(b1, i, stop0)
-            if (stopped0) return
-          }
-          return
-        }
-        if (e1[n1 - 1]! < e0[0]!) {
-          for (let i = 0; i < n1; i++) {
-            visit(b1, i, stop0)
-            if (stopped0) return
-          }
-          for (let i = 0; i < n0; i++) {
-            visit(b0, i, stop0)
-            if (stopped0) return
-          }
-          return
-        }
-        let i0 = 0
-        let i1 = 0
-        let id0 = e0[0]!
-        let id1 = e1[0]!
-        while (true) {
-          if (id0 < id1) {
-            visit(b0, i0, stop0)
-            if (stopped0) return
-            if (++i0 === n0) break
-            id0 = e0[i0]!
-          } else {
-            visit(b1, i1, stop0)
-            if (stopped0) return
-            if (++i1 === n1) break
-            id1 = e1[i1]!
-          }
-        }
-        while (i0 < n0) {
-          visit(b0, i0++, stop0)
-          if (stopped0) return
-        }
-        while (i1 < n1) {
-          visit(b1, i1++, stop0)
-          if (stopped0) return
-        }
-        return
-      }
-
-      if (k > mergeCap) {
-        let next = mergeCap === 0 ? 16 : mergeCap
-        while (next < k) next <<= 1
-        mergeCap = next
-        mergeHeapBatch = new Int32Array(next)
-        mergeHeapRow = new Int32Array(next)
-        mergeHeapId = new Float64Array(next)
-        mergeCounts = new Int32Array(next)
-        mergeEnts = new Array<ArrayLike<number> | undefined>(next)
-      }
-
-      const heapBatch = mergeHeapBatch
-      const heapRow = mergeHeapRow
-      const heapId = mergeHeapId
-      const counts = mergeCounts
-      const entsList = mergeEnts
-      let heapSize = 0
+      let size = 0
       let inOrder = true
-      let prevMax = -1
-      for (let bi = 0; bi < k; bi++) {
-        const b = batches[bi]!
-        const n = b.count as number
-        if (n === 0) continue
-        const ents = b.entities as ArrayLike<number>
-        const first = ents[0]!
-        if (first <= prevMax) inOrder = false
-        prevMax = ents[n - 1]!
-        counts[bi] = n
-        entsList[bi] = ents
-        heapBatch[heapSize] = bi
-        heapRow[heapSize] = 0
-        heapId[heapSize] = first
-        heapSize += 1
+      let last = -1
+      for (let b = 0; b < k; b++) {
+        const batch = batches[b]!
+        const count = batch.count as number
+        if (count === 0) continue
+        const ids = batch.entities as ArrayLike<number>
+        if (ids[0]! <= last) inOrder = false
+        last = ids[count - 1]!
+        entities[b] = ids
+        heapBatch[size] = b
+        heapRow[size] = 0
+        heapId[size] = ids[0]!
+        size += 1
       }
-      usedEnts = k
-      if (heapSize === 0) return
       if (inOrder) {
-        for (let h = 0; h < heapSize; h++) {
-          const bi = heapBatch[h]!
-          const b = batches[bi]!
-          const n = counts[bi]!
-          for (let r = 0; r < n; r++) {
-            visit(b, r, stop0)
-            if (stopped0) return
+        for (let h = 0; h < size; h++) {
+          const batch = batches[heapBatch[h]!]!
+          const count = batch.count as number
+          for (let i = 0; i < count; i++) {
+            visit(batch, i, stop)
+            if (mergeStopped[depth]) return
           }
         }
         return
       }
-      for (let start = (heapSize - 2) >> 1; start >= 0; start--) {
-        siftDown(start, heapSize, heapBatch[start]!, heapRow[start]!, heapId[start]!, heapBatch, heapRow, heapId)
-      }
-      while (heapSize > 1) {
-        const bi = heapBatch[0]!
+      for (let h = (size - 2) >> 1; h >= 0; h--) siftDown(h, size, heapBatch[h]!, heapRow[h]!, heapId[h]!, heapBatch, heapRow, heapId)
+      while (size > 0) {
+        const b = heapBatch[0]!
         const row = heapRow[0]!
-        visit(batches[bi]!, row, stop0)
-        if (stopped0) return
-        const nextRow = row + 1
-        if (nextRow < counts[bi]!) {
-          const nextId = entsList[bi]![nextRow]!
-          const leftId = heapId[1]!
-          if (nextId <= leftId && (heapSize === 2 || nextId <= heapId[2]!)) {
-            heapRow[0] = nextRow
-            heapId[0] = nextId
-          } else {
-            siftDown(0, heapSize, bi, nextRow, nextId, heapBatch, heapRow, heapId)
-          }
-        } else {
-          heapSize -= 1
-          if (heapSize > 1) {
-            siftDown(0, heapSize, heapBatch[heapSize]!, heapRow[heapSize]!, heapId[heapSize]!, heapBatch, heapRow, heapId)
-          } else {
-            const lastBi = heapBatch[1]!
-            let lastRow = heapRow[1]!
-            const lastBatch = batches[lastBi]!
-            const lastCount = counts[lastBi]!
-            while (lastRow < lastCount) {
-              visit(lastBatch, lastRow++, stop0)
-              if (stopped0) return
-            }
-            return
-          }
-        }
-      }
-      if (heapSize === 1) {
-        const lastBi = heapBatch[0]!
-        let lastRow = heapRow[0]!
-        const lastBatch = batches[lastBi]!
-        const lastCount = counts[lastBi]!
-        while (lastRow < lastCount) {
-          visit(lastBatch, lastRow++, stop0)
-          if (stopped0) return
-        }
+        const batch = batches[b]!
+        visit(batch, row, stop)
+        if (mergeStopped[depth]) return
+        const next = row + 1
+        if (next < (batch.count as number)) siftDown(0, size, b, next, entities[b]![next]!, heapBatch, heapRow, heapId)
+        else if (--size > 0) siftDown(0, size, heapBatch[size]!, heapRow[size]!, heapId[size]!, heapBatch, heapRow, heapId)
       }
     } finally {
-      for (let i = 0; i < usedEnts; i++) mergeEnts[i] = undefined
-      mergeDepth = 0
+      mergeDepth = depth
+      // Holds no batch past the call: they are views of the run that handed them out.
+      if (shared) for (let b = 0; b < k; b++) mergeEntities[b] = undefined
     }
   }
 

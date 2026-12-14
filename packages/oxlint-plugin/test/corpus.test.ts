@@ -80,6 +80,7 @@ const allowed: ReadonlyArray<Allowed> = [
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.batch.test.ts", line: "for (const batch of queries.all.each()) leaked = batch", why: "Leaks a batch to check that it is rejected once its run is over." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.data.test.ts", line: "kept = queries.h.each()[0]!", why: "Captures a batch for another system to use, which the runtime must reject." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.data.test.ts", line: "keptBatch ??= first", why: "Keeps a batch from an earlier run to exercise the stale-run check." },
+  { rule: "no-kept-query-values", file: "packages/core/test/Runtime.each-by-id.test.ts", line: "leaked = batch", why: "Keeps a batch `eachById` handed out, to exercise the stale-run check after the run." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.kept-entity.test.ts", line: "local.batch = first", why: "Keeps a batch in `local` to show what a later run reads through it." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.kept-entity.test.ts", line: "batch = first", why: "Keeps a batch in a closure across a restore to show what a later run reads through it." },
   { rule: "no-kept-query-values", file: "packages/core/test/Runtime.sparse-ids.test.ts", line: "expiredBatch = () => batch.value[0]!", why: "Keeps a closure over a batch to check that an expired one is rejected." },
