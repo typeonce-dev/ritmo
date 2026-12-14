@@ -906,8 +906,8 @@ export interface WritePastCount {
  *   declares: `out-of-range`;
  * - a number the component's save refuses (`debug.saveRoundTrip`), such as
  *   the `1` of `true` under a maximum of `0.5`: `save-breaking-value`,
- *   which the session lists while the place still holds it at the end of a
- *   tick. Without a session, nothing reports these three.
+ *   which the session lists while the place still holds it when checked
+ *   (`run`, `report`, `close`). Without a session, nothing reports these three.
  *
  * Not seen: an assignment to a batch column (`column[i] = null as never`),
  * which goes straight into the typed array; and an object or an array, which
