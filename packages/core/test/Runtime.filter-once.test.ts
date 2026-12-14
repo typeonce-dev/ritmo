@@ -19,7 +19,7 @@ const Elite = Descriptor.Tag("Once/Elite")
 const Root = Schema.defineRoot("Once")
 const Game = Schema.bind(Schema.fragment({ components: { Hp, Poison, Venom, Elite } }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]

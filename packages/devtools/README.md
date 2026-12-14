@@ -128,7 +128,7 @@ const HealthNeverNegative = Invariant.fromInspector(Game.Inspector("health >= 0"
 const Labels = Game.Inspector("labels", {
   queries: { players: Game.Query({ selection: { player: Game.Query.read(Player) } }) }
 }, ({ queries }) => {
-  const labels = new Map<Entity.EntityId<typeof Game.schema, typeof Root>, string>()
+  const labels = new Map<Entity.EntityId<typeof Root>, string>()
   for (const { count, entities } of queries.players.each()) {
     for (let i = 0; i < count; i++) labels.set(entities[i]!, "player")
   }
@@ -380,7 +380,7 @@ values by path, in a stable order:
 
 <!-- example-check:
 declare const mine: { readonly snapshot: Snapshot.WorldSnapshot }, theirs: { readonly snapshot: Snapshot.WorldSnapshot }
-const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Game.schema>, string>())
+const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Root>, string>())
 -->
 ```ts
 console.log(Desync.compare(mine.snapshot, theirs.snapshot, { labels: runtime.inspect(Labels) }))
@@ -447,7 +447,7 @@ export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
 import { readFileSync } from "node:fs"
 const Input = Descriptor.Service<Schedule.Source<{ readonly dx: number }>>()("Game/Input")
 declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: { readonly hostClock: HostClock.HostClock } }) => typeof runtime
-const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Game.schema>, string>())
+const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Root>, string>())
 -->
 ```ts
 // In Node: make(playback) builds the game with the recorded input.

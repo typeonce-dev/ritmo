@@ -5,9 +5,11 @@
  * have the same runtime shape but should not be considered interchangeable by
  * the type system.
  */
-export type Brand<Token, Value> = Value & {
+export interface BrandedToken<Token> {
   readonly __brand: Token
 }
+
+export type Brand<Token, Value> = Value & BrandedToken<Token>
 
 export type PublicBrand<Key> = {
   readonly __publicBrand: Key

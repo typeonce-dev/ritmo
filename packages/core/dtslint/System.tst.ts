@@ -69,7 +69,7 @@ describe("System", () => {
       },
       ({ queries, resources, events, services }) =>
         {
-          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof schema, typeof query>>>()
+          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof query>>>()
           expect(queries.moving.count()).type.toBe<number>()
 
           expect(resources.time.get()).type.toBe<number>()
@@ -137,7 +137,7 @@ describe("System", () => {
       },
       ({ queries, resources, services }) =>
         {
-          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof schema, typeof query>>>()
+          expect(queries.moving.each()).type.toBe<ReadonlyArray<QueryBatch<typeof query>>>()
           expect(queries.moving.count()).type.toBe<number>()
 
           expect(resources.time.get()).type.toBe<number>()

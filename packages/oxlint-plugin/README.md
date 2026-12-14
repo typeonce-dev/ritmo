@@ -510,7 +510,7 @@ Ids (`batch.entities[i]!`, resolved matches from `get(id)` / `single()`), values
 
 ### `ritmo/no-batch-count-as-entity-count`
 
-`queries.x.each()` returns one batch per storage chunk, not one per entity: no entity gives 0, three entities stored together give 1, and five thousand give 3. So `each().length` read as the number of entities is wrong as soon as two entities share a chunk, and a test that spawns one entity and checks it against 1 passes all the same. `queries.x.count()` is the number of entities that match.
+`queries.x.each()` returns one batch per set of components (archetype), split every 4096 entities — not one per entity: no entity gives 0, three entities with the same components give 1, and five thousand give 2. So `each().length` read as the number of entities is wrong as soon as two entities share an archetype, and a test that spawns one entity and checks it against 1 passes all the same. `queries.x.count()` is the number of entities that match.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts

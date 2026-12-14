@@ -34,7 +34,7 @@ const Config = Descriptor.TransientComponent(0)("Twin/Config")
 const Root = Schema.defineRoot("Twin")
 const Game = Schema.bind(Schema.fragment({ components: { Hp, Armor, Note, Pos, Poison, Venom, Rage, Elite, Config } }), Root)
 
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]

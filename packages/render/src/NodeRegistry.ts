@@ -28,9 +28,9 @@
  * declare const geometry: Geometry
  * declare const turretGeometry: Geometry
  * declare const material: object
- * declare const tank: Entity.EntityId<typeof Game.schema>
- * declare const turret: Entity.EntityId<typeof Game.schema>
- * declare const despawned: Entity.EntityId<typeof Game.schema>
+ * declare const tank: Entity.EntityId<typeof Root>
+ * declare const turret: Entity.EntityId<typeof Root>
+ * declare const despawned: Entity.EntityId<typeof Root>
  * // ---cut---
  * const meshes = NodeRegistry.make({
  *   attach: (mesh: Mesh) => scene.add(mesh),

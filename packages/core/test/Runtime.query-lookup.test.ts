@@ -261,7 +261,7 @@ describe("Runtime query and lookup", () => {
   })
 
   it("query get returns MissingEntity and QueryMismatch for the expected cases", () => {
-    let existingId: EntityId<typeof schema> | undefined
+    let existingId: EntityId | undefined
 
     const spawn = System.System(
       "RuntimeQuery/SpawnOneForLookup",
@@ -303,7 +303,7 @@ describe("Runtime query and lookup", () => {
             resources.lastError.set("MissingSetup")
             return
           }
-          const missing = queries.positions.get(unknownEntityId<typeof schema>(9999))
+          const missing = queries.positions.get(unknownEntityId(9999))
           const mismatch = queries.velocities.get(existingId)
           resources.lastError.set(`${missing.ok ? "ok" : missing.error._tag}/${mismatch.ok ? "ok" : mismatch.error._tag}`)
         }
@@ -370,7 +370,7 @@ describe("Runtime query and lookup", () => {
   })
 
   it("query get does not fail when only optional components are missing", () => {
-    let existingId: EntityId<typeof schema> | undefined
+    let existingId: EntityId | undefined
 
     const spawn = System.System(
       "RuntimeQuery/SpawnLookupOptional",
@@ -532,7 +532,7 @@ describe("Runtime query and lookup", () => {
 
   it("resolves handles stored in resources and events with the same explicit failure semantics", () => {
     const Game = HandleGame
-    let spawnedTarget: Entity.EntityId<typeof schema, typeof HandleRoot> | undefined
+    let spawnedTarget: Entity.EntityId<typeof HandleRoot> | undefined
 
     const spawn = Game.System(
       "RuntimeQuery/SpawnStoredHandle",

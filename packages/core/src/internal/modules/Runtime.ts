@@ -1438,8 +1438,8 @@ const makeValidatedRuntime = <
    */
   const events = Streams.make<unknown>(streamCapacity)
   const transitionEvents = Streams.make<Machine.TransitionSnapshot>(streamCapacity)
-  const relationFailures = Streams.make<Relation.Relation.MutationFailure<Relation.Relation.Any, S, Root>>(streamCapacity)
-  const droppedRelations = Streams.make<Relation.Relation.Dropped<Relation.Relation.Any, S, Root>>(streamCapacity)
+  const relationFailures = Streams.make<Relation.Relation.MutationFailure<Relation.Relation.Any, Root>>(streamCapacity)
+  const droppedRelations = Streams.make<Relation.Relation.Dropped<Relation.Relation.Any, Root>>(streamCapacity)
 
   /**
    * Commands queued by systems and not yet applied, stored in a flat SoA
@@ -1748,7 +1748,7 @@ const makeValidatedRuntime = <
   /**
    * World adapter used by deferred commands.
    */
-  const commandWorld: Command.InternalWorld<S> = {
+  const commandWorld: Command.InternalWorld = {
     spawnEntity(id, components) {
       if (!requirements.empty) {
         const missing = missingIn(components, () => false)
@@ -1845,7 +1845,7 @@ const makeValidatedRuntime = <
     }
   }
 
-  const entityId = (id: number): Entity.EntityId<S, Root> => world.entityIdOf(id)
+  const entityId = (id: number): Entity.EntityId<Root> => world.entityIdOf(id)
 
   /**
    * Change-detection state of one system (or inspector): `since` is the tick
@@ -1881,9 +1881,9 @@ const makeValidatedRuntime = <
   }
 
   const relatedTarget = (
-    target: Entity.EntityId<S, Root>,
+    target: Entity.EntityId<Root>,
     relation: Relation.Relation.Any
-  ): Result.Result<Entity.EntityId<S, Root>, Relation.Relation.LookupError> => {
+  ): Result.Result<Entity.EntityId<Root>, Relation.Relation.LookupError> => {
     if (!world.hasRecord(target)) {
       return Result.failure(RelationErrors.missingEntityError(target))
     }
@@ -1894,21 +1894,21 @@ const makeValidatedRuntime = <
     return Result.success(entityId(targetId))
   }
 
-  const makeLookup = (): LookupApi<S, Root> => {
-    // Ids only: the entity member of `Entity.IdParameter` has no values, it only names the fix.
-    const lookup: LookupApi<S, Root> = {
+  const makeLookup = (): LookupApi<Root, any> => {
+    // Ids only: `Entity.IdArg` only narrows compile-time error messages.
+    const lookup = {
     related: relatedTarget,
-    relatedSources(target: Entity.EntityId<S, Root>, relation) {
+    relatedSources(target: Entity.EntityId<Root>, relation: Relation.Relation.Any) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       return Result.success(world.relatedSourceIds(relation, target).map(entityId))
     },
-    ancestors(target: Entity.EntityId<S, Root>, relation) {
+    ancestors(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
-      const ancestors: Array<Entity.EntityId<S, Root>> = []
+      const ancestors: Array<Entity.EntityId<Root>> = []
       let current = world.relationTarget(relation, target)
       while (current !== undefined) {
         ancestors.push(entityId(current))
@@ -1916,7 +1916,7 @@ const makeValidatedRuntime = <
       }
       return Result.success(ancestors)
     },
-    descendants(target: Entity.EntityId<S, Root>, relation, options) {
+    descendants(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "breadth" | "depth" }) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
@@ -1924,12 +1924,12 @@ const makeValidatedRuntime = <
       if (sourcesMap === undefined) return Result.success([])
       const rootChildren = sourcesMap.get(target)
       if (rootChildren === undefined || rootChildren.length === 0) return Result.success([])
-      const descendants: Array<Entity.EntityId<S, Root>> = []
+      const descendants: Array<Entity.EntityId<Root>> = []
       if (options?.order === "breadth") {
         const pending = rootChildren.slice()
         for (let index = 0; index < pending.length; index++) {
           const nextId = pending[index]!
-          descendants.push(nextId as Entity.EntityId<S, Root>)
+          descendants.push(nextId as Entity.EntityId<Root>)
           // A loop, not `push(...children)`: a spread passes each child as an argument, which overflows the stack past ~100k.
           const children = sourcesMap.get(nextId)
           if (children !== undefined) {
@@ -1941,7 +1941,7 @@ const makeValidatedRuntime = <
         for (let i = 0, j = rootChildren.length - 1; j >= 0; i++, j--) pending[i] = rootChildren[j]!
         while (pending.length > 0) {
           const nextId = pending.pop()!
-          descendants.push(nextId as Entity.EntityId<S, Root>)
+          descendants.push(nextId as Entity.EntityId<Root>)
           const children = sourcesMap.get(nextId)
           if (children !== undefined) {
             for (let index = children.length - 1; index >= 0; index--) {
@@ -1952,7 +1952,7 @@ const makeValidatedRuntime = <
       }
       return Result.success(descendants)
     },
-    root(target: Entity.EntityId<S, Root>, relation) {
+    root(target: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
@@ -1965,20 +1965,20 @@ const makeValidatedRuntime = <
       return Result.success(entityId(current))
     }
   }
-    return lookup
+    return lookup as unknown as LookupApi<Root, any>
   }
 
   class QueryHandle<Q extends Query.Query.Any<Root>> {
     readonly query: Q
     readonly reader: ReaderState
-    readonly lookup: LookupApi<S, Root>
+    readonly lookup: LookupApi<Root, any>
     readonly bound: ReturnType<typeof queries.bindQuery>
     readonly queried: { accessed: boolean }
 
     constructor(
       query: Q,
       reader: ReaderState,
-      lookup: LookupApi<S, Root>,
+      lookup: LookupApi<Root, any>,
       queried: { accessed: boolean }
     ) {
       this.query = query
@@ -1988,12 +1988,12 @@ const makeValidatedRuntime = <
       this.queried = queried
     }
 
-    each(): ReadonlyArray<QueryBatch<S, Q>> {
+    each(): ReadonlyArray<QueryBatch<Q>> {
       this.queried.accessed = true
-      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryBatch<S, Q>>
+      return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryBatch<Q>>
     }
 
-    eachById(visit: (batch: QueryBatch<S, Q>, index: number, stop: () => void) => void): void {
+    eachById(visit: (batch: QueryBatch<Q>, index: number, stop: () => void) => void): void {
       this.queried.accessed = true
       this.bound.eachById(
         this.reader.since,
@@ -2006,55 +2006,55 @@ const makeValidatedRuntime = <
       return this.bound.count(this.reader.since, this.reader.reverts)
     }
 
-    read(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string) {
+    read(target: Entity.EntityId<Query.Query.Root<Q>>, slot: string) {
       return this.bound.read(target, slot)
     }
 
-    write(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, value: unknown) {
+    write(target: Entity.EntityId<Query.Query.Root<Q>>, slot: string, value: unknown) {
       this.bound.write(target, slot, value)
     }
 
-    update(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, fnOrChange: unknown) {
+    update(target: Entity.EntityId<Query.Query.Root<Q>>, slot: string, fnOrChange: unknown) {
       return this.bound.update(target, slot, fnOrChange)
     }
 
     transition(
-      target: Entity.EntityId<S, Query.Query.Root<Q>>,
+      target: Entity.EntityId<Query.Query.Root<Q>>,
       slot: string,
       move: { readonly from: string; readonly to: string; readonly data?: object }
     ) {
       return this.bound.transition(target, slot, move)
     }
 
-    setRaw(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, raw: unknown) {
+    setRaw(target: Entity.EntityId<Query.Query.Root<Q>>, slot: string, raw: unknown) {
       return this.bound.setRaw(target, slot, raw)
     }
 
-    updateRaw(target: Entity.EntityId<S, Query.Query.Root<Q>>, slot: string, fn: (current: unknown) => unknown) {
+    updateRaw(target: Entity.EntityId<Query.Query.Root<Q>>, slot: string, fn: (current: unknown) => unknown) {
       return this.bound.updateRaw(target, slot, fn)
     }
 
-    get(target: Entity.EntityId<S, Query.Query.Root<Q>> | Entity.Handle<Root, any>) {
+    get(target: Entity.EntityId<Query.Query.Root<Q>> | Entity.Handle<Root, any>) {
       this.queried.accessed = true
-      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q>, Query.Query.LookupError>
+      return this.bound.get(target, this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<Q>, Query.Query.LookupError>
     }
 
-    private matching(ids: ReadonlyArray<Entity.EntityId<S, Root>>): Array<QueryMatch<S, Q>> {
-      const matches: Array<QueryMatch<S, Q>> = []
+    private matching(ids: ReadonlyArray<Entity.EntityId<Root>>): Array<QueryMatch<Q>> {
+      const matches: Array<QueryMatch<Q>> = []
       for (let i = 0; i < ids.length; i++) {
         const resolved = this.bound.get(ids[i]!, this.reader.since, this.reader.reverts)
-        if (resolved.ok) matches.push(resolved.value as unknown as QueryMatch<S, Q>)
+        if (resolved.ok) matches.push(resolved.value as unknown as QueryMatch<Q>)
       }
       return matches
     }
 
-    children(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Any) {
+    children(target: Entity.EntityId<Query.Query.Root<Q>>, relation: Relation.Relation.Any) {
       this.queried.accessed = true
       if (!world.hasRecord(target)) return Result.failure(RelationErrors.missingEntityError(target))
       return Result.success(this.matching(world.relatedSourceIds(relation, target).map(entityId)))
     }
 
-    descendants(target: Entity.EntityId<S, Query.Query.Root<Q>>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "depth" | "breadth" }) {
+    descendants(target: Entity.EntityId<Query.Query.Root<Q>>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "depth" | "breadth" }) {
       this.queried.accessed = true
       const ids = this.lookup.descendants(target, relation as never, options)
       return ids.ok ? Result.success(this.matching(ids.value)) : ids
@@ -2062,26 +2062,26 @@ const makeValidatedRuntime = <
 
     single() {
       this.queried.accessed = true
-      return this.bound.single(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q>, Query.Query.SingleError>
+      return this.bound.single(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<Q>, Query.Query.SingleError>
     }
 
     singleOptional() {
       this.queried.accessed = true
-      return this.bound.singleOptional(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<S, Q> | undefined, Query.Query.MultipleEntitiesError>
+      return this.bound.singleOptional(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<Q> | undefined, Query.Query.MultipleEntitiesError>
     }
 
-    rows(): Array<QueryRow<S, Q>> {
-      return queries.rows(this.query, this.reader.since, this.reader.reverts) as unknown as Array<QueryRow<S, Q>>
+    rows(): Array<QueryRow<Q>> {
+      return queries.rows(this.query, this.reader.since, this.reader.reverts) as unknown as Array<QueryRow<Q>>
     }
   }
 
   const makeQueryHandle = <Q extends Query.Query.Any<Root>>(
     query: Q,
     reader: ReaderState,
-    lookup: LookupApi<S, Root>,
+    lookup: LookupApi<Root, any>,
     queried: { accessed: boolean }
-  ): QueryIteration<S, Q> & QueryLookups<S, Q> =>
-    new QueryHandle(query, reader, lookup, queried) as unknown as QueryIteration<S, Q> & QueryLookups<S, Q>
+  ): QueryIteration<Q> & QueryLookups<Q, any> =>
+    new QueryHandle(query, reader, lookup, queried) as unknown as QueryIteration<Q> & QueryLookups<Q, any>
 
   /**
    * Journal for the running system's queued machine writes and emitted events.
@@ -2380,7 +2380,7 @@ const makeValidatedRuntime = <
     }
   })
 
-  const makeRemovedReadView = (descriptor: Descriptor<"component", string, any>, reader: ReaderState): RemovedReadView<S, Root> => {
+  const makeRemovedReadView = (descriptor: Descriptor<"component", string, any>, reader: ReaderState): RemovedReadView<Root> => {
     const ordinal = world.ordinalOf(descriptor)
     return {
       all() {
@@ -2403,7 +2403,7 @@ const makeValidatedRuntime = <
     }
   }
 
-  const makeDespawnedReadView = (reader: ReaderState): DespawnedReadView<S, Root> => ({
+  const makeDespawnedReadView = (reader: ReaderState): DespawnedReadView<Root> => ({
     all() {
       const logged = world.despawnedSince(reader.since)
       const reverted = reader.reverts?.despawned
@@ -2426,9 +2426,9 @@ const makeValidatedRuntime = <
   const makeRelationFailureReadView = <R extends Relation.Relation.Any>(
     relation: R,
     reader: ReaderState
-  ): RelationFailureReadView<R, S, Root> => ({
+  ): RelationFailureReadView<R, Root> => ({
     all() {
-      return relationFailures.since(relation.key, reader.streamSince) as unknown as ReadonlyArray<Relation.Relation.MutationFailure<R, S, Root>>
+      return relationFailures.since(relation.key, reader.streamSince) as unknown as ReadonlyArray<Relation.Relation.MutationFailure<R, Root>>
     },
     lagged() {
       return relationFailures.lagged(relation.key, reader.streamSince, reader.registeredAt)
@@ -2438,9 +2438,9 @@ const makeValidatedRuntime = <
   const makeDroppedRelationReadView = <R extends Relation.Relation.Any>(
     relation: R,
     reader: ReaderState
-  ): DroppedRelationReadView<R, S, Root> => ({
+  ): DroppedRelationReadView<R, Root> => ({
     all() {
-      return droppedRelations.since(relation.key, reader.streamSince) as unknown as ReadonlyArray<Relation.Relation.Dropped<R, S, Root>>
+      return droppedRelations.since(relation.key, reader.streamSince) as unknown as ReadonlyArray<Relation.Relation.Dropped<R, Root>>
     },
     lagged() {
       return droppedRelations.lagged(relation.key, reader.streamSince, reader.registeredAt)

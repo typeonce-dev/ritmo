@@ -230,14 +230,13 @@ export type EntryErrors<Entries extends ReadonlyArray<unknown>> = {
  * least one entry is a `Result` and can therefore fail.
  */
 export type DraftFor<
-  S extends Schema.Any,
   Entries extends ReadonlyArray<unknown>,
   P extends Entity.ComponentProof,
   Root,
   Relates = never
 > = [Extract<Entries[number], { readonly ok: boolean }>] extends [never]
-  ? Entity.EntityDraft<S, FoldEntries<Entries, P>, Root, Relates>
-  : Result.Result<Entity.EntityDraft<S, FoldEntries<Entries, P>, Root, Relates>, EntryErrors<Entries>>
+  ? Entity.EntityDraft<FoldEntries<Entries, P>, Root, Relates>
+  : Result.Result<Entity.EntityDraft<FoldEntries<Entries, P>, Root, Relates>, EntryErrors<Entries>>
 
 /**
  * A deferred world mutation.
@@ -245,7 +244,7 @@ export type DraftFor<
  * Systems never mutate the world directly. Instead they build command values
  * that are applied during an explicit flush phase.
  */
-export type DeferredCommand<S extends Schema.Any> = {
+export type DeferredCommand = {
   /**
    * A small runtime tag that makes command traces and debugging easier.
    */
@@ -253,7 +252,7 @@ export type DeferredCommand<S extends Schema.Any> = {
   /**
    * Applies the deferred mutation to the internal world.
    */
-  readonly apply: (world: InternalWorld<S>) => void
+  readonly apply: (world: InternalWorld) => void
 }
 
 /**
@@ -262,22 +261,22 @@ export type DeferredCommand<S extends Schema.Any> = {
  * Commands addressed to entities that no longer exist are ignored: a despawn
  * queued earlier in the same flush wins over later inserts or removals.
  */
-export interface InternalWorld<S extends Schema.Any> {
+export interface InternalWorld {
   /**
    * Creates the entity for an id reserved by `commands.spawn(...)` with its
    * staged components. Returns `false`, creating nothing, when the
    * components break a `Schema.requires` requirement.
    */
-  readonly spawnEntity: (id: Entity.EntityId<S, any>, components: ReadonlyArray<Entity.StagedComponent>) => boolean
+  readonly spawnEntity: (id: Entity.EntityId<any>, components: ReadonlyArray<Entity.StagedComponent>) => boolean
   /**
    * Removes an entity and its outgoing and incoming relations.
    */
-  readonly destroyEntity: (id: Entity.EntityId<S, any>) => void
+  readonly destroyEntity: (id: Entity.EntityId<any>) => void
   /**
    * Assigns one live entity to an ownership scope.
    */
   readonly assignEntityScope: (
-    id: Entity.EntityId<S, any>,
+    id: Entity.EntityId<any>,
     scope: EntityScope.EntityScope.Any
   ) => void
   /**
@@ -288,47 +287,47 @@ export interface InternalWorld<S extends Schema.Any> {
    * Removes components from a live entity, all or none: nothing is removed
    * when that would leave a component without one it requires.
    */
-  readonly removeComponents: (id: Entity.EntityId<S, any>, descriptors: ReadonlyArray<Descriptor<"component", string, any>>) => void
+  readonly removeComponents: (id: Entity.EntityId<any>, descriptors: ReadonlyArray<Descriptor<"component", string, any>>) => void
   /**
    * Inserts or replaces components on a live entity, all or none: nothing is
    * written when an inserted component would miss one it requires.
    */
-  readonly insertComponents: (id: Entity.EntityId<S, any>, entries: ReadonlyArray<Entity.StagedComponent>) => void
+  readonly insertComponents: (id: Entity.EntityId<any>, entries: ReadonlyArray<Entity.StagedComponent>) => void
   /**
    * Reports a `despawn` or `remove` given a numeric id this run did not
    * spawn: an id kept from an earlier run, or a raw id that erased types let
    * through. The command is skipped.
    */
-  readonly reportStaleTarget: (command: "despawn" | "remove", id: Entity.EntityId<S, any>) => void
+  readonly reportStaleTarget: (command: "despawn" | "remove", id: Entity.EntityId<any>) => void
   /**
    * Attempts to attach one relation edge between two live entities.
    */
   readonly tryRelate: (
-    id: Entity.EntityId<S, any>,
+    id: Entity.EntityId<any>,
     relation: Relation.Relation.Any,
-    target: Entity.EntityId<S, any>
+    target: Entity.EntityId<any>
   ) => Result.Result<void, Relation.Relation.MutationError>
   /**
    * Removes one outgoing relation from an entity when present.
    */
   readonly unrelate: (
-    id: Entity.EntityId<S, any>,
+    id: Entity.EntityId<any>,
     relation: Relation.Relation.Any
   ) => void
   /**
    * Reorders the existing children of one hierarchy parent.
    */
   readonly reorderChildren: (
-    id: Entity.EntityId<S, any>,
+    id: Entity.EntityId<any>,
     relation: Relation.Relation.Hierarchy,
-    children: ReadonlyArray<Entity.EntityId<S, any>>
+    children: ReadonlyArray<Entity.EntityId<any>>
   ) => Result.Result<void, Relation.Relation.MutationError>
 }
 
 /**
  * Placeholder id carried by drafts; `commands.spawn(...)` reserves the real id.
  */
-const unspawnedId = makeEntityId<any, any>(-1)
+const unspawnedId = makeEntityId<any>(-1)
 
 /**
  * Decodes raw input (the schema's saved form) through a constructed descriptor's schema and
@@ -375,16 +374,16 @@ export const entryRaw = <D extends DescriptorModule.ConstructedDescriptor<"compo
  * add or replace components on an entity that already exists.
  */
 export const extend = <
-  S extends Schema.Any,
-  P extends Entity.ComponentProof,
-  Root,
-  const Entries extends ReadonlyArray<SpawnEntry<S> | UncheckedEntry>,
+  S extends Schema.Any = Schema.Any,
+  P extends Entity.ComponentProof = {},
+  Root = unknown,
+  const Entries extends ReadonlyArray<SpawnEntry<S> | UncheckedEntry> = readonly [],
   Relates = never
 >(
-  draft: Entity.EntityDraft<S, P, Root, Relates>,
+  draft: Entity.EntityDraft<P, Root, Relates>,
   ...entries: ExactEntries<S, Entries>
-): DraftFor<S, Entries, P, Root, Relates> =>
-  build(draft.id, draft.components.slice(), draft.relations, entries) as DraftFor<S, Entries, P, Root, Relates>
+): DraftFor<Entries, P, Root, Relates> =>
+  build(draft.id, draft.components.slice(), draft.relations, entries) as DraftFor<Entries, P, Root, Relates>
 
 /** Shared phantom proof object: `draft.proof` is type-level only and never read at runtime. */
 const emptyProof: Record<string, unknown> = Object.freeze({})
@@ -394,11 +393,11 @@ const emptyProof: Record<string, unknown> = Object.freeze({})
  * entry switches to collecting per-entry errors.
  */
 const build = (
-  id: Entity.EntityId<any, any>,
+  id: Entity.EntityId<any>,
   components: Array<Entity.StagedComponent>,
-  relations: ReadonlyArray<Relation.StagedRelation<any, any>>,
+  relations: ReadonlyArray<Relation.StagedRelation<any>>,
   entries: ReadonlyArray<SpawnEntry<any>>
-): Entity.EntityDraft<any, any, any> | Result.Result<Entity.EntityDraft<any, any, any>, ReadonlyArray<unknown>> => {
+): Entity.EntityDraft<any, any> | Result.Result<Entity.EntityDraft<any, any>, ReadonlyArray<unknown>> => {
   let errors: Array<unknown> | undefined
   let failed = false
   for (let index = 0; index < entries.length; index++) {
@@ -453,20 +452,20 @@ export const spawn = <
   const Entries extends ReadonlyArray<SpawnEntry<S> | UncheckedEntry> = readonly []
 >(
   ...entries: ExactEntries<S, Entries>
-): DraftFor<S, Entries, {}, Root> => {
+): DraftFor<Entries, {}, Root> => {
   const len = entries.length
   if (len === 1 && Array.isArray(entries[0])) {
-    return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+    return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<Entries, {}, Root>
   }
   for (let i = 0; i < len; i++) {
     if (!Array.isArray(entries[i])) {
-      return build(unspawnedId, [], noRelations, entries) as DraftFor<S, Entries, {}, Root>
+      return build(unspawnedId, [], noRelations, entries) as DraftFor<Entries, {}, Root>
     }
   }
-  return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<S, Entries, {}, Root>
+  return makeDraft(unspawnedId, emptyProof, entries as unknown as ReadonlyArray<Entity.StagedComponent>, noRelations) as DraftFor<Entries, {}, Root>
 }
 
-const noRelations: ReadonlyArray<Relation.StagedRelation<any, any>> = []
+const noRelations: ReadonlyArray<Relation.StagedRelation<any>> = []
 
 /**
  * Stages one outgoing relation edge on an entity draft.
@@ -475,16 +474,15 @@ const noRelations: ReadonlyArray<Relation.StagedRelation<any, any>> = []
  * attach the relation when the spawn command is applied.
  */
 export const relate = <
-  S extends Schema.Any,
   P extends Entity.ComponentProof,
   R extends Relation.Relation.Any,
   Root = unknown,
   Relates = never
 >(
-  draft: Entity.EntityDraft<S, P, Root, Relates>,
+  draft: Entity.EntityDraft<P, Root, Relates>,
   relation: R,
-  target: Entity.EntityId<S, Root>
-): Entity.EntityDraft<S, P, Root, Relates | R> =>
+  target: Entity.EntityId<Root>
+): Entity.EntityDraft<P, Root, Relates | R> =>
   makeDraft(draft.id, draft.proof, draft.components, [
     ...draft.relations,
     {
@@ -638,15 +636,19 @@ type RemoveAllowed<D, Removes> =
  * (`cond ? a : b`) is checked for every one of them.
  */
 type DespawnRejections<E, Despawns> =
-  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
-    ? [Extract<Proves, Despawns>] extends [never]
-      ? `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns)`
-      : never
-    : E extends { readonly [spawnedTypeId]: (_: never) => infer Spawned }
-      ? [Extract<Spawned, Names<Despawns>>] extends [never]
-        ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
+  E extends unknown
+    ? typeof spawnedTypeId extends keyof E
+      ? E extends { readonly [spawnedTypeId]?: ((_: never) => infer Spawned) | undefined }
+        ? [Extract<Spawned, Names<Despawns>>] extends [never]
+          ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
+          : never
         : never
-      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
+      : E extends { readonly __entity: true; readonly __proves?: ((_: infer Proves) => void) | undefined }
+        ? [Extract<Proves, Despawns>] extends [never]
+          ? `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns)`
+          : never
+        : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
+    : never
 
 type DespawnAllowed<E, Despawns> =
   DespawnRejections<E, Despawns> extends infer Rejection extends string
@@ -654,6 +656,16 @@ type DespawnAllowed<E, Despawns> =
     : unknown
 
 declare const spawnedTypeId: unique symbol
+
+/**
+ * Named brand carried by {@link SpawnedId}. Optional with `| undefined` so
+ * ids from two different spawns (or a spawn and a query) of the same game can
+ * be compared with `===` / `!==` without TS2367.
+ */
+export interface SpawnedBrand<Components extends string> {
+  readonly __entity: true
+  readonly [spawnedTypeId]?: ((_: never) => Components) | undefined
+}
 
 /**
  * The id `spawn` / `spawnIn` return: an `EntityId` that also records the
@@ -665,8 +677,8 @@ declare const spawnedTypeId: unique symbol
  * handle and resolve it again through a query instead.
  * Stored as a plain `EntityId`, it is a raw id again.
  */
-export type SpawnedId<S extends Schema.Any, Root, Components extends string> =
-  Entity.EntityId<S, Root> & { readonly [spawnedTypeId]: (_: never) => Components }
+export type SpawnedId<Root, Components extends string> =
+  Entity.EntityId<Root> & SpawnedBrand<Components>
 
 /** One message per missing requirement: `"Player requires Velocity"`. */
 type MissingMessages<Pairs> = Pairs extends readonly [infer From extends string, infer To extends string] ? `${From} requires ${To}` : never
@@ -700,15 +712,19 @@ type DraftRequirementsMet<S extends Schema.Any, P> =
 
 /** What one possible target holds: a query's proof, or a `SpawnedId`'s draft. A raw id proves nothing. */
 type HeldBy<E> =
-  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
-    ? Names<Proves>
-    : E extends { readonly [spawnedTypeId]: (_: never) => infer Spawned extends string }
-      ? Spawned
-      : never
+  E extends unknown
+    ? typeof spawnedTypeId extends keyof E
+      ? E extends { readonly [spawnedTypeId]?: ((_: never) => infer Spawned extends string) | undefined }
+        ? Spawned
+        : never
+      : E extends { readonly __entity: true; readonly __proves?: ((_: infer Proves) => void) | undefined }
+        ? Names<Proves>
+        : never
+    : never
 
 /** What one possible target's query proves absent: its `without`. */
 type LackedBy<E> =
-  E extends { readonly __entity: Record<string, true>; readonly __lacks?: (_: infer Lacks) => void }
+  E extends { readonly __entity: true; readonly __lacks?: ((_: infer Lacks) => void) | undefined }
     ? Names<Lacks>
     : never
 
@@ -782,15 +798,13 @@ type RemoveRequirementsMet<S extends Schema.Any, E, Removed extends string> =
     : unknown
 
 /** A remove target: an entity from a query, or the id `spawn` returned in this run (raw ids are rejected, even in a union). */
-type RemoveTargetRejections<S extends Schema.Any, Root, E> =
-  E extends Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> }
+type RemoveTargetRejections<Root, E> =
+  E extends Entity.EntityId<Root> & { readonly __entity: true }
     ? never
-    : E extends SpawnedId<S, Root, string>
-      ? never
-      : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
+    : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
 
-type RemoveTargetAllowed<S extends Schema.Any, Root, E> =
-  RemoveTargetRejections<S, Root, E> extends infer Rejection extends string
+type RemoveTargetAllowed<Root, E> =
+  RemoveTargetRejections<Root, E> extends infer Rejection extends string
     ? [Rejection] extends [never] ? unknown : Fix<Rejection>
     : unknown
 
@@ -818,11 +832,6 @@ export type RequiredDescriptors<S extends Schema.Any, Names extends string> =
     : Extract<Schema.ComponentDescriptor<S>, { readonly name: Exclude<RequiredClosure<Schema.Requires<S>, Names>, Names> }>
 
 type SchemaComponent<S extends Schema.Any> = Extract<Schema.Components<S>[keyof Schema.Components<S>], ComponentDescriptor>
-
-/** An entity a system has proven something about: an entity from a query, or the id `spawn` returned. */
-type EntityTarget<S extends Schema.Any, Root> =
-  | (Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> })
-  | SpawnedId<S, Root, string>
 
 /** The keys every member of a union of proofs requires (what a draft holds in every case). */
 type RequiredKeys<P> = P extends unknown ? { [K in keyof P]-?: {} extends Pick<P, K> ? never : K }[keyof P] & string : never
@@ -869,8 +878,8 @@ export interface CommandsApi<
   readonly spawn: [Spawns] extends [never]
     ? MethodNotDeclared<"spawn", "spawns">
     : <P extends Entity.ComponentProof, R = never>(
-        draft: Entity.EntityDraft<S, P, Root, R> & DraftAllowed<P, Spawns> & DraftRequirementsMet<S, P> & DraftRelationsAllowed<R, Relates>
-      ) => SpawnedId<S, Root, HeldNames<P>>
+        draft: Entity.EntityDraft<P, Root, R> & DraftAllowed<P, Spawns> & DraftRequirementsMet<S, P> & DraftRelationsAllowed<R, Relates>
+      ) => SpawnedId<Root, HeldNames<P>>
   /**
    * Queues an entity spawn owned by one lifetime scope (removed together
    * with `despawnScope(...)`). The draft is checked like `spawn(...)`.
@@ -879,8 +888,8 @@ export interface CommandsApi<
     ? MethodNotDeclared<"spawnIn", "spawns">
     : <P extends Entity.ComponentProof, R = never>(
         scope: EntityScope.EntityScope<string, Root>,
-        draft: Entity.EntityDraft<S, P, Root, R> & DraftAllowed<P, Spawns> & DraftRequirementsMet<S, P> & DraftRelationsAllowed<R, Relates>
-      ) => SpawnedId<S, Root, HeldNames<P>>
+        draft: Entity.EntityDraft<P, Root, R> & DraftAllowed<P, Spawns> & DraftRequirementsMet<S, P> & DraftRelationsAllowed<R, Relates>
+      ) => SpawnedId<Root, HeldNames<P>>
   /**
    * Queues component inserts (or replacements) on an existing entity, applied
    * at the next `applyDeferred()`. To change a value now, on an entity you
@@ -898,10 +907,10 @@ export interface CommandsApi<
    */
   readonly insert: [Inserts] extends [never]
     ? MethodNotDeclared<"insert", "inserts">
-    : <const E extends Entity.EntityId<S, Root> | EntityTarget<S, Root>, const Entries extends ReadonlyArray<SchemaEntry<S> | UncheckedEntry>>(
-        entity: E,
+    : <const E, const Entries extends ReadonlyArray<SchemaEntry<S> | UncheckedEntry>>(
+        entity: Entity.IdArg<Root, E>,
         ...entries: InsertEntries<S, E, Entries, Inserts>
-      ) => Entity.EntityId<S, Root>
+      ) => Entity.EntityId<Root>
   /**
    * Queues an entity removal. A despawned entity stays visible to queries
    * until the next `applyDeferred()`, and despawns never count as writers for
@@ -940,26 +949,26 @@ export interface CommandsApi<
         const E,
         const Ds extends readonly [SchemaComponent<S>, ...Array<SchemaComponent<S>>]
       >(
-        entity: unknown extends RemoveTargetAllowed<S, Root, E> ? E : RemoveTargetAllowed<S, Root, E>,
+        entity: unknown extends RemoveTargetAllowed<Root, E> ? E : RemoveTargetAllowed<Root, E>,
         ...descriptors: Ds & RemoveAllowed<Ds[number], Removes> & RemoveRequirementsMet<S, E, Names<Ds[number]>>
-      ) => Entity.EntityId<S, Root>
+      ) => Entity.EntityId<Root>
   /**
    * Queues one live relation mutation for deferred application.
    */
   readonly relate: [Relates] extends [never]
     ? MethodNotDeclared<"relate", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Any>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Any>, const E, const Target>(
+        entity: Entity.IdArg<Root, E>,
         relation: R,
-        target: Entity.IdParameter<S, Root>
+        target: Entity.IdArg<Root, Target>
       ) => void
   /**
    * Queues removal of one outgoing relation when present.
    */
   readonly unrelate: [Relates] extends [never]
     ? MethodNotDeclared<"unrelate", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Any>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Any>, const E>(
+        entity: Entity.IdArg<Root, E>,
         relation: R
       ) => void
   /**
@@ -967,28 +976,28 @@ export interface CommandsApi<
    */
   readonly reorderChildren: [Relates] extends [never]
     ? MethodNotDeclared<"reorderChildren", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Hierarchy>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Hierarchy>, const E, const Child = Entity.EntityId<Root>>(
+        entity: Entity.IdArg<Root, E>,
         relation: R,
-        children: ReadonlyArray<Entity.IdParameter<S, Root>>
+        children: ReadonlyArray<Entity.IdArg<Root, Child>>
       ) => void
 }
 
 /** The command queue the runtime gives each system: every command, unchecked, and `flush`. */
 export interface CommandQueue<S extends Schema.Any, Root = unknown> {
-  readonly spawn: (draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
-  readonly spawnIn: (scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<S, any, Root, any>) => Entity.EntityId<S, Root>
-  readonly insert: (entity: Entity.EntityId<S, Root> | { readonly id: Entity.EntityId<S, Root> }, ...entries: ReadonlyArray<SchemaEntry<S>>) => Entity.EntityId<S, Root>
-  readonly despawn: (entity: Entity.EntityId<S, Root> | { readonly id: Entity.EntityId<S, Root> }) => void
+  readonly spawn: (draft: Entity.EntityDraft<any, Root, any>) => Entity.EntityId<Root>
+  readonly spawnIn: (scope: EntityScope.EntityScope<string, Root>, draft: Entity.EntityDraft<any, Root, any>) => Entity.EntityId<Root>
+  readonly insert: (entity: Entity.EntityId<Root> | { readonly id: Entity.EntityId<Root> }, ...entries: ReadonlyArray<SchemaEntry<S>>) => Entity.EntityId<Root>
+  readonly despawn: (entity: Entity.EntityId<Root> | { readonly id: Entity.EntityId<Root> }) => void
   readonly despawnScope: (scope: EntityScope.EntityScope<string, Root>) => void
-  readonly remove: (entity: Entity.EntityId<S, Root> | { readonly id: Entity.EntityId<S, Root> }, ...descriptors: ReadonlyArray<ComponentDescriptor>) => Entity.EntityId<S, Root>
-  readonly relate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any, target: Entity.EntityId<S, Root>) => void
-  readonly unrelate: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Any) => void
-  readonly reorderChildren: (entity: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<S, Root>>) => void
+  readonly remove: (entity: Entity.EntityId<Root> | { readonly id: Entity.EntityId<Root> }, ...descriptors: ReadonlyArray<ComponentDescriptor>) => Entity.EntityId<Root>
+  readonly relate: (entity: Entity.EntityId<Root>, relation: Relation.Relation.Any, target: Entity.EntityId<Root>) => void
+  readonly unrelate: (entity: Entity.EntityId<Root>, relation: Relation.Relation.Any) => void
+  readonly reorderChildren: (entity: Entity.EntityId<Root>, relation: Relation.Relation.Hierarchy, children: ReadonlyArray<Entity.EntityId<Root>>) => void
   /**
    * Drains the queued commands in insertion order.
    */
-  readonly flush: () => ReadonlyArray<DeferredCommand<S>>
+  readonly flush: () => ReadonlyArray<DeferredCommand>
 }
 
 /** What `flush` returns when nothing was queued, so an idle system allocates nothing. */
@@ -1001,7 +1010,7 @@ const noCommands: ReadonlyArray<never> = []
  * mutations stay deferred until `flush()` is applied by the runtime.
  */
 export const makeCommands = <S extends Schema.Any, Root = unknown>(
-  allocateId: () => Entity.EntityId<S, Root>,
+  allocateId: () => Entity.EntityId<Root>,
   /** A runtime made with `debug` freezes component values as they are queued. */
   freeze?: (value: unknown) => void
 ): CommandQueue<S, Root> => {
@@ -1011,7 +1020,7 @@ export const makeCommands = <S extends Schema.Any, Root = unknown>(
    * Each system gets a fresh queue so command application happens only after
    * the system effect completes.
    */
-  const queue: Array<DeferredCommand<S>> = []
+  const queue: Array<DeferredCommand> = []
   /**
    * Ids this run spawned: the only numeric targets `despawn` and `remove`
    * accept. Their types reject raw ids, so any other number is an id kept

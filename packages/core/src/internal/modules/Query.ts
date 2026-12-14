@@ -7,7 +7,6 @@ import type { Descriptor, StateDefinitions, EntityStateDescriptor, SchemaIssues,
 import type { EntityId, EntityRef } from "./Entity.ts"
 import type * as Result from "../../Result.ts"
 import type * as Relation from "./Relation.ts"
-import type { Schema } from "../../Schema.ts"
 import type { ExtraFields } from "../exact.ts"
 import { isTag } from "../schema.ts"
 
@@ -94,10 +93,7 @@ export type Access<D extends ComponentDescriptor> =
   | OptionalReadAccess<D>
 
 /** Anything a query `selection` slot accepts: a component slot or a relation read. */
-export type SelectionAccess<
-  S extends Schema.Any = Schema.Any,
-  Root = unknown
-> = Access<ComponentDescriptor> | Relation.SelectionAccess<S, Root>
+export type SelectionAccess<Root = unknown> = Access<ComponentDescriptor> | Relation.SelectionAccess<Root>
 
 /**
  * A filter that matches entities whose component was added since the reading
@@ -326,7 +322,7 @@ export const anyOf = <
  * `with` and `without` filters. They are the source of typed entity proofs.
  */
 export interface QuerySpec<
-  out Selection extends Record<string, SelectionAccess<any, Root>>,
+  out Selection extends Record<string, SelectionAccess<Root>>,
   out With extends ReadonlyArray<ComponentDescriptor> = [],
   out Without extends ReadonlyArray<ComponentDescriptor> = [],
   out Filters extends ReadonlyArray<Filter<ComponentDescriptor>> = [],
@@ -387,7 +383,7 @@ export namespace Query {
    * Any supported query specification.
    */
   export type Any<Root = unknown> = QuerySpec<
-    Record<string, SelectionAccess<any, Root>>,
+    Record<string, SelectionAccess<Root>>,
     ReadonlyArray<ComponentDescriptor>,
     ReadonlyArray<ComponentDescriptor>,
     ReadonlyArray<Filter<ComponentDescriptor>>,
@@ -435,7 +431,7 @@ export namespace Query {
 
   type RelationDescriptors<T extends Any> = {
     readonly [K in keyof T["selection"]]:
-      T["selection"][K] extends Relation.RelationReadAccess<infer R, any, any> | Relation.RelatedReadAccess<infer R, any, any> ? R : never
+      T["selection"][K] extends { readonly mode: "readRelation" | "readRelated"; readonly descriptor: infer R } ? R : never
   }[keyof T["selection"]] | T["withRelations"][number] | T["withRelated"][number]
 
   /** The relations a query proves its entities have: its required relation slots, `withRelations`, and `withRelated`. */
@@ -798,16 +794,19 @@ type BatchWriteColumn<D extends ComponentDescriptor> =
     ? StructWriteColumns<Descriptor.Value<D>>
     : WritableColumn<ReadonlyValue<Descriptor.Value<D>>>
 
+type RelationBatchSlot<Access> =
+  Access extends Relation.RelationReadAccess<any, infer Root> ? ReadonlyColumn<EntityId<Root>>
+  : Access extends Relation.OptionalRelationReadAccess<any, infer Root> ? ReadonlyColumn<EntityId<Root> | undefined>
+  : Access extends Relation.RelatedReadAccess<any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<Root>>>
+  : Access extends Relation.OptionalRelatedReadAccess<any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<Root>> | undefined>
+  : never
+
 /** The column view of one selection entry inside a {@link QueryBatch}. */
 export type BatchSlot<Access> =
   Access extends ReadAccess<infer D> ? BatchReadColumn<D>
   : Access extends OptionalReadAccess<infer D> ? BatchReadColumn<D> | undefined
   : Access extends WriteAccess<infer D> ? BatchWriteColumn<D>
-  : Access extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root>>
-  : Access extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root> | undefined>
-  : Access extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>>>
-  : Access extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>> | undefined>
-  : never
+  : RelationBatchSlot<Access>
 
 /**
  * One contiguous columnar batch yielded by `queries.x.each()` and passed to
@@ -821,14 +820,27 @@ export type BatchSlot<Access> =
  * is the only length: a column has none, because the storage behind it is
  * longer than the batch. Valid only during the run that handed it out.
  */
-export type QueryBatch<S extends Schema.Any, Q extends Query.Any> = {
+export type QueryBatch<Q extends Query.Any> = {
   readonly count: number
-  readonly entities: ReadonlyColumn<QueryEntity<S, Q>>
+  readonly entities: ReadonlyColumn<QueryEntity<Q>>
 } & {
   readonly [K in keyof Q["selection"]]: BatchSlot<Q["selection"][K]>
 }
 
+declare const queryMatchMarker: unique symbol
 declare const queryMatchBrand: unique symbol
+
+/**
+ * Named brand carried by {@link QueryMatch}. `[queryMatchMarker]` marks a
+ * resolved match (distinct from `batch.entities[i]` and raw ids), while
+ * `[queryMatchBrand]` is optional with `| undefined` so matches from two
+ * different queries of the same game can be compared with `===` / `!==`
+ * without TS2367, while {@link MatchOf} still checks the exact producing query.
+ */
+export interface QueryMatchBrand<Q extends Query.Any> {
+  readonly [queryMatchMarker]: true
+  readonly [queryMatchBrand]?: ((query: Q) => Q) | undefined
+}
 
 /**
  * One resolved entity from `queries.x.single()`, `singleOptional()`, `get(id)`,
@@ -843,18 +855,18 @@ declare const queryMatchBrand: unique symbol
  * handed it out: to use the entity with another query, resolve it there with
  * `queries.other.get(match)`.
  */
-export type QueryMatch<S extends Schema.Any, Q extends Query.Any> =
-  QueryEntity<S, Q> & { readonly [queryMatchBrand]: (query: Q) => Q }
+export type QueryMatch<Q extends Query.Any> =
+  QueryEntity<Q> & QueryMatchBrand<Q>
 
 /**
  * The `entity` argument of `queries.x.read(...)`, `write(...)`, `update(...)`,
  * `transition(...)`, and `updateRaw(...)`: a {@link QueryMatch} this query
  * handed out, as it is; otherwise the message naming the fix.
  */
-export type MatchOf<S extends Schema.Any, Q extends Query.Any, Match> =
-  [Match] extends [{ readonly [queryMatchBrand]: unknown }]
-    ? [Match] extends [QueryMatch<S, Q>] ? Match
-      : "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
+export type MatchOf<Q extends Query.Any, Match> =
+  [Match] extends [QueryMatch<Q>] ? Match
+  : [Match] extends [{ readonly [queryMatchMarker]: true }]
+    ? "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
     : [undefined] extends [Match]
       ? "this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it"
       : "pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead"
@@ -864,8 +876,8 @@ export type MatchOf<S extends Schema.Any, Q extends Query.Any, Match> =
  * proves (`batch.entities[i]` from `each()` or `eachById(...)`, or a {@link QueryMatch}), as it is; otherwise
  * the message naming the fix.
  */
-export type ProvenEntityOf<S extends Schema.Any, Q extends Query.Any, Entity> =
-  [Entity] extends [QueryEntity<S, Q>] ? Entity
+export type ProvenEntityOf<Q extends Query.Any, Entity> =
+  [Entity] extends [QueryEntity<Q>] ? Entity
     : "this entity is not proven to match this query: pass entities[i] of this query's each(), or resolve the entity with queries.x.get(id) and pass the match that returns"
 
 /**
@@ -873,8 +885,15 @@ export type ProvenEntityOf<S extends Schema.Any, Q extends Query.Any, Entity> =
  * {@link QueryMatch}). At runtime it is the numeric `EntityId`; at compile time
  * it carries the query's component and relation proofs for `commands`.
  */
-export type QueryEntity<S extends Schema.Any, Q extends Query.Any> =
-  EntityRef<S, Query.Root<Q>, Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
+export type QueryEntity<Q extends Query.Any> =
+  EntityRef<Query.Root<Q>, Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
+
+type RelationQueryValue<Access> =
+  Access extends Relation.RelationReadAccess<any, infer Root> ? EntityId<Root>
+  : Access extends Relation.OptionalRelationReadAccess<any, infer Root> ? EntityId<Root> | undefined
+  : Access extends Relation.RelatedReadAccess<any, infer Root> ? ReadonlyArray<EntityId<Root>>
+  : Access extends Relation.OptionalRelatedReadAccess<any, infer Root> ? ReadonlyArray<EntityId<Root>> | undefined
+  : never
 
 /**
  * The plain values of one entity of a query: one field per entry of its
@@ -887,19 +906,15 @@ export type QueryValues<T extends Query.Any> = {
     T["selection"][K] extends ReadAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>>
     : T["selection"][K] extends OptionalReadAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>> | undefined
     : T["selection"][K] extends WriteAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>>
-    : T["selection"][K] extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root>
-    : T["selection"][K] extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root> | undefined
-    : T["selection"][K] extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>>
-    : T["selection"][K] extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>> | undefined
-    : never
+    : RelationQueryValue<T["selection"][K]>
 }
 
 /**
  * One entity of a query read into plain values: its id and its
  * {@link QueryValues}. What `queries.x.rows()` returns.
  */
-export interface QueryRow<S extends Schema.Any, Q extends Query.Any> {
-  readonly id: EntityId<S, Query.Root<Q>>
+export interface QueryRow<Q extends Query.Any> {
+  readonly id: EntityId<Query.Root<Q>>
   readonly values: QueryValues<Q>
 }
 
@@ -1081,7 +1096,7 @@ export type ExclusionsPossible<Selection, With extends ReadonlyArray<unknown>, W
  * ```
  */
 export const Query = <
-  const Selection extends Record<string, SelectionAccess<any, Root>>,
+  const Selection extends Record<string, SelectionAccess<Root>>,
   const With extends ReadonlyArray<ComponentDescriptor> = [],
   const Without extends ReadonlyArray<ComponentDescriptor> = [],
   const Filters extends ReadonlyArray<Filter<ComponentDescriptor>> = [],

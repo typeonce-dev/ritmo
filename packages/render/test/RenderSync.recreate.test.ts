@@ -48,7 +48,7 @@ const { relation: Attached } = Descriptor.Hierarchy("RecreateRender/Attached", "
 const Plans = Descriptor.Service<Schedule.Source<Plan>>()("RecreateRender/Plans")
 const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<FakeNode>>()("RecreateRender/Nodes")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Body, Curtain }, relations: { Attached } }), Root)
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 
 const Step = Game.System("RecreateRender/Step", {
   services: { plans: Game.System.consumeService(Plans) },

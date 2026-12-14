@@ -61,7 +61,7 @@ describe("@typeonce/ritmo-pixi", () => {
     const { relation: Attached } = Descriptor.Hierarchy("PixiTest/Attached", "PixiTest/Attachments")
     const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiTest/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
-    type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+    type Id = Entity.EntityId<typeof Root>
 
     const render = RenderSync.system(Game, {
       name: "PixiTest/Render",
@@ -100,7 +100,7 @@ describe("@typeonce/ritmo-pixi", () => {
     const { relation: Attached } = Descriptor.Hierarchy("PixiRemade/Attached", "PixiRemade/Attachments")
     const Nodes = Descriptor.Service<NodeRegistry.HierarchicalNodeRegistry<Container>>()("PixiRemade/Nodes")
     const Game = Schema.bind(Schema.fragment({ components: { Position, Body }, relations: { Attached } }), Root)
-    type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+    type Id = Entity.EntityId<typeof Root>
 
     const render = RenderSync.system(Game, {
       name: "PixiRemade/Render",

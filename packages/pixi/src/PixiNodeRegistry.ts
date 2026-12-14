@@ -15,8 +15,8 @@
  * ```ts
  * import { Container, Sprite, Texture } from "pixi.js"
  *
- * declare const enemy: Entity.EntityId<typeof Game.schema>
- * declare const despawned: Entity.EntityId<typeof Game.schema>
+ * declare const enemy: Entity.EntityId<typeof Root>
+ * declare const despawned: Entity.EntityId<typeof Root>
  * // ---cut---
  * const actorLayer = new Container()
  * const sprites = PixiNodeRegistry.make(actorLayer)

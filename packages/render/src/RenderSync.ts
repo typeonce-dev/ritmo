@@ -150,7 +150,7 @@ export interface NodeContext<
   Services,
   Resources = {}
 > {
-  readonly entity: Entity.EntityId<S, Root>
+  readonly entity: Entity.EntityId<Root>
   readonly renderable: ReadonlyValue<Descriptor.Value<Renderable>>
   readonly transform: TransformValue<Transform>
   readonly data: SelectionCells<Select>
@@ -693,7 +693,7 @@ interface InterpolateBase<
    * Places a node at the blended value. Called every run for every entity
    * that has both components and a node, so it should set, not accumulate.
    */
-  readonly place: (node: NodeOf<Registry>, position: Placed<Result>, entity: Entity.EntityId<S, Root>) => void
+  readonly place: (node: NodeOf<Registry>, position: Placed<Result>, entity: Entity.EntityId<Root>) => void
 }
 
 /**

@@ -18,7 +18,7 @@ const Visible = Descriptor.TransientComponent<{}>()("Membership/Visible")
 const Nodes = Descriptor.Service<NodeRegistry.NodeRegistry<FakeNode>>()("Membership/Nodes")
 const Root = Schema.defineRoot("Membership")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite, Visible } }), Root)
-type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+type Id = Entity.EntityId<typeof Root>
 const stepAccess = {
   commands: Game.System.commands(Game.System.spawns(Position, Sprite, Visible), Game.System.inserts(Position, Visible), Game.System.removes(Position, Visible), Game.System.despawns(Sprite)),
   queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) }

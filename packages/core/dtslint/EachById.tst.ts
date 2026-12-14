@@ -37,10 +37,10 @@ describe("queries.x.eachById()", () => {
       commands: Game.System.commands(Game.System.despawns(Health))
     }, ({ queries, commands }) => {
       const result = queries.units.eachById((batch, i, stop) => {
-        expect(batch).type.toBe<QueryBatch<typeof Game.schema, typeof Units>>()
+        expect(batch).type.toBe<QueryBatch<typeof Units>>()
         expect(i).type.toBe<number>()
         expect(stop).type.toBe<() => void>()
-        expect(batch.entities[i]!).type.toBe<QueryEntity<typeof Game.schema, typeof Units>>()
+        expect(batch.entities[i]!).type.toBe<QueryEntity<typeof Units>>()
         expect(batch.position.x[i]!).type.toBe<number>()
         expect(batch.health[i]!).type.toBe<number>()
         expect(batch.shield).type.toBe<ReadonlyColumn<{ readonly charges: number }> | undefined>()
@@ -87,7 +87,7 @@ describe("queries.x.eachById()", () => {
     })
     Game.System("EachById/Filtered", { queries: { filtered: Filtered } }, ({ queries }) => {
       queries.filtered.eachById((batch, i) => {
-        expect(batch.target[i]).type.toBe<EntityId<typeof Game.schema, typeof Root> | undefined>()
+        expect(batch.target[i]).type.toBe<EntityId<typeof Root> | undefined>()
         batch.health[i] = batch.health[i]! + 1
       })
     })

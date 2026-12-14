@@ -3,7 +3,6 @@
  * its types, and only the values that have no `Game.*` twin.
  */
 import type { EntityId } from "./Entity.ts"
-import type { Schema } from "../../Schema.ts"
 
 /**
  * String-literal type id used to brand paired relationship definitions.
@@ -154,14 +153,13 @@ export namespace Relation {
   /** A relation command that failed when applied, as `Game.System.readRelationFailures` reads it. */
   export interface MutationFailure<
     R extends Any = Any,
-    S extends Schema.Any = Schema.Any,
     Root = unknown,
     Operation extends MutationOperation = MutationOperation
   > {
     readonly relation: R
     readonly operation: Operation
-    readonly source: EntityId<S, Root>
-    readonly target: EntityId<S, Root>
+    readonly source: EntityId<Root>
+    readonly target: EntityId<Root>
     readonly error: MutationError
   }
 
@@ -175,86 +173,77 @@ export namespace Relation {
    */
   export interface Dropped<
     R extends Any = Any,
-    S extends Schema.Any = Schema.Any,
     Root = unknown
   > {
     readonly relation: R
-    readonly source: EntityId<S, Root>
-    readonly target: EntityId<S, Root>
+    readonly source: EntityId<Root>
+    readonly target: EntityId<Root>
   }
 }
 
 /** The query slot {@link read} returns; carried by `Game.Query.readRelation`. */
 export interface RelationReadAccess<
   R extends Relation.Any,
-  S extends Schema.Any,
   Root = unknown
 > {
   readonly mode: "readRelation"
   readonly descriptor: R
-  readonly __schema?: S | undefined
   readonly __schemaRoot?: Root | undefined
 }
 
 /** The query slot {@link optional} returns; carried by `Game.Query.optionalRelation`. */
 export interface OptionalRelationReadAccess<
   R extends Relation.Any,
-  S extends Schema.Any,
   Root = unknown
 > {
   readonly mode: "optionalRelation"
   readonly descriptor: R
-  readonly __schema?: S | undefined
   readonly __schemaRoot?: Root | undefined
 }
 
 /** The query slot {@link readRelated} returns; carried by `Game.Query.readRelated`. */
 export interface RelatedReadAccess<
   R extends Relation.Any,
-  S extends Schema.Any,
   Root = unknown
 > {
   readonly mode: "readRelated"
   readonly descriptor: R
-  readonly __schema?: S | undefined
   readonly __schemaRoot?: Root | undefined
 }
 
 /** The query slot {@link optionalRelated} returns; carried by `Game.Query.optionalRelated`. */
 export interface OptionalRelatedReadAccess<
   R extends Relation.Any,
-  S extends Schema.Any,
   Root = unknown
 > {
   readonly mode: "optionalRelated"
   readonly descriptor: R
-  readonly __schema?: S | undefined
   readonly __schemaRoot?: Root | undefined
 }
 
 /** Any relation query slot, as a query `selection` accepts it. */
-export type SelectionAccess<S extends Schema.Any, Root = unknown> =
-  | RelationReadAccess<Relation.Any, S, Root>
-  | OptionalRelationReadAccess<Relation.Any, S, Root>
-  | RelatedReadAccess<Relation.Any, S, Root>
-  | OptionalRelatedReadAccess<Relation.Any, S, Root>
+export type SelectionAccess<Root = unknown> =
+  | RelationReadAccess<Relation.Any, Root>
+  | OptionalRelationReadAccess<Relation.Any, Root>
+  | RelatedReadAccess<Relation.Any, Root>
+  | OptionalRelatedReadAccess<Relation.Any, Root>
 
 /**
  * A query slot with the entity's target in `relation` (`ChildOf` gives the
  * parent id); the query matches only entities that have one. Use
  * `Game.Query.readRelation`; {@link optional} also matches entities without.
  */
-export const read = <R extends Relation.Any, S extends Schema.Any, Root = unknown>(
+export const read = <R extends Relation.Any, Root = unknown>(
   descriptor: R
-): RelationReadAccess<R, S, Root> => ({
+): RelationReadAccess<R, Root> => ({
   mode: "readRelation",
   descriptor
 })
 
 /** Like {@link read}, but entities without a target still match: their slot is `undefined`. */
-export const optional = <R extends Relation.Any, S extends Schema.Any, Root = unknown>(
+export const optional = <R extends Relation.Any, Root = unknown>(
   descriptor: R
-): OptionalRelationReadAccess<R, S, Root> => ({
+): OptionalRelationReadAccess<R, Root> => ({
   mode: "optionalRelation",
   descriptor
 })
@@ -265,17 +254,17 @@ export const optional = <R extends Relation.Any, S extends Schema.Any, Root = un
  * only entities that have at least one. Use `Game.Query.readRelated`;
  * {@link optionalRelated} also matches entities with none.
  */
-export const readRelated = <R extends Relation.Any, S extends Schema.Any, Root = unknown>(
+export const readRelated = <R extends Relation.Any, Root = unknown>(
   descriptor: R
-): RelatedReadAccess<R, S, Root> => ({
+): RelatedReadAccess<R, Root> => ({
   mode: "readRelated",
   descriptor
 })
 
 /** Like {@link readRelated}, but entities with no sources still match: their slot is `undefined`. */
-export const optionalRelated = <R extends Relation.Any, S extends Schema.Any, Root = unknown>(
+export const optionalRelated = <R extends Relation.Any, Root = unknown>(
   descriptor: R
-): OptionalRelatedReadAccess<R, S, Root> => ({
+): OptionalRelatedReadAccess<R, Root> => ({
   mode: "optionalRelated",
   descriptor
 })
@@ -285,9 +274,8 @@ export const optionalRelated = <R extends Relation.Any, S extends Schema.Any, Ro
  * attached when the spawn applies at `applyDeferred()`.
  */
 export interface StagedRelation<
-  S extends Schema.Any,
   Root = unknown
 > {
   readonly relation: Relation.Any
-  readonly target: EntityId<S, Root>
+  readonly target: EntityId<Root>
 }

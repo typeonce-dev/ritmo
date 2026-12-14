@@ -875,8 +875,8 @@ export const readDespawned = (): DespawnedRead => ({
 /**
  * A read-only lifecycle stream of entity ids for one removed component.
  */
-export interface RemovedReadView<S extends Schema.Any, Root = unknown> {
-  all(): ReadonlyArray<import("./Entity.ts").EntityId<S, Root>>
+export interface RemovedReadView<Root = unknown> {
+  all(): ReadonlyArray<Entity.EntityId<Root>>
   /**
    * Whether records published since this system's previous run were dropped
    * before it read them. Records wait for every reading system, so this only
@@ -890,8 +890,8 @@ export interface RemovedReadView<S extends Schema.Any, Root = unknown> {
 /**
  * A read-only lifecycle stream of despawned entity ids.
  */
-export interface DespawnedReadView<S extends Schema.Any, Root = unknown> {
-  all(): ReadonlyArray<import("./Entity.ts").EntityId<S, Root>>
+export interface DespawnedReadView<Root = unknown> {
+  all(): ReadonlyArray<Entity.EntityId<Root>>
   /**
    * Whether records published since this system's previous run were dropped
    * before it read them. Records wait for every reading system, so this only
@@ -907,10 +907,9 @@ export interface DespawnedReadView<S extends Schema.Any, Root = unknown> {
  */
 export interface RelationFailureReadView<
   R extends Relation.Relation.Any = Relation.Relation.Any,
-  S extends Schema.Any = Schema.Any,
   Root = unknown
 > {
-  all(): ReadonlyArray<Relation.Relation.MutationFailure<R, S, Root>>
+  all(): ReadonlyArray<Relation.Relation.MutationFailure<R, Root>>
   /**
    * Whether entries published since this system's previous run were dropped
    * before it read them. Entries wait for every reading system, so this only
@@ -927,11 +926,10 @@ export interface RelationFailureReadView<
  */
 export interface DroppedRelationReadView<
   R extends Relation.Relation.Any = Relation.Relation.Any,
-  S extends Schema.Any = Schema.Any,
   Root = unknown
 > {
   /** The edges dropped since this system's previous run, oldest first. */
-  all(): ReadonlyArray<Relation.Relation.Dropped<R, S, Root>>
+  all(): ReadonlyArray<Relation.Relation.Dropped<R, Root>>
   /**
    * Whether entries published since this system's previous run were dropped
    * before it read them. Entries wait for every reading system, so this only
@@ -943,24 +941,29 @@ export interface DroppedRelationReadView<
 }
 
 /**
- * A runtime query handle exposed to system implementations.
- *
- * The handle is already typed from the query spec, so iterating it returns
- * strongly typed entities and slots. A query with `added` / `changed`
- * filters only iterates (`each`, `singleOptional`): its lookups would fail
- * for every entity that did not change since this system's previous run, so
- * declare a second query without filters to resolve entities.
+ * A runtime query handle exposed to system implementations for a query without
+ * `added` / `changed` filters: iteration plus single-entity and hierarchy
+ * lookups. Queries with filters get {@link FilteredQueryHandle}.
  */
-export type QueryHandle<S extends Schema.Any, Q extends Query.Any> =
-  & QueryIteration<S, Q>
-  & (Q["filters"] extends readonly [] ? QueryLookups<S, Q> : FilteredQueryLookups)
+export interface QueryHandle<
+  Q extends Query.Any,
+  Hierarchies extends Relation.Relation.Hierarchy = never
+> extends QueryIteration<Q>, QueryLookups<Q, Hierarchies> {}
+
+/**
+ * A runtime query handle for a query with `added` / `changed` filters: it
+ * iterates (`each`, `eachById`, `singleOptional`, `rows`) and rejects lookups
+ * with a message naming the fix.
+ */
+export interface FilteredQueryHandle<Q extends Query.Any>
+  extends QueryIteration<Q>, FilteredQueryLookups {}
 
 /**
  * What every query handle has: contiguous columnar batch iteration (`each()`),
  * ascending-id visit (`eachById(...)`), total match count (`count()`), optional
  * single match (`singleOptional()`), and detached plain rows (`rows()`).
  */
-export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
+export interface QueryIteration<Q extends Query.Any> {
   /**
    * Returns the query's matching entities as contiguous columnar batches, one
    * per matching archetype chunk (or one per matching archetype for filtered
@@ -1013,7 +1016,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * })
    * ```
    */
-  each(): ReadonlyArray<QueryBatch<S, Q>>
+  each(): ReadonlyArray<QueryBatch<Q>>
   /**
    * Visits every matching entity in strictly ascending entity id order across
    * all matching archetypes, with any `added` / `changed` filters applied.
@@ -1055,7 +1058,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * })
    * ```
    */
-  eachById(visit: (batch: QueryBatch<S, Q>, index: number, stop: () => void) => void): void
+  eachById(visit: (batch: QueryBatch<Q>, index: number, stop: () => void) => void): void
   /** Total number of entities currently matching this query. */
   count(): number
   /**
@@ -1068,7 +1071,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * columns directly instead.
    */
   read<const K extends keyof Q["selection"] & string, const Match>(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K
   ): QueryValues<Q>[K]
   /**
@@ -1079,7 +1082,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * (use `transition(...)` or `setRaw(...)`).
    */
   write<const K extends WriteSlotName<Q>, const Match>(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K,
     value: WriteSlotInput<Q, K>
   ): void
@@ -1088,7 +1091,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * Rejects callbacks returning fields the value does not have (`ExactUpdate`).
    */
   update<const K extends RegularWriteSlotName<Q>, const Next extends ReadonlyValue<WriteSlotValue<Q, K>>, const Match>(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K,
     f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<WriteSlotValue<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
   ): void
@@ -1103,7 +1106,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
     const Next extends StateUpdateResult<EntityStateSlotStates<Q, K>, State>,
     const Match
   >(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K,
     change: {
       readonly state: State
@@ -1121,7 +1124,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
     const To extends StateTargets<EntityStateSlotTransitions<Q, K>, From> & keyof EntityStateSlotStates<Q, K> & string,
     const Match
   >(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K,
     move: { readonly from: From; readonly to: To } & StateMoveData<EntityStateSlotStates<Q, K>, To>
   ): Result.Result<void, EntityStateMismatchError<StateName<EntityStateSlotStates<Q, K>>>>
@@ -1131,7 +1134,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * query proves: `entities[i]` of a batch, or a match.
    */
   setRaw<const K extends ConstructedWriteSlotName<Q>, const Entity>(
-    entity: ProvenEntityOf<S, Q, Entity>,
+    entity: ProvenEntityOf<Q, Entity>,
     slot: K,
     raw: ConstructedWriteRaw<Q, K>
   ): Result.Result<void, ConstructedWriteError<Q, K>>
@@ -1140,7 +1143,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * current value on one resolved match, validates it, and writes only on success.
    */
   updateRaw<const K extends ConstructedRegularWriteSlotName<Q>, const Next extends ConstructedWriteRaw<Q, K>, const Match>(
-    entity: MatchOf<S, Q, Match>,
+    entity: MatchOf<Q, Match>,
     slot: K,
     f: ((current: ReadonlyValue<WriteSlotValue<Q, K>>) => Next) & ExactUpdate<ConstructedWriteRaw<Q, K>, Next, WriteSlotDescriptorName<Q, K>>
   ): Result.Result<void, ConstructedWriteError<Q, K>>
@@ -1149,7 +1152,7 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * Zero entities return `ok: true` with `value: undefined`; several remain
    * an explicit `MultipleEntities` failure.
    */
-  singleOptional(): Result.Result<QueryMatch<S, Q> | undefined, Query.MultipleEntitiesError>
+  singleOptional(): Result.Result<QueryMatch<Q> | undefined, Query.MultipleEntitiesError>
   /**
    * Reads every entity of the query into detached, read-only plain
    * `{ id, values }` rows in strictly ascending entity id order across all
@@ -1157,60 +1160,72 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * keep values past the run. Inside a per-tick system, use {@link each} (or
    * {@link eachById} when ascending entity id order matters) instead.
    */
-  rows(): ReadonlyArray<QueryRow<S, Q>>
+  rows(): ReadonlyArray<QueryRow<Q>>
 }
 
 type FilteredLookupMessage = "lookups need a query without added/changed filters: declare a second query for resolving entities"
 
 /** The lookups of a query with filters, each replaced by the message naming the fix. */
 export type FilteredQueryLookups = {
-  readonly [K in keyof QueryLookups<Schema.Any, Query.Any>]: (this: FilteredLookupMessage, ...args: ReadonlyArray<unknown>) => never
+  readonly [K in keyof QueryLookups<Query.Any>]: (this: FilteredLookupMessage, ...args: ReadonlyArray<unknown>) => never
 }
+
+type LookupTargetSlow<Q extends Query.Any, Target> =
+  0 extends 1 & Target ? Entity.EntityId<Query.Root<Q>> | Entity.Handle<Query.Root<Q>, any>
+  : Target extends unknown
+    ? [Target] extends [Entity.Handle<Query.Root<Q>, any>]
+      ? [Entity.Handle.Intent<Target>] extends [undefined]
+        ? Target
+        : Query.ProvesComponent<Q, Entity.Handle.Intent<Target> & Descriptor<"component", string, any>> extends true
+          ? Target
+          : "this query does not prove the handle's intent component: select it, or add it to with"
+    : [Target] extends [Entity.EntityId<Query.Root<Q>>] ? Target
+    : [Target] extends [Entity.Handle<any, any>] ? Entity.Handle<Query.Root<Q>, any>
+    : [Target] extends [Entity.EntityId<any>] ? Entity.EntityId<Query.Root<Q>>
+    : [Target] extends [number] ? "a plain number is not an entity id or handle: pass entities[i] from a query, a Game.Entity.handle(...), or check a stored number with Entity.isHandle(Root) first"
+    : Entity.EntityId<Query.Root<Q>> | Entity.Handle<Query.Root<Q>, any>
+  : never
 
 /**
  * The argument `queries.x.get(...)` takes: an entity id as it is, or a handle
  * whose intent component (if it has one) the query proves; otherwise the
- * message naming the fix.
+ * message naming the fix (including `Entity.isHandle(Root)` for a plain number).
  */
 export type LookupTarget<Q extends Query.Any, Target> =
-  Target extends Entity.Handle<any, any>
-    ? [Entity.Handle.Intent<Target>] extends [undefined]
-      ? Target
-      : Query.ProvesComponent<Q, Entity.Handle.Intent<Target> & Descriptor<"component", string, any>> extends true
-        ? Target
-        : "this query does not prove the handle's intent component: select it, or add it to with"
-    : Target
+  [Target] extends [Entity.EntityId<Query.Root<Q>>] ? Target
+  : [Target] extends [Entity.Handle<Query.Root<Q>>] ? Target
+  : LookupTargetSlow<Q, Target>
 
 /** Lookups of one entity or one hierarchy through a query without `added` / `changed` filters. */
-export interface QueryLookups<S extends Schema.Any, Q extends Query.Any> {
+export interface QueryLookups<Q extends Query.Any, Hierarchies extends Relation.Relation.Hierarchy = never> {
   /**
    * Retrieves one match when the entity satisfies the query: by entity id or
    * durable handle (`Game.Entity.handle(...)`).
    */
-  get<const Target extends Entity.IdParameter<S, Query.Root<Q>> | Entity.Handle<Query.Root<Q>, any>>(
+  get<const Target>(
     target: LookupTarget<Q, Target>
-  ): Result.Result<QueryMatch<S, Q>, Query.LookupError>
+  ): Result.Result<QueryMatch<Q>, Query.LookupError>
   /**
    * The direct children of one hierarchy parent that match this query, in the
    * stored child order.
    */
-  children<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
-    entityId: Entity.IdParameter<S, Query.Root<Q>>,
+  children<R extends Hierarchies, const E>(
+    entityId: Entity.IdArg<Query.Root<Q>, E>,
     relation: R
-  ): Result.Result<ReadonlyArray<QueryMatch<S, Q>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<QueryMatch<Q>>, Relation.Relation.MissingEntityError>
   /**
    * The hierarchy descendants of one entity that match this query, in
    * `options.order` (depth-first by default).
    */
-  descendants<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
-    entityId: Entity.IdParameter<S, Query.Root<Q>>,
+  descendants<R extends Hierarchies, const E>(
+    entityId: Entity.IdArg<Query.Root<Q>, E>,
     relation: R,
     options?: { readonly order?: "breadth" | "depth" }
-  ): Result.Result<ReadonlyArray<QueryMatch<S, Q>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<QueryMatch<Q>>, Relation.Relation.MissingEntityError>
   /**
    * Returns the one match when exactly one entity satisfies the query.
    */
-  single(): Result.Result<QueryMatch<S, Q>, Query.SingleError>
+  single(): Result.Result<QueryMatch<Q>, Query.SingleError>
 }
 
 /**
@@ -1226,7 +1241,7 @@ export interface QueryLookups<S extends Schema.Any, Q extends Query.Any> {
  * - missing entities are normal typed failures
  * - hierarchy traversal is available only for hierarchy relations
  */
-export interface LookupApi<S extends Schema.Any, Root = unknown> {
+export interface LookupApi<Root = unknown, Relations extends Relation.Relation.Any = never> {
   /**
    * The entity's target in `relation`: its parent for a hierarchy
    * (`lookup.related(id, ChildOf)`), the one it points at otherwise. Fails
@@ -1234,10 +1249,10 @@ export interface LookupApi<S extends Schema.Any, Root = unknown> {
    * has no target. For every entity of a query, select
    * `Game.Query.readRelation(R)` instead.
    */
-  related<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Any>>(
-    entityId: Entity.IdParameter<S, Root>,
+  related<R extends Relations, const E>(
+    entityId: Entity.IdArg<Root, E>,
     relation: R
-  ): Result.Result<Entity.EntityId<S, Root>, Relation.Relation.LookupError>
+  ): Result.Result<Entity.EntityId<Root>, Relation.Relation.LookupError>
   /**
    * The entities whose target in `relation` is this one: a hierarchy parent's
    * children in stored order, everyone targeting it otherwise. An entity with
@@ -1245,40 +1260,40 @@ export interface LookupApi<S extends Schema.Any, Root = unknown> {
    * query handle's `children`; for every entity of a query, select
    * `Game.Query.readRelated(R)`.
    */
-  relatedSources<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Any>>(
-    entityId: Entity.IdParameter<S, Root>,
+  relatedSources<R extends Relations, const E>(
+    entityId: Entity.IdArg<Root, E>,
     relation: R
-  ): Result.Result<ReadonlyArray<Entity.EntityId<S, Root>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<Entity.EntityId<Root>>, Relation.Relation.MissingEntityError>
   /**
    * The entity's hierarchy ancestors, nearest first: its parent, the
    * parent's parent, up to the root. Use {@link root} for the last one alone
    * and {@link related} for the first.
    */
-  ancestors<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
-    entityId: Entity.IdParameter<S, Root>,
+  ancestors<R extends Extract<Relations, Relation.Relation.Hierarchy>, const E>(
+    entityId: Entity.IdArg<Root, E>,
     relation: R
-  ): Result.Result<ReadonlyArray<Entity.EntityId<S, Root>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<Entity.EntityId<Root>>, Relation.Relation.MissingEntityError>
   /**
    * Every hierarchy descendant's id, in `options.order` (depth-first by
    * default). The query handle's `descendants` returns only the ones that
    * match that query, ready to read; {@link relatedSources} gives the direct
    * children alone.
    */
-  descendants<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
-    entityId: Entity.IdParameter<S, Root>,
+  descendants<R extends Extract<Relations, Relation.Relation.Hierarchy>, const E>(
+    entityId: Entity.IdArg<Root, E>,
     relation: R,
     options?: {
       readonly order?: "breadth" | "depth"
     }
-  ): Result.Result<ReadonlyArray<Entity.EntityId<S, Root>>, Relation.Relation.MissingEntityError>
+  ): Result.Result<ReadonlyArray<Entity.EntityId<Root>>, Relation.Relation.MissingEntityError>
   /**
    * The top of the entity's hierarchy: the ancestor with no parent, or the
    * entity itself when it has none. {@link ancestors} gives the whole path.
    */
-  root<R extends Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Hierarchy>>(
-    entityId: Entity.IdParameter<S, Root>,
+  root<R extends Extract<Relations, Relation.Relation.Hierarchy>, const E>(
+    entityId: Entity.IdArg<Root, E>,
     relation: R
-  ): Result.Result<Entity.EntityId<S, Root>, Relation.Relation.MissingEntityError>
+  ): Result.Result<Entity.EntityId<Root>, Relation.Relation.MissingEntityError>
 }
 
 /**
@@ -1527,25 +1542,29 @@ type TransitionEventContext<Spec extends AnySystemSpec> = {
 
 type RemovedContext<Spec extends AnySystemSpec> = {
   readonly [K in keyof Spec["removed"]]:
-    Spec["removed"][K] extends RemovedRead<any> ? RemovedReadView<Spec["schema"], Spec["__schemaRoot"]> : never
+    Spec["removed"][K] extends RemovedRead<any>
+      ? RemovedReadView<Spec["__schemaRoot"]>
+      : never
 }
 
 type DespawnedContext<Spec extends AnySystemSpec> = {
   readonly [K in keyof Spec["despawned"]]:
-    Spec["despawned"][K] extends DespawnedRead ? DespawnedReadView<Spec["schema"], Spec["__schemaRoot"]> : never
+    Spec["despawned"][K] extends DespawnedRead
+      ? DespawnedReadView<Spec["__schemaRoot"]>
+      : never
 }
 
 type RelationFailureContext<Spec extends AnySystemSpec> = {
   readonly [K in keyof Spec["relationFailures"]]:
     Spec["relationFailures"][K] extends RelationFailureRead<infer R>
-      ? RelationFailureReadView<R, Spec["schema"], Spec["__schemaRoot"]>
+      ? RelationFailureReadView<R, Spec["__schemaRoot"]>
       : never
 }
 
 type DroppedRelationContext<Spec extends AnySystemSpec> = {
   readonly [K in keyof Spec["droppedRelations"]]:
     Spec["droppedRelations"][K] extends DroppedRelationRead<infer R>
-      ? DroppedRelationReadView<R, Spec["schema"], Spec["__schemaRoot"]>
+      ? DroppedRelationReadView<R, Spec["__schemaRoot"]>
       : never
 }
 
@@ -1557,11 +1576,17 @@ type TransitionContext<Spec extends AnySystemSpec> = {
     Spec["transitions"][K] extends Machine.TransitionRead<infer M> ? TransitionReadView<M> : never
 }
 
+type SchemaRelations<S extends Schema.Any> = Extract<Schema.Relations<S>[keyof Schema.Relations<S>], Relation.Relation.Any>
+type SchemaHierarchies<S extends Schema.Any> = Extract<SchemaRelations<S>, Relation.Relation.Hierarchy>
+
 /**
  * Derives the query handle context from a system spec.
  */
 type QueryContext<Spec extends AnySystemSpec> = {
-  readonly [K in keyof Spec["queries"]]: QueryHandle<Spec["schema"], Spec["queries"][K]>
+  readonly [K in keyof Spec["queries"]]:
+    Spec["queries"][K]["filters"] extends readonly []
+      ? QueryHandle<Spec["queries"][K], SchemaHierarchies<Spec["schema"]>>
+      : FilteredQueryHandle<Spec["queries"][K]>
 }
 
 /** The value of the system's `local` factory, or `undefined` when it declares none. */
@@ -1581,7 +1606,7 @@ type CommandsContext<Spec extends AnySystemSpec> =
  */
 export interface SystemContext<Spec extends AnySystemSpec> {
   readonly queries: QueryContext<Spec>
-  readonly lookup: LookupApi<Spec["schema"], Spec["__schemaRoot"]>
+  readonly lookup: LookupApi<Spec["__schemaRoot"], SchemaRelations<Spec["schema"]>>
   readonly resources: ResourceContext<Spec>
   readonly events: EventContext<Spec>
   readonly machines: MachineContext<Spec>

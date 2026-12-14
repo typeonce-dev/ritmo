@@ -1,5 +1,4 @@
 import type * as Query from "@typeonce/ritmo/Query"
-import type { GameSchema } from "./schema.ts"
 import type { WallCollisionQuery } from "./queries.ts"
 import type { Vec2 } from "@typeonce/ritmo-math"
 import { WORLD_HEIGHT, WORLD_WIDTH } from "./constants.ts"
@@ -20,7 +19,7 @@ export const resolveHorizontalMovement = (
   position: Vec2.Vec2,
   deltaX: number,
   collider: { width: number; height: number },
-  walls: ReadonlyArray<Query.QueryBatch<GameSchema, typeof WallCollisionQuery>>
+  walls: ReadonlyArray<Query.QueryBatch<typeof WallCollisionQuery>>
 ): number => {
   if (deltaX === 0) {
     return position.x
@@ -52,7 +51,7 @@ export const resolveVerticalMovement = (
   position: Vec2.Vec2,
   deltaY: number,
   collider: { width: number; height: number },
-  walls: ReadonlyArray<Query.QueryBatch<GameSchema, typeof WallCollisionQuery>>
+  walls: ReadonlyArray<Query.QueryBatch<typeof WallCollisionQuery>>
 ): number => {
   if (deltaY === 0) {
     return position.y

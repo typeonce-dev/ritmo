@@ -28,10 +28,10 @@ const Everyone = Game.Inspector("Data/Everyone", {
 }, ({ queries }) => queries.all.rows().map((row) => row.values.health))
 const seeded = Array.from({ length: 600 }, (_, i) => i)
 
-const nthEntity = <S extends typeof Game.schema, Q extends typeof Healths | typeof Positions | typeof Mixes>(
-  batches: ReadonlyArray<QueryBatch<S, Q>>,
+const nthEntity = <Q extends typeof Healths | typeof Positions | typeof Mixes>(
+  batches: ReadonlyArray<QueryBatch<Q>>,
   index: number
-): QueryEntity<S, Q> => {
+): QueryEntity<Q> => {
   let offset = index
   for (const batch of batches) {
     if (offset < batch.count) return batch.entities[offset]!
@@ -79,7 +79,7 @@ describe("column batch updates", () => {
   it("rejects a batch captured by another system, including with an active transaction", () => {
     const runtime = make()
     runtime.tick(seed)
-    let kept: QueryBatch<typeof Game.schema, typeof Healths> | undefined
+    let kept: QueryBatch<typeof Healths> | undefined
     const Capture = Game.System("Data/Capture", { queries: { h: Healths } }, ({ queries }) => {
       kept = queries.h.each()[0]!
     })
@@ -313,8 +313,8 @@ describe("a query's batches and matches", () => {
   it("never reads another entity through a kept id or match: get returns MissingEntity once despawned, kept match throws staleRun", () => {
     const runtime = make()
     runtime.tick(seed)
-    let keptId: QueryEntity<typeof Game.schema, typeof Healths> | undefined
-    let keptMatch: QueryMatch<typeof Game.schema, typeof Healths> | undefined
+    let keptId: QueryEntity<typeof Healths> | undefined
+    let keptMatch: QueryMatch<typeof Healths> | undefined
     runtime.tick(Game.Schedule(Game.System("Data/Keep", { queries: { h: Healths } }, ({ queries }) => {
       keptId = nthEntity(queries.h.each(), 5)
       const found = queries.h.get(keptId)
@@ -459,8 +459,8 @@ describe("a query's batches and matches", () => {
   it("keeps a batch and match from an earlier run under the stale-run check", () => {
     const runtime = make()
     runtime.tick(seed)
-    let keptBatch: QueryBatch<typeof Game.schema, typeof Positions> | undefined
-    let keptMatch: QueryMatch<typeof Game.schema, typeof Positions> | undefined
+    let keptBatch: QueryBatch<typeof Positions> | undefined
+    let keptMatch: QueryMatch<typeof Positions> | undefined
     const Keep = Game.System("Data/KeepBatch", { queries: { p: Positions } }, ({ queries }) => {
       const [first] = queries.p.each()
       keptBatch ??= first
@@ -539,8 +539,8 @@ describe("a query's batches and matches", () => {
   it("fails safely for an entity from another runtime whose chunk this one does not have", () => {
     const other = make()
     other.tick(seed)
-    let foreignId: QueryEntity<typeof Game.schema, typeof Healths> | undefined
-    let foreignMatch: QueryMatch<typeof Game.schema, typeof Healths> | undefined
+    let foreignId: QueryEntity<typeof Healths> | undefined
+    let foreignMatch: QueryMatch<typeof Healths> | undefined
     other.tick(Game.Schedule(Game.System("Data/Foreign", { queries: { h: Healths } }, ({ queries }) => {
       foreignId = nthEntity(queries.h.each(), 599)
       const found = queries.h.get(foreignId)

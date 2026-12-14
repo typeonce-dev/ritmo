@@ -31,7 +31,7 @@ describe("Command", () => {
       [Velocity, { x: 1, y: 1 }]
     )
 
-    expect(draft).type.toBe<Entity.EntityDraft<typeof schema, {
+    expect(draft).type.toBe<Entity.EntityDraft<{
       readonly Position: { x: number; y: number }
       readonly Velocity: { x: number; y: number }
     }, typeof Root>>()
@@ -40,20 +40,20 @@ describe("Command", () => {
   it("spawn starts with an empty draft proof", () => {
     const draft = CommandValues.spawn<typeof schema>()
 
-    expect(draft).type.toBe<Entity.EntityDraft<typeof schema, {}>>()
+    expect(draft).type.toBe<Entity.EntityDraft<{}>>()
   })
 
   it("insertMany widens an existing draft proof", () => {
-    const draft = CommandValues.extend(
-      CommandValues.spawn<typeof schema>(),
+    const draft = Game.Command.extend(
+      Game.Command.spawn(),
       [Position, { x: 0, y: 0 }] as const,
       [Velocity, { x: 1, y: 1 }] as const
     )
 
-    expect(draft).type.toBe<Entity.EntityDraft<typeof schema, {
+    expect(draft).type.toBe<Entity.EntityDraft<{
       readonly Position: { x: number; y: number }
       readonly Velocity: { x: number; y: number }
-    }>>()
+    }, typeof Root>>()
   })
 
   it("rejects wrong component value types", () => {
@@ -76,7 +76,7 @@ describe("Command", () => {
       Game.Command.entryRaw(SafePosition, { x: 1, y: 1 })
     )
 
-    expect(draft).type.toBe<Result.Result<Entity.EntityDraft<typeof schema, {
+    expect(draft).type.toBe<Result.Result<Entity.EntityDraft<{
       readonly Position: { x: number; y: number }
       readonly SafePosition: Codecs.SafeVector
     }, typeof Root>, readonly [null, Descriptor.SchemaIssues | null]>>()
@@ -96,7 +96,7 @@ describe("Command", () => {
     const inserted = Game.Command.extend(
       Game.Command.spawn([Position, { x: 1, y: 1 }]), Game.Command.entryRaw(SafePosition, { x: 2, y: 3 }))
 
-    expect(inserted).type.toBe<Result.Result<Entity.EntityDraft<typeof schema, {
+    expect(inserted).type.toBe<Result.Result<Entity.EntityDraft<{
       readonly Position: { x: number; y: number }
       readonly SafePosition: Codecs.SafeVector
     }, typeof Root>, readonly [Descriptor.SchemaIssues | null]>>()

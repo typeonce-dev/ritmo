@@ -66,8 +66,8 @@ describe("Game.Entity.id", () => {
       for (const { count, entities } of queries.healths.each()) {
         for (let i = 0; i < count; i++) {
           const entity = entities[i]!
-          expect(Game.Entity.id(Game.Entity.handle(entity))).type.toBe<Entity.EntityId<typeof Game.schema, typeof Root>>()
-          expect(Game.Entity.id(Game.Entity.handle(entity, Health))).type.toBe<Entity.EntityId<typeof Game.schema, typeof Root>>()
+          expect(Game.Entity.id(Game.Entity.handle(entity))).type.toBe<Entity.EntityId<typeof Root>>()
+          expect(Game.Entity.id(Game.Entity.handle(entity, Health))).type.toBe<Entity.EntityId<typeof Root>>()
           // @ts-expect-error is not assignable to parameter of type
           Other.Entity.id(Game.Entity.handle(entity))
         }

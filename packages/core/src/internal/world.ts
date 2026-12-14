@@ -2029,7 +2029,7 @@ export const makeWorld = <S extends Schema.Any>(
   let exhausted: object | undefined
   let reservationStart = nextEntity
 
-  const allocateEntity = (): Entity.EntityId<any, any> => {
+  const allocateEntity = (): Entity.EntityId<any> => {
     if (nextEntity >= Number.MAX_SAFE_INTEGER) {
       throw (exhausted ??= Object.freeze({ _tag: "EntityIdExhausted" }))
     }
@@ -2731,7 +2731,7 @@ export const makeWorld = <S extends Schema.Any>(
   const scratchVals: Array<unknown> = []
 
   const spawnEntity = (
-    entityId: Entity.EntityId<any, any>,
+    entityId: Entity.EntityId<any>,
     components: ReadonlyArray<Entity.StagedComponent>
   ): void => {
     const id = entityId as number
@@ -2880,13 +2880,13 @@ export const makeWorld = <S extends Schema.Any>(
    */
   const spawnBatch = (
     ids: ReadonlyArray<number>,
-    drafts: ReadonlyArray<Entity.EntityDraft<any, any, any, any>>,
+    drafts: ReadonlyArray<Entity.EntityDraft<any, any, any>>,
     start: number,
     end: number
   ): void => {
     if (hooks !== undefined || end - start <= 1) {
       for (let i = start; i < end; i++) {
-        spawnEntity(ids[i]! as Entity.EntityId<any, any>, drafts[i]!.components)
+        spawnEntity(ids[i]! as Entity.EntityId<any>, drafts[i]!.components)
       }
       return
     }
@@ -2908,7 +2908,7 @@ export const makeWorld = <S extends Schema.Any>(
         scratchOrds.push(ord)
       }
       if (!sorted) {
-        spawnEntity(firstId as Entity.EntityId<any, any>, firstComps)
+        spawnEntity(firstId as Entity.EntityId<any>, firstComps)
         i++
         continue
       }
@@ -2939,7 +2939,7 @@ export const makeWorld = <S extends Schema.Any>(
       }
 
       if (runEnd === i) {
-        spawnEntity(firstId as Entity.EntityId<any, any>, firstComps)
+        spawnEntity(firstId as Entity.EntityId<any>, firstComps)
         i++
         continue
       }
@@ -4689,7 +4689,7 @@ export const makeWorld = <S extends Schema.Any>(
     return ch !== undefined && changedSinceChunk(ch, getRow(id), ordinal, since)
   }
 
-  const entityIdOf = (id: number): Entity.EntityId<any, any> => makeEntityId(id)
+  const entityIdOf = (id: number): Entity.EntityId<any> => makeEntityId(id)
 
   /** Fused tick + transaction + invocation entry for compiled systems (cuts V8 call depth for fast tier-up). */
   const enterStep = (needsInvocation: boolean): number => {

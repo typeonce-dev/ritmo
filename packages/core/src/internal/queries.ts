@@ -517,10 +517,10 @@ export const makeQueryEngine = (world: World) => {
     return true
   }
 
-  const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any, any>> =>
+  const relatedIds = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> =>
     world.relatedSourceIds(relation, id).map(world.entityIdOf)
 
-  const relatedOrNone = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any, any>> | undefined => {
+  const relatedOrNone = (relation: Relation.Relation.Any, id: number): ReadonlyArray<Entity.EntityId<any>> | undefined => {
     const ids = relatedIds(relation, id)
     return ids.length === 0 ? undefined : ids
   }

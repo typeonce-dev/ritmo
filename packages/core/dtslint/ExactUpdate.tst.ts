@@ -43,7 +43,7 @@ const Moves = Game.Query({
 })
 const Reads = Game.Query({ selection: { position: Game.Query.read(Position) } })
 
-const nudge = (moves: QueryIteration<typeof Game.schema, typeof Moves>) => {
+const nudge = (moves: QueryIteration<typeof Moves>) => {
   for (const { count, position } of moves.each()) {
     for (let i = 0; i < count; i++) position[i] = { ...position[i]!, x: position[i]!.x + 1 }
   }
