@@ -66,6 +66,8 @@ export interface Batches {
   readonly variableOf: (node: ESTree.Node) => Variable | undefined
   /** Whether `node` is `queries.x.each()` of a system's context. */
   readonly isEach: (node: ESTree.Node) => boolean
+  /** Whether `node` is `queries.x.eachById(...)` of a system's context. */
+  readonly isEachById: (node: ESTree.Node) => boolean
   /** The name of the query a method is called on: `enemies` for `queries.enemies.each()` and `queries.enemies.count()`, however `queries` was taken apart. */
   readonly queryOf: (call: ESTree.CallExpression) => string | undefined
   /** What an expression is: the batches, one batch, its count, a column. */
@@ -91,6 +93,7 @@ const inactive: Batches = {
   active: false,
   variableOf: () => undefined,
   isEach: () => false,
+  isEachById: () => false,
   queryOf: () => undefined,
   resolve: () => undefined,
   roleOfVariable: () => undefined,
@@ -122,8 +125,8 @@ export const batchesOf = (context: Context): Batches => {
   const program = context.sourceCode.ast
   const known = analyses.get(program)
   if (known !== undefined) return known
-  // No `each` in the text, no batches: most files stop here.
-  const made = /\beach\b/.test(context.sourceCode.text) ? analyse(context) : inactive
+  // No `each` or `eachById` in the text, no batches: most files stop here.
+  const made = /\beach(?:ById)?\b/.test(context.sourceCode.text) ? analyse(context) : inactive
   analyses.set(program, made)
   return made
 }
@@ -132,6 +135,7 @@ const analyse = (context: Context): Batches => {
   const { contextPath } = createSystemTracker(context, true)
   const roles = new Map<Variable, Role | undefined>()
   const eachCalls = new WeakMap<ESTree.Node, boolean>()
+  const eachByIdCalls = new WeakMap<ESTree.Node, boolean>()
 
   let resolved: Map<ESTree.Node, Variable> | undefined
   const variableOf = (node: ESTree.Node): Variable | undefined => {
@@ -179,6 +183,18 @@ const analyse = (context: Context): Batches => {
     const path = contextPath(node.callee.object)
     const found = path !== undefined && path.length === 2 && path[0] === "queries" && fromContext(node.callee.object)
     eachCalls.set(node, found)
+    return found
+  }
+
+  const isEachById = (raw: ESTree.Node): boolean => {
+    const node = unwrap(raw)
+    if (node.type !== "CallExpression" || node.arguments.length !== 1 || node.callee.type !== "MemberExpression") return false
+    if (propertyName(node.callee) !== "eachById") return false
+    const cached = eachByIdCalls.get(node)
+    if (cached !== undefined) return cached
+    const path = contextPath(node.callee.object)
+    const found = path !== undefined && path.length === 2 && path[0] === "queries" && fromContext(node.callee.object)
+    eachByIdCalls.set(node, found)
     return found
   }
 
@@ -254,11 +270,18 @@ const analyse = (context: Context): Batches => {
       if (source?.role === "entries") return descend({ role: "entry", id: loop }, declarator.id, definition.name)
       return undefined
     }
-    // `batches.forEach((batch, k) => ...)`
+    // `queries.x.eachById((batch, i) => ...)` and `batches.forEach((batch, k) => ...)`
     const fn = definition.node
     if (definition.type !== "Parameter" || !isFunction(fn)) return undefined
     const call = fn.parent
     if (call?.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.arguments[0] !== fn) return undefined
+    if (isEachById(call)) {
+      if (variable.references.some((reference) => reference.isWrite())) return undefined
+      const index = fn.params.findIndex((param) => inside(definition.name, param))
+      const param = fn.params[index]
+      if (param === undefined || param.type === "RestElement") return undefined
+      return index === 0 ? descend({ role: "batch", id: fn, picked: false }, param, definition.name) : undefined
+    }
     const method = propertyName(call.callee) ?? ""
     const first = reducers.has(method) ? 1 : callbacks.has(method) ? 0 : undefined
     if (first === undefined || resolve(call.callee.object)?.role !== "batches") return undefined
@@ -318,5 +341,5 @@ const analyse = (context: Context): Batches => {
     return { statement, variable, name, direction, start, operator: test.operator, bound: test.right, count: countOf(direction, start, test.right) }
   }
 
-  return { active: true, variableOf, isEach, queryOf, resolve, roleOfVariable, loopOf }
+  return { active: true, variableOf, isEach, isEachById, queryOf, resolve, roleOfVariable, loopOf }
 }

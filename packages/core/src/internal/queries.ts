@@ -176,6 +176,49 @@ export const makeQueryEngine = (world: World) => {
   const inv = world.invocation
   const tx = world.transactionState
 
+  /** The heap `eachById` merges with, kept between calls; a call made inside another's `visit` makes its own. */
+  let mergeDepth = 0
+  /** Per nesting depth of `eachById`: whether its `visit` called `stop`, and that `stop`, made once. */
+  const mergeStopped: Array<boolean> = []
+  const mergeStops: Array<() => void> = []
+  let mergeBatch = new Int32Array(16)
+  let mergeRow = new Int32Array(16)
+  let mergeId = new Float64Array(16)
+  let mergeEntities: Array<ArrayLike<number> | undefined> = new Array(16)
+
+  const siftDown = (
+    pos: number,
+    size: number,
+    bi: number,
+    row: number,
+    id: number,
+    heapBatch: Int32Array,
+    heapRow: Int32Array,
+    heapId: Float64Array
+  ): void => {
+    const half = size >>> 1
+    while (pos < half) {
+      let child = (pos << 1) + 1
+      let childId = heapId[child]!
+      const right = child + 1
+      if (right < size) {
+        const rightId = heapId[right]!
+        if (rightId < childId) {
+          child = right
+          childId = rightId
+        }
+      }
+      if (id <= childId) break
+      heapBatch[pos] = heapBatch[child]!
+      heapRow[pos] = heapRow[child]!
+      heapId[pos] = childId
+      pos = child
+    }
+    heapBatch[pos] = bi
+    heapRow[pos] = row
+    heapId[pos] = id
+  }
+
   const registeredOrdinal = (descriptor: Descriptor.Any): number => {
     const ordinal = world.ordinalOf(descriptor as never)
     const registered = world.descriptorAt(ordinal) as Descriptor.Any
@@ -1910,6 +1953,88 @@ export const makeQueryEngine = (world: World) => {
     return batches
   }
 
+  /**
+   * Visits every entity of the query's batches in ascending id order. Each batch
+   * is already in id order, so batches whose id ranges do not overlap are
+   * visited one after another, and the rest are merged with a heap of one
+   * cursor per batch: O(n log k) for k batches, allocating nothing once the
+   * heap is as large as the query's batch count.
+   */
+  const eachById = (
+    state: QueryState,
+    since: number,
+    reverts: Reverts | undefined,
+    visit: (batch: Record<string, unknown>, index: number, stop: () => void) => void
+  ): void => {
+    const batches = each(state, since, reverts)
+    const k = batches.length
+    if (k === 0) return
+    const depth = mergeDepth
+    let stop = mergeStops[depth]
+    if (stop === undefined) mergeStops[depth] = stop = () => {
+      mergeStopped[depth] = true
+    }
+    mergeStopped[depth] = false
+    const shared = depth === 0
+    if (shared && mergeBatch.length < k) {
+      let size = mergeBatch.length
+      while (size < k) size <<= 1
+      mergeBatch = new Int32Array(size)
+      mergeRow = new Int32Array(size)
+      mergeId = new Float64Array(size)
+      mergeEntities = new Array(size)
+    }
+    const heapBatch = shared ? mergeBatch : new Int32Array(k)
+    const heapRow = shared ? mergeRow : new Int32Array(k)
+    const heapId = shared ? mergeId : new Float64Array(k)
+    const entities = shared ? mergeEntities : new Array<ArrayLike<number> | undefined>(k)
+    mergeDepth = depth + 1
+    try {
+      let size = 0
+      let inOrder = true
+      let last = -1
+      for (let b = 0; b < k; b++) {
+        const batch = batches[b]!
+        const count = batch.count as number
+        if (count === 0) continue
+        const ids = batch.entities as ArrayLike<number>
+        if (ids[0]! <= last) inOrder = false
+        last = ids[count - 1]!
+        entities[b] = ids
+        heapBatch[size] = b
+        heapRow[size] = 0
+        heapId[size] = ids[0]!
+        size += 1
+      }
+      if (inOrder) {
+        for (let h = 0; h < size; h++) {
+          const batch = batches[heapBatch[h]!]!
+          const count = batch.count as number
+          for (let i = 0; i < count; i++) {
+            visit(batch, i, stop)
+            if (mergeStopped[depth]) return
+          }
+        }
+        return
+      }
+      for (let h = (size - 2) >> 1; h >= 0; h--) siftDown(h, size, heapBatch[h]!, heapRow[h]!, heapId[h]!, heapBatch, heapRow, heapId)
+      while (size > 0) {
+        const b = heapBatch[0]!
+        const row = heapRow[0]!
+        const batch = batches[b]!
+        visit(batch, row, stop)
+        if (mergeStopped[depth]) return
+        const next = row + 1
+        if (next < (batch.count as number)) siftDown(0, size, b, next, entities[b]![next]!, heapBatch, heapRow, heapId)
+        else if (--size > 0) siftDown(0, size, heapBatch[size]!, heapRow[size]!, heapId[size]!, heapBatch, heapRow, heapId)
+      }
+    } finally {
+      mergeDepth = depth
+      // Holds no batch past the call: they are views of the run that handed them out.
+      if (shared) for (let b = 0; b < k; b++) mergeEntities[b] = undefined
+    }
+  }
+
   const count = (state: QueryState, since: number, reverts: Reverts | undefined): number => {
     refreshArchetypes(state)
     const archs = state.matchingArchetypes
@@ -2689,6 +2814,8 @@ export const makeQueryEngine = (world: World) => {
       }
       return {
         each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts),
+        eachById: (since: number, reverts: Reverts | undefined, visit: (batch: Record<string, unknown>, index: number, stop: () => void) => void) =>
+          eachById(state, since, reverts, visit),
         count: (since: number, reverts: Reverts | undefined) => count(state, since, reverts),
         get: fastGet,
         single: fastSingle,
@@ -2707,6 +2834,8 @@ export const makeQueryEngine = (world: World) => {
     }
     return {
       each: (since: number, reverts: Reverts | undefined) => each(state, since, reverts),
+      eachById: (since: number, reverts: Reverts | undefined, visit: (batch: Record<string, unknown>, index: number, stop: () => void) => void) =>
+        eachById(state, since, reverts, visit),
       count: (since: number, reverts: Reverts | undefined) => count(state, since, reverts),
       get: (id: number, since: number, reverts: Reverts | undefined) => get(id, state, since, reverts),
       single: (since: number, reverts: Reverts | undefined) => single(state, since, reverts),

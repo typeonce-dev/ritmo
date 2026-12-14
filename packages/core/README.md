@@ -10,7 +10,13 @@ pnpm add @typeonce/ritmo
 ```
 
 Queries yield contiguous columnar batches (`for (const { count, entities, ... } of queries.movers.each())`),
-ordered by ascending entity ID within each matching archetype.
+one batch per matching archetype chunk, ordered across archetypes by canonical component-name key
+and by ascending entity ID within each batch. When a system's outcome depends on visiting entities in
+ascending entity ID order across archetypes (shared budgets, `Random` draws, spawns, tie-breaking, or
+floating-point sums), use `queries.movers.eachById((batch, i, stop) => ...)` instead — it merges the
+batches in O(n log k) with reused buffers (zero per-entity allocation) and exposes the exact same read
+and write columns. For detached read-only plain values in ascending entity ID order that outlive the
+run (views, inspectors, tests), use `queries.movers.rows()`.
 Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })` or
 `Descriptor.TransientComponent({ x: 0, y: 0 })`) store each field in its own packed column (SoA)
 with `Float64Array` backing for numeric fields, and scalar numeric transient components pass `0`

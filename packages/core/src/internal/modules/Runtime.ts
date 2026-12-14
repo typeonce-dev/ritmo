@@ -1208,9 +1208,8 @@ const makeValidatedRuntime = <
      * - `out-of-range`: a number `write` or `update` stored outside the range
      *   the field declares. A command's value is checked as given, and a
      *   value that is no number is in no range.
-     * - `save-breaking-value`: a number the save refuses. For a command, the
-     *   Session asks about the given value first and stops if the save keeps
-     *   it.
+     * - `save-breaking-value`: a number the save refuses (the Session checks
+     *   the value stored in the world when the run or report reads it).
      */
     const countNonNumber = (
       counts: Map<string, CountedNonNumber>,
@@ -1233,7 +1232,7 @@ const makeValidatedRuntime = <
         }
         const saved = storedWhole(ordinal, field, whole)
         if (saved === unknown) return
-        if (saveRefuses(component, saved) && (by === "write" || saveRefuses(component, whole))) return
+        if (saveRefuses(component, saved)) return
       } else if (by === "write") {
         return
       }
@@ -1992,6 +1991,15 @@ const makeValidatedRuntime = <
     each(): ReadonlyArray<QueryBatch<S, Q>> {
       this.queried.accessed = true
       return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryBatch<S, Q>>
+    }
+
+    eachById(visit: (batch: QueryBatch<S, Q>, index: number, stop: () => void) => void): void {
+      this.queried.accessed = true
+      this.bound.eachById(
+        this.reader.since,
+        this.reader.reverts,
+        visit as unknown as (batch: Record<string, unknown>, index: number, stop: () => void) => void
+      )
     }
 
     count(): number {

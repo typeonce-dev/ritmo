@@ -347,19 +347,23 @@ describe("save-breaking-value", () => {
       expect(warned()).toEqual([])
     })
 
-    it("warns once per system and subject, counting each entity and frame, when the frame ends with the value", () => {
+    it("warns once per system and subject, counting each entity and run, when a run ends with the value", () => {
       const Tally = Game.System("Save/Tally", { resources: { total: Game.System.writeResource(Total) } }, ({ resources }) => {
         resources.total.update((total) => total + 0.5)
       })
       const { session, loads, warned } = sessionOf(Game.Schedule(Damage, Tally))
-      const run = session.run("update", { frames: 2 })
-      expect(run.data.ok).toBe(true)
-      expect(run.data.warnings).toEqual({ [code]: 7 })
+      const first = session.run("update")
+      expect(first.data.ok).toBe(true)
+      expect(first.data.warnings).toEqual({ [code]: 4 })
+      const second = session.run("update")
+      expect(second.data.ok).toBe(true)
+      // Frame 3 leaves Total at 1 (an integer), so only Damage's three entities warn again.
+      expect(second.data.warnings).toEqual({ [code]: 3 })
       expect(loads()).toBe(false)
       expect(warned()).toEqual([
         {
           code,
-          // Three entities in each of two frames.
+          // Three entities in each of two runs.
           count: 6,
           firstFrame: 2,
           lastFrame: 3,
@@ -367,12 +371,92 @@ describe("save-breaking-value", () => {
         },
         {
           code,
-          // 0.5 after the first frame; 1 after the second, which loads.
+          // 0.5 after the first run; 1 after the second, which loads.
           count: 1,
           firstFrame: 2,
           lastFrame: 2,
           message: "Save/Tally left Save/Total as 0.5, which its schema rejects (Invalid input: expected int, received number): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidResource (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
         }
+      ])
+    })
+
+    it("stays silent when a value goes bad on an earlier tick and is corrected before the run ends", () => {
+      const Tally = Game.System("Save/Tally", { resources: { total: Game.System.writeResource(Total) } }, ({ resources }) => {
+        resources.total.update((total) => total + 0.5)
+      })
+      const { session, loads, warned } = sessionOf(Game.Schedule(Tally))
+      // Frame 2 leaves Total at 0.5 (bad); frame 3 leaves it at 1 (loads).
+      const run = session.run("update", { frames: 2 })
+      expect(run.data.ok).toBe(true)
+      expect(run.data.warnings).toEqual({})
+      expect(loads()).toBe(true)
+      expect(warned()).toEqual([])
+    })
+
+    it("stays silent when a broken entity is despawned or loses the component later in the run", () => {
+      let tick = 0
+      const BreakThenFix = Game.System("Save/BreakThenFix", {
+        queries: { living: Living },
+        commands: Game.System.commands(Game.System.despawns(Health), Game.System.removes(Health))
+      }, ({ queries, commands }) => {
+        tick += 1
+        for (const { count, entities, health } of queries.living.each()) {
+          for (let i = 0; i < count; i++) {
+            if (tick === 1) health[i] = -5
+            if (tick === 4 && i === 0) commands.despawn(entities[i]!)
+            if (tick === 4 && i === 1) commands.remove(entities[i]!, Health)
+            if (tick === 4 && i === 2) health[i] = 10
+          }
+        }
+      })
+      const { session, loads, warned } = sessionOf(Game.Schedule(BreakThenFix, Game.Schedule.applyDeferred()))
+      const run = session.run("update", { frames: 5 })
+      expect(run.data.ok).toBe(true)
+      expect(run.data.warnings).toEqual({})
+      expect(loads()).toBe(true)
+      expect(warned()).toEqual([])
+    })
+
+    it("blames the last system and frame that wrote the broken value, even many ticks later", () => {
+      let tick = 0
+      const First = Game.System("Save/First", { queries: { living: Living }, resources: { total: Game.System.writeResource(Total) } }, ({ queries, resources }) => {
+        tick += 1
+        if (tick === 1) {
+          for (const { count, health } of queries.living.each()) {
+            for (let i = 0; i < count; i++) health[i] = -2
+          }
+          resources.total.set(0.5)
+        }
+      })
+      const Second = Game.System("Save/Second", { resources: { total: Game.System.writeResource(Total) } }, ({ resources }) => {
+        if (tick === 4) resources.total.set(2.5)
+      })
+      const { session, loads, warned } = sessionOf(Game.Schedule(First, Second))
+      // First breaks Health and Total on f2; Second overwrites Total on f5; f6..f8 write neither.
+      const run = session.run("update", { frames: 7 })
+      expect(run.data.ok).toBe(true)
+      expect(run.data.warnings).toEqual({ [code]: 4 })
+      expect(loads()).toBe(false)
+      expect(warned().map(({ count, firstFrame, lastFrame, message }) => ({
+        count,
+        firstFrame,
+        lastFrame,
+        head: message.slice(0, message.indexOf(",")),
+        wrote: /\(first at f(\d+)\)/.exec(message)?.[1]
+      }))).toEqual([
+        { count: 3, firstFrame: 2, lastFrame: 2, head: "Save/First left e1 Save/Health as -2", wrote: "2" },
+        { count: 1, firstFrame: 5, lastFrame: 5, head: "Save/Second left Save/Total as 2.5", wrote: "5" }
+      ])
+    })
+
+    it("judges direct runtime.tick writes on report() and close()", () => {
+      const { runtime, session, warned } = sessionOf(Game.Schedule(Damage))
+      expect(runtime.tick(Game.Schedule(Damage)).ok).toBe(true)
+      session.close()
+      // Post-close fix does not erase what was broken when the session closed.
+      expect(runtime.tick(Game.Schedule(Clamp)).ok).toBe(true)
+      expect(warned().map(({ count, message }) => ({ count, start: message.slice(0, message.indexOf(",")) }))).toEqual([
+        { count: 3, start: "Save/Damage left e1 Save/Health as -3" }
       ])
     })
 
@@ -822,6 +906,190 @@ describe("save-breaking-value", () => {
       expect(run.data.ok).toBe(true)
       expect(run.data.stop).toEqual({ reason: "completed" })
       expect(warnings).toEqual([])
+    })
+  })
+
+  describe("validation cost stays bounded by dirty places, not writes or ticks", () => {
+    const counting = <A>(inner: StandardSchema<A, A>) => {
+      let calls = 0
+      const schema: StandardSchema<A, A> = {
+        "~standard": {
+          version: 1,
+          vendor: "counting",
+          validate: (raw) => {
+            calls += 1
+            return inner["~standard"].validate(raw)
+          }
+        }
+      }
+      return { schema, calls: () => calls, reset: () => { calls = 0 } }
+    }
+
+    it("many writes to the same saved component and resource in one frame validate once each and blame the last writer", () => {
+      const compCount = counting(z.number().min(0))
+      const resCount = counting(z.number().min(0))
+      const Health = Descriptor.ConstructedComponent(compCount.schema)("Cost/Health")
+      const Score = Descriptor.ConstructedResource(resCount.schema)("Cost/Score")
+      const Game = Schema.bind(Schema.fragment({ components: { Health }, resources: { Score } }), Root)
+      const All = Game.Query({ selection: { health: Game.Query.write(Health) } })
+      const Spawn = Game.System("Cost/Spawn", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
+        commands.spawn(Game.Command.spawn([Health, 1]))
+      })
+      const Churn = Game.System("Cost/Churn", { queries: { all: All }, resources: { score: Game.System.writeResource(Score) } }, ({ queries, resources }) => {
+        const entity = queries.all.single()
+        if (!entity.ok) return
+        for (let step = 0; step < 50; step++) {
+          queries.all.write(entity.value, "health", step % 2 === 0 ? -step - 1 : step + 1)
+          resources.score.set(step % 2 === 0 ? -step - 1 : step + 1)
+        }
+      })
+      let breakLast = false
+      const Finish = Game.System("Cost/Finish", { queries: { all: All }, resources: { score: Game.System.writeResource(Score) } }, ({ queries, resources }) => {
+        const entity = queries.all.single()
+        if (!entity.ok) return
+        queries.all.write(entity.value, "health", breakLast ? -7 : 10)
+        resources.score.set(breakLast ? -9 : 10)
+      })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } })
+      if (!made.ok) throw new Error("the runtime was not made")
+      const session = Session.make(made.value, {
+        hostClock,
+        schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update: Game.Schedule(Churn, Finish) }
+      })
+      expect(session.run("setup").data.ok).toBe(true)
+      compCount.reset()
+      resCount.reset()
+      // 51 writes each in one frame, ending valid: one validation each, no warnings.
+      expect(session.run("update").data.ok).toBe(true)
+      expect(compCount.calls()).toBe(1)
+      expect(resCount.calls()).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code)).toEqual([])
+
+      compCount.reset()
+      resCount.reset()
+      breakLast = true
+      // 51 writes each in one frame, ending invalid: one validation each, blaming Finish.
+      expect(session.run("update").data.ok).toBe(true)
+      expect(compCount.calls()).toBe(1)
+      expect(resCount.calls()).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code).map(({ count, message }) => ({
+        count,
+        start: message.slice(0, message.indexOf(","))
+      }))).toEqual([
+        { count: 1, start: "Cost/Finish left e1 Cost/Health as -7" },
+        { count: 1, start: "Cost/Finish left Cost/Score as -9" }
+      ])
+    })
+
+    it("a large value written every tick validates once at run end, and skips an already-checked frozen reference", () => {
+      const boardSchema = z.object({
+        rev: z.number().int().min(0),
+        cells: z.array(z.number().int().min(0)),
+        past: z.array(z.array(z.number().int().min(0)))
+      })
+      const boardCount = counting(boardSchema)
+      const Board = Descriptor.ConstructedResource(boardCount.schema)("Cost/Board")
+      const Game = Schema.bind(Schema.fragment({ resources: { Board } }), Root)
+      let mode: "grow" | "repeat" | "break" = "grow"
+      let keptRef: { readonly rev: number; readonly cells: ReadonlyArray<number>; readonly past: ReadonlyArray<ReadonlyArray<number>> } | undefined
+      const Step = Game.System("Cost/Step", { resources: { board: Game.System.writeResource(Board) } }, ({ resources }) => {
+        if (mode === "repeat" && keptRef !== undefined) {
+          resources.board.set(keptRef)
+          return
+        }
+        const current = resources.board.get()
+        const nextCells = current.cells.map((cell, index) => (index === current.rev % current.cells.length ? cell + 1 : cell))
+        const next = {
+          rev: mode === "break" ? -1 : current.rev + 1,
+          cells: nextCells,
+          past: [...current.past, nextCells]
+        }
+        resources.board.set(next)
+      })
+      const initial = { rev: 0, cells: Array.from({ length: 64 }, (_, i) => i), past: [] as Array<Array<number>> }
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Board: initial }, debug: { hostClock } })
+      if (!made.ok) throw new Error("the runtime was not made")
+      const session = Session.make(made.value, { hostClock, schedules: { update: Game.Schedule(Step) } })
+      boardCount.reset()
+      // 200 ticks growing the undo history every tick: validated ONCE at the end of the run.
+      expect(session.run("update", { frames: 200 }).data.ok).toBe(true)
+      expect(boardCount.calls()).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code)).toEqual([])
+      // Calling report() again re-validates nothing.
+      expect(boardCount.calls()).toBe(1)
+
+      // Writing the exact same already-checked frozen object reference again skips validation.
+      keptRef = made.value.debug.dump({ limit: 0 }).resources["Cost/Board"] as typeof keptRef
+      mode = "repeat"
+      boardCount.reset()
+      expect(session.run("update", { frames: 5 }).data.ok).toBe(true)
+      expect(boardCount.calls()).toBe(0)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code)).toEqual([])
+
+      // Writing a broken value still validates once and blames Cost/Step at the last tick.
+      mode = "break"
+      boardCount.reset()
+      expect(session.run("update").data.ok).toBe(true)
+      expect(boardCount.calls()).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code).map(({ count, firstFrame, message }) => ({
+        count,
+        firstFrame,
+        start: message.slice(0, message.indexOf(" as "))
+      }))).toEqual([
+        { count: 1, firstFrame: 206, start: "Cost/Step left Cost/Board" }
+      ])
+    })
+
+    it("does not skip a mutable Map written again, so an in-place break is caught", () => {
+      const entriesCodec = zodCodec(z.codec(z.array(z.tuple([z.string(), z.number().min(0)])), z.map(z.string(), z.number().min(0)), {
+        decode: (entries) => new Map(entries),
+        encode: (bag) => [...bag.entries()]
+      }))
+      let encodeCalls = 0
+      let decodeCalls = 0
+      const countedMap = {
+        "~standard": {
+          ...entriesCodec["~standard"],
+          validate: (raw: unknown) => {
+            decodeCalls += 1
+            return entriesCodec["~standard"].validate(raw)
+          }
+        },
+        "~encode": {
+          "~standard": {
+            ...entriesCodec["~encode"]["~standard"],
+            validate: (raw: unknown) => {
+              encodeCalls += 1
+              return entriesCodec["~encode"]["~standard"].validate(raw)
+            }
+          }
+        }
+      }
+      const Bag = Descriptor.ConstructedResource(countedMap)("Cost/Bag")
+      const Game = Schema.bind(Schema.fragment({ resources: { Bag } }), Root)
+      const shared = new Map<string, number>([["gold", 1]])
+      let corrupt = false
+      const Touch = Game.System("Cost/Touch", { resources: { bag: Game.System.writeResource(Bag) } }, ({ resources }) => {
+        if (corrupt) shared.set("gold", -3)
+        resources.bag.set(shared)
+      })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Bag: [["gold", 1]] }, debug: { hostClock } })
+      if (!made.ok) throw new Error("the runtime was not made")
+      const session = Session.make(made.value, { hostClock, schedules: { update: Game.Schedule(Touch) } })
+      encodeCalls = 0
+      decodeCalls = 0
+      expect(session.run("update").data.ok).toBe(true)
+      expect(encodeCalls).toBe(1)
+      expect(decodeCalls).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code)).toEqual([])
+
+      // Same Map reference, mutated in place: must NOT be skipped (encode rejects -3 before decode).
+      corrupt = true
+      encodeCalls = 0
+      decodeCalls = 0
+      expect(session.run("update").data.ok).toBe(true)
+      expect(encodeCalls).toBe(1)
+      expect(session.report().data.warnings.filter((warning) => warning.code === code).map((warning) => warning.count)).toEqual([1])
     })
   })
 })

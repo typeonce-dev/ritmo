@@ -829,13 +829,16 @@ export type BoundQueryBatch<Q extends Query.Any> = {
 }
 
 /**
- * One contiguous columnar batch yielded by `queries.x.each()`.
+ * One contiguous columnar batch yielded by `queries.x.each()` and passed to
+ * `queries.x.eachById(...)`.
  *
  * Iterate indices `0 <= i < count`. `entities[i]` is the entity's proven id
- * (in ascending entity id order), and each selection key exposes its contiguous
- * column(s). `count` is the only length: a column has none, because the
- * storage behind it is longer than the batch. Valid only during the run that
- * handed it out.
+ * (in strictly ascending entity id order within this batch; separate batches
+ * from `each()` are grouped by archetype rather than merged by id across
+ * archetypes — use `eachById(...)` when global ascending entity id order
+ * matters), and each selection key exposes its contiguous column(s). `count`
+ * is the only length: a column has none, because the storage behind it is
+ * longer than the batch. Valid only during the run that handed it out.
  */
 export type QueryBatch<S extends Schema.Any, Q extends Query.Any> =
   [Query.Root<Q>] extends [RootToken]
@@ -920,7 +923,7 @@ export type BoundProvenEntityOf<Q extends Query.Any, Entity> =
 
 /**
  * The `entity` argument of `queries.x.setRaw(...)`: an entity this query
- * proves (`batch.entities[i]`, or a {@link QueryMatch}), as it is; otherwise
+ * proves (`batch.entities[i]` from `each()` or `eachById(...)`, or a {@link QueryMatch}), as it is; otherwise
  * the message naming the fix.
  */
 export type ProvenEntityOf<S extends Schema.Any, Q extends Query.Any, Entity> =

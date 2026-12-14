@@ -727,37 +727,196 @@ export const make = <
   }
   /** The names of the saved (constructed) components and resources, read from `describe()` on the first write. */
   let saved: ReturnType<typeof savedOf> | undefined
-  /**
-   * Writes whose value a save would not load back, by entity and component
-   * (or by resource): the last write decides. They are not warnings yet. A
-   * later system can correct the value or despawn the entity before the
-   * frame ends, and `snapshot()` is legal only between ticks, so
-   * `checkSavedAtFrameEnd` judges what the world holds then.
-   */
-  const unsaved = new Map<number, {
-    readonly kind: "component" | "resource"
-    readonly system: string
-    readonly subject: string
-    readonly entity: number | undefined
-    readonly frame: number
-    /** The value written and why the save rejects it: the frame end asks the schema again when the world holds another value, or one that can change in place. */
-    readonly value: unknown
-    readonly rejected: Rejected
-  }>()
-  /** Each saved component and resource name gets a small index, so a write's key is one number (the entity's id and that index) and builds no string. */
-  const subjectIndexes = new Map<string, number>()
-  let keyedSubject: string | undefined
-  let keyedIndex = 0
-  const unsavedKey = (subject: string, entity: number | undefined): number => {
-    if (subject !== keyedSubject) {
-      let index = subjectIndexes.get(subject)
-      if (index === undefined) subjectIndexes.set(subject, index = subjectIndexes.size)
-      keyedSubject = subject
-      keyedIndex = index
-    }
-    // A resource has no entity: its keys are the negative numbers.
-    return entity === undefined ? -1 - keyedIndex : entity * 65536 + keyedIndex
+  /** Whether the session has been closed: post-close queries report what was recorded before `close()`. */
+  let closed = false
+  /** The frame `session.step` has open, if any. */
+  let stepping: { readonly name: string; readonly frame: number } | undefined
+
+  interface SavedWrite {
+    system: string
+    frame: number
   }
+  interface SavedComponentWrite extends SavedWrite {
+    readonly subject: string
+  }
+
+  /**
+   * Saved places written since the last check, with their last writer and frame.
+   * Checking runs once per dirty place when results are read (`run`, `report`,
+   * `close`) rather than on every write, so cost stays proportional to the
+   * dirty places instead of ticks × saved size.
+   */
+  const dirtyResources = new Map<string, SavedWrite>()
+  /** Per entity: one dirty component directly, or a map once an entity has more than one. */
+  const dirtyComponents = new Map<number, SavedComponentWrite | Map<string, SavedComponentWrite>>()
+
+  /**
+   * While an `onExit` or `onTransition` phase is open, the pre-phase entry of
+   * every place it touches: if the phase fails or throws, its writes are undone
+   * so blame stays with the earlier writer whose value remains in the world.
+   */
+  let inExitPhase = false
+  const phaseResourceUndo = new Map<string, SavedWrite | undefined>()
+  const phaseComponentUndo = new Map<number, Map<string, SavedComponentWrite | undefined>>()
+  const isExitOrTransitionSchedule = (schedule: string): boolean => /(?:^| > )on(?:Exit|Transition)\(/.test(schedule)
+
+  const recordComponentUndo = (entity: number, subject: string, previous: SavedComponentWrite | undefined) => {
+    let entries = phaseComponentUndo.get(entity)
+    if (entries === undefined) phaseComponentUndo.set(entity, entries = new Map())
+    if (!entries.has(subject)) entries.set(subject, previous)
+  }
+
+  const getDirtyComponent = (entity: number, subject: string): SavedComponentWrite | undefined => {
+    const slot = dirtyComponents.get(entity)
+    if (slot === undefined) return undefined
+    return slot instanceof Map ? slot.get(subject) : slot.subject === subject ? slot : undefined
+  }
+
+  const setDirtyComponent = (entity: number, subject: string, system: string, frame: number) => {
+    if (inExitPhase) recordComponentUndo(entity, subject, getDirtyComponent(entity, subject))
+    const slot = dirtyComponents.get(entity)
+    if (slot === undefined) {
+      dirtyComponents.set(entity, { subject, system, frame })
+      return
+    }
+    if (slot instanceof Map) {
+      const existing = slot.get(subject)
+      if (existing !== undefined && !inExitPhase) {
+        existing.system = system
+        existing.frame = frame
+      } else {
+        slot.set(subject, { subject, system, frame })
+      }
+      return
+    }
+    if (slot.subject === subject) {
+      if (!inExitPhase) {
+        slot.system = system
+        slot.frame = frame
+      } else {
+        dirtyComponents.set(entity, { subject, system, frame })
+      }
+      return
+    }
+    dirtyComponents.set(entity, new Map([[slot.subject, slot], [subject, { subject, system, frame }]]))
+  }
+
+  const deleteDirtyComponent = (entity: number, subject: string) => {
+    const slot = dirtyComponents.get(entity)
+    if (slot === undefined) return
+    if (slot instanceof Map) {
+      const previous = slot.get(subject)
+      if (previous === undefined) return
+      if (inExitPhase) recordComponentUndo(entity, subject, previous)
+      slot.delete(subject)
+      if (slot.size === 0) dirtyComponents.delete(entity)
+    } else if (slot.subject === subject) {
+      if (inExitPhase) recordComponentUndo(entity, subject, slot)
+      dirtyComponents.delete(entity)
+    }
+  }
+
+  const deleteDirtyEntity = (entity: number) => {
+    const slot = dirtyComponents.get(entity)
+    if (slot === undefined) return
+    if (inExitPhase) {
+      if (slot instanceof Map) {
+        for (const [subject, previous] of slot) recordComponentUndo(entity, subject, previous)
+      } else {
+        recordComponentUndo(entity, slot.subject, slot)
+      }
+    }
+    dirtyComponents.delete(entity)
+  }
+
+  const setDirtyResource = (subject: string, system: string, frame: number) => {
+    const existing = dirtyResources.get(subject)
+    if (inExitPhase && !phaseResourceUndo.has(subject)) phaseResourceUndo.set(subject, existing)
+    if (existing !== undefined && !inExitPhase) {
+      existing.system = system
+      existing.frame = frame
+    } else {
+      dirtyResources.set(subject, { system, frame })
+    }
+  }
+
+  const clearPhaseUndo = () => {
+    inExitPhase = false
+    phaseResourceUndo.clear()
+    phaseComponentUndo.clear()
+  }
+
+  const rollbackPhaseUndo = () => {
+    for (const [subject, previous] of phaseResourceUndo) {
+      if (previous === undefined) dirtyResources.delete(subject)
+      else dirtyResources.set(subject, previous)
+    }
+    for (const [entity, entries] of phaseComponentUndo) {
+      for (const [subject, previous] of entries) {
+        if (previous === undefined) {
+          const slot = dirtyComponents.get(entity)
+          if (slot instanceof Map) {
+            slot.delete(subject)
+            if (slot.size === 0) dirtyComponents.delete(entity)
+          } else if (slot !== undefined && slot.subject === subject) {
+            dirtyComponents.delete(entity)
+          }
+        } else {
+          const slot = dirtyComponents.get(entity)
+          if (slot === undefined) {
+            dirtyComponents.set(entity, previous)
+          } else if (slot instanceof Map) {
+            slot.set(subject, previous)
+          } else if (slot.subject === subject) {
+            dirtyComponents.set(entity, previous)
+          } else {
+            dirtyComponents.set(entity, new Map([[slot.subject, slot], [subject, previous]]))
+          }
+        }
+      }
+    }
+    clearPhaseUndo()
+  }
+
+  /**
+   * Immutable values that already passed `saveRoundTrip` for a saved place's
+   * schema: writing the same frozen reference (or primitive) again skips the
+   * round-trip. Mutable containers (`Map`, `Set`, `Date`, typed arrays) never
+   * enter the cache and are always checked again.
+   */
+  const keptObjects = {
+    component: new Map<string, WeakSet<object>>(),
+    resource: new Map<string, WeakSet<object>>()
+  }
+  const keptPrimitives = {
+    component: new Map<string, Set<unknown>>(),
+    resource: new Map<string, Set<unknown>>()
+  }
+  const primitiveCacheLimit = 1024
+  const isKept = (kind: "component" | "resource", subject: string, value: unknown): boolean => {
+    if (typeof value === "object" && value !== null) {
+      return keptObjects[kind].get(subject)?.has(value) === true
+    }
+    if (typeof value !== "function" && !Object.is(value, -0)) {
+      return keptPrimitives[kind].get(subject)?.has(value) === true
+    }
+    return false
+  }
+  const rememberKept = (kind: "component" | "resource", subject: string, value: unknown): void => {
+    if (typeof value === "object" && value !== null) {
+      if (!cannotChange(value)) return
+      let known = keptObjects[kind].get(subject)
+      if (known === undefined) keptObjects[kind].set(subject, known = new WeakSet())
+      known.add(value)
+      return
+    }
+    if (typeof value !== "function" && !Object.is(value, -0)) {
+      let known = keptPrimitives[kind].get(subject)
+      if (known === undefined) keptPrimitives[kind].set(subject, known = new Set())
+      if (known.size < primitiveCacheLimit) known.add(value)
+    }
+  }
+
   const saveRoundTrip = debug.saveRoundTrip
   type Rejected = Debug.SaveRoundTripError & { readonly _tag: "Invalid" | "Unencodable" }
   /** `undefined` when the schema threw or validated asynchronously: nothing was decided, so nothing is reported. */
@@ -771,11 +930,11 @@ export const make = <
       return undefined
     }
   }
-  /** The subject of the last write checked, and whether a save holds it: a system's writes come in runs of one component. */
+  /** The subject of the last write marked, and whether a save holds it: a system's writes come in runs of one component. */
   let lastChecked: string | undefined
   let lastCheckedKind: "component" | "resource" = "component"
   let lastCheckedSaved = false
-  const checkSaved = (kind: "component" | "resource", system: string, subject: string, value: unknown, frame: number, entity?: number) => {
+  const markSaved = (kind: "component" | "resource", system: string, subject: string, frame: number, entity?: number) => {
     if (subject !== lastChecked || kind !== lastCheckedKind) {
       saved ??= savedOf(debug.describe())
       lastChecked = subject
@@ -783,76 +942,83 @@ export const make = <
       lastCheckedSaved = saved[kind].has(subject)
     }
     if (!lastCheckedSaved) return
-    const rejected = rejectedBySave(kind, subject, value)
-    // A value the save keeps takes no earlier write of the same place off the list: a transition phase that rolls back undoes
-    // this write and leaves that one, so the frame's end asks about what the world holds then.
-    if (rejected !== "kept" && rejected !== undefined) {
-      unsaved.set(unsavedKey(subject, entity), { kind, system, subject, entity, frame, value, rejected })
-    }
+    if (entity === undefined) setDirtyResource(subject, system, frame)
+    else setDirtyComponent(entity, subject, system, frame)
   }
   /** The warning key of the last value reported: values come in runs of one system and subject. */
+  let warnedKind: "component" | "resource" | undefined
   let warnedSystem: string | undefined
   let warnedSubject: string | undefined
   let warnedKey = ""
-  /** At a frame's end: warns for each write the world still holds, when a save of this world would not load back. */
-  const checkSavedAtFrameEnd = () => {
-    if (unsaved.size === 0) return
-    const entities: Array<number> = []
-    for (const write of unsaved.values()) if (write.entity !== undefined) entities.push(write.entity)
-    const world = debug.dump({ entities })
+  const judgeSavedPlace = (kind: "component" | "resource", subject: string, write: SavedWrite, value: unknown, entity?: number) => {
+    if (isKept(kind, subject, value)) return
+    const rejected = rejectedBySave(kind, subject, value)
+    if (rejected === "kept") {
+      rememberKept(kind, subject, value)
+      return
+    }
+    if (rejected === undefined) return
+    // A NaN or an infinite number already has its `non-finite-value` warning, from the write that stored it: one cause, one
+    // report. An issue about anything else in the value is another cause, and is the one this warning names.
+    const holdsNonFinite = nonFinitePath(value) !== undefined
+    const issue = holdsNonFinite ? issueBesidesNonFinite(value, rejected.error.issues) : rejected.error.issues[0]
+    if (holdsNonFinite && issue === undefined) return
+    const { system, frame } = write
+    if (kind !== warnedKind || system !== warnedSystem || subject !== warnedSubject) {
+      warnedKind = kind
+      warnedSystem = system
+      warnedSubject = subject
+      warnedKey = `save:${kind}:${system}:${subject}`
+    }
+    // The text is built when the warning is printed, for the first value only.
+    warn("save-breaking-value", warnedKey, (labels) => {
+      const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
+      const breaks = rejected._tag === "Invalid"
+        ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
+        : `runtime.snapshot() fails with ${error}`
+      // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
+      const fix = rejected._tag === "Invalid"
+        ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
+        : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
+      return `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${issueLine(issue)}): ${breaks} (first at f${frame}). ${fix}`
+    }, frame)
+  }
+  /** Checks every saved place written since the last check against what the world holds now. */
+  const checkSavedPlaces = () => {
+    if (closed || stepping !== undefined) return
+    if (dirtyComponents.size === 0 && dirtyResources.size === 0) return
     // `snapshot()` refuses a world with queued commands (`QueuedCommands`), and the next applyDeferred() can still
-    // despawn the entity or overwrite the value: what is still stored is judged at the next frame end without any.
-    const queued = world.pendingCommands.length > 0
-    const components = new Map(world.entities.map((entity) => [entity.id, entity.components] as const))
-    for (const [key, write] of unsaved) {
-      const { kind, system, subject, entity, frame } = write
-      const holder = entity === undefined ? world.resources : components.get(entity)
-      // A despawned entity, a removed component, and a removed resource are not in a save.
-      if (holder === undefined || !Object.hasOwn(holder, subject)) {
-        unsaved.delete(key)
-        continue
+    // despawn the entity or overwrite the value: wait for the first check without any.
+    if (pending.size > 0 && debug.dump({ limit: 0 }).pendingCommands.length > 0) return
+    const entities = dirtyComponents.size === 0 ? [] : [...dirtyComponents.keys()]
+    const world = entities.length === 0 ? debug.dump({ limit: 0 }) : debug.dump({ entities })
+    if (world.pendingCommands.length > 0) return
+    if (dirtyComponents.size > 0) {
+      const components = new Map(world.entities.map((entity) => [entity.id, entity.components] as const))
+      for (const [entity, slot] of dirtyComponents) {
+        const holder = components.get(entity)
+        if (holder === undefined) continue
+        if (slot instanceof Map) {
+          for (const [subject, write] of slot) {
+            if (Object.hasOwn(holder, subject)) judgeSavedPlace("component", subject, write, holder[subject], entity)
+          }
+        } else if (Object.hasOwn(holder, slot.subject)) {
+          judgeSavedPlace("component", slot.subject, slot, holder[slot.subject], entity)
+        }
       }
-      const value = holder[subject]
-      // The value the write stored gets the answer the schema gave then, when it cannot have changed since: a `Map`, a `Set`,
-      // a `Date`, and a typed array stay writable in a debug runtime, so the schema is asked again about those.
-      const rejected = Object.is(value, write.value) && cannotChange(value) ? write.rejected : rejectedBySave(kind, subject, value)
-      if (rejected === "kept" || rejected === undefined) {
-        unsaved.delete(key)
-        continue
+      dirtyComponents.clear()
+    }
+    if (dirtyResources.size > 0) {
+      for (const [subject, write] of dirtyResources) {
+        if (Object.hasOwn(world.resources, subject)) judgeSavedPlace("resource", subject, write, world.resources[subject])
       }
-      // A NaN or an infinite number already has its `non-finite-value` warning, from the write that stored it: one cause, one
-      // report. An issue about anything else in the value is another cause, and is the one this warning names.
-      const holdsNonFinite = nonFinitePath(value) !== undefined
-      const issue = holdsNonFinite ? issueBesidesNonFinite(value, rejected.error.issues) : rejected.error.issues[0]
-      if (holdsNonFinite && issue === undefined) {
-        unsaved.delete(key)
-        continue
-      }
-      if (queued) continue
-      unsaved.delete(key)
-      if (system !== warnedSystem || subject !== warnedSubject) {
-        warnedSystem = system
-        warnedSubject = subject
-        warnedKey = `save:${system}:${subject}`
-      }
-      // The text is built when the warning is printed, for the first value only.
-      warn("save-breaking-value", warnedKey, (labels) => {
-        const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
-        const breaks = rejected._tag === "Invalid"
-          ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
-          : `runtime.snapshot() fails with ${error}`
-        // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
-        const fix = rejected._tag === "Invalid"
-          ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
-          : "Write a value the schema's \"~encode\" accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value"
-        return `${system} left ${entity === undefined ? "" : `${Format.entity(entity, labels)} `}${subject} as ${Format.value(value, format)}, which its schema rejects (${issueLine(issue)}): ${breaks} (first at f${frame}). ${fix}`
-      }, frame)
+      dirtyResources.clear()
     }
   }
   const checkComponent = (system: string, subject: string, value: unknown, frame: number, entity: number) => {
     checkFinite(system, subject, value, frame, entity)
     checkRange("component", system, subject, value, frame, entity)
-    checkSaved("component", system, subject, value, frame, entity)
+    markSaved("component", system, subject, frame, entity)
   }
 
   const record = (event: Debug.TraceEvent) => {
@@ -878,7 +1044,7 @@ export const make = <
           for (const write of event.resources) {
             checkFinite(event.system, write.resource, write.after, event.frame)
             checkRange("resource", event.system, write.resource, write.after, event.frame)
-            checkSaved("resource", event.system, write.resource, write.after, event.frame)
+            markSaved("resource", event.system, write.resource, event.frame)
           }
           for (const emit of event.events) checkFinite(event.system, emit.event, emit.values, event.frame)
           for (const next of event.nextStates) {
@@ -927,9 +1093,13 @@ export const make = <
               case "overwrite":
                 checkComponent(command.system, effect.component, effect.after, event.frame, effect.entity)
                 break
-              // No component value written: nothing to check.
               case "remove":
+                deleteDirtyComponent(effect.entity, effect.component)
+                break
               case "despawn":
+                deleteDirtyEntity(effect.entity)
+                break
+              // No component value written or removed: nothing to track.
               case "relate":
               case "unrelate":
               case "relationDropped":
@@ -946,6 +1116,10 @@ export const make = <
         warn("ignored-failure", `ignored:${event.frame}`, Format.ignoredFailure(event, format), event.frame)
         break
       case "transition":
+        if (inExitPhase) {
+          if (event.outcome === "failed") rollbackPhaseUndo()
+          else if (event.outcome === "applied") clearPhaseUndo()
+        }
         if (event.outcome !== "failed") pendingStates.delete(event.machine)
         if (event.outcome === "failed" || event.outcome === "enterFailed") {
           warn("transition-failed", `transition:${event.machine}:${String(event.from)}:${String(event.to)}`, `transition ${Format.transition(event)} ${event.outcome}`, event.frame)
@@ -962,11 +1136,19 @@ export const make = <
         if (first !== undefined) undone.set(event, [first.frame, event.frame])
         break
       }
-      // A frame starts above; schedule bounds and restores carry nothing to check.
-      case "frame":
       case "schedule.start":
-      case "schedule.end":
+        if (isExitOrTransitionSchedule(event.schedule)) inExitPhase = true
+        break
       case "restore":
+        if (event.ok) {
+          dirtyComponents.clear()
+          dirtyResources.clear()
+          clearPhaseUndo()
+        }
+        break
+      // A frame starts above; schedule ends carry nothing to check.
+      case "frame":
+      case "schedule.end":
         break
     }
   }
@@ -978,9 +1160,10 @@ export const make = <
     return found
   }
   const stopObserving = debug.observe(record)
-  // A tick's end is the frame boundary: the world a `snapshot()` taken now would save.
   const stopObservingHost = debug.observeHost((event) => {
-    if (event.type === "tick.end") checkSavedAtFrameEnd()
+    if (event.type !== "tick.end" || !inExitPhase) return
+    if (event.outcome === "defect") rollbackPhaseUndo()
+    else clearPhaseUndo()
   })
 
   const historyRange = (): readonly [number, number] | undefined => {
@@ -1012,8 +1195,6 @@ export const make = <
     }
   }
 
-  /** The frame `session.step` has open, if any. */
-  let stepping: { readonly name: string; readonly frame: number } | undefined
   const refuseWhileStepping = (call: string): void => {
     if (stepping !== undefined) throw new Error(`${call} was called while frame f${stepping.frame} of ${stepping.name} is being stepped: call finish() on it first`)
   }
@@ -1084,6 +1265,7 @@ export const make = <
       }
     }
     checkPending(debug.frame())
+    checkSavedPlaces()
     const range = (start: number, samples: ReadonlyArray<number>): PopulationRange => ({
       start,
       peak: Math.max(start, ...samples),
@@ -1659,6 +1841,7 @@ export const make = <
   const report = () => {
     // The report is where a session ends: a failure still unread shows here.
     debug.checkIgnoredFailures()
+    checkSavedPlaces()
     const systems = [...stats.keys()].map((name) => statsFor(name)!).sort((left, right) => right.totalMs - left.totalMs)
     const data: Report = {
       frames: debug.frame(),
@@ -1714,6 +1897,8 @@ export const make = <
     frame: () => debug.frame(),
     close: () => {
       debug.checkIgnoredFailures()
+      checkSavedPlaces()
+      closed = true
       stopObserving()
       stopObservingHost()
     }

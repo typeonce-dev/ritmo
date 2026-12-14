@@ -95,6 +95,11 @@ tester.run("no-mutate-after-write", plugin.rules["no-mutate-after-write"]!, {
       // A case that runs on into the next.
       code: `Game.System("Game/Move", { queries: { moved: Moved } }, ({ queries }) => { for (const { count, pos } of queries.moved.each()) for (let i = 0; i < count; i++) { const next = { x: 1 }; switch (i) { case 0: pos[i] = next; default: next.x = 2 } } })`,
       errors: [{ messageId: "mutatedAfterWrite", data: { name: "next" } }]
+    },
+    {
+      // Mutating a value after writing to a column inside `eachById`.
+      code: `Game.System("Game/Move", { queries: { moved: Moved } }, ({ queries }) => { queries.moved.eachById((batch, i) => { const next = { x: 1 }; batch.pos[i] = next; next.x = 2 }) })`,
+      errors: [{ messageId: "mutatedAfterWrite", data: { name: "next" } }]
     }
   ]
 })

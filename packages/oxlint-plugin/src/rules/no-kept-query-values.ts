@@ -91,8 +91,8 @@ export default defineRule({
   },
   create(context) {
     const kinds = new Map<unknown, Kind>()
-    /** `queries.x.each()` of a system's context, as every rule about batches reads it: `grid.each()` is the game's own. */
-    const { isEach } = batchesOf(context)
+    /** `queries.x.each()` and `queries.x.eachById(...)` of a system's context, as every rule about batches reads them: `grid.each()` is the game's own. */
+    const { isEach, isEachById } = batchesOf(context)
     const text = (node: ESTree.Node): string => context.sourceCode.getText(node)
 
     const variableOf = (node: ESTree.Node) =>
@@ -379,6 +379,11 @@ export default defineRule({
         }
         const method = calledMethod(node)
         if (method === undefined || node.callee.type !== "MemberExpression") return
+        // `queries.x.eachById((batch, i) => ...)`
+        if (isEachById(node)) {
+          markCallback(node.arguments[0], 0, "batch")
+          return
+        }
         // `queries.x.each().map((batch) => ...)`
         if (callbacks.has(method) && kindOf(node.callee.object) === "batches") {
           markCallback(node.arguments[0], 0, "batch")
