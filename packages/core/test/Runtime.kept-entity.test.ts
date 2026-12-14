@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -11,7 +11,7 @@ const Root = Schema.defineRoot("Kept")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Dead, Enemy } }), Root)
 
 const make = (debug: boolean) => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) })
   if (!made.ok) throw new Error("runtime")
   return made.value
 }
@@ -189,7 +189,7 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
   const Health = Descriptor.ConstructedComponent(Codecs.number)("Kept/Health")
   const Saved = Schema.bind(Schema.fragment({ components: { Health } }), Root)
   const makeSaved = (debug: boolean) => {
-    const made = Saved.Runtime.make({ services: Saved.Runtime.services(), checkpoints: 4, ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) })
+    const made = Saved.Runtime.make({ services: Saved.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) })
     if (!made.ok) throw new Error("runtime")
     return made.value
   }
@@ -235,13 +235,13 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
   it("throws staleRun once a restore gives its id to another entity", () => {
     const other = makeSaved(false)
     other.tick(spawnWith(77))
-    const save = JSON.parse(JSON.stringify(worldOf(other.snapshot())))
+    const save = JSON.parse(JSON.stringify(worldOf(Snapshot.save(other))))
     const runtime = makeSaved(true)
     const outcomes: Array<string> = []
     const system = Saved.Schedule(healer(outcomes))
     runtime.tick(spawnWith(5))
     runtime.tick(system)
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(system)
 
     expect(outcomes).toEqual([
@@ -256,10 +256,11 @@ describe("a kept batch or match whose entity id is reused after restore or rewin
     const runtime = makeSaved(true)
     const outcomes: Array<string> = []
     const system = Saved.Schedule(healer(outcomes))
-    const checkpoint = runtime.checkpoint(system)
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
+    const checkpoint = checkpoints.take(system)
     runtime.tick(spawnWith(5))
     runtime.tick(system)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     runtime.tick(spawnWith(77))
     runtime.tick(system)
 

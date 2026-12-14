@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -90,7 +90,7 @@ const watcher = () => {
 const savedWith = (build: (runtime: Runtime) => void): unknown => {
   const runtime = make()
   build(runtime)
-  return JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
+  return JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
 }
 
 const Read = Game.Inspector("Replaces/Read", {
@@ -112,7 +112,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     runtime.tick(Game.Schedule(Watch))
     // Unread when the load comes: a removal, a despawn, an event.
     runtime.tick(Game.Schedule(DropShields, Strike, Game.Schedule.applyDeferred()))
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(Game.Schedule(Watch))
     runtime.tick(Game.Schedule(Watch))
     expect(seen).toEqual([
@@ -128,7 +128,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     const { Watch, seen } = watcher()
     spawn(runtime, 3)
     runtime.tick(Game.Schedule(Despawn, Strike, Game.Schedule.applyDeferred()))
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(Game.Schedule(Watch))
     expect(seen).toEqual([{ despawned: [], removed: [], hits: [], lagged: [] }])
   })
@@ -138,7 +138,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     const runtime = make()
     const { Watch, seen } = watcher()
     runtime.send(Hit, 9)
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(Game.Schedule(Watch))
     expect(seen.map((run) => run.hits)).toEqual([[9]])
   })
@@ -147,7 +147,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     const save = savedWith((runtime) => spawn(runtime, 2))
     const runtime = make()
     const { Watch, seen } = watcher()
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     runtime.tick(Game.Schedule(Watch))
     runtime.tick(Game.Schedule(DropShields, Game.Schedule.applyDeferred()))
     runtime.tick(Game.Schedule(Despawn, Game.Schedule.applyDeferred()))
@@ -160,7 +160,7 @@ describe("a load leaves nothing of the world it replaced", () => {
     const runtime = make()
     runtime.tick(Game.Schedule(Spend))
     expect(runtime.inspect(Read).scratch).toBe(5)
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     expect(runtime.inspect(Read).scratch).toBe(0)
   })
 
@@ -172,10 +172,10 @@ describe("a load leaves nothing of the world it replaced", () => {
     played.tick(Game.Schedule(Spend, Game.Schedule.applyStateTransitions()))
     expect(played.inspect(Read)).toEqual({ gold: 3, gems: 7, scratch: 5, flow: "Over" })
     const fresh = make()
-    expect(played.restore(raw).ok).toBe(true)
-    expect(fresh.restore(raw).ok).toBe(true)
+    expect(Snapshot.restore(played, raw).ok).toBe(true)
+    expect(Snapshot.restore(fresh, raw).ok).toBe(true)
     expect(played.inspect(Read)).toEqual({ gold: 10, gems: 1, scratch: 0, flow: "Menu" })
     expect(fresh.inspect(Read)).toEqual(played.inspect(Read))
-    expect(played.checksum()).toEqual(fresh.checksum())
+    expect(Snapshot.checksum(played)).toEqual(Snapshot.checksum(fresh))
   })
 })

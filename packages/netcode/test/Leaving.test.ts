@@ -107,7 +107,7 @@ describe("a seat that leaves for good", () => {
   })
 
   it("hands every reader the same events, each once, through the ticks run again without it (8 seats, a lossy link)", { timeout: 30_000 }, () => {
-    const match = setUpMatch({ mode: "rollback", count: 8, seed: 3, latencyMS: 60, jitterMS: 50, loss: 0.08, maxRollback: 24, checkpoints: 24, timeoutMS: 800, checksumEvery: 10, left })
+    const match = setUpMatch({ mode: "rollback", count: 8, seed: 3, latencyMS: 60, jitterMS: 50, loss: 0.08, maxRollback: 24, timeoutMS: 800, checksumEvery: 10, left })
     const events = readers(match)
     let at = events.play(0, 150)
     leave(match, 5)
@@ -242,7 +242,7 @@ describe("the host leaving", () => {
   })
 
   it("with the seat after it, in one change, when both go at once (8 seats)", { timeout: 30_000 }, () => {
-    const match = setUpMatch({ mode: "rollback", count: 8, seed: 21, latencyMS: 50, jitterMS: 40, loss: 0.05, maxRollback: 24, checkpoints: 24, timeoutMS: 600, checksumEvery: 10, left })
+    const match = setUpMatch({ mode: "rollback", count: 8, seed: 21, latencyMS: 50, jitterMS: 40, loss: 0.05, maxRollback: 24, timeoutMS: 600, checksumEvery: 10, left })
     const events = readers(match)
     let at = events.play(0, 100)
     leave(match, 0)

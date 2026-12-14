@@ -18,7 +18,7 @@ describe("Runtime debug option", () => {
     const plain = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(plain).type.not.toHaveProperty("debug")
 
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
     expect(debugged).type.toHaveProperty("debug")
     expect(debugged.debug.describe()).type.toBe<Debug.Description>()
   })
@@ -26,7 +26,7 @@ describe("Runtime debug option", () => {
   it("keeps the handle inside the Result of fallible runtimes", () => {
     const Viewport = Descriptor.ConstructedResource(Codecs.number)("DebugTypes/Viewport")
     const Fallible = Schema.bind(Schema.fragment({ resources: { Viewport } }), Root)
-    const made = Fallible.Runtime.make({ services: Fallible.Runtime.services(), resources: { Viewport: 1 }, debug: { hostClock: HostClock.standard } })
+    const made = Fallible.Runtime.make({ services: Fallible.Runtime.services(), resources: { Viewport: 1 }, debug: Debug.enable({ hostClock: HostClock.standard }) })
     if (made.ok) {
       expect(made.value.debug.frame()).type.toBe<number>()
     }
@@ -34,7 +34,7 @@ describe("Runtime debug option", () => {
 
   it("types the handle as optional when the option may be undefined (a dev build)", () => {
     const dev: boolean = Math.random() > 2
-    const maybe = Game.Runtime.make({ services: Game.Runtime.services(), debug: dev ? { hostClock: HostClock.standard } : undefined }).value
+    const maybe = Game.Runtime.make({ services: Game.Runtime.services(), debug: dev ? Debug.enable({ hostClock: HostClock.standard }) : undefined }).value
     expect(maybe.debug).type.toBe<Debug.Handle<typeof Game.schema, typeof Root> | undefined>()
     // @ts-expect-error 'maybe.debug' is possibly 'undefined'.
     maybe.debug.describe()
@@ -42,22 +42,24 @@ describe("Runtime debug option", () => {
     expect(off).type.not.toHaveProperty("debug")
   })
 
-  it("rejects the removed boolean form and a debug option without a host clock", () => {
-    // @ts-expect-error Type 'boolean' is not assignable to type 'Option'.
+  it("rejects the removed boolean form, a plain object, and a debug option without a host clock", () => {
+    // @ts-expect-error Type 'boolean' is not assignable to type 'Enabled'.
     Game.Runtime.make({ services: Game.Runtime.services(), debug: true }).value
+    // @ts-expect-error 'hostClock' does not exist in type 'Enabled'
+    Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
     // @ts-expect-error Property 'hostClock' is missing
-    Game.Runtime.make({ services: Game.Runtime.services(), debug: {} }).value
+    Debug.enable({})
   })
 
   it("filters dumps by the runtime's own components", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
     expect(runtime.debug.dump).type.toBeCallableWith({ with: [Position] })
     expect(runtime.debug.dump).type.not.toBeCallableWith({ with: [Other] })
     expect(OtherGame.schema.components.Other).type.toBe<typeof Other>()
   })
 
   it("names only schedules of the runtime's schema", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
     const own = Game.Schedule(Game.System("DebugTypes/Own", {}, () => {}))
     const foreign = OtherGame.Schedule(OtherGame.System("DebugTypes/Foreign", {}, () => {}))
     expect(runtime.debug.nameSchedules).type.toBeCallableWith({ own })
@@ -117,7 +119,7 @@ describe("Debug.serviceLints", () => {
 
 describe("debug.beginFrame", () => {
   it("returns a cursor typed with the schedule's failures, or why the frame did not begin", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
     const Fail = Game.System("DebugTypes/Fail", {}, () => Result.failure("Broken" as const))
     const begun = debugged.debug.beginFrame(Game.Schedule(Fail))
     expect(begun).type.toBe<Result.Result<Debug.FrameCursor<System.SystemFailure<"DebugTypes/Fail", "Broken">>, Runtime.MissingRuntimeRequirements | Runtime.TickOrderViolation>>()
@@ -128,7 +130,7 @@ describe("debug.beginFrame", () => {
   })
 
   it("rejects a schedule of another schema", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
     const foreign = OtherGame.Schedule(OtherGame.System("DebugTypes/ForeignStep", {}, () => {}))
     expect(debugged.debug.beginFrame).type.not.toBeCallableWith(foreign)
     expect(debugged.debug.beginFrame).type.toBeCallableWith(Game.Schedule(Game.System("DebugTypes/OwnStep", {}, () => {})))
@@ -222,7 +224,7 @@ describe("A rejected raw write nobody read", () => {
 })
 
 describe("debug.saveRoundTrip", () => {
-  const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.standard } }).value
+  const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.standard }) }).value
 
   it("answers for a component or resource name with a typed result", () => {
     const kept = debugged.debug.saveRoundTrip("component", "DebugTypes/Position", { x: 1 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 // A game's own types are often mutable; the world owns what it is handed.
@@ -22,7 +22,7 @@ const makeRuntime = (debug: boolean, tuning = { speed: 1 }) => Game.Runtime.make
   services: Game.Runtime.services(),
   resources: { Tuning: tuning },
   machines: Game.Runtime.machines(Game.Runtime.machine(Mode, { _tag: "Idle" })),
-  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const spawning = (body: Body) => Game.System("Ownership/Spawn", {
@@ -77,11 +77,12 @@ describe("values handed to the world", () => {
     const first: Body = { x: 1, trail: [] }
     runtime.tick(Game.Schedule(spawning(first), Game.Schedule.applyDeferred()))
     const simulate = Game.Schedule(setting({ x: 2, trail: [] }))
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoints = Checkpoint.make(runtime)
+    const checkpoint = checkpoints.take(simulate)
     runtime.tick(simulate)
 
     expect(() => { first.x = 777 }).toThrow(TypeError)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     expect(runtime.inspect(ReadX)).toEqual([1])
   })
 

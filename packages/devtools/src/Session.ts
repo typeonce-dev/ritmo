@@ -974,8 +974,8 @@ export const make = <
     warn("save-breaking-value", warnedKey, (labels) => {
       const error = `${rejected._tag}${kind === "component" ? "Component" : "Resource"}`
       const breaks = rejected._tag === "Invalid"
-        ? `runtime.snapshot() saves it, and runtime.restore() of that save fails with ${error}`
-        : `runtime.snapshot() fails with ${error}`
+        ? `Snapshot.save(runtime) saves it, and Snapshot.restore(runtime, save) fails with ${error}`
+        : `Snapshot.save(runtime) fails with ${error}`
       // A value setRaw wrote passed the schema, so it is rejected only when the schema's output is not an input it accepts.
       const fix = rejected._tag === "Invalid"
         ? "Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"

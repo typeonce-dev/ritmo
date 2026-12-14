@@ -1,13 +1,16 @@
 import { defineRule } from "@oxlint/plugins"
 import type { ESTree } from "@oxlint/plugins"
 
-import { calledMethod, docsUrl } from "../internal/ast.ts"
+import { calledMethod, docsUrl, receiverName } from "../internal/ast.ts"
 import { createSystemTracker, isFunction, isRuntimeReceiver, unwrap } from "../internal/system.ts"
 
 const forbiddenMethods = new Set([
-  "tick", "tryTick", "send", "snapshot", "checksum",
-  "restore", "checkpoint", "rewind", "inspect", "events"
+  "tick", "tryTick", "send", "inspect", "events"
 ])
+
+const forbiddenSnapshotFunctions = new Set(["save", "checksum", "restore"])
+const forbiddenCheckpointMethods = new Set(["take", "rewind"])
+const checkpointPattern = /checkpoints$/i
 
 /**
  * Calling runtime methods (`tick`, `send`, `snapshot`, `restore`, `checkpoint`,
@@ -73,8 +76,17 @@ export default defineRule({
           }
         }
         const method = calledMethod(node)
-        if (method === undefined || !forbiddenMethods.has(method) || node.callee.type !== "MemberExpression") return
-        if (!isRuntimeReceiver(context, node.callee.object)) return
+        if (method === undefined || node.callee.type !== "MemberExpression") return
+        const owner = receiverName(node.callee.object)
+        if (owner === "Snapshot" && forbiddenSnapshotFunctions.has(method)) {
+          candidateCalls.push({ node, method: `Snapshot.${method}` })
+          return
+        }
+        if (owner !== undefined && checkpointPattern.test(owner) && forbiddenCheckpointMethods.has(method)) {
+          candidateCalls.push({ node, method })
+          return
+        }
+        if (!forbiddenMethods.has(method) || !isRuntimeReceiver(context, node.callee.object)) return
         candidateCalls.push({ node, method })
       },
       "Program:exit"() {

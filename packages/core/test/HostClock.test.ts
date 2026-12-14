@@ -38,7 +38,7 @@ const Idle = Game.System("HostClockTest/Idle", {}, () => {})
 const traced = (clock: HostClock.TestHostClock, step: number) => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Tick, { clock, step })),
-    debug: { hostClock: clock }
+    debug: Debug.enable({ hostClock: clock })
   }).value
   const update = Game.Schedule(Advance, Idle)
   runtime.debug.nameSchedules({ update })

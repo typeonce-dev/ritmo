@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
-import type * as Debug from "@typeonce/ritmo/Debug"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const Name = Descriptor.TransientComponent<string>()("ScopeTriggers/Name")
 const Player = Descriptor.TransientComponent<{}>()("ScopeTriggers/Player")
@@ -16,7 +15,7 @@ const Overlay = Game.EntityScope("ScopeTriggers/Overlay", { despawnOnEnter: [Flo
 const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(),
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),
-  debug: { hostClock: HostClock.test() }
+  debug: Debug.enable({ hostClock: HostClock.test() })
 }).value
 
 const Names = Game.Inspector("ScopeTriggers/Names", {
@@ -113,7 +112,7 @@ describe("entity scopes despawned by state transitions", () => {
     const scopeLints = (runtime: { readonly debug: { readonly describe: () => Debug.Description } }) =>
       runtime.debug.describe().lints.filter((lint) => lint.code === "scope-trigger-never-applied").map((lint) => lint.message)
 
-    const unprovided = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const unprovided = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     expect(unprovided.debug.describe().scopes).toEqual([
       { name: "ScopeTriggers/Run", despawnOn: ["onExit(ScopeTriggers/Flow=Playing)"] },
       { name: "ScopeTriggers/Overlay", despawnOn: ["onEnter(ScopeTriggers/Flow=Menu)"] }

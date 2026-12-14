@@ -25,7 +25,7 @@ const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(Game.Runtime.service(Clock, { now: () => 0 })),
   resources: { Score: 0 },
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),
-  debug: { hostClock }
+  debug: Debug.enable({ hostClock })
 }).value
 
 const Moving = Game.Query({ selection: { position: Game.Query.write(Position) } })
@@ -525,7 +525,7 @@ describe("Runtime debug handle: population and ordering lints", () => {
         Game.Runtime.service(Reporting, { [Debug.serviceLints]: () => [{ severity: "info", message: "touch lacks pause", fix: "bind it" }] })
       ),
       resources: { Score: 0 },
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     expect(runtime.debug.describe().lints.filter((lint) => lint.code === "service-lint")).toEqual([
       { severity: "info", code: "service-lint", subject: "Debug/Reporting", message: "touch lacks pause", fix: "bind it" }

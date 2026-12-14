@@ -18,7 +18,7 @@
  *   RITMO_FUZZ_SEEDS=2000 pnpm exec vitest run packages/core/test/Runtime.stored-values.test.ts
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { isProvenNumericCodec } from "@typeonce/ritmo/internal/schema"
 import { type } from "arktype"
@@ -426,8 +426,7 @@ const peek = game.Schedule(Peek)
 
 const makeRuntime = (debug: boolean): Untyped => game.Runtime.make({
   services: game.Runtime.services(),
-  checkpoints: 16,
-  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const expectOk = (what: string, result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -474,7 +473,8 @@ const writeOnce = (debug: boolean, kind: Kind, path: Path, value: unknown, befor
   plan = undefined
   expectOk(`${where}: idle`, runtime.tick(change))
 
-  const mark = runtime.checkpoint(change)
+  const checkpoints = Checkpoint.make(runtime, { window: 16 })
+  const mark = checkpoints.take(change)
   if (!spawned) {
     plan = { kind, path, id: 1, value, before, touch: touchFor(kind, before) }
     expectOk(`${where}: change`, runtime.tick(change))
@@ -485,9 +485,9 @@ const writeOnce = (debug: boolean, kind: Kind, path: Path, value: unknown, befor
   if (path === "staged each") expect(stagedRows, `${where}: rows in the staged batch`).toBe(1)
   expectStored(runtime, model, where)
 
-  const snapshot: Untyped = worldOf(runtime.snapshot())
+  const snapshot: Untyped = worldOf(Snapshot.save(runtime))
   const other = makeRuntime(debug)
-  expectOk(`${where}: restore`, other.restore(snapshot))
+  expectOk(`${where}: restore`, Snapshot.restore(other, snapshot))
   // A restore keeps what a save holds: transient components come back absent.
   const restored = other.inspect(Rows) as Seen
   for (const saved of kinds.filter((each) => each.constructed)) {
@@ -498,7 +498,7 @@ const writeOnce = (debug: boolean, kind: Kind, path: Path, value: unknown, befor
   }
 
   plan = undefined
-  expectOk(`${where}: rewind`, runtime.rewind(mark))
+  expectOk(`${where}: rewind`, checkpoints.rewind(mark))
   expectStored(runtime, seeds, `${where}, after the rewind`)
   return { rows: runtime.inspect(Rows), saved: snapshot.entities }
 }
@@ -727,16 +727,16 @@ describe("a schema that refuses a value its type names", () => {
     const Values = Limits.Inspector("Limit/Values", { queries: { all: Limits.Query({ selection: { since: Limits.Query.read(Limit), gap: Limits.Query.read(Gap) } }) } }, ({ queries }) =>
       queries.all.rows().map((row) => ({ since: row.values.since, ...row.values.gap })))
     for (const debug of [false, true]) {
-      const runtime = Limits.Runtime.make({ services: Limits.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+      const runtime = Limits.Runtime.make({ services: Limits.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) }).value
       expectOk("spawn", runtime.tick(Limits.Schedule(Spawn, Limits.Schedule.applyDeferred(), Write)))
       expect(numeric).toEqual([true, true, true])
       // null is stored as 0, undefined as NaN, true as 1, and false as 0.
       expect(runtime.inspect(Values)).toEqual([{ since: 0, target: NaN, on: 1 }, { since: 0, target: NaN, on: 0 }])
       // A save that holds the value does not load: the schema refuses it.
-      const saved = worldOf(runtime.snapshot())
+      const saved = worldOf(Snapshot.save(runtime))
       const withNull = { ...saved, entities: saved.entities.map((entity) => ({ ...entity, components: { ...entity.components, "Limit/Since": null } })) }
       const fresh = Limits.Runtime.make({ services: Limits.Runtime.services() }).value
-      expect(fresh.restore(withNull as typeof saved).ok).toBe(false)
+      expect(Snapshot.restore(fresh, withNull as typeof saved).ok).toBe(false)
     }
   })
 })
@@ -803,7 +803,7 @@ describe("a value is stored exactly", () => {
             }
           }
         })
-        const runtime = Zero.Runtime.make({ services: Zero.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+        const runtime = Zero.Runtime.make({ services: Zero.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) }).value
         expectOk("spawn", runtime.tick(Zero.Schedule(Spawn, Zero.Schedule.applyDeferred())))
         expectOk("seen", runtime.tick(Zero.Schedule(Stir, Apply)))
         armed = true
@@ -849,13 +849,14 @@ const program = (seed: number, debug: boolean): unknown => {
   const where = (step: number) => `${debug ? "debug" : "release"}, seed ${seed}, step ${step}`
   expectOk("idle", runtime.tick(change))
   expectStored(runtime, model, where(-1))
-  let mark: { readonly checkpoint: unknown; readonly model: Array<Array<unknown>> } | undefined
+  const checkpoints = Checkpoint.make(runtime, { window: 16 })
+  let mark: { readonly checkpoint: Checkpoint.Checkpoint<any>; readonly model: Array<Array<unknown>> } | undefined
   for (let step = 0; step < STEPS; step++) {
     const roll = rng.below(12)
     if (roll === 0) {
-      mark = { checkpoint: runtime.checkpoint(change), model: model.map((values) => [...values]) }
+      mark = { checkpoint: checkpoints.take(change), model: model.map((values) => [...values]) }
     } else if (roll === 1 && mark !== undefined) {
-      expectOk(`${where(step)}: rewind`, runtime.rewind(mark.checkpoint))
+      expectOk(`${where(step)}: rewind`, checkpoints.rewind(mark.checkpoint))
       model = mark.model.map((values) => [...values])
     } else {
       const kind = pick(rng, kinds)
@@ -870,9 +871,9 @@ const program = (seed: number, debug: boolean): unknown => {
     }
     expectStored(runtime, model, where(step))
   }
-  const snapshot: Untyped = worldOf(runtime.snapshot())
+  const snapshot: Untyped = worldOf(Snapshot.save(runtime))
   const other = makeRuntime(debug)
-  expectOk(`${where(STEPS)}: restore`, other.restore(snapshot))
+  expectOk(`${where(STEPS)}: restore`, Snapshot.restore(other, snapshot))
   const restored = other.inspect(Rows) as Seen
   for (const kind of kinds.filter((each) => each.constructed)) {
     const expected = model.map((values) => values[kinds.indexOf(kind)])

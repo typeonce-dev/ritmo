@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay, Verify } from "@typeonce/ritmo-devtools"
@@ -63,7 +63,7 @@ const runtimeOf = (input: Schedule.Source<{ readonly dx: number }>) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Input, input)),
     resources: { Heard: 0, Born: 0, Scratch: 0, Mirror: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("fixture")
   return made.value
@@ -127,7 +127,7 @@ describe("a replay of a rolling window", () => {
     const played = opened.value.play()
     expect(played.data.checkpoints).toEqual({ _tag: "Compared", diverged: [] })
     expect(played.text).toContain("checkpoints match")
-    expect(opened.value.snapshot()).toEqual(runtime.snapshot())
+    expect(opened.value.snapshot()).toEqual(Snapshot.save(runtime))
     expect(await Verify.acrossEngines(make, file)).toMatchObject({ ok: true, value: { data: { recording: "matched" } } })
   })
 

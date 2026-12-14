@@ -44,7 +44,7 @@ describe("what a peer stores for another", () => {
    */
   const playHonest = (mode: "rollback" | "lockstep", delay: (typeof delays)[number]["delay"], scenario: "resync" | "hidden") => {
     const match = setUpMatch({
-      mode, count: 3, seed: 11, latencyMS: 250, jitterMS: 200, loss: 0.1, maxRollback: 60, checkpoints: 60, checksumEvery: 10, ...delay,
+      mode, count: 3, seed: 11, latencyMS: 250, jitterMS: 200, loss: 0.1, maxRollback: 60, checksumEvery: 10, ...delay,
       hidden: { afterMS: 10_000, policy: "resync-on-return" }
     })
     playOn(match, 200)

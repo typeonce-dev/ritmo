@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { Source } from "@typeonce/ritmo/Schedule"
 import { internalOf } from "@typeonce/ritmo/internal/checkpoint"
 import * as Codecs from "./codecs.ts"
@@ -204,9 +204,9 @@ const makeGame = () => {
     services: Game.Runtime.services(Game.Runtime.service(InputSource, source), Game.Runtime.service(Mirror, mirror)),
     resources: { Counter: 0, Seed: 7, Log: [], Input: 0 },
     machines: Game.Runtime.machines(Game.Runtime.machine(Phase, { _tag: "Calm", waves: 0 })),
-    debug: { hostClock: HostClock.test() },
-    checkpoints: 32
+    debug: Debug.enable({ hostClock: HostClock.test() })
   }).value
+  const checkpoints = Checkpoint.make(runtime, { window: 32 })
   const step = (input: number) => {
     source.value = input
     expectOk(runtime.tick(simulate))
@@ -222,19 +222,23 @@ const makeGame = () => {
       world: runtime.inspect(ReadWorld)
     }
   }
-  return { runtime, source, mirror, step, state }
+  return { runtime, checkpoints, source, mirror, step, state }
 }
 
 /** The input of a tick, as the peer that sends it knows it. */
 const truth = (tick: number) => (tick * 7 + (tick >> 2)) % 11
 
 describe("Runtime checkpoints", () => {
-  it("throws when the window is not a positive whole number", () => {
+  it("throws when the window is not a positive whole number or Checkpoint.make is called twice", () => {
     const window = (size: number) => size
     const Root = Schema.defineRoot("Window")
     const Game = Schema.bind(Schema.fragment({}), Root)
-    expect(() => Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: window(0) }))
-      .toThrow("Game.Runtime.make: checkpoints must be a positive whole number, got 0")
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    expect(() => Checkpoint.make(runtime, { window: window(0) }))
+      .toThrow("Checkpoint.make: window must be a positive whole number, got 0")
+    Checkpoint.make(runtime, { window: 4 })
+    expect(() => Checkpoint.make(runtime, { window: 4 }))
+      .toThrow("Checkpoint.make was already called on this runtime")
   })
 
   it("re-runs ticks after a rewind exactly like a runtime that never rewound", () => {
@@ -255,17 +259,17 @@ describe("Runtime checkpoints", () => {
       const confirmed = tick - delay
       if (confirmed >= 0 && guessed[confirmed] !== truth(confirmed)) {
         // The guess for `confirmed` was wrong: rewind to it and run again up to now.
-        expectOk(peer.runtime.rewind(history[confirmed]!))
+        expectOk(peer.checkpoints.rewind(history[confirmed]!))
         rewinds += 1
         for (let at = confirmed; at < Math.min(tick, 60); at++) {
-          history[at] = peer.runtime.checkpoint(simulate)
+          history[at] = peer.checkpoints.take(simulate)
           guessed[at] = at <= confirmed ? truth(at) : truth(confirmed)
           peer.step(guessed[at]!)
           expectOk(peer.runtime.tick(render))
         }
       }
       if (tick >= 60) continue
-      history[tick] = peer.runtime.checkpoint(simulate)
+      history[tick] = peer.checkpoints.take(simulate)
       guessed[tick] = confirmed >= 0 ? truth(Math.max(confirmed, 0)) : 0
       if (tick <= confirmed) guessed[tick] = truth(tick)
       peer.step(guessed[tick]!)
@@ -297,9 +301,9 @@ describe("Runtime checkpoints", () => {
 
     const game = makeGame()
     expectOk(game.runtime.tick(Game.Schedule(Queue)))
-    const checkpoint = game.runtime.checkpoint(Apply)
+    const checkpoint = game.checkpoints.take(Apply)
     expectOk(game.runtime.tick(Apply))
-    expectOk(game.runtime.rewind(checkpoint))
+    expectOk(game.checkpoints.rewind(checkpoint))
     expectOk(game.runtime.tick(Apply))
     expect(game.state()).toEqual(reference.state())
   })
@@ -307,45 +311,45 @@ describe("Runtime checkpoints", () => {
   it("rewinds to the same checkpoint more than once", () => {
     const game = makeGame()
     game.step(1)
-    const checkpoint = game.runtime.checkpoint(simulate)
+    const checkpoint = game.checkpoints.take(simulate)
     const at = game.state()
     for (let attempt = 0; attempt < 3; attempt++) {
       game.step(attempt + 1)
       game.step(attempt + 2)
-      expectOk(game.runtime.rewind(checkpoint))
+      expectOk(game.checkpoints.rewind(checkpoint))
       expect(game.state()).toEqual(at)
     }
   })
 
   it("releases newer checkpoints on rewind, older ones past the window, and all of them on restore", () => {
     const game = makeGame()
-    const first = game.runtime.checkpoint(simulate)
+    const first = game.checkpoints.take(simulate)
     game.step(1)
-    const second = game.runtime.checkpoint(simulate)
+    const second = game.checkpoints.take(simulate)
     game.step(1)
-    expectOk(game.runtime.rewind(first))
-    expect(game.runtime.rewind(second)).toEqual({ ok: false, error: { _tag: "Released", reason: "rewound" } })
+    expectOk(game.checkpoints.rewind(first))
+    expect(game.checkpoints.rewind(second)).toEqual({ ok: false, error: { _tag: "Released", reason: "rewound" } })
     expect(Checkpoint.isCheckpoint(second)).toBe(true)
     expect(internalOf(second)).not.toHaveProperty("resourceValues")
     expect(internalOf(second)).not.toHaveProperty("world.pages")
-    expectOk(game.runtime.rewind(first))
+    expectOk(game.checkpoints.rewind(first))
 
     const taken: Array<Checkpoint.Checkpoint<typeof Root>> = []
     for (let tick = 0; tick < 33; tick++) {
-      taken.push(game.runtime.checkpoint(simulate))
+      taken.push(game.checkpoints.take(simulate))
       game.step(tick)
     }
-    expect(game.runtime.rewind(taken[0]!)).toEqual({ ok: false, error: { _tag: "Released", reason: "window" } })
+    expect(game.checkpoints.rewind(taken[0]!)).toEqual({ ok: false, error: { _tag: "Released", reason: "window" } })
     expect(internalOf(taken[0])).not.toHaveProperty("buffers")
     expect(internalOf(taken[0])).not.toHaveProperty("readerSystems")
-    expectOk(game.runtime.rewind(taken[1]!))
+    expectOk(game.checkpoints.rewind(taken[1]!))
   })
 
   it("rejects a checkpoint of another runtime, and one parsed back from JSON", () => {
     const one = makeGame()
     const other = makeGame()
-    const checkpoint = one.runtime.checkpoint(simulate)
-    expect(other.runtime.rewind(checkpoint)).toEqual({ ok: false, error: { _tag: "OtherRuntime" } })
+    const checkpoint = one.checkpoints.take(simulate)
+    expect(other.checkpoints.rewind(checkpoint)).toEqual({ ok: false, error: { _tag: "OtherRuntime" } })
     expect(JSON.stringify(checkpoint)).toBe("{}")
     const parsed = JSON.parse(JSON.stringify(checkpoint)) as unknown
     expect(Checkpoint.isCheckpoint(checkpoint)).toBe(true)
@@ -354,15 +358,15 @@ describe("Runtime checkpoints", () => {
 
   it("throws when taken or rewound during a tick", () => {
     const game = makeGame()
-    const checkpoint = game.runtime.checkpoint(simulate)
+    const checkpoint = game.checkpoints.take(simulate)
     const Inside = Game.System("Checkpoint/Inside", {}, () => {
-      game.runtime.checkpoint(simulate)
+      game.checkpoints.take(simulate)
     })
-    expect(() => game.runtime.tick(Game.Schedule(Inside))).toThrow("runtime.checkpoint was called while a schedule is running")
+    expect(() => game.runtime.tick(Game.Schedule(Inside))).toThrow("Checkpoint.take was called while a schedule is running")
     const Back = Game.System("Checkpoint/Back", {}, () => {
-      game.runtime.rewind(checkpoint)
+      game.checkpoints.rewind(checkpoint)
     })
-    expect(() => game.runtime.tick(Game.Schedule(Back))).toThrow("runtime.rewind was called while a schedule is running")
+    expect(() => game.runtime.tick(Game.Schedule(Back))).toThrow("Checkpoint.rewind was called while a schedule is running")
   })
 
   it("throws for a system with local state in a schedule whose type was erased", () => {
@@ -371,7 +375,7 @@ describe("Runtime checkpoints", () => {
     })
     const game = makeGame()
     const erased = Game.Schedule(Scratch) as unknown as typeof simulate
-    expect(() => game.runtime.checkpoint(erased)).toThrow("Checkpoint/Scratch keeps local state")
+    expect(() => game.checkpoints.take(erased)).toThrow("Checkpoint/Scratch keeps local state")
   })
 
   it("shows an entity the rewind took away and the re-run brought back as changed, not as despawned and spawned", () => {
@@ -383,19 +387,19 @@ describe("Runtime checkpoints", () => {
     })
     const drop = Game.Schedule(Capture, Drop, Game.Schedule.applyDeferred())
     const game = makeGame()
-    const checkpoint = game.runtime.checkpoint(drop)
+    const checkpoint = game.checkpoints.take(drop)
     game.source.value = 1
     expectOk(game.runtime.tick(drop))
     expectOk(game.runtime.tick(render))
     expect([...game.mirror.nodes]).toEqual([[1, 1]])
-    expectOk(game.runtime.rewind(checkpoint))
+    expectOk(game.checkpoints.rewind(checkpoint))
     game.source.value = 2
     expectOk(game.runtime.tick(drop))
     expectOk(game.runtime.tick(render))
     expect([...game.mirror.nodes]).toEqual([[1, 2]])
     expect({ created: game.mirror.created, destroyed: game.mirror.destroyed }).toEqual({ created: 1, destroyed: 0 })
     // Rewound again and not brought back: now it is removed.
-    expectOk(game.runtime.rewind(checkpoint))
+    expectOk(game.checkpoints.rewind(checkpoint))
     expectOk(game.runtime.tick(render))
     expect([...game.mirror.nodes]).toEqual([])
     expect(game.mirror.destroyed).toBe(1)
@@ -410,14 +414,14 @@ describe("Runtime checkpoints", () => {
       expectOk(reference.runtime.tick(render))
       expectOk(game.runtime.tick(render))
     }
-    const checkpoint = game.runtime.checkpoint(simulate)
+    const checkpoint = game.checkpoints.take(simulate)
     // A wrong future, drawn.
     for (let tick = 0; tick < 6; tick++) {
       game.step(10 - tick)
       expectOk(game.runtime.tick(render))
     }
     const created = game.mirror.created
-    expectOk(game.runtime.rewind(checkpoint))
+    expectOk(game.checkpoints.rewind(checkpoint))
     for (let tick = 12; tick < 18; tick++) {
       reference.step(truth(tick))
       game.step(truth(tick))
@@ -471,24 +475,25 @@ describe("Runtime checkpoints of mixed pages", () => {
       queries: { targets: Mixed.Query({ selection: { target: Mixed.Query.read(Target) } }) }
     }, ({ queries }) => queries.targets.rows().map((row) => [row.id, row.values.target] as const))
     const schedule = Mixed.Schedule(Swap, Mixed.Schedule.applyDeferred())
-    const runtime = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Turn: 0 }, debug: { hostClock: HostClock.test() } }).value
+    const runtime = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Turn: 0 }, debug: Debug.enable({ hostClock: HostClock.test() }) }).value
+    const cpController = Checkpoint.make(runtime)
 
     expectOk(runtime.tick(schedule))
     // A checkpoint before every tick, and what each tick left: turns 2 to 7 cover every kind of write over every kind.
     const checkpoints: Array<Checkpoint.Checkpoint<typeof MixedRoot>> = []
     const states: Array<unknown> = [runtime.inspect(ReadTargets)]
     for (let tick = 0; tick < 6; tick++) {
-      checkpoints.push(runtime.checkpoint(schedule))
+      checkpoints.push(cpController.take(schedule))
       expectOk(runtime.tick(schedule))
       states.push(runtime.inspect(ReadTargets))
     }
     expect(states[1]).toEqual([[1, 21.5], [2, 22.5]])
     // Newest first, since a rewind releases the checkpoints after it.
     for (const at of [4, 3, 0]) {
-      expectOk(runtime.rewind(checkpoints[at]!))
+      expectOk(cpController.rewind(checkpoints[at]!))
       expect(runtime.inspect(ReadTargets)).toEqual(states[at])
       for (let tick = at; tick < 6; tick++) {
-        if (tick > at) checkpoints[tick] = runtime.checkpoint(schedule)
+        if (tick > at) checkpoints[tick] = cpController.take(schedule)
         expectOk(runtime.tick(schedule))
         expect(runtime.inspect(ReadTargets)).toEqual(states[tick + 1])
       }

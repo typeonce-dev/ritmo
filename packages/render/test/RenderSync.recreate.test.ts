@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
@@ -159,6 +159,7 @@ const setup = (variant: Variant = "transform") => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Plans, plans), Game.Runtime.service(Nodes, registry))
   }).value
+  const checkpoints = Checkpoint.make(runtime)
   /** Runs one tick of the simulation with `plan`, then draws; returns what the draw did. */
   const tick = (plan: Plan): ReadonlyArray<string> => {
     plans.next = plan
@@ -178,43 +179,43 @@ const setup = (variant: Variant = "transform") => {
   const saveOf = (plan: Plan): unknown => {
     const other = setup(variant)
     other.tick(plan)
-    const saved = other.runtime.snapshot()
+    const saved = Snapshot.save(other.runtime)
     if (!saved.ok) throw new Error("fixture")
     return JSON.parse(JSON.stringify(saved.value))
   }
-  return { runtime, registry, tick, nodes, saveOf }
+  return { runtime, checkpoints, registry, tick, nodes, saveOf }
 }
 
 const spawn = (...bodies: ReadonlyArray<Spawned>): Plan => ({ _tag: "Spawn", bodies })
 
 describe("RenderSync makes a node again when its renderable changes", () => {
   it("after a rewind, gives another kind spawned under a drawn id a node of its own", () => {
-    const { runtime, tick, nodes } = setup()
-    const checkpoint = runtime.checkpoint(simulate)
+    const { checkpoints, tick, nodes } = setup()
+    const checkpoint = checkpoints.take(simulate)
     tick(spawn({ label: "bullet", x: 2 }))
     const [bullet] = nodes()
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     expect(tick(spawn({ label: "enemy", x: 5 }))).toEqual(["detach bullet", "create enemy", "attach enemy>root", "apply enemy@5"])
     expect(nodes()).toEqual([{ id: bullet!.id, label: "enemy", parent: "root", x: 5 }])
   })
 
   it("after a rewind, without a transform, gives another kind spawned under a drawn id a node of its own", () => {
-    const { runtime, tick, nodes } = setup("bare")
-    const checkpoint = runtime.checkpoint(simulate)
+    const { checkpoints, tick, nodes } = setup("bare")
+    const checkpoint = checkpoints.take(simulate)
     tick(spawn({ label: "bullet", x: 2 }))
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     // Without a transform the re-spawned id is not synced at all unless its renderable differs.
     expect(tick(spawn({ label: "enemy", x: 5 }))).toEqual(["detach bullet", "create enemy", "attach enemy>root", "apply enemy@5"])
     expect(nodes()).toMatchObject([{ label: "enemy", x: 5 }])
   })
 
   it("after a rewind, keeps the node when the same kind is spawned again under the drawn id", () => {
-    const { runtime, registry, tick, nodes } = setup("bare")
-    const checkpoint = runtime.checkpoint(simulate)
+    const { checkpoints, registry, tick, nodes } = setup("bare")
+    const checkpoint = checkpoints.take(simulate)
     tick(spawn({ label: "bullet", x: 2 }))
     const [first] = nodes()
     const node = registry.get(first!.id)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     expect(tick(spawn({ label: "bullet", x: 2 }))).toEqual([])
     expect(registry.get(first!.id)).toBe(node)
   })
@@ -299,7 +300,7 @@ describe("RenderSync makes a node again when its renderable changes", () => {
     const { runtime, tick, nodes, saveOf } = setup("tree")
     tick(spawn({ label: "ship", x: 4 }, { label: "rock", x: 1 }))
     const save = saveOf(spawn({ label: "ship", x: 4 }, { label: "tree", x: 7 }))
-    expect(runtime.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(runtime, save).ok).toBe(true)
     // A load gives every entity a new node: no id is destroyed or made twice.
     const drawn = tick({ _tag: "Idle" })
     expect([...drawn].sort()).toEqual([

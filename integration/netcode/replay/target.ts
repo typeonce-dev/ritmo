@@ -7,7 +7,7 @@
  *
  * `record.ts` writes the match it replays.
  */
-import { Clock, HostClock, Random } from "@typeonce/ritmo"
+import { Clock, Debug, HostClock, Random } from "@typeonce/ritmo"
 import type { Replay } from "@typeonce/ritmo-devtools"
 import type { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -22,7 +22,7 @@ export const makeDebugRuntime = (source: Netcode.Source<PlayerInput>, hostClock:
     services: Game.Runtime.services(Game.Runtime.service(InputSource, source)),
     resources: { Time: Clock.start(step), Rng: Random.seed(7), Score: [0, 0], Inputs: [idle, idle] },
     machines: Game.Runtime.machines(Game.Runtime.machine(Round, { _tag: "Playing" })),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   // The values above are valid by construction; the Result covers validated resources in general.
   if (!made.ok) throw new Error("the starting resources did not validate")

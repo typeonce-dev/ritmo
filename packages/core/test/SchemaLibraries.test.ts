@@ -6,7 +6,7 @@
  * written by hand as the reverse schema with Valibot and ArkType.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import { type } from "arktype"
 import { Schema as S } from "effect"
 import * as v from "valibot"
@@ -114,7 +114,7 @@ describe("schema libraries", () => {
     expect(values.map).toEqual(new Map([["coin", 3]]))
     expect([values.valibotDate, values.arktypeDate]).toEqual([values.date, values.date])
 
-    const world = worldOf(runtime.snapshot())
+    const world = worldOf(Snapshot.save(runtime))
     expect(world.resources).toEqual(saved)
 
     const other = make({
@@ -125,7 +125,7 @@ describe("schema libraries", () => {
       "Libraries/ValibotDate": "2000-01-01T00:00:00.000Z",
       "Libraries/ArkTypeDate": "2000-01-01T00:00:00.000Z"
     }, 7)
-    expect(other.restore(JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(other, JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
     expect(other.inspect(Read)).toEqual(values)
     expect(other.inspect(Read).mode).toEqual({ _tag: "Racing", lap: 2 })
   })
@@ -140,8 +140,8 @@ describe("schema libraries", () => {
       ["Libraries/ValibotDate", "yesterday"],
       ["Libraries/ArkTypeDate", "yesterday"]
     ] as const) {
-      const world = worldOf(make(saved, 1).snapshot())
-      const restored = make(saved, 1).restore(JSON.parse(JSON.stringify({ ...world, resources: { ...world.resources, [name]: raw } })))
+      const world = worldOf(Snapshot.save(make(saved, 1)))
+      const restored = Snapshot.restore(make(saved, 1), JSON.parse(JSON.stringify({ ...world, resources: { ...world.resources, [name]: raw } })))
       expect(restored.ok, name).toBe(false)
       expect(JSON.stringify(restored), name).toContain(name)
     }
@@ -193,13 +193,13 @@ describe("a schema that is a function, as every ArkType type is", () => {
   it("is a component's single schema and a state's data, and saves and loads through JSON", () => {
     const runtime = seeded()
     expect(runtime.inspect(Look)).toEqual(expected)
-    const world = worldOf(runtime.snapshot())
+    const world = worldOf(Snapshot.save(runtime))
     expect(world.entities.map((entity) => entity.components)).toEqual([
       { "Functions/Speed": 3, "Functions/Label": { x: 1, name: "one" }, "Functions/Door": { _tag: "locked", key: 7 } },
       { "Functions/Speed": 4, "Functions/Label": { x: 2, name: "two" }, "Functions/Door": { _tag: "open" } }
     ])
     const other = makeFunctions(9)
-    expect(other.restore(JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(other, JSON.parse(JSON.stringify(world)))).toEqual({ ok: true, value: undefined })
     expect(other.inspect(Look)).toEqual(expected)
   })
 
@@ -218,8 +218,8 @@ describe("a schema that is a function, as every ArkType type is", () => {
         Gate: Descriptor.EntityState("Described/Door", { open: {}, locked: z.object({ key: z.number() }) })
       }
     }), Schema.defineRoot("Described"))
-    const arktype = ArkGame.Runtime.make({ services: ArkGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
-    const zod = ZodGame.Runtime.make({ services: ZodGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+    const arktype = ArkGame.Runtime.make({ services: ArkGame.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value.debug.describe()
+    const zod = ZodGame.Runtime.make({ services: ZodGame.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value.debug.describe()
     // Both describe their data: neither is listed as a schema the save cannot describe.
     expect(arktype.saveSchema).toMatch(/^[0-9a-f]{16}$/)
     expect(saveLints(arktype)).toEqual(saveLints(zod))
@@ -241,11 +241,11 @@ describe("a schema that is a function, as every ArkType type is", () => {
     expect(written).toEqual([false, true, false, true])
     expect(runtime.inspect(Look).rows.map((row) => row.door)).toEqual([{ _tag: "locked", key: 8 }, { _tag: "locked", key: 8 }])
 
-    const world = worldOf(seeded().snapshot())
+    const world = worldOf(Snapshot.save(seeded()))
     const broken = {
       ...world,
       entities: world.entities.map((entity) => ({ ...entity, components: { ...entity.components, "Functions/Door": { _tag: "locked", key: "seven" } } }))
     }
-    expect(makeFunctions(1).restore(JSON.parse(JSON.stringify(broken))).ok).toBe(false)
+    expect(Snapshot.restore(makeFunctions(1), JSON.parse(JSON.stringify(broken))).ok).toBe(false)
   })
 })

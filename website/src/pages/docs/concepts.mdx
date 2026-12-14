@@ -313,7 +313,7 @@ Ritmo validates with the schema library your game already uses: any
 or Effect. A constructed descriptor takes one. Raw input and saves are
 checked by it.
 
-`runtime.snapshot()` saves each value in its schema's encoded form. A
+`Snapshot.save(runtime)` saves each value in its schema's encoded form. A
 schema of plain data passes as it is. A value that changes shape when saved
 (a `Map`, an `Option`, a `Date`) needs a schema with a `"~encode"` back, and
 the descriptor does not compile without one.
@@ -322,7 +322,7 @@ The skill has a helper for Zod and one for Effect. With Effect, one helper
 in the game turns any schema into that shape:
 
 ```ts twoslash title="codec.ts"
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Descriptor, Entity, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 
 // Decodes saved JSON, and encodes values back to it
@@ -361,7 +361,7 @@ const runtime = Game.Runtime.make({
 })
 if (runtime.ok) {
   // Encoding can fail, and queued commands cannot be saved, so a snapshot is a Result
-  const saved = runtime.value.snapshot()
+  const saved = Snapshot.save(runtime.value)
   //    ^?
 }
 ```

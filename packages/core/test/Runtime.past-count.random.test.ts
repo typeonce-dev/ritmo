@@ -21,7 +21,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 const Hp = Descriptor.ConstructedComponent(z.number())("Rand/Hp")
@@ -224,24 +224,25 @@ const play = (seed: number, stray: Stray | undefined) => {
     Fails
   )
 
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3, debug: { hostClock: HostClock.test() } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) })
   if (!made.ok) throw new Error("the runtime was not made")
   const runtime = made.value
-  let mark: ReturnType<typeof runtime.checkpoint> | undefined
+  const checkpoints = Checkpoint.make(runtime, { window: 3 })
+  let mark: ReturnType<typeof checkpoints.take> | undefined
   let saved: unknown
 
   for (tick = 0; tick < TICKS; tick++) {
     random = randomOf(seed * 7919 + tick)
     fails = program.chance(0.25)
-    if (program.chance(0.2)) mark = runtime.checkpoint(schedule)
-    if (program.chance(0.2)) saved = worldOf(runtime.snapshot() as Result.Result<unknown, unknown>)
+    if (program.chance(0.2)) mark = checkpoints.take(schedule)
+    if (program.chance(0.2)) saved = worldOf(Snapshot.save(runtime) as Result.Result<unknown, unknown>)
     expect(runtime.tick(schedule).ok, `seed ${seed}, tick ${tick}`).toBe(!fails)
     // Either can be refused (a mark the runtime no longer holds): the program goes on from where it is.
     if (mark !== undefined && program.chance(0.2)) {
-      runtime.rewind(mark)
+      checkpoints.rewind(mark)
       mark = undefined
     }
-    if (saved !== undefined && program.chance(0.15)) expect(runtime.restore(saved as never).ok, `seed ${seed}, restore`).toBe(true)
+    if (saved !== undefined && program.chance(0.15)) expect(Snapshot.restore(runtime, saved as never).ok, `seed ${seed}, restore`).toBe(true)
   }
   const lints = runtime.debug.describe().lints.filter((lint) => lint.code === "write-past-count")
   return { lints, strayed: strayed[0], rowsWritten, stagedBatches }

@@ -1,6 +1,6 @@
 // Compare the public columnar batch operations with a direct model in a production build.
 // Multiple chunks plus a partial tail, then holes and a fresh block of IDs.
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
 
 const X = Descriptor.TransientComponent(0)("Proof/X")
 const V = Descriptor.TransientComponent(0)("Proof/V")
@@ -9,7 +9,8 @@ const Point = Descriptor.TransientComponent<{ value: number }>()("Proof/Point")
 const G = Schema.bind(Schema.fragment({ components: { X, V, Pair, Point } }), Schema.defineRoot("Proof"))
 
 export function verify() {
-  const world = G.Runtime.make({ services: G.Runtime.services(), checkpoints: 2 }).value
+  const world = G.Runtime.make({ services: G.Runtime.services() }).value
+  const checkpoints = Checkpoint.make(world, { window: 2 })
   const draft = (id: number) =>
     G.Command.spawn([X, id / 4], [V, (id % 13 - 6) / 8], [Pair, { x: id / 4, y: -id / 4 }], [Point, { value: id / 4 }])
   const seed = G.System("Proof/Seed", {
@@ -77,8 +78,8 @@ export function verify() {
   const step = G.Schedule(advance)
   const totals = [check(0)]
   for (let tick = 1; tick <= 30; tick++) {
-    const mark = world.checkpoint(step)
-    if (!world.tick(step).ok || !world.rewind(mark).ok) throw new Error("Rewind failed")
+    const mark = checkpoints.take(step)
+    if (!world.tick(step).ok || !checkpoints.rewind(mark).ok) throw new Error("Rewind failed")
     check(tick - 1)
     if (!world.tick(step).ok) throw new Error("Tick failed")
     if (tick === 7 && !world.tick(G.Schedule(replace, G.Schedule.applyDeferred())).ok) throw new Error("Replacement failed")

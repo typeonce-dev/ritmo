@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Invariant, Replay } from "@typeonce/ritmo-devtools"
@@ -46,7 +46,7 @@ const live = (dxs: ReadonlyArray<number>) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Input, input), Game.Runtime.service(Config, { scale: 2 })),
     resources: { Steps: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("fixture")
   made.value.tick(setup)
@@ -58,7 +58,7 @@ const make = (playback: Replay.Playback) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Input, playback.source(Input)), Game.Runtime.service(Config, { scale: 2 })),
     resources: { Steps: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("fixture")
   return { runtime: made.value, schedules: { update }, hostClock }
@@ -94,7 +94,7 @@ describe("Replay", () => {
     const played = opened.value.play()
     expect(played.data.checkpoints).toEqual({ _tag: "Compared", diverged: [] })
     expect(played.text).toContain("checkpoints match")
-    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(runtime.snapshot())))
+    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(Snapshot.save(runtime))))
     expect(positionOf(worldOf(opened.value.snapshot()))).toEqual({ x: (1 + 2 + 3 + 5) * 2 + 10 })
   })
 
@@ -124,7 +124,7 @@ describe("Replay", () => {
     expect(played.data.run.stop).toEqual({ reason: "completed" })
     // It starts from a save, which holds no events in flight: it plays, and is not compared.
     expect(played.data.checkpoints).toEqual({ _tag: "NotCompared", reason: expect.stringContaining("starts from a save at tick 16") })
-    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(runtime.snapshot())))
+    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(Snapshot.save(runtime))))
   })
 
   it("extracts a range into a small replay that plays from its own start", () => {
@@ -175,7 +175,7 @@ describe("Replay", () => {
         Game.Runtime.service(Config, { scale: 2 })
       ),
       resources: { Steps: 0 },
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     })
     if (!made.ok) throw new Error("fixture")
     const runtime = made.value
@@ -237,7 +237,7 @@ describe("Replay", () => {
     const opened = Replay.session(make, file)
     if (!opened.ok) throw new Error(JSON.stringify(opened.error))
     expect(opened.value.play().data.checkpoints).toEqual({ _tag: "Compared", diverged: [] })
-    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(runtime.snapshot())))
+    expect(positionOf(worldOf(opened.value.snapshot()))).toEqual(positionOf(worldOf(Snapshot.save(runtime))))
     recorder.stop()
     // Stopping hands the systems their own source again.
     runtime.tick(update)

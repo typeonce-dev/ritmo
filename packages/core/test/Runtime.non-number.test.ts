@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
 /** Typed `number | null`, and refuses `null`: a `Float64Array` column. */
 const Maybe = Descriptor.ConstructedComponent(z.number().nullable().refine((value) => value !== null && Number.isFinite(value)))("NonNumber/Maybe")
@@ -43,7 +43,7 @@ const make = (debug: boolean) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   })
   if (!made.ok) throw new Error("the runtime was not made")
   expect(made.value.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
@@ -409,7 +409,7 @@ describe("what the lint leaves alone", () => {
     const Vec = Descriptor.TransientComponent({ x: 0, y: 0 })("NonNumber/Vec")
     const Vecs = Schema.bind(Schema.fragment({ components: { Vec } }), Schema.defineRoot("NonNumber/Vecs"))
     const All = Vecs.Query({ selection: { vec: Vecs.Query.write(Vec) } })
-    const made = Vecs.Runtime.make({ services: Vecs.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const made = Vecs.Runtime.make({ services: Vecs.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     const SpawnVec = Vecs.System("NonNumber/SpawnVec", { commands: Vecs.System.commands(Vecs.System.spawns(Vec)) }, ({ commands }) => {
       commands.spawn(Vecs.Command.spawn([Vec, { x: 1, y: 1 }]))
     })

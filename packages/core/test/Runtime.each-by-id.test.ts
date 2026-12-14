@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Position = Descriptor.ConstructedComponent({ x: Codecs.number, y: Codecs.number })("Order/Position")
@@ -29,7 +29,7 @@ const make = (debug = false) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     resources: { Budget: 0 },
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   })
   if (!made.ok) throw new Error("runtime")
   return made.value

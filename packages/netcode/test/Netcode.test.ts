@@ -34,7 +34,7 @@ describe("Netcode.rollback", () => {
   it("rolls back many times inside a runtime window of exactly maxRollback checkpoints", () => {
     // Every rollback rewinds to a checkpoint the runtime keeps; running that tick again must not take a second one,
     // or the window covers fewer ticks than maxRollback after a few corrections and the session ends in CheckpointLost.
-    const match = play({ mode: "rollback", count: 3, maxRollback: 8, checkpoints: 8, latencyMS: 30, jitterMS: 150, frames: 600, tail: 120 })
+    const match = play({ mode: "rollback", count: 3, maxRollback: 8, latencyMS: 30, jitterMS: 150, frames: 600, tail: 120 })
     const sums = truth(match.peers, Math.max(...match.peers.map((peer) => peer.session.status().tick)))
     for (const peer of match.peers) {
       const status = peer.session.status()
@@ -247,10 +247,10 @@ describe("Netcode options", () => {
     expect(Netcode.lockstep(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, hidden: "none" }).ok).toBe(true)
   })
 
-  it("rejects a maxRollback the runtime's checkpoints cannot cover", () => {
-    const peer = makePeer({ checkpoints: 4 })
-    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 8, hidden: "none" })
-    expect(errorOf(made)).toMatchObject({ field: "maxRollback", reason: expect.stringContaining("checkpoints") })
+  it("rejects a non-positive maxRollback", () => {
+    const peer = makePeer()
+    const made = Netcode.rollback(peer.make, { simulate, seats: peer.seats, seat: 0, links: [link], hostClock, step, maxRollback: 0, hidden: "none" })
+    expect(errorOf(made)).toMatchObject({ field: "maxRollback" })
   })
 
   it("rejects seats with fewer than two players, or an idle input the schema rejects", () => {

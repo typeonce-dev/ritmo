@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -41,8 +41,9 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
   /** A runtime, how to tick its simulation, and how to take a checkpoint of it. */
   interface Simulation {
     readonly runtime: GameRuntime
+    readonly checkpoints: Checkpoint.Controller<any, any, any>
     readonly step: () => void
-    readonly checkpoint: () => ReturnType<GameRuntime["checkpoint"]>
+    readonly checkpoint: () => Checkpoint.Checkpoint<typeof Root>
   }
 
   /** Four ticks straight, against four ticks rewound and run again: what the reader wrote in each. */
@@ -52,7 +53,7 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
     const rolled = build()
     const checkpoint = rolled.checkpoint()
     for (let tick = 0; tick < 4; tick++) rolled.step()
-    expectOk(rolled.runtime.rewind(checkpoint))
+    expectOk(rolled.checkpoints.rewind(checkpoint))
     for (let tick = 0; tick < 4; tick++) rolled.step()
     return { expected: straight.runtime.inspect(SeenNow), actual: rolled.runtime.inspect(SeenNow) }
   }
@@ -78,7 +79,8 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
       const transitions = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [OnPlaying]))
       const simulate = Game.Schedule(Advance, Game.Schedule.applyStateTransitions(transitions))
       const runtime = makeRuntime()
-      return { runtime, step: () => expectOk(runtime.tick(simulate)), checkpoint: () => runtime.checkpoint(simulate) }
+      const checkpoints = Checkpoint.make(runtime)
+      return { runtime, checkpoints, step: () => expectOk(runtime.tick(simulate)), checkpoint: () => checkpoints.take(simulate) }
     }
     const { expected, actual } = replay(build)
     expect(expected).toEqual(["read 0 event(s), lagged=false"])
@@ -122,7 +124,8 @@ describe("rewind to a checkpoint taken before a reader's first run", () => {
       const transitions = Game.Schedule.transitions(Game.Schedule.onEnter(Flow, "Playing", [OnPlaying]))
       const simulate = Game.Schedule(Advance, Game.Schedule.applyDeferred(), Game.Schedule.applyStateTransitions(transitions))
       const runtime = makeRuntime()
-      return { runtime, step: () => expectOk(runtime.tick(simulate)), checkpoint: () => runtime.checkpoint(simulate) }
+      const checkpoints = Checkpoint.make(runtime)
+      return { runtime, checkpoints, step: () => expectOk(runtime.tick(simulate)), checkpoint: () => checkpoints.take(simulate) }
     }
     const { expected, actual } = replay(build)
     expect(expected).toEqual(["removed  | despawned "])
@@ -148,17 +151,18 @@ describe("readers outside the rewound schedule", () => {
     })
     const render = Game.Schedule(Hud)
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     expectOk(runtime.tick(simulate))
     expectOk(runtime.tick(render))
     expect(shown).toBe(0)
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     // The predicted input adds 5, and the HUD draws it.
     expectOk(runtime.tick(SetGo(5)))
     expectOk(runtime.tick(simulate))
     expectOk(runtime.tick(render))
     expect(shown).toBe(5)
     // The real input adds nothing: the score is 0 again, and the HUD must say so.
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expectOk(runtime.tick(SetGo(0)))
     expectOk(runtime.tick(simulate))
     expectOk(runtime.tick(render))
@@ -178,12 +182,13 @@ describe("readers outside the rewound schedule", () => {
 
   /** Draws with `draw`, spawns with `Go` at `first`, rewinds, and spawns again with `Go` at `second`. */
   const respawn = (runtime: GameRuntime, first: number, second: number, draw: () => void) => {
+    const checkpoints = Checkpoint.make(runtime)
     draw()
-    const checkpoint = runtime.checkpoint(spawnOnce)
+    const checkpoint = checkpoints.take(spawnOnce)
     expectOk(runtime.tick(SetGo(first)))
     expectOk(runtime.tick(spawnOnce))
     draw()
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expectOk(runtime.tick(SetGo(second)))
     expectOk(runtime.tick(spawnOnce))
     draw()

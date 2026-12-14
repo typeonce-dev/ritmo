@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Controls, Gamepad, InputCapture, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -103,7 +103,7 @@ describe("Controls", () => {
         touch: Touch.scripted({ buttons: ["jump"], sticks: [] }, [])
       }))),
       resources: { Input: Actions.idle({ keyboard: Keyboard.idle(keyBindings), touch: Touch.idle({ buttons: ["jump"], sticks: [] }) }) },
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     runtime.debug.nameSchedules({ fixed: Game.Schedule(Capture), render: Game.Schedule(CaptureAgain) })
     const lints = runtime.debug.describe().lints.filter((lint) => lint.code === "service-lint" || lint.code === "service-consumed-twice")
@@ -185,7 +185,7 @@ describe("Controls groups", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(Game.Runtime.service(Lints, controls)),
       resources: {},
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     })
     if (!runtime.ok) throw new Error("runtime")
     expect(runtime.value.debug.describe().lints.filter((lint) => lint.code === "service-lint").map((lint) => lint.message)).toEqual([

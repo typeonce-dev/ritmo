@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
@@ -30,37 +30,37 @@ const old = { version: 3, nextEntity: 1, entities: [], relations: {}, resources:
 describe("save migrations", () => {
   it("runs every step after the save's game version, in order, then validates", () => {
     const runtime = unwrap(makeRuntime())
-    expect(runtime.restore(old)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(runtime, old)).toEqual({ ok: true, value: undefined })
     expect(runtime.inspect(Coins)).toBe(10)
-    const snap = worldOf(runtime.snapshot())
+    const snap = worldOf(Snapshot.save(runtime))
     expect(snap.gameVersion).toBe(2)
     expect(snap.schema).toBe("2222222222222222")
 
     // Older saves (even with a historic schema stamp) migrate and load cleanly.
     const fromOne = { ...old, gameVersion: 1, schema: "1111111111111111", resources: { "Migrations/Gold": 4 } }
-    expect(runtime.restore(fromOne)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(runtime, fromOne)).toEqual({ ok: true, value: undefined })
     expect(runtime.inspect(Coins)).toBe(8)
 
     // A latest-version save with no schema stamp loads as before.
     const unstampedLatest = { ...old, gameVersion: 2, resources: { "Migrations/Gold": 7 } }
-    expect(runtime.restore(unstampedLatest)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(runtime, unstampedLatest)).toEqual({ ok: true, value: undefined })
     expect(runtime.inspect(Coins)).toBe(7)
 
     // A current save restores unchanged.
-    const current = worldOf(runtime.snapshot())
-    expect(runtime.restore(JSON.parse(JSON.stringify(current)))).toEqual({ ok: true, value: undefined })
+    const current = worldOf(Snapshot.save(runtime))
+    expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(current)))).toEqual({ ok: true, value: undefined })
     expect(runtime.inspect(Coins)).toBe(7)
   })
 
   it("rejects a save newer than the last step, checks each step's output, and catches mismatched latest fingerprints", () => {
     const runtime = unwrap(makeRuntime())
-    expect(runtime.restore({ ...old, gameVersion: 3 })).toEqual({ ok: false, error: { _tag: "NewerGameVersion", gameVersion: 3, latest: 2 } })
+    expect(Snapshot.restore(runtime, { ...old, gameVersion: 3 })).toEqual({ ok: false, error: { _tag: "NewerGameVersion", gameVersion: 3, latest: 2 } })
     const broken = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Gold: 0 },
       saves: Snapshot.migrations("1111111111111111", Snapshot.migration(1, (save) => ({ ...save, entities: "none" as never })))
     })
-    expect(unwrap(broken).restore(old)).toEqual({ ok: false, error: { _tag: "InvalidSnapshot", path: "$.entities" } })
+    expect(Snapshot.restore(unwrap(broken), old)).toEqual({ ok: false, error: { _tag: "InvalidSnapshot", path: "$.entities" } })
 
     // A save at the latest gameVersion whose schema stamp differs fails with SaveSchemaMismatch.
     const v1Save = { ...old, gameVersion: 1, schema: "1111111111111111", resources: { "Migrations/Gold": 4 } }
@@ -69,7 +69,7 @@ describe("save migrations", () => {
       resources: { Gold: 0 },
       saves: Snapshot.migrations("9999999999999999", Snapshot.migration(1, (save) => save))
     }))
-    expect(pasted.restore(v1Save)).toEqual({
+    expect(Snapshot.restore(pasted, v1Save)).toEqual({
       ok: false,
       error: { _tag: "SaveSchemaMismatch", gameVersion: 1, expected: "9999999999999999", actual: "1111111111111111" }
     })
@@ -83,7 +83,7 @@ describe("save migrations", () => {
     const GameV2 = Schema.bind(Schema.fragment({ components: { Hero: HeroV2 } }), RootV)
 
     // Gap 2: saved state with no Snapshot.migrations fails lint with save-schema-unpinned.
-    const unpinned = GameV1.Runtime.make({ services: GameV1.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const unpinned = GameV1.Runtime.make({ services: GameV1.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     const desc1 = unpinned.debug.describe()
     const fp1 = desc1.saveSchema
     expect(fp1).toMatch(/^[0-9a-f]{16}$/)
@@ -91,14 +91,14 @@ describe("save migrations", () => {
     // Migrations written the way 0.27 took them do not compile, but the lint still runs them:
     // a step where the fingerprint goes pins nothing, so the lint asks for the fingerprint, not for another step.
     const olderForm = (Snapshot.migrations as unknown as (...steps: ReadonlyArray<Snapshot.Migration>) => Snapshot.Migrations)(Snapshot.migration(1, (save) => save))
-    const upgrading = GameV1.Runtime.make({ services: GameV1.Runtime.services(), saves: olderForm, debug: { hostClock: HostClock.test() } }).value
+    const upgrading = GameV1.Runtime.make({ services: GameV1.Runtime.services(), saves: olderForm, debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     expect(upgrading.debug.describe().lints.filter((l) => l.code.startsWith("save-schema-")).map((l) => [l.code, l.subject])).toEqual([["save-schema-unpinned", fp1]])
 
     // Pinning v1 with its own fingerprint clears save-schema-unpinned and save-schema-changed.
     const pinnedV1 = GameV1.Runtime.make({
       services: GameV1.Runtime.services(),
       saves: Snapshot.migrations(fp1 as "a1b2c3d4e5f60718"),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     expect(pinnedV1.debug.describe().lints.filter((l) => l.code.startsWith("save-schema-"))).toEqual([])
 
@@ -106,7 +106,7 @@ describe("save migrations", () => {
     const driftedV2 = GameV2.Runtime.make({
       services: GameV2.Runtime.services(),
       saves: Snapshot.migrations(fp1 as "a1b2c3d4e5f60718"),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     const desc2 = driftedV2.debug.describe()
     expect(desc2.saveSchema).toBeDefined()
@@ -123,7 +123,7 @@ describe("save migrations", () => {
         desc2.saveSchema as "b2c3d4e5f6071829",
         Snapshot.migration(1, (s) => s)
       ),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     expect(migratedV2.debug.describe().lints.filter((l) => l.code.startsWith("save-schema-"))).toEqual([])
 
@@ -137,7 +137,7 @@ describe("save migrations", () => {
     }
     const OpaqueHero = Descriptor.ConstructedComponent(opaqueCodec)("Shape/OpaqueHero")
     const OpaqueGame = Schema.bind(Schema.fragment({ components: { OpaqueHero } }), Schema.defineRoot("Opaque"))
-    const opaqueRt = OpaqueGame.Runtime.make({ services: OpaqueGame.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const opaqueRt = OpaqueGame.Runtime.make({ services: OpaqueGame.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     const opaqueDesc = opaqueRt.debug.describe()
     expect(opaqueDesc.saveSchema).toBeUndefined()
     const undescribable = opaqueDesc.lints.find((l) => l.code === "save-schema-undescribable")

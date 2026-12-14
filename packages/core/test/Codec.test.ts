@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -65,12 +65,12 @@ describe("Codecs", () => {
     })
     expect(runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())).ok).toBe(true)
 
-    const saved = worldOf(runtime.snapshot())
+    const saved = worldOf(Snapshot.save(runtime))
     expect(saved.resources["Codec/Inventory"]).toEqual([["coin", 4], ["gem", 1]])
     expect(saved.entities[0]!.components).toEqual({ "Codec/Player": {} })
 
     const loaded = makeRuntime(0)
-    expect(loaded.restore(JSON.parse(JSON.stringify(saved)))).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(loaded, JSON.parse(JSON.stringify(saved)))).toEqual({ ok: true, value: undefined })
     const Read = Game.Inspector("Codec/Read", {
       queries: { players: Game.Query({ selection: { player: Game.Query.read(Player) } }) },
       resources: { inventory: Game.System.readResource(Inventory) }
@@ -83,8 +83,8 @@ describe("Codecs", () => {
       ok: false,
       error: { _tag: "UnencodableResource", name: "Codec/Debt", error: { _tag: "SchemaIssues", issues: [{ message: "Expected a value of 0 or more", path: [] }] } }
     }
-    expect(makeRuntime(-2).snapshot()).toEqual(failed)
-    expect(makeRuntime(-2).checksum()).toEqual(failed)
+    expect(Snapshot.save(makeRuntime(-2))).toEqual(failed)
+    expect(Snapshot.checksum(makeRuntime(-2))).toEqual(failed)
   })
 
   it("rejects raw values with the schema's issues", () => {
@@ -114,9 +114,9 @@ describe("Codecs", () => {
       machines: Game.Runtime.machines(Game.Runtime.machine(Mode, { _tag: "Shopping", items: new Map([["apple", 2]]) }))
     })
     if (!made.ok) throw new Error("invalid fixture")
-    const saved = worldOf(made.value.snapshot())
+    const saved = worldOf(Snapshot.save(made.value))
     expect(saved.machines["Codec/Mode"]).toEqual({ _tag: "Shopping", items: [["apple", 2]] })
-    expect(made.value.restore(JSON.parse(JSON.stringify(saved)))).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(made.value, JSON.parse(JSON.stringify(saved)))).toEqual({ ok: true, value: undefined })
     const Read = Game.Inspector("Codec/ReadMode", { machines: { mode: Game.System.machine(Mode) } }, ({ machines }) => machines.mode.get())
     expect(made.value.inspect(Read)).toEqual({ _tag: "Shopping", items: new Map([["apple", 2]]) })
   })

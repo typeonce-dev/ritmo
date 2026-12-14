@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { worldOf } from "./saved.ts"
 
@@ -82,8 +82,7 @@ const make = (debug: boolean, units = 3, owned = 0) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-    checkpoints: 4,
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   })
   if (!made.ok) throw new Error("the runtime was not made")
   const runtime = made.value
@@ -363,11 +362,12 @@ describe("a row past count in a direct batch column", () => {
       for (const { count, hp } of queries.units.each()) hp[count] = hp[count]! + 1
     })
     const stray = Game.Schedule(Stray)
-    const saved = worldOf(runtime.snapshot())
-    const mark = runtime.checkpoint(stray)
+    const saved = worldOf(Snapshot.save(runtime))
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
+    const mark = checkpoints.take(stray)
     expect(runtime.tick(stray).ok).toBe(true)
-    expect(runtime.rewind(mark).ok).toBe(true)
-    expect(runtime.restore(saved).ok).toBe(true)
+    expect(checkpoints.rewind(mark).ok).toBe(true)
+    expect(Snapshot.restore(runtime, saved).ok).toBe(true)
     expect(past(runtime)).toEqual(["Past/StrayOnce assigned row 3 of a Past/Hp column in a batch of 3 rows (first in frame 2, in one run)"])
   })
 })
@@ -670,18 +670,19 @@ describe("programs that stay inside their rows are not reported", () => {
       ...writers, Fails
     )
     const saved: Array<ReturnType<typeof worldOf<unknown>>> = []
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
     for (let tick = 0; tick < 6; tick++) {
       fail = tick % 2 === 1
-      const mark = runtime.checkpoint(schedule)
+      const mark = checkpoints.take(schedule)
       expect(runtime.tick(schedule).ok).toBe(!fail)
       if (tick === 2) {
-        expect(runtime.rewind(mark).ok).toBe(true)
+        expect(checkpoints.rewind(mark).ok).toBe(true)
         expect(runtime.tick(schedule).ok).toBe(!fail)
       }
       if (tick === 3) expect(runtime.tick(Game.Schedule(...writers)).ok).toBe(true)
-      if (tick >= 3) saved.push(worldOf(runtime.snapshot() as Result.Result<unknown, unknown>))
+      if (tick >= 3) saved.push(worldOf(Snapshot.save(runtime) as Result.Result<unknown, unknown>))
       if (tick === 4) {
-        expect(runtime.restore(saved[0] as never).ok).toBe(true)
+        expect(Snapshot.restore(runtime, saved[0] as never).ok).toBe(true)
         expect(runtime.tick(Game.Schedule(...writers)).ok).toBe(true)
       }
     }
@@ -775,16 +776,16 @@ describe("a release runtime", () => {
         tails.push([count, hp[count], lengthOf(note), note[count + 1], pos.x[count], lengthOf(label.name), label.name[count]])
       }
     })
-    const before = worldOf(runtime.snapshot())
-    const sum = runtime.checksum()
+    const before = worldOf(Snapshot.save(runtime))
+    const sum = Snapshot.checksum(runtime)
     expect(runtime.tick(Game.Schedule(Stray, Look)).ok).toBe(true)
     armed = true
     expect(runtime.tick(Game.Schedule(dose("release", [0, 1]), Stray, Look)).ok).toBe(true)
     // The stray rows are in no save and no checksum.
-    expect(worldOf(runtime.snapshot())).toEqual(before)
-    expect(runtime.checksum()).toEqual(sum)
+    expect(worldOf(Snapshot.save(runtime))).toEqual(before)
+    expect(Snapshot.checksum(runtime)).toEqual(sum)
     expect(runtime.tick(Game.Schedule(seed("more", 2, 50), Game.Schedule.applyDeferred(), Look)).ok).toBe(true)
-    return { tails, world: worldOf(runtime.snapshot()), runtime }
+    return { tails, world: worldOf(Snapshot.save(runtime)), runtime }
   }
 
   it("stores a row past count as it did, throws nothing, and has no lint", () => {

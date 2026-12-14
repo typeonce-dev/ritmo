@@ -13,10 +13,10 @@ tester.run("handle-runtime-result", rule, {
     // Game wrappers and other libraries with methods of the same name (inkline-town headless.ts, spirit-call tests).
     "runtime.tick()",
     // Kept as a Result, or read through it
-    "const saved = runtime.snapshot(); if (saved.ok) persist(saved.value)",
-    "state.save = runtime.snapshot()",
-    "const saved = cached ?? runtime.snapshot()",
-    "void runtime.snapshot()",
+    "const saved = Snapshot.save(runtime); if (saved.ok) persist(saved.value)",
+    "state.save = Snapshot.save(runtime)",
+    "const saved = cached ?? Snapshot.save(runtime)",
+    "void Snapshot.save(runtime)",
     // Other libraries' methods of the same name
     "log(`${runtime.checksum(file)}`)",
     // A helper that takes the Result checks it (spirit-call tests and main.ts)
@@ -26,12 +26,12 @@ tester.run("handle-runtime-result", rule, {
     // The last expression of a sequence is its value.
     "const ran = (draw(), runtime.tick(update))",
     // `.ok` read through a test, `void` in a callback.
-    "if (runtime.restore(save).ok) resume()",
+    "if (Snapshot.restore(runtime, save).ok) resume()",
     "updates.forEach((u) => { const ran = runtime.tick(u); if (!ran.ok) report(ran.error) })",
     // Destructured from something not named like a runtime, or not a Result method.
     "const { tick } = clock\ntick(update)",
     "const { debug } = runtime\ndebug.nameSchedules({})",
-    "const { restore: load } = t.runtime\nexpectOk(load(save))",
+    "const { rewind: goBack } = checkpoints\nexpectOk(goBack(mark))",
     // Receivers that cannot be told from a runtime by syntax.
     "game.tick(update)",
     "let made = Game.Runtime.make(options)\nmade = other\nmade.value.tick(update)",
@@ -52,28 +52,29 @@ tester.run("handle-runtime-result", rule, {
         { messageId: "tick", data: { call: "runtime.tick" } }
       ]
     },
-    { code: "t.runtime.restore(save)", errors: [{ messageId: "restore", data: { call: "t.runtime.restore" } }] },
-    { code: "runtime.rewind(history.get(wrong))", errors: [{ messageId: "rewind", data: { call: "runtime.rewind" } }] },
+    { code: "Snapshot.restore(t.runtime, save)", errors: [{ messageId: "restore", data: { call: "Snapshot.restore" } }] },
+    { code: "checkpoints.rewind(history.get(wrong))", errors: [{ messageId: "rewind", data: { call: "checkpoints.rewind" } }] },
+    { code: "const cp = Checkpoint.make(runtime)\ncp.rewind(mark)", errors: [{ messageId: "rewind", data: { call: "cp.rewind" } }] },
     { code: "this.runtime.tryTick(schedule)", errors: [{ messageId: "tick", data: { call: "this.runtime.tryTick" } }] },
     {
       // inkline-town: a save written through a parameter typed unknown saved the Result itself
-      code: "persist(runtime.snapshot())",
-      errors: [{ messageId: "unchecked", data: { call: "runtime.snapshot" } }]
+      code: "persist(Snapshot.save(runtime))",
+      errors: [{ messageId: "unchecked", data: { call: "Snapshot.save" } }]
     },
-    { code: "log(`hash ${runtime.checksum()}`)", errors: [{ messageId: "unchecked", data: { call: "runtime.checksum" } }] },
-    { code: "upload(runtime.snapshot() as unknown)", errors: [{ messageId: "unchecked", data: { call: "runtime.snapshot" } }] },
-    { code: "JSON.stringify(runtime.restore(save))", errors: [{ messageId: "unchecked", data: { call: "runtime.restore" } }] },
+    { code: "log(`hash ${Snapshot.checksum(runtime)}`)", errors: [{ messageId: "unchecked", data: { call: "Snapshot.checksum" } }] },
+    { code: "upload(Snapshot.save(runtime) as unknown)", errors: [{ messageId: "unchecked", data: { call: "Snapshot.save" } }] },
+    { code: "JSON.stringify(Snapshot.restore(runtime, save))", errors: [{ messageId: "unchecked", data: { call: "Snapshot.restore" } }] },
     { code: "results.push({ ran: runtime.tick(update) })", errors: [{ messageId: "unchecked", data: { call: "runtime.tick" } }] },
-    { code: "\"hash \" + runtime.checksum()", errors: [{ messageId: "unchecked", data: { call: "runtime.checksum" } }] },
-    { code: "runtime.snapshot()", errors: [{ messageId: "dropped", data: { call: "runtime.snapshot" } }] },
+    { code: "\"hash \" + Snapshot.checksum(runtime)", errors: [{ messageId: "unchecked", data: { call: "Snapshot.checksum" } }] },
+    { code: "Snapshot.save(runtime)", errors: [{ messageId: "dropped", data: { call: "Snapshot.save" } }] },
     // A callback whose caller drops what it returns.
     {
       code: "updates.forEach((u) => runtime.tick(u))",
       errors: [{ messageId: "tick", data: { call: "runtime.tick" } }]
     },
     {
-      code: "window.addEventListener(\"load\", () => runtime.restore(save))",
-      errors: [{ messageId: "restore", data: { call: "runtime.restore" } }]
+      code: "window.addEventListener(\"load\", () => Snapshot.restore(runtime, save))",
+      errors: [{ messageId: "restore", data: { call: "Snapshot.restore" } }]
     },
     // A sequence drops every value but its last.
     {
@@ -86,29 +87,25 @@ tester.run("handle-runtime-result", rule, {
       errors: [{ messageId: "truthy", data: { call: "runtime.tick" } }]
     },
     {
-      code: "if (runtime.restore(save)) resume()",
-      errors: [{ messageId: "truthy", data: { call: "runtime.restore" } }]
+      code: "if (Snapshot.restore(runtime, save)) resume()",
+      errors: [{ messageId: "truthy", data: { call: "Snapshot.restore" } }]
     },
     {
-      code: "const ok = runtime.rewind(checkpoint) ? \"rewound\" : \"stale\"",
-      errors: [{ messageId: "truthy", data: { call: "runtime.rewind" } }]
+      code: "const ok = checkpoints.rewind(checkpoint) ? \"rewound\" : \"stale\"",
+      errors: [{ messageId: "truthy", data: { call: "checkpoints.rewind" } }]
     },
     {
       code: "while (runtime.tryTick(update) && frames-- > 0) draw()",
       errors: [{ messageId: "truthy", data: { call: "runtime.tryTick" } }]
     },
-    // A method destructured from a runtime.
+    // A method destructured from a runtime or checkpoint controller.
     {
       code: "const { tick } = runtime\ntick(update)",
       errors: [{ messageId: "tick", data: { call: "tick" } }]
     },
     {
-      code: "const { restore: load } = t.runtime\nload(save)",
-      errors: [{ messageId: "restore", data: { call: "load" } }]
-    },
-    {
-      code: "const { snapshot } = runtime\npersist(snapshot())",
-      errors: [{ messageId: "unchecked", data: { call: "snapshot" } }]
+      code: "const { rewind: goBack } = checkpoints\ngoBack(mark)",
+      errors: [{ messageId: "rewind", data: { call: "goBack" } }]
     },
     // A const made by Game.Runtime.make in the file, whatever its name.
     {
@@ -116,10 +113,10 @@ tester.run("handle-runtime-result", rule, {
       errors: [{ messageId: "tick", data: { call: "made.value.tick" } }]
     },
     {
-      code: "const made = Game.Runtime.make(options)\nconst game = made.value\ngame.tick(update)\nif (game.restore(save)) resume()",
+      code: "const made = Game.Runtime.make(options)\nconst game = made.value\ngame.tick(update)\nif (Snapshot.restore(game, save)) resume()",
       errors: [
         { messageId: "tick", data: { call: "game.tick" } },
-        { messageId: "truthy", data: { call: "game.restore" } }
+        { messageId: "truthy", data: { call: "Snapshot.restore" } }
       ]
     },
     {

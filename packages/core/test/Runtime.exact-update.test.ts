@@ -5,7 +5,7 @@
  * restore against a strict schema.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Position = Descriptor.ConstructedComponent(z.strictObject({ x: z.number(), y: z.number() }))("Exact/Position")
@@ -37,9 +37,9 @@ describe("update", () => {
     })
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Move))
 
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     expect(saved.ok).toBe(true)
     if (!saved.ok) return
-    expect(makeRuntime().restore(JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
+    expect(Snapshot.restore(makeRuntime(), JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
   })
 })

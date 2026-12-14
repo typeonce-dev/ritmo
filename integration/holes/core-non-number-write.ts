@@ -1,5 +1,5 @@
 // Rule (Descriptor.ConstructedComponent JSDoc): "a schema that takes numbers only is stored as numbers." A schema typed `number | null` that refuses the null is one, so a typed write of null compiles and stores 0.
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Cooldown = Descriptor.ConstructedComponent(z.number().nullable().refine((value) => value !== null && value >= 0))("Game/Cooldown")
@@ -22,7 +22,7 @@ const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(ClearCooldown)
 
 export const lintTarget = () => {
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
   // The lint is about what ran: the write is counted as its run commits.
   for (const schedule of [setup, update]) {
     const ticked = runtime.tick(schedule)

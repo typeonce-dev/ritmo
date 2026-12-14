@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -166,10 +166,10 @@ describe("Descriptor.EntityState", () => {
       { ok: false, error: { _tag: "SchemaIssues", issues: [{ message: "Expected a finite number", path: ["vy"] }] } }
     ])
 
-    const snapshot = worldOf(runtime.snapshot())
+    const snapshot = worldOf(Snapshot.save(runtime))
     const entity = snapshot.entities[0]!
     const restoreWith = (contact: unknown) =>
-      runtime.restore({ ...snapshot, entities: [{ ...entity, components: { ...entity.components, "State/Contact": contact } }] })
+      Snapshot.restore(runtime, { ...snapshot, entities: [{ ...entity, components: { ...entity.components, "State/Contact": contact } }] })
     const unknownState = restoreWith({ _tag: "swim" })
     expect(unknownState.ok ? undefined : unknownState.error._tag).toBe("InvalidComponent")
     // The fields of another state do not decode as this one's.
@@ -179,7 +179,7 @@ describe("Descriptor.EntityState", () => {
     expect(restoreWith({ _tag: "ground", platform: 1, vy: 4 }).ok).toBe(true)
     expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "ground", platform: 1 }])
 
-    expect(runtime.restore(JSON.parse(JSON.stringify(snapshot))).ok).toBe(true)
+    expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(snapshot))).ok).toBe(true)
     expect(runtime.inspect(ReadContacts)).toEqual([{ _tag: "air", vy: 1, coyote: 2 }])
   })
 })

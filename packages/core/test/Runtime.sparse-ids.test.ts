@@ -1,6 +1,6 @@
 import type { QueryEntity } from "@typeonce/ritmo/Query"
 import { expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -8,9 +8,9 @@ const Value = Descriptor.ConstructedComponent(Codecs.number)("Sparse/Value")
 const Game = Schema.bind(Schema.fragment({ components: { Value } }), Schema.defineRoot("Sparse"))
 const make = (debug = false) => worldOf(Game.Runtime.make({
   services: Game.Runtime.services(),
-  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }))
-const empty = worldOf(make().snapshot())
+const empty = worldOf(Snapshot.save(make()))
 const save = (ids: number[]) => ({
   ...empty,
   entities: ids.map((id) => ({ id, components: { [Value.name]: id } }))
@@ -28,14 +28,14 @@ const Read = Game.Inspector("Sparse/Read", { queries: { all: All } }, ({ queries
 it("round trips distinct ids with identical low words in logical order", () => {
   const runtime = make()
   const high = 2 ** 32 + 1
-  expect(runtime.restore(save([high, 1])).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save([high, 1])).ok).toBe(true)
   expect(runtime.inspect(Read)).toEqual([[1, 1], [high, high]])
-  const saved = worldOf(runtime.snapshot())
+  const saved = worldOf(Snapshot.save(runtime))
   expect(saved.entities).toEqual(save([1, high]).entities)
   expect(saved.nextEntity).toBe(high + 1)
   for (const bad of [save([1, 1]), save([1, 2 ** 53]), { ...saved, nextEntity: 2 ** 53 }]) {
-    expect(runtime.restore(bad).ok).toBe(false)
-    expect(worldOf(runtime.snapshot())).toEqual(saved)
+    expect(Snapshot.restore(runtime, bad).ok).toBe(false)
+    expect(worldOf(Snapshot.save(runtime))).toEqual(saved)
   }
 })
 
@@ -43,7 +43,7 @@ it("publishes each high-id change to a primed sparse reader once", () => {
   const runtime = make()
   const high = 2 ** 31
   const ids = [1, 2, 3, 4, 5, 6, 7, 8, high - 1, high]
-  expect(runtime.restore(save(ids)).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save(ids)).ok).toBe(true)
   const seen: number[][] = []
   const Watch = Game.System("Sparse/Watch", {
     queries: { changed: Game.Query({ selection: { v: Game.Query.read(Value) }, filters: [Game.Query.changed(Value)] }) }
@@ -75,7 +75,7 @@ for (const debug of [false, true]) {
   it(`rejects foreign and replaced records and expired slots (debug=${debug})`, () => {
     const first = make(debug)
     const second = make(debug)
-    for (const runtime of [first, second]) expect(runtime.restore(save([1])).ok).toBe(true)
+    for (const runtime of [first, second]) expect(Snapshot.restore(runtime, save([1])).ok).toBe(true)
     let expiredBatch: (() => number) | undefined
     let expiredCell: (() => number) | undefined
     const Capture = Game.Inspector("Sparse/Capture", { queries: { all: All } }, ({ queries }) => {
@@ -99,14 +99,14 @@ for (const debug of [false, true]) {
     })
     expect(first.inspect(Probe)).toBe(1)
     expect(second.inspect(Probe)).toBe(1)
-    expect(first.restore(save([1])).ok).toBe(true)
+    expect(Snapshot.restore(first, save([1])).ok).toBe(true)
     expect(first.inspect(Probe)).toBe(1)
   })
 }
 
 it("rejects commands saved across runs", () => {
   const runtime = make()
-  expect(runtime.restore(save([1])).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save([1])).ok).toBe(true)
   let previous: (() => void) | undefined
   let ran = 0
   const Remove = Game.System("Sparse/Remove", {
@@ -121,7 +121,7 @@ it("rejects commands saved across runs", () => {
   })
   const schedule = Game.Schedule(Remove, Game.Schedule.applyDeferred())
   expect(runtime.tick(schedule).ok).toBe(true)
-  expect(runtime.restore(save([1])).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save([1])).ok).toBe(true)
   expect(runtime.tick(schedule).ok).toBe(true)
   expect(runtime.inspect(Read)).toEqual([[1, 1]])
 })
@@ -129,25 +129,26 @@ it("rejects commands saved across runs", () => {
 it.each([100000, 125000, 150000])("restores %i records and rejects a late invalid value atomically", (count) => {
   const runtime = make()
   const data = save(Array.from({ length: count }, (_, i) => i + 1))
-  expect(runtime.restore(data).ok).toBe(true)
-  const before = runtime.checksum()
+  expect(Snapshot.restore(runtime, data).ok).toBe(true)
+  const before = Snapshot.checksum(runtime)
   expect(before.ok).toBe(true)
   data.entities[0]!.components[Value.name] = -1
   data.entities[count - 1]!.components[Value.name] = NaN
-  expect(runtime.restore(data).ok).toBe(false)
-  expect(runtime.checksum()).toEqual(before)
+  expect(Snapshot.restore(runtime, data).ok).toBe(false)
+  expect(Snapshot.checksum(runtime)).toEqual(before)
 }, 30000)
 
 it("reuses a reservation after rewind without reviving a discarded reference", () => {
   const runtime = make()
   const high = 2 ** 32 + 1
-  expect(runtime.restore(save([high, 1])).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save([high, 1])).ok).toBe(true)
   let value = 10
   const Spawn = Game.System("Sparse/BranchSpawn", {
     commands: Game.System.commands(Game.System.spawns(Value))
   }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, value])) })
   const frame = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
-  const mark = runtime.checkpoint(frame)
+  const checkpoints = Checkpoint.make(runtime)
+  const mark = checkpoints.take(frame)
   let abandoned: (() => number) | undefined
   const Probe = Game.Inspector("Sparse/BranchProbe", { queries: { all: All } }, ({ queries }) => {
     if (abandoned !== undefined) {
@@ -159,7 +160,7 @@ it("reuses a reservation after rewind without reviving a discarded reference", (
     if (!match.ok) throw new Error("missing")
     abandoned = () => queries.all.read(match.value, "value")
     const observed = [match.value, queries.all.read(match.value, "value")] as const
-    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(checkpoints.rewind(mark).ok).toBe(true)
     expect(() => queries.all.read(match.value, "value")).toThrow(/despawned/)
     return observed
   })
@@ -173,21 +174,22 @@ it("reuses a reservation after rewind without reviving a discarded reference", (
 it("does not wrap the allocator at the safe integer limit", () => {
   const runtime = make()
   const last = Number.MAX_SAFE_INTEGER - 1
-  expect(runtime.restore(save([last])).ok).toBe(true)
-  const before = worldOf(runtime.snapshot())
+  expect(Snapshot.restore(runtime, save([last])).ok).toBe(true)
+  const before = worldOf(Snapshot.save(runtime))
   const Spawn = Game.System("Sparse/Exhaust", {
     commands: Game.System.commands(Game.System.spawns(Value))
   }, ({ commands }) => { commands.spawn(Game.Command.spawn([Value, 1])) })
   expect(runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))).toEqual({
     ok: false, error: { kind: "SystemFailure", system: "Sparse/Exhaust", error: { _tag: "EntityIdExhausted" } }
   })
-  expect(worldOf(runtime.snapshot())).toEqual(before)
+  expect(worldOf(Snapshot.save(runtime))).toEqual(before)
 })
 
 it("recycles whole blocks without losing order, stale references or rewind history", () => {
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 3 }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+  const checkpoints = Checkpoint.make(runtime, { window: 3 })
   const ids = Array.from({ length: 768 }, (_, i) => i + 1)
-  expect(runtime.restore(save(ids)).ok).toBe(true)
+  expect(Snapshot.restore(runtime, save(ids)).ok).toBe(true)
   let original: Array<QueryEntity<typeof All>> = []
   runtime.inspect(Game.Inspector("Sparse/Retain", { queries: { all: All } }, ({ queries }) => {
     original = []
@@ -212,17 +214,17 @@ it("recycles whole blocks without losing order, stale references or rewind histo
   }), Game.Schedule.applyDeferred())
   for (offset = 0; offset < 4096; offset += 256) {
     const before = runtime.inspect(Read)
-    const mark = runtime.checkpoint(replace)
+    const mark = checkpoints.take(replace)
     for (let branch = 0; branch < 2; branch++) {
       if (branch > 0) {
-        expect(runtime.rewind(mark).ok).toBe(true)
+        expect(checkpoints.rewind(mark).ok).toBe(true)
         expect(runtime.inspect(Read)).toEqual(before)
       }
       expect(runtime.tick(replace).ok).toBe(true)
       const rows = runtime.inspect(Read)
       expect(rows.slice(512)).toEqual(Array.from({ length: 256 }, (_, i) => [769 + offset + i, offset + i]))
       expect(rows[256]).toEqual([513, 513])
-      expect(worldOf(runtime.snapshot()).entities.map((e) => e.id)).toEqual(rows.map((row) => row[0]))
+      expect(worldOf(Snapshot.save(runtime)).entities.map((e) => e.id)).toEqual(rows.map((row) => row[0]))
     }
   }
   expect(original[256]).toBe(expired)
@@ -237,8 +239,8 @@ it("recycles whole blocks without losing order, stale references or rewind histo
 it.each([true, false])("rolls back a partly reserved batch when capacity runs out (debug=%s)", (debug) => {
   const runtime = make(debug)
   const last = Number.MAX_SAFE_INTEGER - 2
-  expect(runtime.restore(save([last])).ok).toBe(true)
-  const before = worldOf(runtime.snapshot())
+  expect(Snapshot.restore(runtime, save([last])).ok).toBe(true)
+  const before = worldOf(Snapshot.save(runtime))
   const Spawn = Game.System("Sparse/LastBatch", {
     queries: { all: Game.Query({ selection: { x: Game.Query.write(Value) } }) },
     commands: Game.System.commands(Game.System.spawns(Value))
@@ -252,14 +254,14 @@ it.each([true, false])("rolls back a partly reserved batch when capacity runs ou
     expect(run()).toEqual({
       ok: false, error: { kind: "SystemFailure", system: "Sparse/LastBatch", error: { _tag: "EntityIdExhausted" } }
     })
-    expect(worldOf(runtime.snapshot())).toEqual(before)
+    expect(worldOf(Snapshot.save(runtime))).toEqual(before)
   }
 })
 
 it.each([false, true])("rejects a partial batch even if game code catches the reservation signal (debug=%s)", (debug) => {
   const runtime = make(debug)
-  expect(runtime.restore(save([Number.MAX_SAFE_INTEGER - 2])).ok).toBe(true)
-  const before = worldOf(runtime.snapshot())
+  expect(Snapshot.restore(runtime, save([Number.MAX_SAFE_INTEGER - 2])).ok).toBe(true)
+  const before = worldOf(Snapshot.save(runtime))
   let caught: unknown
   const Spawn = Game.System("Sparse/Caught", {
     commands: Game.System.commands(Game.System.spawns(Value))
@@ -275,7 +277,7 @@ it.each([false, true])("rejects a partial batch even if game code catches the re
   expect(result).toEqual({
     ok: false, error: { kind: "SystemFailure", system: "Sparse/Caught", error: { _tag: "EntityIdExhausted" } }
   })
-  expect(worldOf(runtime.snapshot())).toEqual(before)
+  expect(worldOf(Snapshot.save(runtime))).toEqual(before)
   // A retained signal from an older run is an ordinary defect.
   const Rethrow = Game.System("Sparse/Rethrow", {}, () => { throw caught })
   expect(() => runtime.tick(Game.Schedule(Rethrow))).toThrow(caught)
@@ -284,7 +286,7 @@ it.each([false, true])("rejects a partial batch even if game code catches the re
 it.each([false, true])("returns uncommitted ids on failure and defects without losing prior reservations (debug=%s)", (debug) => {
   const runtime = make(debug)
   const first = Number.MAX_SAFE_INTEGER - 3
-  expect(runtime.restore({ ...empty, nextEntity: first }).ok).toBe(true)
+  expect(Snapshot.restore(runtime, { ...empty, nextEntity: first }).ok).toBe(true)
   const spec = { commands: Game.System.commands(Game.System.spawns(Value)) }
   const Prior = Game.System("Sparse/Prior", spec, ({ commands }) => {
     commands.spawn(Game.Command.spawn([Value, 1]))
@@ -304,5 +306,5 @@ it.each([false, true])("returns uncommitted ids on failure and defects without l
   expect(() => runtime.tick(Game.Schedule(Abort))).toThrow("abort spawn")
   expect(runtime.tick(Game.Schedule(Retry, Game.Schedule.applyDeferred())).ok).toBe(true)
   expect(runtime.inspect(Read)).toEqual([[first, 1], [first + 1, 3], [first + 2, 4]])
-  expect(worldOf(runtime.snapshot()).nextEntity).toBe(Number.MAX_SAFE_INTEGER)
+  expect(worldOf(Snapshot.save(runtime)).nextEntity).toBe(Number.MAX_SAFE_INTEGER)
 })

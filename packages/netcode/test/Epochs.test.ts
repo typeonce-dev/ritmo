@@ -10,7 +10,7 @@ import { checksumOf, playOn, setUpMatch, settleOn } from "./match.ts"
  */
 describe("inputs of another epoch", () => {
   const resyncAfterHitch = (options: { readonly loss: number; readonly hitch: number }) => {
-    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, loss: options.loss, inputDelay: 0, maxRollback: 60, checkpoints: 60, checksumEvery: 10 })
+    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, loss: options.loss, inputDelay: 0, maxRollback: 60, checksumEvery: 10 })
     playOn(match, 300)
     // Seat 0 hitches while the others run ahead, then resyncs.
     playOn(match, options.hitch, { skip: (seat) => seat === 0 })

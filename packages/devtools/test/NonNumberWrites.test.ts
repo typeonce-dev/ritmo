@@ -10,7 +10,7 @@
  * the rows say which.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
@@ -86,7 +86,7 @@ const reporterOf = (target: Target, way: Way, value: unknown): Reporter => {
 
 const play = (target: Target, way: Way, value: unknown) => {
   const hostClock = HostClock.test()
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
   let armed = true
   const given = value as never
   const Break = Game.System("NonNumberTools/Break", {

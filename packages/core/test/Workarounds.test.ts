@@ -31,7 +31,7 @@ describe("cast-free game helpers (Stage 1B)", () => {
     const runtime = made.value
     const ran = runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
     expect(ran.ok).toBe(true)
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     expect(saved.ok).toBe(true)
     if (!saved.ok) return
 

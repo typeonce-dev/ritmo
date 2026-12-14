@@ -11,11 +11,14 @@ interface Options {
 /** The runtime methods that return a `Result`, and whether they take arguments. */
 const runtimeMethods = new Map<string, "arguments" | "none">([
   ["tick", "arguments"],
-  ["tryTick", "arguments"],
-  ["restore", "arguments"],
-  ["rewind", "arguments"],
-  ["snapshot", "none"],
-  ["checksum", "none"]
+  ["tryTick", "arguments"]
+])
+
+/** Standalone `Snapshot.*` functions that return a `Result`: `"value"` returns data, `"arguments"` returns void/error. */
+const snapshotFunctions = new Map<string, "value" | "arguments">([
+  ["save", "value"],
+  ["checksum", "value"],
+  ["restore", "arguments"]
 ])
 
 /** The netcode session / syncTest methods that return a `Result`, and whether they take arguments. */
@@ -125,6 +128,25 @@ export default defineRule({
     const options = (context.options[0] ?? {}) as Options
     const runtime = new RegExp(options.runtimePattern ?? "runtime$", "i")
     const session = new RegExp(options.sessionPattern ?? "(?:session|syncTest)$", "i")
+    const checkpointsPattern = /checkpoints$/i
+
+    /** Whether `node` is a `Checkpoint.make(...)` call, or a `const` that holds one. */
+    const isCheckpointMake = (raw: ESTree.Node): boolean => {
+      const node = unwrap(raw)
+      const value = constValue(context, node)
+      if (value !== undefined) return isCheckpointMake(value)
+      return node.type === "CallExpression" && calledMethod(node) === "make" && node.callee.type === "MemberExpression" && receiverName(node.callee.object) === "Checkpoint"
+    }
+
+    /** Whether `node` is a checkpoint controller: named `checkpoints` or returned by `Checkpoint.make(...)`. */
+    const isCheckpointController = (raw: ESTree.Node): boolean => {
+      const node = unwrap(raw)
+      const name = receiverName(node)
+      if (name !== undefined && checkpointsPattern.test(name)) return true
+      const value = constValue(context, node)
+      if (value !== undefined) return isCheckpointController(value)
+      return isCheckpointMake(node)
+    }
 
     /** Whether `node` is a `Game.Runtime.make(...)` call (`Runtime.make(...)` too), or a `const` that holds one. */
     const isMake = (raw: ESTree.Node): boolean => {
@@ -164,11 +186,13 @@ export default defineRule({
       return node.type === "MemberExpression" && propertyName(node) === "value" && isSessionMake(node.object)
     }
 
-    /** The runtime or session method a call invokes, and its kind. */
-    const callInfo = (call: ESTree.CallExpression): { readonly kind: "runtime" | "session"; readonly method: string } | undefined => {
+    /** The runtime, session, snapshot, or checkpoint call a CallExpression invokes. */
+    const callInfo = (call: ESTree.CallExpression): { readonly kind: "runtime" | "session" | "snapshot" | "checkpoint"; readonly method: string } | undefined => {
       if (call.callee.type === "MemberExpression") {
         const method = calledMethod(call)
         if (method === undefined) return undefined
+        if (receiverName(call.callee.object) === "Snapshot" && snapshotFunctions.has(method)) return { kind: "snapshot", method }
+        if (method === "rewind" && isCheckpointController(call.callee.object)) return { kind: "checkpoint", method }
         if (isRuntime(call.callee.object)) return { kind: "runtime", method }
         if (isSession(call.callee.object)) return { kind: "session", method }
         return undefined
@@ -184,6 +208,7 @@ export default defineRule({
       if (declarator.type !== "VariableDeclarator" || declarator.init === null) return undefined
       const method = propertyKey(property)
       if (method === undefined) return undefined
+      if (method === "rewind" && isCheckpointController(declarator.init)) return { kind: "checkpoint", method }
       if (isRuntime(declarator.init)) return { kind: "runtime", method }
       if (isSession(declarator.init)) return { kind: "session", method }
       return undefined
@@ -203,15 +228,24 @@ export default defineRule({
       CallExpression(call) {
         const info = callInfo(call)
         if (info === undefined) return
-        const table = info.kind === "runtime" ? runtimeMethods : sessionMethods
-        const takes = table.get(info.method)
-        if (takes === undefined) return
-        // `run.tick()` and `replay.rewind()` without arguments are other libraries' methods.
-        if (takes === "arguments" && call.arguments.length === 0) return
-        if (takes === "none" && call.arguments.length > 0) return
+        let takes: "arguments" | "none" | "value" | undefined
+        if (info.kind === "snapshot") {
+          takes = snapshotFunctions.get(info.method)
+          if (takes === "value" && call.arguments.length !== 1) return
+          if (takes === "arguments" && call.arguments.length < 2) return
+        } else if (info.kind === "checkpoint") {
+          takes = "arguments"
+          if (call.arguments.length === 0) return
+        } else {
+          const table = info.kind === "runtime" ? runtimeMethods : sessionMethods
+          takes = table.get(info.method)
+          if (takes === undefined) return
+          if (takes === "arguments" && call.arguments.length === 0) return
+          if (takes === "none" && call.arguments.length > 0) return
+        }
         const data = { call: context.sourceCode.getText(call.callee) }
         const messageIdForDrop = (): "tick" | "restore" | "rewind" | "advance" | "drop" | "render" | "dropped" => {
-          if (takes === "none") return "dropped"
+          if (takes === "none" || takes === "value") return "dropped"
           if (info.method === "restore" || info.method === "rewind" || info.method === "advance" || info.method === "drop" || info.method === "render") {
             return info.method
           }

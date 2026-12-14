@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
-import type { Debug } from "@typeonce/ritmo"
 
 const Name = Descriptor.TransientComponent<string>()("Dropped/Name")
 const Gate = Descriptor.TransientResource<boolean>()("Dropped/Gate")
@@ -86,8 +85,7 @@ const dropped = [`Dropped/Targeting ${ids.archer}->${ids.target}`, `Dropped/Targ
 
 const makeRuntime = (gate = true) => Game.Runtime.make({
   services: Game.Runtime.services(),
-  resources: { Gate: gate },
-  checkpoints: 4
+  resources: { Gate: gate }
 }).value
 
 describe("Game.System.readDroppedRelations", () => {
@@ -176,13 +174,14 @@ describe("Game.System.readDroppedRelations", () => {
     const first = makeReader("Dropped/First")
     const second = makeReader("Dropped/Second")
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
     const update = Game.Schedule(world.Act, Game.Schedule.applyDeferred(), first.system, second.system)
     runtime.tick(Game.Schedule(world.Spawn, Game.Schedule.applyDeferred()))
     runtime.tick(update)
-    const checkpoint = runtime.checkpoint(update)
+    const checkpoint = checkpoints.take(update)
     world.despawn("target")
     runtime.tick(update)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     world.despawn("target")
     runtime.tick(update)
     runtime.tick(update)
@@ -197,7 +196,7 @@ describe("Game.System.readDroppedRelations", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Gate: true },
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     const effects: Array<Debug.Effect> = []
     runtime.debug.observe((event) => {

@@ -1,5 +1,5 @@
 // Rule (packages/devtools/src/Replay.ts:245): "The schedule's source services must not be frozen."
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Replay } from "@typeonce/ritmo-devtools"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { z } from "zod"
@@ -15,7 +15,7 @@ const frozenSource = Object.freeze({ snapshot: () => ({ x: 0 }) })
 const runtime = Game.Runtime.make({
   services: Game.Runtime.services(Game.Runtime.service(Input, frozenSource)),
   resources: { Current: { x: 0 } },
-  debug: { hostClock: HostClock.test() }
+  debug: Debug.enable({ hostClock: HostClock.test() })
 }).value
 
 // Breaking the rule: passing a frozen input source to Replay.recorder compiles and crashes at runtime when wrapping snapshot!

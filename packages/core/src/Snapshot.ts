@@ -71,16 +71,19 @@
  *
  * @example
  * ```ts
- * const saved = runtime.snapshot()
+ * const saved = Snapshot.save(runtime)
  * if (saved.ok) localStorage.setItem("save", JSON.stringify(saved.value))
  *
- * const restored = runtime.restore(JSON.parse(localStorage.getItem("save") ?? "null"))
+ * const restored = Snapshot.restore(runtime, JSON.parse(localStorage.getItem("save") ?? "null"))
  * if (!restored.ok) {
  *   console.error(restored.error)
  * }
  * ```
  */
 import type { ConstructedDescriptor, Descriptor, SchemaIssues } from "./Descriptor.ts"
+import type { Runtime } from "./internal/modules/Runtime.ts"
+import { checksumRuntime } from "./internal/runtimeChecksum.ts"
+import { restoreRuntime, saveRuntime } from "./internal/runtimeSnapshot.ts"
 import { constructionOf } from "./internal/schema.ts"
 import * as Result from "./Result.ts"
 
@@ -385,7 +388,7 @@ type ValidFingerprint<F extends string> =
  *     Snapshot.migration(2, renameGold)
  *   )
  * }).value
- * runtime.restore(raw)
+ * Snapshot.restore(runtime, raw)
  * ```
  */
 export const migrations = <
@@ -460,3 +463,47 @@ export const components = <D extends ConstructedDescriptor<"component", string, 
   }
   return Result.success(out)
 }
+
+/**
+ * Captures the world of `runtime` as plain data: entities with their ids,
+ * components, relation edges, resources, committed machine values, and queued
+ * next states, each in its schema's saved form (encoded by the schema's
+ * `"~encode"` when it has one). Fails with the value a `"~encode"` rejected,
+ * and with `QueuedCommands` while commands wait for a marker: end the tick
+ * with `Game.Schedule.applyDeferred()`.
+ *
+ * Values without a `"~encode"` are shared with the world, not copied;
+ * serialize the snapshot (for example with `JSON.stringify`) to detach it.
+ * Transient components and resources are skipped. Take it between ticks:
+ * calling it while a schedule is running throws.
+ */
+export const save = (runtime: Runtime<any, any, any, any, any>): Result.Result<WorldSnapshot, SnapshotError> =>
+  saveRuntime(runtime)
+
+/**
+ * A fingerprint of what {@link save} captures, as 16 hex digits: equal worlds
+ * give equal checksums, on every device and however they were built (the
+ * order components were added or object keys written does not count).
+ * For spotting desyncs: peers of a rollback or lockstep game compare the
+ * checksums of confirmed ticks, and a replay compares them with the ones it
+ * recorded. Fails with the value a `"~encode"` rejected and with
+ * `QueuedCommands`, and throws while a schedule is running.
+ */
+export const checksum = (runtime: Runtime<any, any, any, any, any>): Result.Result<string, SnapshotError> =>
+  checksumRuntime(runtime)
+
+/**
+ * Replaces the world of `runtime` with a snapshot after validating it against
+ * the schema. On failure nothing changes. Restore between ticks: calling it
+ * while a schedule is running throws.
+ *
+ * Nothing of the replaced world is left: every transient resource, and every
+ * resource and machine the save does not hold, takes the value the runtime was
+ * made with; the save's queued next states replace the queued ones, and queued
+ * commands are dropped; no removal, despawn, or event of the replaced world
+ * reaches a reader, and every reader that ran before reports `lagged()` on its
+ * next read. Every checkpoint taken before it is released (`rewind` fails with
+ * `Released`).
+ */
+export const restore = (runtime: Runtime<any, any, any, any, any>, data: unknown): Result.Result<void, RestoreError> =>
+  restoreRuntime(runtime, data)

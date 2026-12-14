@@ -1,5 +1,5 @@
 // Rule (playbooks/ui-and-render.md step 4 & SKILL.md): "Cosmetic randomness draws from its own Random.make stream, never the world's random resource; renderers never change saved world state."
-import { Descriptor, HostClock, Random, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Random, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Rng = Descriptor.ConstructedResource(Random.codec)("Game/Rng")
@@ -23,7 +23,7 @@ export const lintTarget = () => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     resources: { Rng: Random.seed(1), Score: 0 },
-    debug: { hostClock: HostClock.test() }
+    debug: Debug.enable({ hostClock: HostClock.test() })
   })
   if (!made.ok) throw new Error(JSON.stringify(made.error))
   return { runtime: made.value, schedules: { update }, describe: { render } }

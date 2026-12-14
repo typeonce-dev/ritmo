@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const expectOk = (result: { readonly ok: boolean; readonly error?: unknown }): void => {
@@ -75,15 +75,16 @@ describe("Checkpoint.rewindable", () => {
   it("is saved by every checkpoint and restored by a rewind, which systems then see", () => {
     const { physics, saves } = makePhysics()
     const runtime = makeRuntime(physics)
+    const checkpoints = Checkpoint.make(runtime)
     const before = physics.current
     expectOk(runtime.tick(simulate))
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     expect(saves.count).toBe(1)
     expectOk(runtime.tick(simulate))
     expectOk(runtime.tick(simulate))
     expect(physics.current.history).toEqual([1, 2, 3])
 
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expect(physics.current).not.toBe(before)
     expect(physics.current.count).toBe(1)
     expect(physics.current.history).toEqual([1])
@@ -95,19 +96,20 @@ describe("Checkpoint.rewindable", () => {
     expect(runtime.inspect(ReadScore)).toBe(3)
 
     // The checkpoint stays usable: its save restores again.
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expect(physics.current.history).toEqual([1])
   })
 
   it("fails a rewind with RestoreFailed, changing nothing, when restore fails", () => {
     const { physics } = makePhysics({ corrupt: (saved) => saved.count === 1 })
     const runtime = makeRuntime(physics)
+    const checkpoints = Checkpoint.make(runtime)
     expectOk(runtime.tick(simulate))
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     expectOk(runtime.tick(simulate))
     const live = physics.current
 
-    const rewound = runtime.rewind(checkpoint)
+    const rewound = checkpoints.rewind(checkpoint)
     expect(rewound).toEqual({
       ok: false,
       error: { _tag: "RestoreFailed", service: "Rewindable/Physics", error: { _tag: "CorruptSnapshot", count: 1 } }
@@ -122,14 +124,15 @@ describe("Checkpoint.rewindable", () => {
   it("frees the saves of released checkpoints with them", () => {
     const { physics, saves } = makePhysics()
     const runtime = makeRuntime(physics)
-    const taken: Array<ReturnType<typeof runtime.checkpoint>> = []
+    const checkpoints = Checkpoint.make(runtime)
+    const taken: Array<ReturnType<typeof checkpoints.take>> = []
     for (let tick = 0; tick < Checkpoint.defaultWindow + 1; tick++) {
-      taken.push(runtime.checkpoint(simulate))
+      taken.push(checkpoints.take(simulate))
       expectOk(runtime.tick(simulate))
     }
     expect(saves.count).toBe(Checkpoint.defaultWindow + 1)
-    expect(runtime.rewind(taken[0]!)).toEqual({ ok: false, error: { _tag: "Released", reason: "window" } })
-    expectOk(runtime.rewind(taken[1]!))
+    expect(checkpoints.rewind(taken[0]!)).toEqual({ ok: false, error: { _tag: "Released", reason: "window" } })
+    expectOk(checkpoints.rewind(taken[1]!))
     expect(physics.current.count).toBe(1)
   })
 
@@ -137,12 +140,12 @@ describe("Checkpoint.rewindable", () => {
     const { physics } = makePhysics()
     const runtime = makeRuntime(physics)
     expectOk(runtime.tick(simulate))
-    const save = runtime.snapshot()
+    const save = Snapshot.save(runtime)
     if (!save.ok) throw new Error("the snapshot failed")
     expect(JSON.stringify(save.value)).not.toContain("history")
     expectOk(runtime.tick(simulate))
     const live = physics.current
-    expectOk(runtime.restore(save.value))
+    expectOk(Snapshot.restore(runtime, save.value))
     expect(physics.current).toBe(live)
     expect(physics.current.count).toBe(2)
     expect(runtime.inspect(ReadScore)).toBe(1)

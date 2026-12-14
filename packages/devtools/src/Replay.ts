@@ -68,7 +68,7 @@ import type * as Requirement from "@typeonce/ritmo/Requirement"
 import * as Result from "@typeonce/ritmo/Result"
 import type { ExecutableScheduleDefinition, IsPlain, Source } from "@typeonce/ritmo/Schedule"
 import type { Schema } from "@typeonce/ritmo/Schema"
-import type * as Snapshot from "@typeonce/ritmo/Snapshot"
+import * as Snapshot from "@typeonce/ritmo/Snapshot"
 
 import * as Format from "./Format.ts"
 import type { Invariant } from "./Invariant.ts"
@@ -155,11 +155,9 @@ export const memorySink = (): Sink & { readonly files: ReadonlyArray<ReplayFile>
   return { files, save: (file) => { files.push(file) } }
 }
 
-/** What a recorder needs from a runtime: one made with `debug: { hostClock }`. */
+/** What a recorder needs from a runtime: one made with `debug: Debug.enable({ hostClock })`. */
 export interface Recordable<S extends Schema.Any, Root> {
   readonly debug: Debug.Handle<S, Root>
-  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
-  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
   readonly services: Readonly<Record<string, unknown>>
   readonly inspect: (inspector: never) => unknown
 }
@@ -308,12 +306,12 @@ export const recorder = <S extends Schema.Any, Root, const Recorded extends AnyS
   const broken = new Set<string>()
 
   const takePoint = () => {
-    const snapshot = runtime.snapshot()
+    const snapshot = Snapshot.save(runtime as never)
     // A tick whose world a `"~encode"` rejects is no starting point; the window keeps the previous one.
     if (!snapshot.ok) return
     const dumped = runtime.debug.dump({ limit: 0 })
     points.push({ tick, snapshot: snapshot.value, pendingCommands: dumped.pendingCommands.length, at: dumped.tick })
-    const checksum = runtime.checksum()
+    const checksum = Snapshot.checksum(runtime as never)
     checkpoints.push({ tick, hash: worldHash(checksum) })
     const windowStart = tick - keepTicks
     let firstNeeded = -1
@@ -540,9 +538,6 @@ export interface Target<
 > {
   readonly hostClock: HostClock.HostClock
   readonly runtime: Session.Target<S, Root, Services, Resources, Machines> & {
-    readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
-    readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
-    readonly restore: (data: unknown) => Result.Result<void, Snapshot.RestoreError>
     readonly send: (descriptor: never, value: never) => void
   }
   readonly schedules: Schedules
@@ -662,7 +657,7 @@ export const session = <
   if (current !== file.schema) {
     return Result.failure({ _tag: "SchemaMismatch", message: "replay recorded with an older schema", recorded: file.schema, current })
   }
-  const restored = target.runtime.restore(file.start.snapshot)
+  const restored = Snapshot.restore(target.runtime as never, file.start.snapshot)
   if (!restored.ok) return Result.failure({ _tag: "RestoreFailed", error: restored.error })
   const runtime: Session.Target<S, Root> = target.runtime
   // The signature checked the invariants and the labels against this runtime's provisions.
@@ -676,7 +671,7 @@ export const session = <
   })
   const send = target.runtime.send as (descriptor: { readonly kind: "event"; readonly name: string; readonly key: symbol }, value: unknown) => void
   const events = new Map(target.runtime.debug.describe().events.map(({ name }) => [name, { kind: "event" as const, name, key: Symbol.for(`ritmo/event/${name}`) }]))
-  const startChecksum = target.runtime.checksum()
+  const startChecksum = Snapshot.checksum(target.runtime as never)
   const hashes = new Map<number, string>([[ran, worldHash(startChecksum)]])
   const recorded = new Map(file.checkpoints.map(({ tick, hash }) => [tick, hash] as const))
   const notCompared = savedStart(file)
@@ -691,7 +686,7 @@ export const session = <
       // `until` runs after each frame: the tick is checked, and the next one's input set up before it runs.
       until: () => {
         ran += 1
-        const checksum = target.runtime.checksum()
+        const checksum = Snapshot.checksum(target.runtime as never)
         const hash = worldHash(checksum)
         hashes.set(ran, hash)
         const expected = recorded.get(ran)
@@ -724,7 +719,7 @@ export const session = <
     file,
     play,
     hashes: () => hashes,
-    snapshot: () => target.runtime.snapshot()
+    snapshot: () => Snapshot.save(target.runtime as never)
   })
 }
 

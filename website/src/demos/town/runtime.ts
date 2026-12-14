@@ -1,6 +1,6 @@
 // The town's starting world, and the headless simulation the check drives.
 import type { HostClock } from "@typeonce/ritmo"
-import { Clock } from "@typeonce/ritmo"
+import { Clock, Debug } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Touch } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -40,7 +40,7 @@ export const createTownSimulation = (devices: {
     services: Game.Runtime.services(Game.Runtime.service(PlayersInput, players), Game.Runtime.service(PlayerSeats, players)),
     resources: initialResources("right"),
     machines: initialMachines(),
-    debug: { hostClock: devices.hostClock }
+    debug: Debug.enable({ hostClock: devices.hostClock })
   })
   if (made.ok) made.value.debug.nameSchedules({ setup: setupSchedule, update: updateSchedule })
   return made

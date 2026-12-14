@@ -9,7 +9,7 @@
  * world on both.
  */
 import { describe, expect, it, vi } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const made = vi.hoisted(() => ({ worlds: [] as Array<ReadonlyArray<unknown>> }))
 
@@ -33,13 +33,14 @@ describe("the column watch a runtime hands its world", () => {
     made.worlds.length = 0
     expect(Game.Runtime.make({ services: Game.Runtime.services() }).ok).toBe(true)
     expect(made.worlds).toHaveLength(1)
-    // makeWorld(schema, lifecycleCapacity, freezesValues, failedWrite, columnWatch)
-    expect(made.worlds[0]![2]).toBe(false)
-    expect(made.worlds[0]![4]).toBeUndefined()
+    // makeWorld(schema, lifecycleCapacity, debugConfig)
+    expect(made.worlds[0]![2]).toBeUndefined()
 
-    expect(Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).ok).toBe(true)
+    expect(Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).ok).toBe(true)
     expect(made.worlds).toHaveLength(2)
-    expect(made.worlds[1]![2]).toBe(true)
-    expect(made.worlds[1]![4]).toMatchObject({ pastCount: expect.any(Function), nonNumber: expect.any(Function) })
+    expect(made.worlds[1]![2]).toMatchObject({
+      freezesValues: true,
+      columnWatch: { pastCount: expect.any(Function), nonNumber: expect.any(Function) }
+    })
   })
 })

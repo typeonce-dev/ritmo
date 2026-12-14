@@ -1,6 +1,6 @@
 # Schemas with Zod
 
-A Zod schema of plain data passes to Ritmo as it is. A value whose saved form differs (a `Date`, a `Map`, a class) is a `z.codec` from its saved form, passed through one helper in the game, so `runtime.snapshot()` saves it with Zod's own encode:
+A Zod schema of plain data passes to Ritmo as it is. A value whose saved form differs (a `Date`, a `Map`, a class) is a `z.codec` from its saved form, passed through one helper in the game, so `Snapshot.save(runtime)` saves it with Zod's own encode:
 
 ```ts
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"

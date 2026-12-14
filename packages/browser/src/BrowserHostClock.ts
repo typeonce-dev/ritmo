@@ -9,7 +9,7 @@
  * // The handle in development only: a debug runtime freezes every value it is handed, so it costs each frame.
  * const runtime = Game.Runtime.make({
  *   services,
- *   debug: import.meta.env.DEV ? { hostClock: BrowserHostClock.make(window) } : undefined
+ *   debug: import.meta.env.DEV ? Debug.enable({ hostClock: BrowserHostClock.make(window) }) : undefined
  * }).value
  * ```
  *

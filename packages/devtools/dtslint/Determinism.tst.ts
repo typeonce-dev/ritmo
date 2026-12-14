@@ -1,4 +1,4 @@
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Determinism } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "tstyche"
 
@@ -6,7 +6,7 @@ const Count = Descriptor.TransientResource<number>()("DetTypes/Count")
 const Root = Schema.defineRoot("DetTypes")
 const Game = Schema.bind(Schema.fragment({ resources: { Count } }), Root)
 const make = ({ hostClock }: Determinism.Context) => ({
-  runtime: Game.Runtime.make({ services: Game.Runtime.services(), resources: { Count: 0 }, debug: { hostClock } }).value,
+  runtime: Game.Runtime.make({ services: Game.Runtime.services(), resources: { Count: 0 }, debug: Debug.enable({ hostClock }) }).value,
   schedules: { update: Game.Schedule() }
 })
 
@@ -20,7 +20,7 @@ describe("Determinism.check", () => {
     // @ts-expect-error labels must return a ReadonlyMap<number, string> from entity id to label
     Determinism.check(make, { schedule: "update", frames: 10, hostClock: HostClock.test(), labels: Text })
     const bare = ({ hostClock }: Determinism.Context) => ({
-      runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value,
+      runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value,
       schedules: { update: Game.Schedule() }
     })
     // @ts-expect-error the runtime is missing resource DetTypes/Count

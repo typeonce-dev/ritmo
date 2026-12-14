@@ -15,6 +15,7 @@ import * as Keyboard from "@typeonce/ritmo-browser/Keyboard"
 import { Schema as EffectSchema } from "effect"
 import * as v from "valibot"
 import { z } from "zod"
+import { Debug } from "@typeonce/ritmo"
 
 // The schema libraries, under the names their docs use. Effect's `Schema`
 // shares its name with Ritmo's module, so a block imports it itself.
@@ -114,7 +115,7 @@ const made = Game.Runtime.make({
   services,
   resources: { Time: Clock.start(step), DeltaTime: 1 / 60, Score: 0, Gold: 0, EnemyCount: 0, Tuning: { speed: 120, waves: [] } },
   machines: Game.Runtime.machines(Game.Runtime.machine(GameFlow, { _tag: "Menu" })),
-  debug: { hostClock: HostClock.standard }
+  debug: Debug.enable({ hostClock: HostClock.standard })
 })
 if (!made.ok) throw new Error("the example game does not start")
 export const runtime = made.value

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import { zodCodec } from "./libraries.ts"
@@ -30,7 +30,7 @@ const make = () => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     resources: { Best: "3", Level: 1, Camera: 0 },
-    debug: { hostClock: HostClock.test() }
+    debug: Debug.enable({ hostClock: HostClock.test() })
   })
   if (!made.ok) throw new Error("the runtime was not made")
   return made.value
@@ -76,9 +76,9 @@ describe("debug.saveRoundTrip", () => {
 
   it("changes nothing in the world", () => {
     const runtime = make()
-    const before = runtime.checksum()
+    const before = Snapshot.checksum(runtime)
     runtime.debug.saveRoundTrip("resource", "RoundTrip/Level", 0)
     runtime.debug.saveRoundTrip("resource", "RoundTrip/Level", 9)
-    expect(runtime.checksum()).toEqual(before)
+    expect(Snapshot.checksum(runtime)).toEqual(before)
   })
 })

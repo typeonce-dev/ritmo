@@ -14,7 +14,7 @@ const Decorate = Game.System("Ignored/Decorate", {}, () => {})
 const setup = Game.Schedule(Place, Load, Decorate, Count)
 const update = Game.Schedule(Count)
 
-const makeDebug = () => Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock: HostClock.test() } }).value
+const makeDebug = () => Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock: HostClock.test() }) }).value
 
 const ignoredEvents = (runtime: ReturnType<typeof makeDebug>) => {
   const seen: Array<Debug.FailureIgnoredEvent> = []
@@ -74,7 +74,7 @@ describe("ignored tick failures (debug only)", () => {
   })
 
   it("reports a tryTick that ran nothing (missing requirements), with every system skipped", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     const seen: Array<Debug.FailureIgnoredEvent> = []
     runtime.debug.observeHost((event) => {
       if (event.type === "failure.ignored") seen.push(event)

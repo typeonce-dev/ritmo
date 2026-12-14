@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, HostClock } from "@typeonce/ritmo"
+import { Clock, Debug, HostClock } from "@typeonce/ritmo"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 import { Replay, Session } from "@typeonce/ritmo-devtools"
 import { Game, idle, Player, PlayerInput, pressed, Seats, simulate, step, Total } from "../../netcode/test/game.ts"
@@ -18,7 +18,7 @@ const runtimeOf = (source: Netcode.Source<PlayerInput>, hostClock: HostClock.Hos
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
     resources: { Total: 0, Time: Clock.start(step), Inputs: [idle, idle], Drift: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("the starting resources did not validate")
   return made.value

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Result, Schema } from "@typeonce/ritmo"
 
 const Health = Descriptor.TransientComponent(0)("Data/Health")
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Data/Position")
@@ -48,7 +48,8 @@ describe("column batch updates", () => {
   }, ({ queries }) => queries.all.rows().map((row) => row.values))
 
   it("keeps scaled updates visible to borrowed match cells and repeatable through rewind", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const checkpoints = Checkpoint.make(runtime, { window: 2 })
     runtime.tick(seed)
     let borrow = false
     const Move = Game.System("Data/Integrate", { queries: { h: Healths } }, ({ queries: { h } }) => {
@@ -68,10 +69,10 @@ describe("column batch updates", () => {
     })
     const schedule = Game.Schedule(Move)
     for (borrow of [false, true]) {
-      const mark = runtime.checkpoint(schedule)
+      const mark = checkpoints.take(schedule)
       expect(runtime.tick(schedule).ok).toBe(true)
       expect(runtime.inspect(Everyone)).toEqual(seeded.map((i) => 1.5 * i))
-      expect(runtime.rewind(mark).ok).toBe(true)
+      expect(checkpoints.rewind(mark).ok).toBe(true)
       expect(runtime.inspect(Everyone)).toEqual(seeded)
     }
   })
@@ -91,7 +92,8 @@ describe("column batch updates", () => {
   })
 
   it("preserves order, prior writes, aliased reads, object identity and checkpoint history", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 2 }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const checkpoints = Checkpoint.make(runtime, { window: 2 })
     runtime.tick(seed)
     const initial = runtime.inspect(Read)
     const order: number[] = []
@@ -120,13 +122,13 @@ describe("column batch updates", () => {
       }
     })
     const schedule = Game.Schedule(Move)
-    const mark = runtime.checkpoint(schedule)
+    const mark = checkpoints.take(schedule)
     expect(runtime.tick(schedule).ok).toBe(true)
     expect(order).toEqual([1000, ...seeded.slice(1)])
     expect(runtime.inspect(Read)).toEqual(seeded.map((i) => ({
       h: i === 0 ? 1999 : i * 2 - 1, p: { x: i + 1, y: i }, m: i
     })))
-    expect(runtime.rewind(mark).ok).toBe(true)
+    expect(checkpoints.rewind(mark).ok).toBe(true)
     expect(runtime.inspect(Read)).toEqual(initial)
   })
 
@@ -375,9 +377,10 @@ describe("a query's batches and matches", () => {
   })
 
   it("rewinds writes with a checkpoint, and slots read the restored values", () => {
-    const made = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 })
+    const made = Game.Runtime.make({ services: Game.Runtime.services() })
     if (!made.ok) throw new Error("runtime")
     const runtime = made.value
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
     runtime.tick(seed)
     const simulate = Game.Schedule(Game.System("Data/Write", { queries: { h: Healths, p: Positions } }, ({ queries }) => {
       for (const { count, health } of queries.h.each()) {
@@ -387,10 +390,10 @@ describe("a query's batches and matches", () => {
         for (let i = 0; i < count; i++) position[i] = { x: -1, y: -1 }
       }
     }))
-    const taken = runtime.checkpoint(simulate)
+    const taken = checkpoints.take(simulate)
     expect(runtime.tick(simulate).ok).toBe(true)
     expect(runtime.inspect(Everyone)[100]).toBe(0)
-    expect(runtime.rewind(taken).ok).toBe(true)
+    expect(checkpoints.rewind(taken).ok).toBe(true)
     const Restored = Game.Inspector("Data/Restored", {
       queries: { h: Game.Query({ selection: { health: Game.Query.read(Health), position: Game.Query.read(Position) } }) }
     }, ({ queries }) => {

@@ -105,14 +105,14 @@ lists the drifting calls in every package the simulation imports.
 in the world after every frame.
 
 ```ts twoslash title="determinism.test.ts"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Determinism } from "@typeonce/ritmo-devtools"
 const Score = Descriptor.TransientResource<number>()("Game/Score")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Score } }), Root)
 const update = Game.Schedule()
 const makeSimulation = (hostClock: HostClock.HostClock) => ({
-  runtime: Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value!,
+  runtime: Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value!,
   schedules: { update }
 })
 // ---cut---

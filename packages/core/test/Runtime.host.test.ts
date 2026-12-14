@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { worldOf } from "./saved.ts"
@@ -20,7 +20,7 @@ const make = () => {
     services: Game.Runtime.services(),
     resources: { Ready: true, Count: 0 },
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("invalid fixture")
   return made.value
@@ -145,18 +145,18 @@ describe("host events and pause gates", () => {
 
   it("rejects snapshot and restore from inside a tick, including trace callbacks", () => {
     const runtime = make()
-    const saved = worldOf(runtime.snapshot())
-    const snapshotInside = Game.System("Host/SnapshotInside", {}, () => { runtime.snapshot() })
-    const restoreInside = Game.System("Host/RestoreInside", {}, () => { runtime.restore(saved) })
-    expect(() => runtime.tick(Game.Schedule(snapshotInside))).toThrow("runtime.snapshot was called while a schedule is running")
-    expect(() => runtime.tick(Game.Schedule(restoreInside))).toThrow("runtime.restore was called while a schedule is running")
-    expect(() => runtime.tryTick(Game.Schedule(restoreInside))).toThrow("runtime.restore was called while a schedule is running")
+    const saved = worldOf(Snapshot.save(runtime))
+    const snapshotInside = Game.System("Host/SnapshotInside", {}, () => { Snapshot.save(runtime) })
+    const restoreInside = Game.System("Host/RestoreInside", {}, () => { Snapshot.restore(runtime, saved) })
+    expect(() => runtime.tick(Game.Schedule(snapshotInside))).toThrow("Snapshot.save was called while a schedule is running")
+    expect(() => runtime.tick(Game.Schedule(restoreInside))).toThrow("Snapshot.restore was called while a schedule is running")
+    expect(() => runtime.tryTick(Game.Schedule(restoreInside))).toThrow("Snapshot.restore was called while a schedule is running")
     const sendInside = Game.System("Host/SendInsideTry", {}, () => runtime.send(Ping, 1))
     expect(() => runtime.tryTick(Game.Schedule(sendInside))).toThrow("while a schedule is running")
-    const stop = runtime.debug.observe((event) => { if (event.type === "frame") runtime.restore(saved) })
+    const stop = runtime.debug.observe((event) => { if (event.type === "frame") Snapshot.restore(runtime, saved) })
     expect(() => runtime.tick(Game.Schedule())).toThrow("while a schedule is running")
     stop()
-    expect(runtime.restore(saved)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(runtime, saved)).toEqual({ ok: true, value: undefined })
   })
 
   it("rejects a tick or tryTick inside a running tick or tryTick, and rolls the outer failure back", () => {
@@ -214,8 +214,8 @@ describe("host events and pause gates", () => {
     runtime.send(Ping, 6)
     runtime.tick(fast)
     runtime.tick(Game.Schedule(emitter))
-    const saved = worldOf(runtime.snapshot())
-    expect(runtime.restore(saved).ok).toBe(true)
+    const saved = worldOf(Snapshot.save(runtime))
+    expect(Snapshot.restore(runtime, saved).ok).toBe(true)
     runtime.tick(fast, slow)
     runtime.tick(fast, slow)
     expect(fastLog).toEqual([[], [6], [], []])
@@ -298,12 +298,12 @@ describe("system local state", () => {
     second.tick(Game.Schedule(system))
     expect(seen).toEqual([1, 2, 1])
     expect(factories).toBe(2)
-    expect(worldOf(first.snapshot()).resources).toEqual({ "Host/Count": 0 })
+    expect(worldOf(Snapshot.save(first)).resources).toEqual({ "Host/Count": 0 })
     first.debug.nameSchedules({ update: Game.Schedule(system) })
     expect(first.debug.describe().systems[0]?.local).toBe(true)
-    expect(first.restore(null).ok).toBe(false)
+    expect(Snapshot.restore(first, null).ok).toBe(false)
     expect(factories).toBe(2)
-    expect(first.restore(worldOf(first.snapshot())).ok).toBe(true)
+    expect(Snapshot.restore(first, worldOf(Snapshot.save(first))).ok).toBe(true)
     first.tick(Game.Schedule(system))
     expect(seen).toEqual([1, 2, 1, 1])
     expect(factories).toBe(3)
@@ -314,10 +314,10 @@ describe("system local state", () => {
     let fail = false
     const system = Game.System("Host/ThrowingFactory", { local: () => { if (fail) throw new Error("factory failed"); return {} } }, () => {})
     runtime.tick(Game.Schedule(system))
-    const saved = worldOf(runtime.snapshot())
+    const saved = worldOf(Snapshot.save(runtime))
     fail = true
-    expect(() => runtime.restore({ ...saved, resources: { "Host/Count": 100 } })).toThrow("factory failed")
-    expect(worldOf(runtime.snapshot())).toEqual(saved)
+    expect(() => Snapshot.restore(runtime, { ...saved, resources: { "Host/Count": 100 } })).toThrow("factory failed")
+    expect(worldOf(Snapshot.save(runtime))).toEqual(saved)
   })
 
   it("keeps every existing local if a later factory throws during restore", () => {
@@ -331,16 +331,16 @@ describe("system local state", () => {
     const runtime = make()
     const schedule = Game.Schedule(first, second)
     runtime.tick(schedule)
-    const saved = worldOf(runtime.snapshot())
+    const saved = worldOf(Snapshot.save(runtime))
     fail = true
-    expect(() => runtime.restore(saved)).toThrow("second factory failed")
-    expect(worldOf(runtime.snapshot())).toEqual(saved)
+    expect(() => Snapshot.restore(runtime, saved)).toThrow("second factory failed")
+    expect(worldOf(Snapshot.save(runtime))).toEqual(saved)
     runtime.tick(schedule)
     expect(seen[2]).toBe(seen[0])
     expect(seen[3]).toBe(seen[1])
     expect(seen.map((local) => local.runs)).toEqual([2, 2, 2, 2])
     fail = false
-    expect(runtime.restore(saved).ok).toBe(true)
+    expect(Snapshot.restore(runtime, saved).ok).toBe(true)
     runtime.tick(schedule)
     expect(seen[4]).not.toBe(seen[0])
     expect(seen[5]).not.toBe(seen[1])

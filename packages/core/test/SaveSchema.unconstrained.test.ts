@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Schema as EffectSchema } from "effect"
 import { z } from "zod"
-import { Clock, Descriptor, Entity, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, Entity, HostClock, Schema } from "@typeonce/ritmo"
 
 /** Exact helper from `packages/core/skills/ritmo/references/effect.md`. */
 const effectCodec = <S extends EffectSchema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S) => {
@@ -18,7 +18,7 @@ const Root = Schema.defineRoot("Holes")
 /** The `save-schema-unconstrained` lints of a game whose only saved component is `Saved`. */
 const unconstrained = (Saved: Descriptor.ConstructedDescriptor<"component", "Holes/Saved", any, any, any>) => {
   const Game = Schema.bind(Schema.fragment({ components: { Saved } }), Root)
-  const description = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe()
+  const description = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value.debug.describe()
   const lints = description.lints.filter((lint) => lint.code === "save-schema-unconstrained")
   return { lints, saveSchema: description.saveSchema, codes: description.lints.map((lint) => lint.code) }
 }
@@ -101,7 +101,7 @@ describe("save-schema-unconstrained", () => {
       Dashing: z.object({ until: z.unknown().refine(Clock.isDeadline(step)) })
     })
     const Game = Schema.bind(Schema.fragment({ components: { Mode } }), Root)
-    const lints = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value.debug.describe().lints.filter((lint) => lint.code === "save-schema-unconstrained")
+    const lints = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value.debug.describe().lints.filter((lint) => lint.code === "save-schema-unconstrained")
     expect(lints.map((lint) => lint.message)).toEqual([expect.stringContaining(`saved component "Holes/Mode.Dashing" describes field "until"`)])
   })
 })

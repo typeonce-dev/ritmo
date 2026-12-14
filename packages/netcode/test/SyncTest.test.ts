@@ -106,10 +106,8 @@ describe("Netcode.syncTest", () => {
     expect(advanced.ok ? undefined : advanced.error).toMatchObject({ _tag: "RewindDiffers", tick: 1, snapshots: undefined })
   })
 
-  it("rejects a rewind deeper than the checkpoints the runtime keeps, and a runtime that does not provide the source", () => {
-    const small = makePeer({ checkpoints: 4 })
-    const deep = Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 5 })
-    expect(deep.ok ? undefined : deep.error).toMatchObject({ _tag: "InvalidOptions", field: "rewind" })
+  it("rejects a non-positive rewind depth, and a runtime that does not provide the source", () => {
+    const small = makePeer()
     expect(Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 0 }).ok).toBe(false)
     expect(Netcode.syncTest(small.make, { simulate, seats: small.seats, rewind: 4 }).ok).toBe(true)
     const ignored = Netcode.syncTest(

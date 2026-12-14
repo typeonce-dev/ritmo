@@ -66,7 +66,7 @@ describe("Runtime snapshots", () => {
   it("rejects object-shaped handles without changing the world", () => {
     const source = makeRuntime(0)
     populate(source)
-    const saved = worldOf(source.snapshot())
+    const saved = worldOf(Snapshot.save(source))
     const invalid = {
       ...saved,
       entities: saved.entities.map((entity) => entity.components[Target.name] === undefined ? entity : {
@@ -75,20 +75,20 @@ describe("Runtime snapshots", () => {
       })
     }
     const target = makeRuntime(0)
-    const before = worldOf(target.snapshot())
-    const restored = target.restore(JSON.parse(JSON.stringify(invalid)))
+    const before = worldOf(Snapshot.save(target))
+    const restored = Snapshot.restore(target, JSON.parse(JSON.stringify(invalid)))
     expect(restored.ok).toBe(false)
     if (!restored.ok) expect(restored.error._tag).toBe("InvalidComponent")
-    expect(worldOf(target.snapshot())).toEqual(before)
+    expect(worldOf(Snapshot.save(target))).toEqual(before)
     expect(saved.entities.find((entity) => Target.name in entity.components)?.components[Target.name]).toEqual({ handle: 2 })
   })
   it("round-trips entities, relations, resources, and machines through JSON", () => {
     const source = makeRuntime(0)
     populate(source)
-    const json = JSON.stringify(worldOf(source.snapshot()))
+    const json = JSON.stringify(worldOf(Snapshot.save(source)))
 
     const target = makeRuntime(7)
-    const restored = target.restore(JSON.parse(json))
+    const restored = Snapshot.restore(target, JSON.parse(json))
 
     expect(restored.ok).toBe(true)
     expect(readWorld(target)).toEqual(readWorld(source))
@@ -118,7 +118,7 @@ describe("Runtime snapshots", () => {
   it("allocates the same ids after a restore, whatever the world held before", () => {
     const source = makeRuntime(0)
     populate(source)
-    const save = JSON.parse(JSON.stringify(worldOf(source.snapshot())))
+    const save = JSON.parse(JSON.stringify(worldOf(Snapshot.save(source))))
     const Spawn = Game.System("Snapshot/SpawnNext", {
       commands: Game.System.commands(Game.System.spawns(Name))
     }, ({ commands }) => {
@@ -130,11 +130,11 @@ describe("Runtime snapshots", () => {
     const busy = makeRuntime(0)
     for (let index = 0; index < 10; index++) busy.tick(spawnNext)
     for (const runtime of [fresh, busy]) {
-      expect(runtime.restore(save).ok).toBe(true)
+      expect(Snapshot.restore(runtime, save).ok).toBe(true)
       runtime.tick(spawnNext)
     }
     expect(readWorld(busy)).toEqual(readWorld(fresh))
-    expect(worldOf(busy.snapshot()).nextEntity).toBe(save.nextEntity + 1)
+    expect(worldOf(Snapshot.save(busy)).nextEntity).toBe(save.nextEntity + 1)
   })
 
   it("restores a world too large to spread into one call", () => {
@@ -147,19 +147,19 @@ describe("Runtime snapshots", () => {
     })
     const source = makeRuntime(0)
     source.tick(Game.Schedule(SpawnCrowd, Game.Schedule.applyDeferred()))
-    const save = JSON.parse(JSON.stringify(worldOf(source.snapshot())))
+    const save = JSON.parse(JSON.stringify(worldOf(Snapshot.save(source))))
     const target = makeRuntime(0)
-    expect(target.restore(save).ok).toBe(true)
+    expect(Snapshot.restore(target, save).ok).toBe(true)
     const Count = Game.Inspector("Snapshot/CountCrowd", { queries: { named: Named } }, ({ queries }) => queries.named.count())
     expect(target.inspect(Count)).toBe(count)
-    expect(worldOf(target.snapshot()).nextEntity).toBe(save.nextEntity)
+    expect(worldOf(Snapshot.save(target)).nextEntity).toBe(save.nextEntity)
   }, 30_000)
 
   it("rejects invalid data and leaves the world unchanged", () => {
     const runtime = makeRuntime(5)
     populate(runtime)
     const before = readWorld(runtime)
-    const good = worldOf(runtime.snapshot())
+    const good = worldOf(Snapshot.save(runtime))
     const firstId = good.entities[0]!.id
 
     const cases: ReadonlyArray<readonly [unknown, Snapshot.RestoreError["_tag"]]> = [
@@ -182,7 +182,7 @@ describe("Runtime snapshots", () => {
       [{ ...good, entities: [...good.entities, good.entities[0]] }, "DuplicateEntity"]
     ]
     for (const [data, tag] of cases) {
-      const result = runtime.restore(data)
+      const result = Snapshot.restore(runtime, data)
       expect(result.ok ? undefined : result.error._tag).toBe(tag)
     }
     expect(readWorld(runtime)).toEqual(before)
@@ -199,7 +199,7 @@ describe("Runtime snapshots", () => {
       seen.push({ added: queries.added.count(), despawned: despawned.entities.all().length, lagged: despawned.entities.lagged() })
     })
     runtime.tick(Game.Schedule(Observe))
-    runtime.restore(worldOf(runtime.snapshot()))
+    Snapshot.restore(runtime, worldOf(Snapshot.save(runtime)))
     runtime.tick(Game.Schedule(Observe))
     runtime.tick(Game.Schedule(Observe))
 
@@ -213,12 +213,12 @@ describe("Runtime snapshots", () => {
   it("skips transient components and resources", () => {
     const source = makeRuntime(0, 9)
     populate(source)
-    const saved = worldOf(source.snapshot())
+    const saved = worldOf(Snapshot.save(source))
     expect(saved.resources).toEqual({ "Snapshot/Score": 42 })
     expect(saved.entities.some((entity) => "Snapshot/Sprite" in entity.components)).toBe(false)
 
     const target = makeRuntime(0, 5)
-    expect(target.restore(JSON.parse(JSON.stringify(saved))).ok).toBe(true)
+    expect(Snapshot.restore(target, JSON.parse(JSON.stringify(saved))).ok).toBe(true)
     const Read = Game.Inspector("Snapshot/ReadTransient", {
       queries: { sprites: Game.Query({ selection: { sprite: Game.Query.read(Sprite) } }) },
       resources: { frame: Game.System.readResource(Frame), score: Game.System.readResource(Score) }

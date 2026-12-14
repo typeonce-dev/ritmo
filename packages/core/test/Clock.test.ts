@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 import { worldOf } from "./saved.ts"
 
@@ -116,17 +116,17 @@ describe("Clock", () => {
   it("refuses to restore a save made at another rate, naming the resource", () => {
     const runtime = make()
     runtime.tick(Game.Schedule(AdvanceTime))
-    const saved = worldOf(runtime.snapshot())
+    const saved = worldOf(Snapshot.save(runtime))
     const FastTime = Clock.resource("ClockRun/Time", Clock.hz(120))
     const Fast = Schema.bind(Schema.fragment({ resources: { Time: FastTime, Slow } }), Root)
     const made = Fast.Runtime.make({ services: Fast.Runtime.services(), resources: { Time: Clock.start(Clock.hz(120)), Slow: Clock.start(Clock.hz(10)) } })
     if (!made.ok) throw new Error("clock values are valid")
-    expect(made.value.restore(saved)).toEqual(Result.failure({
+    expect(Snapshot.restore(made.value, saved)).toEqual(Result.failure({
       _tag: "InvalidResource",
       name: "ClockRun/Time",
       error: { _tag: "SchemaIssues", issues: [{ message: "saved at 60 Hz, this game runs at 120 Hz" }] }
     }))
-    expect(runtime.restore(saved).ok).toBe(true)
+    expect(Snapshot.restore(runtime, saved).ok).toBe(true)
   })
 
 })
@@ -204,13 +204,13 @@ describe("Clock.deadline", () => {
     fired.length = 0
     for (let index = 0; index < 5; index++) runtime.tick(tick)
     expect(fired).toEqual([1, 4])
-    const saved: unknown = JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
+    const saved: unknown = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
     for (let index = 0; index < 5; index++) runtime.tick(tick)
     const straight = [...fired]
     expect(straight).toEqual([1, 4, 7, 10])
 
     const loaded = makeArmed()
-    expect(loaded.restore(saved).ok).toBe(true)
+    expect(Snapshot.restore(loaded, saved).ok).toBe(true)
     fired.length = 0
     for (let index = 0; index < 5; index++) loaded.tick(tick)
     expect([1, 4, ...fired]).toEqual(straight)
@@ -226,8 +226,8 @@ describe("Clock.deadline", () => {
     const runtime = makeArmed()
     runtime.tick(Armed.Schedule(Arm, Armed.Schedule.applyDeferred()))
     runtime.tick(tick)
-    const json = JSON.stringify(worldOf(runtime.snapshot()))
+    const json = JSON.stringify(worldOf(Snapshot.save(runtime)))
     expect(json).toContain('"ready":4')
-    expect(makeArmed().restore(JSON.parse(json.replace('"ready":4', '"ready":1.5'))).ok).toBe(false)
+    expect(Snapshot.restore(makeArmed(), JSON.parse(json.replace('"ready":4', '"ready":1.5'))).ok).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const hostClock = HostClock.test()
@@ -18,7 +18,7 @@ const makeRuntime = (freeze = 0, flow: "Playing" | "Over" = "Playing") =>
     services: Runtime.services(),
     resources: { Freeze: { remaining: freeze }, Log: [] },
     machines: Runtime.machines(Runtime.machine(Flow, { _tag: flow })),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   }).value
 
 const ReadLog = Game.Inspector("Check/ReadLog", { resources: { log: Game.System.readResource(Log) } }, ({ resources }) => resources.log.get())

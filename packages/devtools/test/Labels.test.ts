@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { Snapshot } from "@typeonce/ritmo"
 import { Desync, Determinism, Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -58,7 +58,7 @@ const PlayerAlive = Invariant.fromInspector(Game.Inspector("player alive", {
 const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(Move, Hurt, Squash, Game.Schedule.applyDeferred())
 
-const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
 
 const makeSession = (labelled: boolean) => {
   const runtime = makeRuntime()
@@ -190,7 +190,7 @@ describe("labels in diffs", () => {
       }
     })
     const result = Determinism.check(({ hostClock }) => {
-      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
       runtime.tick(setup)
       return { runtime, schedules: { update: Game.Schedule(Drift) } }
     }, { schedule: "update", frames: 2, hostClock, labels: Labels })

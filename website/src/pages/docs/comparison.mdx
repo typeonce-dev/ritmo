@@ -80,7 +80,7 @@ Ritmo the stun system declared it may only insert `Stunned`, so the same
 line does not compile, and the error says where the permission goes:
 
 ```ts twoslash title="stun.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -230,7 +230,7 @@ Miniplex leave saving to the game. Ritmo checks every value against its
 schema and changes nothing unless all of it is valid:
 
 ```ts twoslash title="load.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -244,7 +244,7 @@ if (!made.ok) throw new Error()
 const runtime = made.value
 declare const file: string
 // ---cut---
-const restored = runtime.restore(JSON.parse(file))
+const restored = Snapshot.restore(runtime, JSON.parse(file))
 //    ^?
 
 // On failure, the world is untouched and the error names the value:
@@ -418,7 +418,7 @@ export const codec = <T extends S.Top & { readonly DecodingServices: never; read
 }
 // @filename: schema.ts
 // ---cut---
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 

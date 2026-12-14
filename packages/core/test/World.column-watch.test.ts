@@ -15,6 +15,7 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { Descriptor, Schema } from "@typeonce/ritmo"
+import { makeWorldDebugConfig } from "@typeonce/ritmo/internal/debugWorld"
 import { makeQueryEngine } from "@typeonce/ritmo/internal/queries"
 import { makeWorld } from "@typeonce/ritmo/internal/world"
 import type { ColumnWatch } from "@typeonce/ritmo/internal/world"
@@ -54,7 +55,7 @@ const make = (watched: boolean, units = 5) => {
     },
     nonNumber: (_ordinal, _field, value) => { nonNumbers.push(value) }
   }
-  const world = watched ? makeWorld(Game.schema, 1024, true, undefined, watch) : makeWorld(Game.schema, 1024)
+  const world = watched ? makeWorld(Game.schema, 1024, makeWorldDebugConfig(watch)) : makeWorld(Game.schema, 1024)
   const engine = makeQueryEngine(world)
   const bound = engine.bindQuery(Units)
   const ids: Array<number> = []
