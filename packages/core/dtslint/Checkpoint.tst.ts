@@ -35,55 +35,58 @@ const runtime = Game.Runtime.make({
   )
 }).value
 
-describe("runtime.checkpoint", () => {
+const checkpoints = Checkpoint.make(runtime)
+
+describe("Checkpoint.make / checkpoints.take", () => {
   it("returns a checkpoint of the game's root", () => {
-    expect(runtime.checkpoint(simulate)).type.toBe<Checkpoint.Checkpoint<typeof Root>>()
+    expect(checkpoints.take(simulate)).type.toBe<Checkpoint.Checkpoint<typeof Root>>()
   })
 
   it("accepts input sources and plain-data services", () => {
-    expect(runtime.checkpoint).type.toBeCallableWith(Game.Schedule(Step))
+    expect(checkpoints.take).type.toBeCallableWith(Game.Schedule(Step))
   })
 
   it("rejects a service that is neither a source nor plain data", () => {
     // @ts-expect-error CheckpointTypes/Sound is neither a snapshot() source, plain data, nor Checkpoint.rewindable
-    runtime.checkpoint(Game.Schedule(Noisy))
+    checkpoints.take(Game.Schedule(Noisy))
   })
 
   it("rejects a system that keeps local state", () => {
     // @ts-expect-error CheckpointTypes/Remembering keeps local state, which a rewind cannot put back
-    runtime.checkpoint(Game.Schedule(Remembering))
+    checkpoints.take(Game.Schedule(Remembering))
   })
 
   it("rejects a schedule whose systems are not statically known", () => {
     const widened: Schedule.ExecutableScheduleDefinition<typeof Game.schema, any, typeof Root, any, any> = simulate
     // @ts-expect-error the systems of this schedule are not statically known
-    runtime.checkpoint(widened)
+    checkpoints.take(widened)
   })
 
   it("checks the systems of transition schedules too", () => {
     const Phase = Game.StateMachine("CheckpointTypes/Phase", { Calm: {}, Rush: {} })
     const rewound = Game.Schedule(Step, Game.Schedule.applyStateTransitions(Game.Schedule.transitions(Game.Schedule.onEnter(Phase, "Rush", [Remembering]))))
     // @ts-expect-error CheckpointTypes/Remembering keeps local state
-    runtime.checkpoint(rewound)
+    checkpoints.take(rewound)
   })
 })
 
-describe("runtime.rewind", () => {
+describe("checkpoints.rewind", () => {
   it("returns a Result naming why nothing changed", () => {
-    expect(runtime.rewind(runtime.checkpoint(simulate))).type.toBe<Result.Result<void, Checkpoint.RewindError<never>>>()
+    expect(checkpoints.rewind(checkpoints.take(simulate))).type.toBe<Result.Result<void, Checkpoint.RewindError<never>>>()
   })
 
   it("rejects a checkpoint of another game", () => {
     const other = Other.Runtime.make({ resources: { Count: 0 }, services: Other.Runtime.services() }).value
-    const foreign = other.checkpoint(Other.Schedule(Other.System("CheckpointTypes/Foreign", {}, () => {})))
-    expect(runtime.rewind).type.not.toBeCallableWith(foreign)
-    expect(runtime.rewind).type.toBeCallableWith(runtime.checkpoint(simulate))
+    const otherCheckpoints = Checkpoint.make(other)
+    const foreign = otherCheckpoints.take(Other.Schedule(Other.System("CheckpointTypes/Foreign", {}, () => {})))
+    expect(checkpoints.rewind).type.not.toBeCallableWith(foreign)
+    expect(checkpoints.rewind).type.toBeCallableWith(checkpoints.take(simulate))
   })
 })
 
 describe("Checkpoint", () => {
   it("narrows unknown values", () => {
-    const value: unknown = runtime.checkpoint(simulate)
+    const value: unknown = checkpoints.take(simulate)
     if (Checkpoint.isCheckpoint(value)) expect(value).type.toBe<Checkpoint.Checkpoint>()
   })
 
@@ -134,6 +137,8 @@ const physical = Game.Runtime.make({
   services: Game.Runtime.services(Game.Runtime.service(Physics, physics))
 }).value
 
+const physicalCheckpoints = Checkpoint.make(physical)
+
 describe("Checkpoint.rewindable", () => {
   it("infers the value, the save, and the restore error from the hooks", () => {
     expect(physics).type.toBe<Checkpoint.Rewindable<World, Uint8Array, { _tag: "CorruptSnapshot" }>>()
@@ -146,12 +151,12 @@ describe("Checkpoint.rewindable", () => {
   })
 
   it("lets a schedule that uses it be checkpointed", () => {
-    expect(physical.checkpoint).type.toBeCallableWith(Game.Schedule(Stepper))
+    expect(physicalCheckpoints.take).type.toBeCallableWith(Game.Schedule(Stepper))
     expect<Checkpoint.ValidateRewindable<ReturnType<typeof Game.Schedule<[typeof Stepper]>>>>().type.toBe<unknown>()
   })
 
   it("types a rewind's RestoreFailed by the service's name and restore", () => {
-    expect(physical.rewind(physical.checkpoint(Game.Schedule(Stepper)))).type.toBe<
+    expect(physicalCheckpoints.rewind(physicalCheckpoints.take(Game.Schedule(Stepper)))).type.toBe<
       Result.Result<void, Checkpoint.RewindError<Checkpoint.RestoreFailed<"CheckpointTypes/Physics", { _tag: "CorruptSnapshot" }>>>
     >()
   })

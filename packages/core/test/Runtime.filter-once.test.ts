@@ -8,7 +8,7 @@
  * once: a staged batch finds an entity's row by binary search over its ids.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Hp = Descriptor.TransientComponent(0)("Once/Hp")
@@ -25,7 +25,7 @@ const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]
 
 const makeRuntime = (kind: RuntimeKind) => kind === "debug"
-  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
   : Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 const filters = {

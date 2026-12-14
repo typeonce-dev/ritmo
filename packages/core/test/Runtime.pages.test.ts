@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Health = Descriptor.TransientComponent(0)("Pages/Health")
@@ -71,7 +71,7 @@ describe("component storage in pages", () => {
     const run = (debug: boolean) => {
       const runtime = LocalGame.Runtime.make({
         services: LocalGame.Runtime.services(),
-        ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+        ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
       }).value
       const seenPos: Array<number> = []
       const seenLabel: Array<number> = []

@@ -2,7 +2,7 @@ import { Console } from "node:console"
 import { Writable } from "node:stream"
 import { inspect } from "node:util"
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 import { z } from "zod"
 import * as Codecs from "./codecs.ts"
@@ -47,7 +47,7 @@ const make = (debug = true) => {
     services: Game.Runtime.services(),
     resources: { Best: 0, Held: undefined },
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   })
   if (!made.ok) throw new Error("the runtime was not made")
   const runtime = made.value
@@ -879,28 +879,29 @@ describe("a rejected raw write whose Result nobody read", () => {
       expect(times(runtime)).toEqual(["3 times"])
 
       // A restore replaces the world they were made in, and every local that could still hold one.
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error("the world was not saved")
-      const checkpoint = runtime.checkpoint(drops)
-      expect(runtime.restore(saved.value).ok).toBe(true)
+      const checkpoints = Checkpoint.make(runtime)
+      const checkpoint = checkpoints.take(drops)
+      expect(Snapshot.restore(runtime, saved.value).ok).toBe(true)
       expect(unreadLints(runtime)).toEqual([])
       runtime.tick(drops)
       runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
 
       // A rewind undoes the ticks after the mark, and the ones run in their place count.
-      const mark = runtime.checkpoint(drops)
+      const mark = checkpoints.take(drops)
       runtime.tick(drops)
       runtime.tick(idle)
       expect(times(runtime)).toEqual(["6 times"])
-      expect(runtime.rewind(mark).ok).toBe(true)
+      expect(checkpoints.rewind(mark).ok).toBe(true)
       expect(unreadLints(runtime)).toEqual([])
       runtime.tick(drops)
       runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
       // A rejected rewind and a rejected restore change nothing.
-      expect(runtime.rewind(checkpoint).ok).toBe(false)
-      expect(runtime.restore({ nope: true }).ok).toBe(false)
+      expect(checkpoints.rewind(checkpoint).ok).toBe(false)
+      expect(Snapshot.restore(runtime, { nope: true }).ok).toBe(false)
       expect(times(runtime)).toEqual(["3 times"])
     })
 
@@ -914,9 +915,9 @@ describe("a rejected raw write whose Result nobody read", () => {
       })
       const keeps = Game.Schedule(Keeps)
       runtime.tick(keeps)
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error("the world was not saved")
-      expect(runtime.restore(saved.value).ok).toBe(true)
+      expect(Snapshot.restore(runtime, saved.value).ok).toBe(true)
       runtime.tick(keeps)
       runtime.tick(idle)
       expect(times(runtime)).toEqual(["3 times"])
@@ -1050,7 +1051,7 @@ describe("a rejected raw write of a schema that validates asynchronously", () =>
     const made = Later.Runtime.make({
       services: Later.Runtime.services(),
       resources: { SlowBest: 0 },
-      ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+      ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
     })
     if (!made.ok) throw new Error("the runtime was not made")
     const runtime = made.value

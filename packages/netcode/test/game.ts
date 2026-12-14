@@ -100,11 +100,10 @@ const Bump = Game.System("NetTest/Bump", { resources: { drift: Game.System.write
 export const drift = Game.Schedule(Bump)
 
 /** Builds a runtime of the game from a session's `source`, optionally set up. */
-export const makePeerRuntime = (source: Netcode.Source<PlayerInput>, options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number } = {}) => {
+export const makePeerRuntime = (source: Netcode.Source<PlayerInput>, options: { readonly count?: number; readonly setUp?: boolean; readonly drift?: number } = {}) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Seats, source)),
-    resources: { Total: 0, Time: Clock.start(step), Inputs: [idle, idle], Drift: options.drift ?? 0 },
-    ...(options.checkpoints === undefined ? {} : { checkpoints: options.checkpoints })
+    resources: { Total: 0, Time: Clock.start(step), Inputs: [idle, idle], Drift: options.drift ?? 0 }
   })
   if (!made.ok) throw new Error("the starting resources did not validate")
   const runtime = made.value
@@ -116,7 +115,7 @@ export const makePeerRuntime = (source: Netcode.Source<PlayerInput>, options: { 
 }
 
 /** A peer factory and its seats config, for session tests. */
-export const makePeer = (options: { readonly count?: number; readonly checkpoints?: number; readonly setUp?: boolean; readonly drift?: number; readonly left?: PlayerInput } = {}) => {
+export const makePeer = (options: { readonly count?: number; readonly setUp?: boolean; readonly drift?: number; readonly left?: PlayerInput } = {}) => {
   const seats = Netcode.seats(PlayerInput, { count: options.count ?? 2, idle, ...(options.left === undefined ? {} : { left: options.left }) })
   if (!seats.ok) throw new Error(seats.error.reason)
   const make = (source: Netcode.Source<PlayerInput>) => makePeerRuntime(source, options)

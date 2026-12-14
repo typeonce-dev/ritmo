@@ -1,4 +1,4 @@
-import { Clock, HostClock } from "@typeonce/ritmo"
+import { Clock, HostClock, Snapshot } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { Replay, Verify } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "vitest"
@@ -49,7 +49,7 @@ describe("top-down replays", () => {
     expect(played.data.checkpoints).toEqual({ _tag: "Compared", diverged: [] })
     // The replayed world is the live one: the player where it walked, the pickup collected.
     const replayed = opened.value.snapshot()
-    const live = runtime.snapshot()
+    const live = Snapshot.save(runtime)
     if (!replayed.ok || !live.ok) throw new Error("snapshot")
     expect(replayed.value).toEqual(live.value)
     expect(replayed.value.resources[CollectedCount.name]).toBe(1)

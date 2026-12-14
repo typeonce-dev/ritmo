@@ -13,7 +13,7 @@
  *
  * @example
  * ```ts
- * const runtime = Game.Runtime.make({ services, debug: { hostClock: HostClock.standard } }).value
+ * const runtime = Game.Runtime.make({ services, debug: Debug.enable({ hostClock: HostClock.standard }) }).value
  * ```
  *
  * @module HostClock

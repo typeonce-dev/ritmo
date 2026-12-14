@@ -2,47 +2,38 @@
  * Implementation of the public `Runtime` module. `src/Runtime.ts` re-exports
  * its types, and only the values that have no `Game.*` twin.
  */
-import * as HostClockModule from "../../HostClock.ts"
-import * as Checkpoint from "../../Checkpoint.ts"
-import * as CheckpointInternal from "../checkpoint.ts"
-import * as RewindableInternal from "../rewindable.ts"
-import * as Checksum from "../checksum.ts"
-import * as Command from "./Command.ts"
-import * as Debug from "../../Debug.ts"
-import * as DescriptorModule from "../../Descriptor.ts"
+import type * as Command from "./Command.ts"
+import type * as Debug from "../../Debug.ts"
+import type * as DescriptorModule from "../../Descriptor.ts"
 import type { Descriptor } from "../../Descriptor.ts"
 import type * as Entity from "./Entity.ts"
 import type * as Inspector from "./Inspector.ts"
 import * as Cells from "../cells.ts"
-import { applyCommand, applyCommandBatchFast, CommandBuffer, commandTag, commandView, makeFastCommands } from "../commands.ts"
-import type { CommandSnapshot, FastCommandQueue } from "../commands.ts"
+import { applyCommandBatchFast, CommandBuffer, commandView, makeFastCommands } from "../commands.ts"
+import type { FastCommandQueue } from "../commands.ts"
 import { sameValue } from "../equal.ts"
-import { construction, constructionOf, isAsync } from "../schema.ts"
-import type { Construction } from "../schema.ts"
+import { constructionOf } from "../schema.ts"
 import type { ExtraFields } from "../exact.ts"
-import type { ValidPositiveSafeWhole } from "../numbers.ts"
-import { emptyStates, stateCodec } from "../states.ts"
-import * as DebugInternal from "../debug.ts"
+import { emptyStates } from "../states.ts"
 import { makeQueryEngine } from "../queries.ts"
-import type { Reverts as QueryReverts } from "../queries.ts"
 import { requirementIndex } from "../requirements.ts"
 import * as Streams from "../streams.ts"
 import * as HostReadersInternal from "../hostReaders.ts"
-import { deepFreeze } from "../freeze.ts"
-import { metaOf } from "../meta.ts"
 import { makeWorld } from "../world.ts"
-import type { ColumnWatch, WorldHooks, WorldMark, WorldRewind } from "../world.ts"
 import type * as Machine from "./Machine.ts"
-import * as Query from "./Query.ts"
+import type * as Query from "./Query.ts"
 import type { QueryBatch, QueryMatch, QueryRow, ReadonlyValue } from "./Query.ts"
-import * as Relation from "./Relation.ts"
+import type * as Relation from "./Relation.ts"
 import * as RelationErrors from "../relations.ts"
 import type * as Requirement from "../../Requirement.ts"
 import * as Result from "../../Result.ts"
 import * as Schedule from "./Schedule.ts"
 import * as OrderInternal from "../order.ts"
-import * as EntityScopeModule from "./EntityScope.ts"
-import * as Snapshot from "../../Snapshot.ts"
+import type * as EntityScopeModule from "./EntityScope.ts"
+import type * as Snapshot from "../../Snapshot.ts"
+import { attachDebugSymbol, type DebugCapability } from "../debugSymbol.ts"
+import type { DebugSessionPreWorld, RuntimeDebugController } from "../debugRuntime.ts"
+import { runtimeInternalsSymbol, type EventSlot, type PendingMachine, type ReaderState, type Reverts, type RuntimeCheckpointHook, type RuntimeInternals, type SystemSlot } from "../runtimeSymbol.ts"
 import type { ExecutableScheduleDefinition } from "./Schedule.ts"
 import type { Registry, Schema } from "../../Schema.ts"
 import type {
@@ -175,12 +166,13 @@ export type RuntimeConstructionError<S extends Schema.Any, Provided> = Simplify<
 }>
 
 /**
- * A runtime plus the `debug` handle when it was made with `debug: { hostClock }`
- * (optional when the option may be `undefined`).
+ * A runtime plus the `debug` handle when it was made with
+ * `debug: Debug.enable({ hostClock })` (optional when the option may be
+ * `undefined`).
  */
 export type WithDebug<R, Enabled, S extends Schema.Any, Root> =
   [Enabled] extends [undefined] ? R
-  : [Enabled] extends [Debug.Option] ? R & Debug.Member<S, Root>
+  : [Enabled] extends [Debug.Enabled] ? R & Debug.Member<S, Root>
   : R & Partial<Debug.Member<S, Root>>
 
 /**
@@ -314,20 +306,6 @@ type RuntimeServicesOf<Provided extends RuntimeServices<Record<string, unknown>>
 
 type RuntimeMachinesOf<Provided extends RuntimeMachines<any>> =
   [Provided] extends [RuntimeMachines<infer Machines>] ? Machines : {}
-
-/**
- * A queued next value. `first` is the oldest request this one replaced
- * without a `cancelPending()` in between, absent when nothing was queued:
- * the marker compares it to tell a `set` over a request from one made
- * after the request was cancelled.
- */
-interface PendingMachine {
-  readonly value: unknown
-  readonly skipIfSame: boolean
-  readonly by?: string
-  readonly from?: string
-  readonly first?: PendingMachine
-}
 
 /**
  * Flattens an inferred object type for clearer diagnostics.
@@ -676,73 +654,6 @@ export interface Runtime<
     schedule: Selected
   ) => Result.Result<void, MissingRuntimeRequirements | TickOrderViolation | Schedule.FailureOf<Selected>>
   /**
-   * Captures the world as plain data: entities with their ids, components,
-   * relation edges, resources, committed machine values, and queued next
-   * states, each in its schema's saved form (encoded by the schema's
-   * `"~encode"` when it has one). Fails with the value a `"~encode"`
-   * rejected, and with `QueuedCommands` while commands wait for a marker (a
-   * command cannot be saved): end the tick with
-   * `Game.Schedule.applyDeferred()`.
-   *
-   * Values without a `"~encode"` are shared with the world, not copied;
-   * serialize the snapshot (for example with `JSON.stringify`) to detach it.
-   * Transient components and resources are skipped; see the `Snapshot`
-   * module. Take it between ticks: calling it
-   * while a schedule is running (from a system, a service, or a trace
-   * callback) throws.
-   */
-  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
-  /**
-   * A fingerprint of what `snapshot()` saves, as 16 hex digits: equal worlds
-   * give equal checksums, on every device and however they were built (the
-   * order components were added or object keys written does not count).
-   * For spotting desyncs: peers of a rollback or lockstep game compare the
-   * checksums of confirmed ticks, and a replay compares them with the ones
-   * it recorded. Like `snapshot`, it covers queued next states, skips
-   * transient components and resources, fails with the value a `"~encode"`
-   * rejected and with `QueuedCommands`, and throws while a schedule is
-   * running.
-   */
-  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
-  /**
-   * Replaces the world with a snapshot after validating it against the
-   * schema. On failure nothing changes. See the `Snapshot` module. Restore
-   * between ticks: calling it while a schedule is running throws.
-   *
-   * Nothing of the replaced world is left: every transient resource, and
-   * every resource and machine the save does not hold, takes the value the
-   * runtime was made with; the save's queued next states replace the queued
-   * ones, and queued commands are dropped; no removal, despawn, or event of
-   * the replaced world reaches a reader, and every reader that ran before
-   * reports `lagged()` on its next read. Every checkpoint taken before it is
-   * released (`rewind` fails with `Released`).
-   */
-  readonly restore: (data: unknown) => Result.Result<void, Snapshot.RestoreError>
-  /**
-   * Marks the world now, between ticks, so `rewind` can put it back exactly:
-   * for rollback and client prediction, not for saving (use `snapshot`).
-   * `schedule` is the one that will be ticked again after a rewind: its
-   * systems' read positions rewind with the world, and every other reader
-   * sees the rewind as changes. Schedules using services other than input
-   * sources and plain data, or keeping `local` state, do not compile, naming
-   * the fix. See the `Checkpoint` module.
-   *
-   * Calling it while a schedule is running throws.
-   */
-  readonly checkpoint: <const Selected extends ExecutableScheduleDefinition<S, any, Root, any, any>>(
-    schedule: Selected & Checkpoint.ValidateRewindable<Selected>
-  ) => Checkpoint.Checkpoint<Root>
-  /**
-   * Puts the world back to `checkpoint`, exactly as it was when it was
-   * taken, and restores every `Checkpoint.rewindable` service to its save
-   * then. Checkpoints taken after it are released; it stays usable. Fails,
-   * changing nothing, with a rewindable service whose `restore` failed
-   * (`RestoreFailed`, typed by that `restore`), a checkpoint of another runtime or one the
-   * runtime released. Calling it while a schedule is running throws. See
-   * the `Checkpoint` module.
-   */
-  readonly rewind: (checkpoint: Checkpoint.Checkpoint<Root>) => Result.Result<void, Checkpoint.RewindError<Checkpoint.RestoreFailures<Services>>>
-  /**
    * Evaluates one read-only projection without running a schedule. Like a
    * system, the inspector sees `added`/`changed` matches, removed and
    * despawned records, and events published since its own previous
@@ -877,95 +788,6 @@ export interface EventReader<Value> {
  */
 export const streamCapacity = 65_536
 
-/**
- * Brings a parsed save to `migrations.latest`: runs every step after its
- * game version, checking the structure after each.
- */
-const migrateSave = (save: Snapshot.WorldSnapshot, saves: Snapshot.Migrations | undefined): Result.Result<Snapshot.WorldSnapshot, Snapshot.RestoreError> => {
-  const latest = saves?.latest ?? 0
-  if (save.gameVersion > latest) return Result.failure({ _tag: "NewerGameVersion", gameVersion: save.gameVersion, latest })
-  if (saves !== undefined && save.schema !== undefined && save.gameVersion === latest && save.schema !== saves.schema) {
-    return Result.failure({ _tag: "SaveSchemaMismatch", gameVersion: save.gameVersion, expected: saves.schema, actual: save.schema })
-  }
-  let current = save
-  for (const step of saves?.steps ?? []) {
-    if (step.to <= current.gameVersion) continue
-    const next = Snapshot.parse({ ...step.migrate(current), gameVersion: step.to })
-    if (!next.ok) return next
-    current = next.value
-  }
-  return Result.success(current)
-}
-
-/**
- * One system's runs, as the `schema-failure-unread` lint counts them on a
- * debug runtime; made at the system's first rejected raw write.
- */
-interface WatchedSystem {
-  /** How many of its runs returned without failing since then: a failure carries the value its run started with. */
-  completed: number
-  /** Whether it declares `local` state, the place where a Result can wait for the system's next run. */
-  readonly keepsLocal: boolean
-}
-
-/** One system's `write-past-count` entry on a debug runtime; `run` is the last run counted. */
-type CountedPastCount = { -readonly [Key in keyof Debug.WritePastCount]: Debug.WritePastCount[Key] } & { run: number }
-/** One `non-number-written` entry on a debug runtime. */
-type CountedNonNumber = { -readonly [Key in keyof Debug.NonNumberWrite]: Debug.NonNumberWrite[Key] }
-
-/** The unread rejected raw writes of one system for one component or resource, on a debug runtime. */
-interface UnreadFailures {
-  readonly system: string
-  readonly subject: string
-  readonly runs: WatchedSystem
-  count: number
-  /**
-   * The last run of the system that made a failure here (`runs.completed`
-   * as it ran), the frame it ran in, and how many of its failures are unread;
-   * then the same for the run with failures before it. `describe()` leaves
-   * out the ones too recent to list, and no older run can be too recent.
-   */
-  run: number
-  frame: number
-  inRun: number
-  earlierRun: number
-  earlierFrame: number
-  inEarlierRun: number
-  /**
-   * The failures whose issue the lint can show, since it must be the issue of
-   * one that is unread and listed: of the last run, the first made after the
-   * one remembered before it was read, and the last made; and one of an
-   * earlier run. Three at most, however many failures there are.
-   */
-  first: WatchedWrite | undefined
-  last: WatchedWrite | undefined
-  older: WatchedWrite | undefined
-}
-
-/** One rejected raw write a debug runtime handed out: `settled` once it left its count (read, or its run rolled back). */
-interface WatchedWrite {
-  settled: boolean
-  readonly run: number
-  readonly frame: number
-  readonly error: unknown
-  readonly counted: UnreadFailures
-}
-
-/** The first issue of a rejected raw write on one line: its path, when it has one, then its message. */
-const firstIssueLine = (error: unknown): string => {
-  const issue = (error as Partial<DescriptorModule.SchemaIssues>).issues?.[0]
-  if (issue === undefined) return "the schema rejected the value"
-  const path = (issue.path ?? []).map((segment) => String(typeof segment === "object" && segment !== null ? segment.key : segment)).join(".")
-  return path === "" ? issue.message : `${path}: ${issue.message}`
-}
-
-/** The key Node's `console.log` and `util.inspect` look up on a value they print; a name, not a platform call. */
-const inspectSymbol = Symbol.for("nodejs.util.inspect.custom")
-/** What Node prints for a watched failure: the plain failure. Reading `ok` and `error` here marks it read. */
-function inspectWatchedFailure(this: Result.Failure<unknown>): Result.Failure<unknown> {
-  return { ok: this.ok, error: this.error }
-}
-
 const makeValidatedRuntime = <
   S extends Schema.Any,
   Services extends Record<string, unknown>,
@@ -979,340 +801,16 @@ const makeValidatedRuntime = <
   readonly machines: RuntimeMachines<any> | undefined
   readonly machineDefinitions: ReadonlyArray<Machine.StateMachine.Any>
   readonly scopeDefinitions: ReadonlyArray<EntityScopeModule.EntityScope.Any>
-  readonly debug: Debug.Option | undefined
+  readonly debug: Debug.Enabled | undefined
   readonly saves: Snapshot.Migrations | undefined
-  readonly checkpoints: number
 }): Runtime<S, Services, Resources, Root, Machines> => {
-  const debugEnabled = options.debug !== undefined
+  const debugSession: DebugSessionPreWorld | undefined =
+    (options.debug as DebugCapability | undefined)?.[attachDebugSymbol]?.(undefined)
+  let debug: RuntimeDebugController<S, Root> | undefined
+  let cp: RuntimeCheckpointHook | undefined
+  const watchWrite = debugSession?.watchWrite
 
-  /**
-   * With `debug`, the rejected raw writes (`setRaw`, `updateRaw`) whose
-   * `Result` nothing has read yet, counted per system and component or
-   * resource for the `schema-failure-unread` lint. `watchWrite` hands the
-   * caller a copy of the failure whose `ok` and `error` getters take it out of
-   * the count the first time either runs, so `describe()` lists what is unread
-   * when it is called, and a Result read late leaves the lint. One entry per
-   * system and subject, however long the session is. A release runtime has no
-   * watcher and hands out each failure as it is made.
-   *
-   * An unread failure is listed once the code that holds it had its chance to
-   * read it (`isListed`): the system that made it has completed a later run,
-   * or, for a system without `local` state, a later tick has ended.
-   */
-  const unreadSchemaFailures = new Map<string, UnreadFailures>()
-  /** The systems that made a rejected raw write, by name: their completed runs are counted from then on. */
-  const watchedSystems = new Map<string, WatchedSystem>()
-  /** The running system's entry of `watchedSystems`, when it has one, and whether it declares `local` state. */
-  let runningRuns: WatchedSystem | undefined
-  let runningKeepsLocal = false
-  /**
-   * The watched failures of the system run, or of the phase, that can still
-   * roll back: a rollback takes the unread ones out of the count, since their
-   * run never happened. Emptied when the next run starts.
-   */
-  const undecidedWrites: Array<WatchedWrite> = []
-  let undecidedWritesPhase: object | undefined
-  let undecidedWritesOfRun = 0
-  /** Takes one watched failure out of the count, once: it was read, or its run was rolled back. */
-  const settleWrite = (write: WatchedWrite): void => {
-    if (write.settled) return
-    write.settled = true
-    const counted = write.counted
-    counted.count -= 1
-    if (write.run === counted.run) counted.inRun -= 1
-    else if (write.run === counted.earlierRun) counted.inEarlierRun -= 1
-  }
-  const dropUndecidedWrites = (from: number): void => {
-    for (let index = from; index < undecidedWrites.length; index++) settleWrite(undecidedWrites[index]!)
-    undecidedWrites.length = from
-  }
-  const watchWrite: Cells.WatchFailure | undefined = !debugEnabled ? undefined : (subject, failure) => {
-    const error = failure.error
-    let runs = runningRuns
-    if (runs === undefined) {
-      runs = { completed: 0, keepsLocal: runningKeepsLocal }
-      watchedSystems.set(runningSystem, runs)
-      runningRuns = runs
-    }
-    const run = runs.completed
-    const key = `${runningSystem}/${subject}`
-    let counted = unreadSchemaFailures.get(key)
-    if (counted === undefined) {
-      counted = {
-        system: runningSystem,
-        subject,
-        runs,
-        count: 0,
-        run,
-        frame: frameCount,
-        inRun: 0,
-        earlierRun: -1,
-        earlierFrame: -1,
-        inEarlierRun: 0,
-        first: undefined,
-        last: undefined,
-        older: undefined
-      }
-      unreadSchemaFailures.set(key, counted)
-    } else if (counted.run !== run) {
-      counted.earlierRun = counted.run
-      counted.earlierFrame = counted.frame
-      counted.inEarlierRun = counted.inRun
-      counted.run = run
-      counted.frame = frameCount
-      counted.inRun = 0
-      // The run before leaves one failure whose issue can be shown: an unread one, when it has one.
-      if (counted.first?.settled === false) counted.older = counted.first
-      else if (counted.last?.settled === false) counted.older = counted.last
-      counted.first = undefined
-    } else if (counted.frame !== frameCount) {
-      // A run that failed and was rolled back completed nothing, so the next run has its index: it is still another
-      // run, in a later frame, and its failures are listed from that frame on.
-      counted.frame = frameCount
-    }
-    counted.count += 1
-    counted.inRun += 1
-    const write: WatchedWrite = { settled: false, run, frame: frameCount, error, counted }
-    if (counted.first === undefined || counted.first.settled) counted.first = write
-    counted.last = write
-    undecidedWrites.push(write)
-    // Own enumerable `ok` and `error`, as the plain failure has: a spread, `JSON.stringify`, `structuredClone`, and `toEqual` see the same value, and each reads both.
-    const watched = {
-      get ok() {
-        settleWrite(write)
-        return false as const
-      },
-      get error() {
-        settleWrite(write)
-        return error
-      }
-    }
-    // Node's `console.log` and `util.inspect` print accessors as `[Getter]` without running them: this hands them the plain failure, which is a read.
-    return Object.defineProperty(watched, inspectSymbol, { value: inspectWatchedFailure })
-  }
-
-  /** A restore and a rewind end the wait for every failure handed out so far. The systems' run counts go on: only their differences matter. */
-  const forgetUnreadWrites = (): void => {
-    undecidedWrites.length = 0
-    unreadSchemaFailures.clear()
-  }
-  /**
-   * Whether an unread failure of run `run` of a system, made in frame
-   * `frame`, is listed, when `ended` frames have ended:
-   * - the system has completed a later run: the run that made it and one
-   *   more, where a system that kept the Result in `local` reads it;
-   * - or the system declares no `local` state, so it has no place to keep a
-   *   Result for its next run, and a later tick has ended. This is what
-   *   lists the failure of a system that runs once.
-   */
-  const isListed = (runs: WatchedSystem, run: number, frame: number, ended: number): boolean =>
-    runs.completed >= run + 2 || (!runs.keepsLocal && frame < ended)
-  /** The unread failures that are listed, each with the first issue of one of them, when one of the three remembered is among them. */
-  const unreadSchemaFailuresNow = (): Array<Debug.UnreadSchemaFailure> => {
-    const ended = inTick || frameOpen ? frameCount - 1 : frameCount
-    const unread: Array<Debug.UnreadSchemaFailure> = []
-    for (const counted of unreadSchemaFailures.values()) {
-      const { runs } = counted
-      let listed = counted.count
-      if (!isListed(runs, counted.run, counted.frame, ended)) listed -= counted.inRun
-      if (!isListed(runs, counted.earlierRun, counted.earlierFrame, ended)) listed -= counted.inEarlierRun
-      if (listed <= 0) continue
-      let issue: string | undefined
-      for (const write of [counted.first, counted.last, counted.older]) {
-        if (write === undefined || write.settled || !isListed(runs, write.run, write.frame, ended)) continue
-        issue = firstIssueLine(write.error)
-        break
-      }
-      unread.push({ system: counted.system, subject: counted.subject, issue, count: listed })
-    }
-    return unread
-  }
-
-  /**
-   * With `debug`, the two column writes the types let through, counted for the
-   * `write-past-count` and `non-number-written` lints: one entry per system
-   * and component (and, for a non-number, per kind of value and of write),
-   * however long the session is. `watch` is what the world calls. A release
-   * runtime makes none of this, and gives the world no watch.
-   */
-  const makeColumnWrites = () => {
-    const pastCount = new Map<string, CountedPastCount>()
-    const nonNumbers = new Map<string, CountedNonNumber>()
-    /** The run `runSystem` is in, counted from the runtime's first: a run counts once for a component, whatever number of its columns and batches it overran. */
-    let run = 0
-    /**
-     * The non-numbers the running system wrote with `queries.x.write` or
-     * `update`, by key: counted when its run commits, dropped when it fails,
-     * since its writes are rolled back then.
-     */
-    const ofRun = new Map<string, CountedNonNumber>()
-    /**
-     * What the runs of the open phase added to the two counts: a phase that is
-     * undone takes it back, since its runs never happened. Emptied with
-     * `undecidedWrites`, when a run starts outside that phase.
-     */
-    const undecided: Array<{ readonly pastCount: boolean; readonly key: string; readonly by: number }> = []
-    const fieldNameAt = (ordinal: number, field: number): string | undefined =>
-      field < 0 ? undefined : world.structFieldsAt(ordinal)?.[field]
-    /** What a number column stores for a value: a `Float64Array` converts it as `Number(value)` does. */
-    const numberStore = new Float64Array(1)
-    /**
-     * Whether what a number column stores for `value` is known without
-     * running the game's code: `null`, `undefined`, a boolean, and a string
-     * convert the same way every time. An object or an array converts through
-     * its own `valueOf` or `toString`, and a bigint or a symbol makes the
-     * write throw.
-     */
-    const converts = (value: unknown): boolean =>
-      value === null || value === undefined || typeof value === "boolean" || typeof value === "string"
-    /**
-     * The value a save holds for component `ordinal` once `whole` is stored
-     * (its number columns hold numbers), or `unknown` when a number field
-     * holds a value whose conversion is not known.
-     */
-    const unknown = Symbol("unknown")
-    const storedWhole = (ordinal: number, field: number, whole: unknown): unknown => {
-      if (field < 0) {
-        numberStore[0] = whole as number
-        return numberStore[0]
-      }
-      const fields = world.structFieldsAt(ordinal)!
-      const stored: Record<string, unknown> = { ...(whole as Record<string, unknown>) }
-      for (let f = 0; f < fields.length; f++) {
-        if (!world.isColumnF64(ordinal, f)) continue
-        const given = stored[fields[f]!]
-        if (typeof given === "number") continue
-        if (!converts(given)) return unknown
-        numberStore[0] = given as number
-        stored[fields[f]!] = numberStore[0]
-      }
-      return stored
-    }
-    /** Whether a save of the component named `name` refuses `value`: what a devtools Session asks for its `save-breaking-value` warning. */
-    const saveRefuses = (name: string, value: unknown): boolean => {
-      try {
-        const kept = saveRoundTrip("component", name, value)
-        return !kept.ok && (kept.error._tag === "Invalid" || kept.error._tag === "Unencodable")
-      } catch {
-        // A schema that throws decides nothing, there as here.
-        return false
-      }
-    }
-    /**
-     * Counts one non-number given to a number column, unless a devtools
-     * Session warns about that write from the number the column then holds:
-     * one write, one report.
-     * - `non-finite-value`: a NaN that `write` or `update` stored is in the
-     *   run's trace. One that a spawn or insert stored is not: the trace has
-     *   the value the command was given.
-     * - `out-of-range`: a number `write` or `update` stored outside the range
-     *   the field declares. A command's value is checked as given, and a
-     *   value that is no number is in no range.
-     * - `save-breaking-value`: a number the save refuses (the Session checks
-     *   the value stored in the world when the run or report reads it).
-     */
-    const countNonNumber = (
-      counts: Map<string, CountedNonNumber>,
-      system: string,
-      ordinal: number,
-      field: number,
-      value: unknown,
-      whole: unknown,
-      by: CountedNonNumber["by"]
-    ): void => {
-      if (!converts(value)) return
-      numberStore[0] = value as number
-      const stored = numberStore[0]
-      const component = world.nameAt(ordinal)
-      const fieldName = fieldNameAt(ordinal, field)
-      if (Number.isFinite(stored)) {
-        if (by === "write" && fieldName !== undefined) {
-          const range = metaOf(world.descriptorAt(ordinal))[fieldName]?.range
-          if (range !== undefined && (stored < range[0] || stored > range[1])) return
-        }
-        const saved = storedWhole(ordinal, field, whole)
-        if (saved === unknown) return
-        if (saveRefuses(component, saved)) return
-      } else if (by === "write") {
-        return
-      }
-      const written = value === null ? "null" : value === undefined ? "undefined" : typeof value === "boolean" ? "boolean" : "string"
-      const key = `${system}/${ordinal}/${field}/${written}/${by}`
-      const counted = counts.get(key)
-      if (counted !== undefined) {
-        counted.count += 1
-        return
-      }
-      counts.set(key, { system, component, field: fieldName, written, stored, by, count: 1 })
-    }
-    const watch: ColumnWatch = {
-      pastCount(ordinal, field, index, rows) {
-        const key = `${runningSystem}/${ordinal}`
-        const counted = pastCount.get(key)
-        if (counted === undefined) {
-          pastCount.set(key, {
-            system: runningSystem,
-            component: world.nameAt(ordinal),
-            field: fieldNameAt(ordinal, field),
-            index,
-            rows,
-            frame: frameCount,
-            runs: 1,
-            run
-          })
-        } else if (counted.run !== run) {
-          counted.runs += 1
-          counted.run = run
-        } else {
-          return
-        }
-        if (phase !== undefined) undecided.push({ pastCount: true, key, by: 1 })
-      },
-      nonNumber(ordinal, field, value, whole, inRun) {
-        if (inRun) countNonNumber(ofRun, runningSystem, ordinal, field, value, whole, "write")
-        else countNonNumber(nonNumbers, commandOrigin, ordinal, field, value, whole, "command")
-      }
-    }
-    return {
-      watch,
-      /** A system's run starts: `outsidePhase` when no phase that could still undo the earlier runs is open. */
-      beginRun(outsidePhase: boolean): void {
-        if (outsidePhase) undecided.length = 0
-        run += 1
-        if (ofRun.size > 0) ofRun.clear()
-      },
-      /** The run is committing: what it wrote past a batch's rows is still beside the copies its transaction made. */
-      commitRun(): void {
-        world.reportWritesPastCount()
-        if (ofRun.size === 0) return
-        for (const [key, made] of ofRun) {
-          const counted = nonNumbers.get(key)
-          if (counted === undefined) nonNumbers.set(key, made)
-          else counted.count += made.count
-          if (phase !== undefined) undecided.push({ pastCount: false, key, by: made.count })
-        }
-        ofRun.clear()
-      },
-      /** The open phase was undone: its runs count nothing. */
-      dropUndecided(): void {
-        for (const { pastCount: past, key, by } of undecided) {
-          if (past) {
-            const counted = pastCount.get(key)
-            if (counted !== undefined && (counted.runs -= by) <= 0) pastCount.delete(key)
-          } else {
-            const counted = nonNumbers.get(key)
-            if (counted !== undefined && (counted.count -= by) <= 0) nonNumbers.delete(key)
-          }
-        }
-        undecided.length = 0
-      },
-      pastCountNow: (): Array<Debug.WritePastCount> => [...pastCount.values()].map(({ run: _run, ...counted }) => counted),
-      nonNumbersNow: (): Array<Debug.NonNumberWrite> => [...nonNumbers.values()].map((counted) => ({ ...counted }))
-    }
-  }
-  const columnWrites = debugEnabled ? makeColumnWrites() : undefined
-
-  const world = makeWorld(options.schema, streamCapacity, debugEnabled, watchWrite, columnWrites?.watch)
+  const world = makeWorld(options.schema, streamCapacity, debugSession?.worldDebugConfig, watchWrite)
   const queries = makeQueryEngine(world)
 
   /**
@@ -1329,7 +827,7 @@ const makeValidatedRuntime = <
     resourceSlotByKey.set(descriptor.key, slot)
     const initial = options.resources[schemaKey]
     if (initial !== undefined) {
-      if (debugEnabled) deepFreeze(initial)
+      if (debugSession !== undefined) debugSession.freeze(initial)
       Cells.writeSlotDirect(resourceStore, slot, initial)
     }
   }
@@ -1449,49 +947,7 @@ const makeValidatedRuntime = <
   let pendingCommands = new CommandBuffer<S>()
   let applyingCommands = new CommandBuffer<S>()
 
-  /**
-   * Debug state. With `debug`, `pendingOrigins` names the system that
-   * queued each pending command, in step with `pendingCommands`. Tracing is
-   * on only while `observe` listeners are registered; untraced runs pay one
-   * boolean check at each system, schedule, and marker boundary.
-   */
-  const pendingOrigins: Array<string> = []
-  const traceListeners = new Set<(event: Debug.TraceEvent) => void>()
-  let tracing = false
   let frameCount = 0
-  /** Names of the schedules being run, outermost first, while tracing. */
-  const schedulePath: Array<string> = []
-  /** Effects of the command being applied, while tracing. */
-  let commandEffects: Array<Debug.Effect> | undefined
-  const scheduleNames = new Map<object, string>()
-  const anonymousScheduleNames = new WeakMap<object, string>()
-  let anonymousScheduleCount = 0
-  // Only a debug runtime times anything; the clock is the one it was given.
-  const hostClock: HostClockModule.HostClock = options.debug?.hostClock ?? { now: () => 0 }
-  const now = (): number => hostClock.now()
-  const emit = (event: Debug.TraceEvent): void => {
-    for (const listener of traceListeners) listener(event)
-  }
-  const currentSchedule = (): string => schedulePath.length === 0 ? "(direct)" : schedulePath.join(" > ")
-  const scheduleName = (schedule: object): string => {
-    const named = scheduleNames.get(schedule) ?? anonymousScheduleNames.get(schedule)
-    if (named !== undefined) return named
-    anonymousScheduleCount += 1
-    const name = `schedule#${anonymousScheduleCount}`
-    anonymousScheduleNames.set(schedule, name)
-    return name
-  }
-  interface DebugNames {
-    readonly resources: ReadonlyMap<symbol, string>
-    readonly events: ReadonlyMap<symbol, string>
-    readonly machines: ReadonlyMap<symbol, string>
-    readonly relations: ReadonlyMap<symbol, string>
-  }
-  /** Set once at the end of construction when `debug` is enabled. */
-  let debugNames: DebugNames | undefined
-  const recordEffect = (effect: Debug.Effect): void => {
-    if (commandEffects !== undefined) commandEffects.push(effect)
-  }
 
   const providedServices = { ...(options.services as unknown as Record<string, unknown>) } as unknown as Services
   const providedMachines = (options.machines ?? machines()) as unknown as Machines
@@ -1503,7 +959,7 @@ const makeValidatedRuntime = <
   const providedMachineKeys = new Set<symbol>()
   for (const provision of machineEntries) {
     const initial = sharedValue(provision.machine, provision.initial)
-    if (debugEnabled) deepFreeze(initial)
+    if (debugSession !== undefined) debugSession.freeze(initial)
     setMachine(provision.machine.key, initial)
     providedMachineKeys.add(provision.machine.key)
   }
@@ -1558,8 +1014,8 @@ const makeValidatedRuntime = <
     targetId: number,
     error: Relation.Relation.MutationError
   ): void => {
-    if (tracing) {
-      recordEffect({ kind: "relationFailure", entity: sourceId, relation: relation.name, error: error._tag })
+    if (debug !== undefined && debug.isTracing()) {
+      debug.recordEffect({ kind: "relationFailure", entity: sourceId, relation: relation.name, error: error._tag })
     }
     relationFailures.append(relation.key, world.currentTick(), [
       RelationErrors.mutationFailure(
@@ -1575,79 +1031,15 @@ const makeValidatedRuntime = <
   // Every edge a target's despawn removes, however the despawn was queued:
   // one record per edge, read by `Game.System.readDroppedRelations`.
   world.setDroppedEdge((sourceId, relation, targetId) => {
-    if (tracing) recordEffect({ kind: "relationDropped", entity: sourceId, relation: relation.name, target: targetId })
+    if (debug !== undefined && debug.isTracing()) {
+      debug.recordEffect({ kind: "relationDropped", entity: sourceId, relation: relation.name, target: targetId })
+    }
     droppedRelations.append(relation.key, world.currentTick(), [{
       relation,
       source: world.entityIdOf(sourceId),
       target: world.entityIdOf(targetId)
     }])
   })
-
-  /**
-   * With `debug`, the relations commands have tried to relate or
-   * reorder, with the systems that queued those commands, for the
-   * `relation-failure-never-read` lint. `commandOrigin` names the system whose
-   * command is being applied.
-   */
-  const relationMutations = new Map<string, Set<string>>()
-  let commandOrigin = "(unknown)"
-  /**
-   * With `debug`, what each system's applied commands did, as
-   * `kind:name` (`spawns:Enemy`, `despawns:Enemy` for every component the
-   * despawned entity had), and the systems that ran: for the
-   * `command-permission-unused` lint.
-   */
-  const commandUses = new Map<string, Set<string>>()
-  const ranSystems = new Set<string>()
-  /** With `debug`, the system running now: who queued a next state. */
-  let runningSystem = "(host)"
-  /** With `debug`, next states one system queued and another replaced before the marker. */
-  const nextStateReplacements = new Map<string, Debug.NextStateReplacement>()
-  /**
-   * With `debug`, the placements (schedule and step) where a system that
-   * consumes a service ran, by service: for the observed
-   * `service-consumed-twice` lint, which also covers unnamed schedules.
-   */
-  const consumedAt = new Map<string, Map<object, Map<number, string>>>()
-  const consumesOf = new WeakMap<object, ReadonlyArray<string>>()
-  const noteConsumed = (system: SystemDefinition<any, any, any>, schedule: object, index: number): void => {
-    let names = consumesOf.get(system)
-    if (names === undefined) {
-      names = Object.values(system.spec.services as Record<string, { readonly descriptor: Descriptor.Any; readonly consumes?: true }>)
-        .filter((access) => access.consumes === true)
-        .map((access) => access.descriptor.name)
-      consumesOf.set(system, names)
-    }
-    for (const name of names) {
-      let bySchedule = consumedAt.get(name)
-      if (bySchedule === undefined) {
-        bySchedule = new Map()
-        consumedAt.set(name, bySchedule)
-      }
-      let steps = bySchedule.get(schedule)
-      if (steps === undefined) {
-        steps = new Map()
-        bySchedule.set(schedule, steps)
-      }
-      steps.set(index, system.name)
-    }
-  }
-  const noteCommand = (kind: string, name: string): void => {
-    let uses = commandUses.get(commandOrigin)
-    if (uses === undefined) {
-      uses = new Set()
-      commandUses.set(commandOrigin, uses)
-    }
-    uses.add(`${kind}:${name}`)
-  }
-  const noteRelationMutation = (relation: Relation.Relation.Any): void => {
-    let systems = relationMutations.get(relation.name)
-    if (systems === undefined) {
-      systems = new Set()
-      relationMutations.set(relation.name, systems)
-    }
-    systems.add(commandOrigin)
-  }
 
   /**
    * `Schema.requires`, checked when commands are applied. Types reject a
@@ -1657,53 +1049,6 @@ const makeValidatedRuntime = <
    * whole, traced, and reported by the `requirement-violated` lint.
    */
   const requirements = requirementIndex(options.schema)
-  /** With `debug`, skipped commands by system, command, and requirement, for the lint. */
-  const requirementViolations = new Map<string, Debug.RequirementViolation>()
-  const violateRequirement = (
-    command: Debug.RequirementViolation["command"],
-    entity: number,
-    [component, missing]: readonly [string, string]
-  ): void => {
-    if (tracing) recordEffect({ kind: "requirementViolated", entity, command, component, missing })
-    if (debugEnabled) {
-      const key = `${commandOrigin}/${command}/${component}/${missing}`
-      const seen = requirementViolations.get(key)
-      requirementViolations.set(key, { system: commandOrigin, command, component, missing, entity, count: (seen?.count ?? 0) + 1 })
-    }
-  }
-  const streamLosses = new Map<string, Debug.StreamLoss>()
-  const watchStreamLoss = <V extends { all(): unknown; lagged(): boolean }>(view: V, system: string, stream: string, paused: boolean): V => {
-    const key = `${system}/${stream}`
-    const entry = (): { -readonly [K in keyof Debug.StreamLoss]: Debug.StreamLoss[K] } => {
-      let found = streamLosses.get(key)
-      if (found === undefined) {
-        found = { system, stream, lostRuns: 0, checksLagged: false, paused }
-        streamLosses.set(key, found)
-      }
-      return found
-    }
-    return {
-      ...view,
-      all: () => {
-        const status = entry()
-        if (view.lagged()) status.lostRuns += 1
-        return view.all()
-      },
-      lagged: () => {
-        entry().checksLagged = true
-        return view.lagged()
-      }
-    }
-  }
-  const staleTargets = new Map<string, Debug.StaleTarget>()
-  const reportStaleTarget = (command: Debug.StaleTarget["command"], entity: number): void => {
-    if (tracing) recordEffect({ kind: "staleTarget", entity, command })
-    if (debugEnabled) {
-      const key = `${commandOrigin}/${command}`
-      const seen = staleTargets.get(key)
-      staleTargets.set(key, { system: commandOrigin, command, entity, count: (seen?.count ?? 0) + 1 })
-    }
-  }
   const holds = (id: number) => {
     const live = world.isLive(id)
     return (descriptor: Descriptor<"component", string, any>): boolean =>
@@ -1725,27 +1070,6 @@ const makeValidatedRuntime = <
   }
 
   /**
-   * With `debug`, as a spawn or insert is applied: tells the world's column
-   * watch each value the command stores. Of two entries for one component the
-   * last is the one stored.
-   */
-  const watchAppliedValues = (components: ReadonlyArray<Entity.StagedComponent>): void => {
-    const watchValue = world.watchSpawnedValue
-    if (watchValue === undefined) return
-    for (let i = 0; i < components.length; i++) {
-      const descriptor = components[i]![0]
-      let replaced = false
-      for (let later = i + 1; later < components.length; later++) {
-        if (components[later]![0] === descriptor) {
-          replaced = true
-          break
-        }
-      }
-      if (!replaced) watchValue(world.ordinalOf(descriptor), components[i]![1])
-    }
-  }
-
-  /**
    * World adapter used by deferred commands.
    */
   const commandWorld: Command.InternalWorld = {
@@ -1753,20 +1077,20 @@ const makeValidatedRuntime = <
       if (!requirements.empty) {
         const missing = missingIn(components, () => false)
         if (missing !== undefined) {
-          violateRequirement("spawn", id, missing)
+          debug?.violateRequirement("spawn", id, missing)
           return false
         }
       }
-      if (debugEnabled) {
-        for (let i = 0; i < components.length; i++) noteCommand("spawns", components[i]![0].name)
-        watchAppliedValues(components)
+      if (debug !== undefined) {
+        for (let i = 0; i < components.length; i++) debug.noteCommand("spawns", components[i]![0].name)
+        debug.watchAppliedValues(components)
       }
       world.spawnEntity(id, components)
       return true
     },
     destroyEntity(id) {
-      if (debugEnabled) {
-        if (world.isLive(id)) world.forEachHeld(id, (ordinal) => noteCommand("despawns", world.descriptorAt(ordinal).name))
+      if (debug !== undefined) {
+        if (world.isLive(id)) world.forEachHeld(id, (ordinal) => debug!.noteCommand("despawns", world.descriptorAt(ordinal).name))
       }
       world.destroyEntity(id)
     },
@@ -1774,7 +1098,7 @@ const makeValidatedRuntime = <
       world.assignEntityScope(id, scope.key)
     },
     destroyEntityScope(scope) {
-      if (debugEnabled) noteCommand("despawnsScope", scope.name)
+      if (debug !== undefined) debug.noteCommand("despawnsScope", scope.name)
       world.destroyEntityScope(scope.key)
     },
     removeComponents(id, descriptors) {
@@ -1783,14 +1107,14 @@ const makeValidatedRuntime = <
         for (const descriptor of descriptors) {
           for (const requirer of requirements.requiredBy.get(descriptor.name) ?? []) {
             if (held(requirer) && !descriptors.some((removed) => removed.name === requirer.name)) {
-              violateRequirement("remove", id, [requirer.name, descriptor.name])
+              debug?.violateRequirement("remove", id, [requirer.name, descriptor.name])
               return
             }
           }
         }
       }
-      if (debugEnabled) {
-        for (let i = 0; i < descriptors.length; i++) noteCommand("removes", descriptors[i]!.name)
+      if (debug !== undefined) {
+        for (let i = 0; i < descriptors.length; i++) debug.noteCommand("removes", descriptors[i]!.name)
       }
       world.removeComponents(id, descriptors)
     },
@@ -1798,24 +1122,23 @@ const makeValidatedRuntime = <
       if (!requirements.empty && world.isLive(id)) {
         const missing = missingIn(entries, holds(id))
         if (missing !== undefined) {
-          violateRequirement("insert", id, missing)
+          debug?.violateRequirement("insert", id, missing)
           return
         }
       }
-      if (debugEnabled) {
-        for (let i = 0; i < entries.length; i++) noteCommand("inserts", entries[i]![0].name)
-        // An insert on an entity that is gone stores nothing.
-        if (world.isLive(id)) watchAppliedValues(entries)
+      if (debug !== undefined) {
+        for (let i = 0; i < entries.length; i++) debug.noteCommand("inserts", entries[i]![0].name)
+        if (world.isLive(id)) debug.watchAppliedValues(entries)
       }
       world.insertComponents(id, entries)
     },
     reportStaleTarget(command, id) {
-      reportStaleTarget(command, id)
+      debug?.reportStaleTarget(command, id)
     },
     tryRelate(id, relation, target) {
-      if (debugEnabled) {
-        noteRelationMutation(relation)
-        noteCommand("relates", relation.name)
+      if (debug !== undefined) {
+        debug.noteRelationMutation(relation)
+        debug.noteCommand("relates", relation.name)
       }
       const result = world.tryRelate(id, relation, target)
       if (!result.ok) {
@@ -1824,13 +1147,13 @@ const makeValidatedRuntime = <
       return result
     },
     unrelate(id, relation) {
-      if (debugEnabled) noteCommand("relates", relation.name)
+      if (debug !== undefined) debug.noteCommand("relates", relation.name)
       world.unrelate(id, relation)
     },
     reorderChildren(id, relation, children) {
-      if (debugEnabled) {
-        noteRelationMutation(relation)
-        noteCommand("relates", relation.name)
+      if (debug !== undefined) {
+        debug.noteRelationMutation(relation)
+        debug.noteCommand("relates", relation.name)
       }
       const result = world.reorderChildren(id, relation, children.map((child) => child))
       if (!result.ok) {
@@ -1856,30 +1179,6 @@ const makeValidatedRuntime = <
    * cursor, because a system skipped by its run conditions discards the
    * messages published meanwhile but keeps its change-detection position.
    */
-  interface ReaderState extends Streams.Cursor {
-    since: number
-    lastRun: number
-    streamSince: number
-    streamLastRun: number
-    /** Tick at which the reader first ran; drops before it are not losses. */
-    readonly registeredAt: number
-    /**
-     * What rewinds changed since the reader's previous completed run, when
-     * it is not in the schedule they rewound: seen on its next completed
-     * run, on top of its change ticks.
-     */
-    reverts: Reverts | undefined
-    /** Internal stamp used during `rewind` to avoid allocating an `inside` Set. */
-    rewindMark: number
-  }
-
-  /** {@link QueryReverts}, per component ordinal the removals (and the despawns) a rewind made, and the resource slots it put back. */
-  interface Reverts extends QueryReverts {
-    readonly removed: Map<number, Set<number>>
-    readonly despawned: Set<number>
-    readonly resources: Set<number>
-  }
-
   const relatedTarget = (
     target: Entity.EntityId<Root>,
     relation: Relation.Relation.Any
@@ -2091,10 +1390,6 @@ const makeValidatedRuntime = <
    */
   const absentValue = Symbol("ritmo/absent-value")
   const machineOriginals = new Map<symbol, { value: unknown; skipIfSame: boolean } | typeof absentValue>()
-  interface EventSlot {
-    readonly key: symbol
-    batch: Array<unknown> | undefined
-  }
   const eventSlots = new Map<symbol, EventSlot>()
   const dirtyEventSlots: Array<EventSlot> = []
   let dirtyEventCount = 0
@@ -2259,7 +1554,7 @@ const makeValidatedRuntime = <
     const opened: Phase = {
       tick: world.currentTick(),
       commands: pendingCommands.length,
-      origins: pendingOrigins.length,
+      origins: debug?.onPhaseBegin() ?? 0,
       resources: new Map(),
       resourceChangedAt: new Map(),
       machines: new Map(),
@@ -2277,11 +1572,7 @@ const makeValidatedRuntime = <
         world.commitPhase()
       } else {
         world.rollbackPhase()
-        // The rejected writes of the systems this phase undoes belong to runs that never happened: none stays counted as unread.
-        if (debugEnabled && undecidedWritesPhase === opened) {
-          dropUndecidedWrites(0)
-          columnWrites?.dropUndecided()
-        }
+        if (debug !== undefined) debug.onPhaseRollback(opened, opened.origins)
         for (const [slot, [present, value]] of opened.resources) {
           if (present === 0) {
             resourceStore.present[slot] = 0
@@ -2310,7 +1601,6 @@ const makeValidatedRuntime = <
         }
         events.retract(opened.tick)
         pendingCommands.truncate(opened.commands)
-        pendingOrigins.length = opened.origins
       }
     }
     return result
@@ -2356,7 +1646,7 @@ const makeValidatedRuntime = <
     const slot = eventSlotOf(descriptorKey)
     return {
       emit(value) {
-        if (debugEnabled) deepFreeze(value)
+        if (debug !== undefined) debug.freeze(value)
         const batch = slot.batch
         if (batch !== undefined) {
           batch.push(value)
@@ -2473,7 +1763,7 @@ const makeValidatedRuntime = <
           return Result.failure({ _tag: "MachineStateMismatch", machine: stateMachine.name, expected: change.state, actual: current._tag })
         }
         const next = Object.assign({ _tag: current._tag }, change.data(current as never))
-        if (debugEnabled) deepFreeze(next)
+        if (debug !== undefined) debug.freeze(next)
         const tx = resourceStore.txId
         if (machineSavedIn[slot] !== tx) {
           machineSavedIn[slot] = tx
@@ -2509,20 +1799,9 @@ const makeValidatedRuntime = <
     value = sharedValue(stateMachine, value)
     const previous = pendingMachines.get(stateMachine.key)
     const first = previous === undefined ? undefined : previous.first ?? previous
-    if (debugEnabled) {
-      deepFreeze(value)
-      // A set from a transition schedule waits for the next marker: it replaces nothing queued for this one.
-      if (previous?.by !== undefined && previous.by !== runningSystem && !sameValue(previous.value, value) && activeTransitions.size === 0) {
-        const key = `${stateMachine.name}/${previous.by}/${runningSystem}/${JSON.stringify(previous.value)}/${JSON.stringify(value)}`
-        const seen = nextStateReplacements.get(key)
-        nextStateReplacements.set(key, {
-          machine: stateMachine.name,
-          replaced: { system: previous.by, value: previous.value as Machine.AnyValue },
-          by: { system: runningSystem, value: value as Machine.AnyValue },
-          count: (seen?.count ?? 0) + 1
-        })
-      }
-      pendingMachines.set(stateMachine.key, { value, skipIfSame, by: runningSystem, ...(from === undefined ? {} : { from }), ...(first === undefined ? {} : { first }) })
+    if (debug !== undefined) {
+      const by = debug.onNextStateQueued(stateMachine, previous, value)
+      pendingMachines.set(stateMachine.key, { value, skipIfSame, by, ...(from === undefined ? {} : { from }), ...(first === undefined ? {} : { first }) })
     } else {
       pendingMachines.set(stateMachine.key, { value, skipIfSame, ...(from === undefined ? {} : { from }), ...(first === undefined ? {} : { first }) })
     }
@@ -2693,7 +1972,7 @@ const makeValidatedRuntime = <
     const paused = (spec.pauseWhile as ReadonlyArray<unknown>).length > 0
     /** On a debug runtime, records reads after a loss and calls of `lagged()`, for the `stream-loss-unread` lint. */
     const watch = <V extends { all(): unknown; lagged(): boolean }>(view: V, stream: string): V =>
-      debugEnabled ? watchStreamLoss(view, system.name, stream, paused) : view
+      debug !== undefined ? debug.watchStreamLoss(view, system.name, stream, paused) : view
     const queryValues = Object.values(spec.queries as Record<string, Query.Query.Any<Root>>)
     for (let i = 0; i < queryValues.length; i++) queries.trackFilters(queryValues[i]!)
     const context = {
@@ -2743,154 +2022,13 @@ const makeValidatedRuntime = <
     return context as SystemContext<any>
   }
 
-  interface SystemSlot {
-    readonly context: SystemContext<any>
-    /** The system's command queue (its context's `commands`, unchecked). */
-    readonly commands: FastCommandQueue<S, Root>
-    readonly reader: ReaderState
-    readonly queried: { accessed: boolean }
-  }
-
-  const slots = new WeakMap<SystemDefinition<any, any, any>, SystemSlot>()
+  const slots = new WeakMap<SystemDefinition<any, any, any>, SystemSlot<S, Root>>()
   /** Bumped whenever `forgetSlot` drops a system slot, invalidating compiled schedule caches. */
   let slotEpoch = 0
   /** Every reader, for what a rewind changed for those outside the rewound schedule. */
   const allReaders = new Set<ReaderState>()
   /** Slots of systems with `local` state, rebuilt on `restore`. */
-  const localSlots: Array<{ readonly slot: SystemSlot; readonly make: () => unknown }> = []
-  /** Stream readers by cursor, for `debug.streams()`. */
-  const streamReaders = new Map<Streams.Cursor, { readonly system: string; readonly reader: ReaderState }>()
-
-  interface ReadStream {
-    readonly kind: "event" | "transitionEvent" | "relationFailure" | "droppedRelation"
-    readonly store: Streams.Streams<unknown>
-    readonly key: symbol
-    readonly name: string
-  }
-
-  /** The streams a system reads, for tracing. */
-  const readStreamsOf = (system: SystemDefinition<any, any, any>): Array<ReadStream> => {
-    const spec = system.spec
-    const result: Array<ReadStream> = []
-    for (const access of Object.values(spec.events as Record<string, { readonly mode: string; readonly descriptor: Descriptor.Any }>)) {
-      if (access.mode === "read") result.push({ kind: "event", store: events, key: access.descriptor.key, name: access.descriptor.name })
-    }
-    for (const access of Object.values(spec.transitionEvents as Record<string, { readonly machine: Machine.StateMachine.Any }>)) {
-      result.push({ kind: "transitionEvent", store: transitionEvents, key: access.machine.key, name: access.machine.name })
-    }
-    for (const access of Object.values(spec.relationFailures as Record<string, { readonly relation: Relation.Relation.Any }>)) {
-      result.push({ kind: "relationFailure", store: relationFailures, key: access.relation.key, name: access.relation.name })
-    }
-    for (const access of Object.values(spec.droppedRelations as Record<string, { readonly relation: Relation.Relation.Any }>)) {
-      result.push({ kind: "droppedRelation", store: droppedRelations, key: access.relation.key, name: access.relation.name })
-    }
-    return result
-  }
-
-  const missedReads = (system: SystemDefinition<any, any, any>, reader: ReaderState): Array<Debug.MissedRead> => {
-    const missed: Array<Debug.MissedRead> = []
-    for (const stream of readStreamsOf(system)) {
-      if (stream.store.lagged(stream.key, reader.streamSince, reader.registeredAt)) {
-        missed.push({ kind: stream.kind, stream: stream.name })
-      }
-    }
-    for (const access of Object.values(system.spec.removed as Record<string, { readonly descriptor: Descriptor<"component", string, any> }>)) {
-      if (world.removedLagged(world.ordinalOf(access.descriptor), reader.since, reader.registeredAt)) {
-        missed.push({ kind: "removed", stream: access.descriptor.name })
-      }
-    }
-    if (Object.keys(system.spec.despawned).length > 0 && world.despawnedLagged(reader.since, reader.registeredAt)) {
-      missed.push({ kind: "despawned", stream: "despawned" })
-    }
-    return missed
-  }
-
-  const traceSystem = (
-    system: SystemDefinition<any, any, any>,
-    reader: ReaderState,
-    tick: number,
-    started: number,
-    outcome: Debug.SystemEvent["outcome"],
-    error: unknown,
-    commandTags: ReadonlyArray<string>
-  ): Debug.SystemEvent => {
-    const names = debugNames!
-    const writes: Array<Debug.ComponentWrite> = []
-    world.forEachJournaled((entity, ordinal, before, after) => {
-      writes.push({ entity, component: world.descriptorAt(ordinal).name, before, after })
-    })
-    const resourceWrites: Array<Debug.ResourceWrite> = []
-    for (let i = 0; i < resourceStore.dirtyCount; i++) {
-      const slot = resourceStore.dirty[i]!
-      const descriptor = resourceDescriptors[slot]!
-      resourceWrites.push({
-        resource: names.resources.get(descriptor.key) ?? descriptor.name,
-        before: resourceStore.originalPresent[slot] === 0 ? undefined : Cells.readOriginalSlotValue(resourceStore, slot),
-        after: Cells.readSlotValue(resourceStore, slot)
-      })
-    }
-    const emitted: Array<Debug.EventEmit> = []
-    for (let i = 0; i < dirtyEventCount; i++) {
-      const slot = dirtyEventSlots[i]!
-      emitted.push({ event: names.events.get(slot.key) ?? "?", values: slot.batch! })
-    }
-    const nextStates: Array<Debug.NextStateWrite> = []
-    for (const key of machineOriginals.keys()) {
-      nextStates.push({ machine: names.machines.get(key) ?? "?", value: pendingMachines.get(key)?.value as Machine.AnyValue | undefined })
-    }
-    const machineWrites: Array<Debug.MachineWrite> = []
-    for (let i = 0; i < machineDirtyCount; i++) {
-      const slot = machineDirty[i]!
-      const machine = machineBySlot[slot]!
-      machineWrites.push({
-        machine: names.machines.get(machine.key) ?? machine.name,
-        before: committedMachineOriginals[slot] as Machine.AnyValue,
-        after: machineCurrent[slot] as Machine.AnyValue
-      })
-    }
-    return {
-      type: "system",
-      frame: frameCount,
-      tick,
-      schedule: currentSchedule(),
-      system: system.name,
-      outcome,
-      ...(outcome === "ok" ? {} : { error }),
-      ms: HostClockModule.elapsed(started, now()),
-      writes,
-      resources: resourceWrites,
-      events: emitted,
-      machines: machineWrites,
-      nextStates,
-      commands: commandTags,
-      missed: missedReads(system, reader)
-    }
-  }
-
-  const traceSkipped = (
-    system: SystemDefinition<any, any, any>,
-    condition: Machine.Condition,
-    reader: ReaderState | undefined,
-    held: boolean
-  ): void => {
-    const discarded: Array<{ readonly stream: string; readonly count: number }> = []
-    if (reader !== undefined && !held) {
-      for (const stream of readStreamsOf(system)) {
-        const count = stream.store.since(stream.key, reader.streamLastRun).length
-        if (count > 0) discarded.push({ stream: stream.name, count })
-      }
-    }
-    emit({
-      type: "system.skipped",
-      frame: frameCount,
-      tick: world.currentTick(),
-      schedule: currentSchedule(),
-      system: system.name,
-      condition: DebugInternal.renderCondition(condition),
-      held,
-      discarded
-    })
-  }
+  const localSlots: Array<{ readonly slot: SystemSlot<S, Root>; readonly make: () => unknown }> = []
 
   /**
    * Systems hold stream and removed/despawned entries until they have read
@@ -2898,7 +2036,7 @@ const makeValidatedRuntime = <
    * `lagged` instead).
    */
   const registerStreamReader = (system: SystemDefinition<any, any, any>, reader: ReaderState): void => {
-    if (debugEnabled) streamReaders.set(reader, { system: system.name, reader })
+    if (debug !== undefined) debug.registerStreamReader(system, reader)
     const spec = system.spec
     for (const access of Object.values(spec.events as Record<string, { readonly mode: string; readonly descriptor: Descriptor.Any }>)) {
       if (access.mode === "read") events.register(access.descriptor.key, reader)
@@ -2923,7 +2061,7 @@ const makeValidatedRuntime = <
   /** Gated copies (`Schedule.when`) share the state of the system they copy. */
   const stateKey = (system: SystemDefinition<any, any, any>): SystemDefinition<any, any, any> => system.base ?? system
 
-  const slotOf = (system: SystemDefinition<any, any, any>, holdsStreams: boolean): SystemSlot => {
+  const slotOf = (system: SystemDefinition<any, any, any>, holdsStreams: boolean): SystemSlot<S, Root> => {
     const key = stateKey(system)
     let slot = slots.get(key)
     if (!slot) {
@@ -2948,7 +2086,7 @@ const makeValidatedRuntime = <
                   return false
                 }
               })()
-      const commands = makeFastCommands<S, Root>(world.allocateEntity, isValidQueryTarget, debugEnabled ? deepFreeze : undefined)
+      const commands = makeFastCommands<S, Root>(world.allocateEntity, isValidQueryTarget, debug?.freeze)
       slot = { context: makeContext(system, reader, commands, queried), commands, reader, queried }
       slots.set(key, slot)
       allReaders.add(reader)
@@ -2964,7 +2102,7 @@ const makeValidatedRuntime = <
     slots.delete(system)
     slotEpoch += 1
     allReaders.delete(reader)
-    streamReaders.delete(reader)
+    debug?.unregisterStreamReader(reader)
     events.unregister(reader)
     transitionEvents.unregister(reader)
     relationFailures.unregister(reader)
@@ -2974,102 +2112,6 @@ const makeValidatedRuntime = <
 
   const succeeded = Result.success(undefined)
 
-  /**
-   * Runs one system atomically when its run conditions pass.
-   *
-   * On success its writes are committed and its commands queued. On an
-   * expected failure its ECS writes are rolled back and its commands dropped.
-   * A thrown defect is rethrown after the same rollback.
-   */
-  const runSystem = (system: SystemDefinition<any, any, any>, schedule: object, index: number): Result.Result<void, SystemFailure> => {
-    for (const condition of system.spec.when as ReadonlyArray<Machine.Condition>) {
-      if (!evaluateCondition(condition)) {
-        // A skipped system discards the messages published meanwhile, so it
-        // neither holds them nor receives a backlog when it runs again.
-        const skipped = slotOf(system, true)
-        if (tracing) traceSkipped(system, condition, skipped.reader, false)
-        journalReader(skipped.reader)
-        skipped.reader.streamLastRun = world.currentTick()
-        return succeeded
-      }
-    }
-    for (const condition of system.spec.pauseWhile as ReadonlyArray<Machine.Condition>) {
-      if (evaluateCondition(condition)) {
-        // A paused system keeps its stream cursor, so it holds the messages
-        // published meanwhile and reads them when the pause ends. The slot is
-        // made now, so entries published before its first run are held too.
-        const paused = slotOf(system, true)
-        if (tracing) traceSkipped(system, condition, paused.reader, true)
-        return succeeded
-      }
-    }
-    const { context, commands, reader, queried } = slotOf(system, true)
-    queried.accessed = false
-    if (debugEnabled) {
-      ranSystems.add(system.name)
-      runningSystem = system.name
-      noteConsumed(system, schedule, index)
-      // The watched failures of earlier runs are decided, unless this run's phase can still undo them.
-      const outsidePhase = phase === undefined || undecidedWritesPhase !== phase
-      if (outsidePhase) {
-        undecidedWrites.length = 0
-        undecidedWritesPhase = phase
-      }
-      columnWrites?.beginRun(outsidePhase)
-      undecidedWritesOfRun = undecidedWrites.length
-      runningRuns = watchedSystems.size === 0 ? undefined : watchedSystems.get(system.name)
-      runningKeepsLocal = system.spec.local !== undefined
-    }
-    journalReader(reader)
-    // Changes stamped after the previous completed run are visible to this run.
-    reader.since = reader.lastRun
-    reader.streamSince = reader.streamLastRun
-    const thisRun = world.advanceTick()
-    const started = tracing ? now() : 0
-    beginSystemTransaction()
-    if (columnWrites !== undefined) world.watchTransaction()
-    let outcome: Result.Result<unknown, unknown>
-    world.beginRun()
-    try {
-      outcome = system.run(context) ?? succeeded
-      if (world.reservationFailed()) outcome = Result.failure({ _tag: "EntityIdExhausted" })
-    } catch (defect) {
-      if (!world.isExhaustion(defect)) {
-        world.endRun()
-        if (tracing) emit(traceSystem(system, reader, thisRun, started, "defect", defect, commands.buffer.tags()))
-        rollbackSystemTransaction()
-        commands.discard()
-        if (debugEnabled) dropUndecidedWrites(undecidedWritesOfRun)
-        throw defect
-      }
-      outcome = Result.failure({ _tag: "EntityIdExhausted" })
-    }
-    world.endRun()
-    if (!outcome.ok) {
-      if (tracing) emit(traceSystem(system, reader, thisRun, started, "failed", outcome.error, commands.buffer.tags()))
-      rollbackSystemTransaction()
-      commands.discard()
-      if (debugEnabled) dropUndecidedWrites(undecidedWritesOfRun)
-      return Result.failure({ kind: "SystemFailure", system: system.name, error: outcome.error })
-    }
-    const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
-    if (columnWrites !== undefined) columnWrites.commitRun()
-    commitSystemTransaction()
-    // A completed run: the unread failures of the system's runs before this one are now listed.
-    if (runningRuns !== undefined) runningRuns.completed += 1
-    // A failed run leaves `lastRun` unchanged, so the next run sees the same changes again.
-    reader.lastRun = thisRun
-    reader.streamLastRun = thisRun
-    reader.reverts = undefined
-    const drained = commands.buffer.drainInto(pendingCommands)
-    commands.resetSpawns()
-    if (debugEnabled && drained > 0) {
-      for (let i = 0; i < drained; i++) pendingOrigins.push(system.name)
-    }
-    if (traced !== undefined) emit(traced)
-    return succeeded
-  }
-
   const applyDeferred = (marker: Debug.DeferredEvent["marker"] = "applyDeferred"): void => {
     world.advanceTick()
     const count = pendingCommands.length
@@ -3078,90 +2120,22 @@ const makeValidatedRuntime = <
     const batch = pendingCommands
     pendingCommands = applyingCommands
     applyingCommands = batch
-    const kinds = batch.kinds
-    const ids = batch.ids
-    const argA = batch.argA
-    const argB = batch.argB
-    if (!tracing) {
-      if (!debugEnabled) {
-        try {
-          applyCommandBatchFast(
-            commandWorld,
-            world,
-            batch,
-            count,
-            !requirements.empty,
-            requirements.empty ? undefined : (components) => missingIn(components, () => false) === undefined
-          )
-        } finally {
-          batch.clear()
-        }
-        return
-      }
-      const origins = pendingOrigins.splice(0, pendingOrigins.length)
+    if (debug === undefined) {
       try {
-        for (let index = 0; index < count; index++) {
-          commandOrigin = origins[index] ?? "(unknown)"
-          applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
-        }
+        applyCommandBatchFast(
+          commandWorld,
+          world,
+          batch,
+          count,
+          !requirements.empty,
+          requirements.empty ? undefined : (components) => missingIn(components, () => false) === undefined
+        )
       } finally {
         batch.clear()
       }
       return
     }
-    const origins = pendingOrigins.splice(0, pendingOrigins.length)
-    const applied: Array<Debug.AppliedCommand> = []
-    try {
-      for (let index = 0; index < count; index++) {
-        const effects: Array<Debug.Effect> = []
-        commandEffects = effects
-        commandOrigin = origins[index] ?? "(unknown)"
-        try {
-          applyCommand(commandWorld, kinds[index]!, ids[index]!, argA[index], argB[index])
-        } finally {
-          commandEffects = undefined
-        }
-        applied.push({ tag: commandTag(kinds[index]!), system: origins[index] ?? "(unknown)", effects })
-      }
-    } finally {
-      batch.clear()
-    }
-    if (applied.length > 0) {
-      emit({ type: "deferred", frame: frameCount, tick: world.currentTick(), schedule: currentSchedule(), marker, commands: applied })
-    }
-  }
-
-  /** Runs `run` as the named schedule in traces. */
-  const traceSchedule = (name: string, run: () => Result.Result<void, SystemFailure>): Result.Result<void, SystemFailure> => {
-    schedulePath.push(name)
-    const scheduleLabel = currentSchedule()
-    emit({ type: "schedule.start", frame: frameCount, schedule: scheduleLabel })
-    const started = now()
-    let result: Result.Result<void, SystemFailure>
-    try {
-      result = run()
-    } finally {
-      schedulePath.pop()
-    }
-    emit({ type: "schedule.end", frame: frameCount, schedule: scheduleLabel, ok: result.ok, ms: HostClockModule.elapsed(started, now()) })
-    return result
-  }
-
-  const traceTransition = (
-    machineKey: symbol,
-    snapshot: Machine.TransitionSnapshot,
-    outcome: Debug.TransitionEvent["outcome"]
-  ): void => {
-    emit({
-      type: "transition",
-      frame: frameCount,
-      tick: world.currentTick(),
-      schedule: currentSchedule(),
-      machine: debugNames!.machines.get(machineKey) ?? "?",
-      from: snapshot.from,
-      to: snapshot.to,
-      outcome
-    })
+    debug.applyDeferredDebug(batch, count, marker)
   }
 
   const runTransitionSchedule = (
@@ -3173,8 +2147,8 @@ const makeValidatedRuntime = <
     }
     activeTransitions.set(schedule.transition.machine.key, snapshot)
     try {
-      return tracing
-        ? traceSchedule(DebugInternal.transitionScheduleName(schedule), () => runSteps(schedule))
+      return debug !== undefined
+        ? debug.traceTransitionSchedule(schedule, () => runSteps(schedule))
         : runSteps(schedule)
     } finally {
       activeTransitions.delete(schedule.transition.machine.key)
@@ -3191,24 +2165,22 @@ const makeValidatedRuntime = <
   const despawnTriggeredScopes = (machineKey: symbol, snapshot: Machine.TransitionSnapshot): void => {
     const triggers = scopeTriggers.get(machineKey)
     if (triggers === undefined) return
+    if (debug === undefined) {
+      for (const { trigger, scope } of triggers) {
+        const matches = trigger.phase === "exit" ? trigger.state === snapshot.from : trigger.state === snapshot.to
+        if (!matches) continue
+        commandWorld.destroyEntityScope(scope)
+      }
+      return
+    }
     const applied: Array<Debug.AppliedCommand> = []
     for (const { trigger, scope } of triggers) {
       const matches = trigger.phase === "exit" ? trigger.state === snapshot.from : trigger.state === snapshot.to
       if (!matches) continue
       const origin = `${trigger.phase === "exit" ? "onExit" : "onEnter"}(${trigger.machine.name}=${String(trigger.state)})`
-      const effects: Array<Debug.Effect> = []
-      commandEffects = tracing ? effects : undefined
-      commandOrigin = origin
-      try {
-        commandWorld.destroyEntityScope(scope)
-      } finally {
-        commandEffects = undefined
-      }
-      if (tracing) applied.push({ tag: `despawnScope ${scope.name}`, system: origin, effects })
+      debug.despawnScopeWithTrace(origin, scope, applied)
     }
-    if (applied.length > 0) {
-      emit({ type: "deferred", frame: frameCount, tick: world.currentTick(), schedule: currentSchedule(), marker: "applyStateTransitions", commands: applied })
-    }
+    debug.emitDeferredScopeCommands(applied)
   }
 
   // A whole batch of identical setIfChanged requests has no observable
@@ -3231,7 +2203,7 @@ const makeValidatedRuntime = <
     if (changedMachines.size > 0) changedMachines.clear()
     // Most frames request no transition: skip building and sorting the queue.
     if (pendingMachines.size === 0) return succeeded
-    if (!tracing) {
+    if (debug === undefined || !debug.isTracing()) {
       unchangedRequests = true
       pendingMachines.forEach(checkRequest)
       if (unchangedRequests) {
@@ -3270,14 +2242,11 @@ const makeValidatedRuntime = <
         continue
       }
       if (pending.from !== undefined && stateOf(current) !== pending.from) {
-        // A `transition` queued from a transition schedule while an earlier
-        // move of this machine was still being applied: the machine has left
-        // the state the move starts from, so the graph no longer allows it.
-        if (tracing) traceTransition(machineKey, { from: stateOf(current)!, to: stateOf(pending.value)! }, "stale")
+        if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, { from: stateOf(current)!, to: stateOf(pending.value)! }, "stale")
         continue
       }
       if (pending.skipIfSame && sameValue(current, pending.value)) {
-        if (tracing) traceTransition(machineKey, { from: stateOf(current)!, to: stateOf(current)! }, "unchanged")
+        if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, { from: stateOf(current)!, to: stateOf(current)! }, "unchanged")
         continue
       }
 
@@ -3316,7 +2285,7 @@ const makeValidatedRuntime = <
       })
       if (!exited.ok) {
         requeue()
-        if (tracing) traceTransition(machineKey, snapshot, "failed")
+        if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, snapshot, "failed")
         return exited
       }
 
@@ -3357,7 +2326,7 @@ const makeValidatedRuntime = <
     }
     changedMachines.add(machineKey)
     transitionEvents.append(machineKey, world.advanceTick(), [snapshot])
-    if (tracing) traceTransition(machineKey, snapshot, "applied")
+    if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, snapshot, "applied")
     despawnTriggeredScopes(machineKey, snapshot)
   }
 
@@ -3425,7 +2394,7 @@ const makeValidatedRuntime = <
         const result = runTransitionSchedule(schedule, snapshot)
         if (!result.ok && first.ok) {
           first = result
-          if (tracing) traceTransition(machineKey, snapshot, "enterFailed")
+          if (debug !== undefined && debug.isTracing()) debug.traceTransition(machineKey, snapshot, "enterFailed")
         }
       }
     }
@@ -3455,7 +2424,7 @@ const makeValidatedRuntime = <
     readonly needsInvocation: boolean
     readonly hasStreams: boolean
     readonly hasNonComponentWrites: boolean
-    slot: SystemSlot | undefined
+    slot: SystemSlot<S, Root> | undefined
     slotEpoch: number
   }
 
@@ -3552,7 +2521,7 @@ const makeValidatedRuntime = <
     return compiled
   }
 
-  const resolveCompiledSlot = (step: CompiledSystemStep): SystemSlot => {
+  const resolveCompiledSlot = (step: CompiledSystemStep): SystemSlot<S, Root> => {
     let slot = step.slot
     if (slot === undefined || step.slotEpoch !== slotEpoch) {
       slot = slotOf(step.system, true)
@@ -3694,55 +2663,20 @@ const makeValidatedRuntime = <
    * marker-driven.
    */
   function runSteps(schedule: { readonly steps: ReadonlyArray<Schedule.ScheduleStep> }): Result.Result<void, SystemFailure> {
-    if (!debugEnabled && !tracing) return runCompiled(schedule)
-    const steps = schedule.steps
-    for (let index = 0; index < steps.length; index++) {
-      const step = steps[index]!
-      if (Schedule.isSystemStep(step)) {
-        const result = runSystem(step as SystemDefinition<any, any, any>, schedule, index)
-        if (!result.ok) {
-          return result
-        }
-        continue
-      }
-      switch (step.kind) {
-        case "applyDeferred":
-          applyDeferred()
-          break
-        case "applyStateTransitions": {
-          const result = applyStateTransitions(step.bundle as never)
-          if (!result.ok) {
-            return result
-          }
-          break
-        }
-      }
-    }
-    return succeeded
+    if (debug === undefined) return runCompiled(schedule)
+    return debug.runSteps(schedule)
   }
 
-  /**
-   * Whether `runtime.tick` or `runtime.tryTick` is on the stack, from its
-   * first check to its return: a nested `tick` or `tryTick` is a defect, since
-   * the nested run would commit the outer system's rollback journal.
-   */
   let ticking = false
-  /**
-   * Whether a tick is advancing its frame or running its schedules (in
-   * `tick` and `tryTick`): `send`, `snapshot`, and `restore` are defects
-   * meanwhile. It is cleared before `tick.end` is announced to host listeners.
-   */
   let inTick = false
 
-  /**
-   * Whether a frame begun with `debug.beginFrame` is still open (debug
-   * runtimes only). Between its steps nothing runs, but the frame is not
-   * over: `tick`, `tryTick`, `send`, `snapshot`, `checksum`, `restore`,
-   * `checkpoint`, and `rewind` are defects until its last step has run.
-   */
-  let frameOpen = false
   const openFrameDefect = (call: string): Error =>
     new Error(`${call} was called while a stepped frame is open (debug.beginFrame): run its remaining steps first (with devtools, call finish() on the stepped frame)`)
+
+  const assertBetweenTicks = (call: string, message: string): void => {
+    if (debug !== undefined && debug.isFrameOpen()) throw openFrameDefect(call)
+    if (inTick) throw new Error(message)
+  }
 
   /**
    * Runs one schedule. A failing system stops the schedule; systems that
@@ -3750,35 +2684,22 @@ const makeValidatedRuntime = <
    */
   const runScheduleUnsafe = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): Result.Result<void, SystemFailure> => {
     if (changedMachines.size > 0) changedMachines.clear()
-    return tracing
-      ? traceSchedule(scheduleName(schedule), () => runSteps(schedule))
+    return debug !== undefined
+      ? debug.traceNamedSchedule(schedule, () => runSteps(schedule))
       : runSteps(schedule)
   }
 
   const eventsByKey = new Set((Object.values(options.schema.events) as ReadonlyArray<Descriptor.Any>).map((descriptor) => descriptor.key))
-  const externallyWrittenEvents = new Set<string>()
-  /** `debug.observeHost` listeners: ticks and sends, without tracing. Only a debug runtime registers any. */
-  const hostListeners = new Set<(event: Debug.HostEvent<S, Root>) => void>()
-  const emitHost = (event: Debug.HostEvent<S, Root>): void => {
-    for (const listener of hostListeners) listener(event)
-  }
-  /** Events declared as sent by the host (`hostEvents` of a devtools session or lint target); calls only add. */
-  let hostEvents = new Set<string>()
-  /** Events declared as read by the host (`hostReads` of a devtools session or lint target); calls only add. */
-  let hostReads = new Set<string>()
 
   const send = (descriptor: Descriptor<"event", string, any>, value: unknown): void => {
-    if (frameOpen) throw openFrameDefect(`runtime.send(${descriptor.name})`)
-    if (inTick) throw new Error(`runtime.send(${descriptor.name}) was called while a schedule is running: emit from a system instead`)
+    assertBetweenTicks(`runtime.send(${descriptor.name})`, `runtime.send(${descriptor.name}) was called while a schedule is running: emit from a system instead`)
     if (!eventsByKey.has(descriptor.key)) throw new Error(`runtime.send: ${descriptor.name} is not an event of this runtime's schema`)
-    if (debugEnabled) deepFreeze(value)
+    if (debug !== undefined) debug.freeze(value)
     const published = world.advanceTick()
     events.append(descriptor.key, published, [value], true)
     // Bound host traffic even when it sends repeatedly without ticking.
     events.trim(0)
-    externallyWrittenEvents.add(descriptor.name)
-    if (hostListeners.size > 0) emitHost({ type: "send", event: descriptor.name, value })
-    if (tracing) emit({ type: "runtime.sent", frame: frameCount, tick: published, event: descriptor.name, value })
+    if (debug !== undefined) debug.onSend(descriptor.name, published, value)
   }
 
   /** `runtime.events(...)` readers: copied from the event streams between ticks, before the streams trim. */
@@ -3787,8 +2708,7 @@ const makeValidatedRuntime = <
     currentTick: () => world.currentTick(),
     frame: () => frameCount,
     between: (call) => {
-      if (frameOpen) throw openFrameDefect(call)
-      if (inTick) throw new Error(`${call} was called while a schedule is running: read the events from a system instead`)
+      assertBetweenTicks(call, `${call} was called while a schedule is running: read the events from a system instead`)
     }
   })
 
@@ -3803,64 +2723,17 @@ const makeValidatedRuntime = <
     if (hasHostReaders && hostReaders.active()) hostReaders.pull()
     frameCount += 1
     const boundary = world.advanceFrame()
-    if (tracing) emit({ type: "frame", frame: frameCount, tick: world.currentTick() })
+    if (debug !== undefined) debug.onFrame()
     if (events.hasLogs()) events.trim(boundary)
     if (transitionEvents.hasLogs()) transitionEvents.trim(boundary)
     if (relationFailures.hasLogs()) relationFailures.trim(boundary)
     if (droppedRelations.hasLogs()) droppedRelations.trim(boundary)
   }
 
-  /**
-   * With debug: the last failed tick result, until its `ok` is read. The
-   * result handed back is a copy whose `ok` getter marks it read.
-   */
-  let unread: { read: boolean; readonly event: Omit<Debug.FailureIgnoredEvent, "type" | "when"> } | undefined
-  const reportUnread = (when: Debug.FailureIgnoredEvent["when"]): void => {
-    const pending = unread
-    unread = undefined
-    if (pending === undefined || pending.read) return
-    const event: Debug.FailureIgnoredEvent = { type: "failure.ignored", ...pending.event, when }
-    emit(event)
-    emitHost(event)
-  }
-  const watchResult = <R extends Result.Result<void, unknown>>(
-    result: R,
-    schedules: ReadonlyArray<ExecutableScheduleDefinition<S, any, any, any, any>>
-  ): R => {
-    if (!debugEnabled || result.ok) return result
-    const error = result.error
-    const system = typeof error === "object" && error !== null && (error as { readonly kind?: unknown }).kind === "SystemFailure"
-      ? (error as SystemFailure).system
-      : undefined
-    const names = schedules.flatMap((schedule) => schedule.steps.filter(Schedule.isSystemStep).map((step) => (step as SystemDefinition<any, any, any>).name))
-    const at = system === undefined ? -1 : names.indexOf(system)
-    const holder = system === undefined
-      ? schedules[0]
-      : schedules.find((schedule) => schedule.steps.some((step) => Schedule.isSystemStep(step) && (step as SystemDefinition<any, any, any>).name === system)) ?? schedules[0]
-    const entry = {
-      read: false,
-      event: {
-        frame: frameCount,
-        schedule: holder === undefined ? "(none)" : scheduleName(holder),
-        system,
-        error,
-        skipped: [...new Set(names.slice(at + 1))]
-      }
-    }
-    unread = entry
-    return {
-      get ok() {
-        entry.read = true
-        return false
-      },
-      error
-    } as unknown as R
-  }
-
   const tickUnsafe = (schedules: ReadonlyArray<ExecutableScheduleDefinition<S, any, any, any, any>>): Result.Result<void, SystemFailure> => {
-    if (frameOpen) throw openFrameDefect("runtime.tick")
+    if (debug !== undefined && debug.isFrameOpen()) throw openFrameDefect("runtime.tick")
     if (ticking) throw new Error("runtime.tick cannot run inside another tick")
-    if (!debugEnabled && !tracing && hostListeners.size === 0 && schedules.length === 1) {
+    if (debug === undefined && schedules.length === 1) {
       ticking = true
       inTick = true
       try {
@@ -3872,20 +2745,20 @@ const makeValidatedRuntime = <
         inTick = false
       }
     }
-    if (debugEnabled) reportUnread("next-tick")
+    if (debug !== undefined) debug.reportUnread("next-tick")
     ticking = true
     inTick = true
     try {
       advanceFrame()
-      if (hostListeners.size === 0) {
+      if (debug === undefined || !debug.hasHostListeners()) {
         let res: Result.Result<void, SystemFailure> = succeeded
         for (let i = 0; i < schedules.length; i++) {
           res = runScheduleUnsafe(schedules[i]!)
           if (!res.ok) break
         }
-        return watchResult(res, schedules)
+        return debug !== undefined ? debug.watchResult(res, schedules) : res
       }
-      return watchResult(observedTick(schedules, () => {
+      return debug.watchResult(debug.observedTick(schedules, () => {
         for (const schedule of schedules) {
           const result = runScheduleUnsafe(schedule)
           if (!result.ok) return result
@@ -3896,28 +2769,6 @@ const makeValidatedRuntime = <
       ticking = false
       inTick = false
     }
-  }
-
-  /** Runs one tick's schedules, telling `observeHost` listeners when it starts and how it ends. */
-  const observedTick = (
-    schedules: ReadonlyArray<ExecutableScheduleDefinition<S, any, any, any, any>>,
-    run: () => Result.Result<void, SystemFailure>
-  ): Result.Result<void, SystemFailure> => {
-    if (hostListeners.size === 0) return run()
-    emitHost({ type: "tick.start", schedules, frame: frameCount, tick: world.currentTick() })
-    let result: Result.Result<void, SystemFailure>
-    try {
-      result = run()
-    } catch (defect) {
-      inTick = false
-      emitHost({ type: "tick.end", schedules, frame: frameCount, outcome: "defect", error: defect })
-      throw defect
-    }
-    inTick = false
-    emitHost(result.ok
-      ? { type: "tick.end", schedules, frame: frameCount, outcome: "ok" }
-      : { type: "tick.end", schedules, frame: frameCount, outcome: "failed", error: result.error })
-    return result
   }
 
   const hasRequirement = (requirement: Requirement.RequirementValue): boolean => {
@@ -3937,24 +2788,23 @@ const makeValidatedRuntime = <
   const tryRunSchedule = <const Selected extends ExecutableScheduleDefinition<S, any, any, any, any>>(
     schedule: Selected
   ): Result.Result<void, MissingRuntimeRequirements | TickOrderViolation | Schedule.FailureOf<Selected>> => {
-    if (frameOpen) throw openFrameDefect("runtime.tryTick")
+    if (debug !== undefined && debug.isFrameOpen()) throw openFrameDefect("runtime.tryTick")
     if (ticking) throw new Error("runtime.tryTick cannot run inside another tick")
-    if (debugEnabled) reportUnread("next-tick")
+    if (debug !== undefined) debug.reportUnread("next-tick")
     if (!verifiedSchedules.has(schedule)) {
       const missing = schedule.requirements
         .filter((requirement) => !hasRequirement(requirement))
         .map(({ kind, name }) => ({ kind, name }))
 
       if (missing.length > 0) {
-        return watchResult(Result.failure({
-          kind: "MissingRuntimeRequirements" as const,
-          requirements: missing
-        }), [schedule])
+        const failure = Result.failure({ kind: "MissingRuntimeRequirements" as const, requirements: missing })
+        return debug !== undefined ? debug.watchResult(failure, [schedule]) : failure
       }
 
       const issues = OrderInternal.tickOrderIssues(schedule.steps)
       if (issues.length > 0) {
-        return watchResult(Result.failure({ kind: "TickOrderViolation" as const, issues }), [schedule])
+        const failure = Result.failure({ kind: "TickOrderViolation" as const, issues })
+        return debug !== undefined ? debug.watchResult(failure, [schedule]) : failure
       }
       verifiedSchedules.add(schedule)
     }
@@ -3963,11 +2813,11 @@ const makeValidatedRuntime = <
     inTick = true
     try {
       advanceFrame()
-      if (!debugEnabled && hostListeners.size === 0 && !tracing) {
+      if (debug === undefined) {
         if (changedMachines.size > 0) changedMachines.clear()
         return runCompiled(schedule) as Result.Result<void, Schedule.FailureOf<Selected>>
       }
-      return watchResult(observedTick([schedule], () => runScheduleUnsafe(schedule)), [schedule]) as Result.Result<void, Schedule.FailureOf<Selected>>
+      return debug.watchResult(debug.observedTick([schedule], () => runScheduleUnsafe(schedule)), [schedule]) as Result.Result<void, Schedule.FailureOf<Selected>>
     } finally {
       ticking = false
       inTick = false
@@ -4000,861 +2850,50 @@ const makeValidatedRuntime = <
     return value
   }
 
-  interface ComponentRestoreInfo {
-    readonly descriptor: Descriptor<"component", string, any>
-    readonly ordinal: number
-    /** The schema's validate; `undefined` for a transient component, which no save holds. */
-    readonly validateFn: Construction["codec"]["~standard"]["validate"] | undefined
-    readonly encode: Construction["encode"]
-  }
-  const componentsByName = new Map<string, ComponentRestoreInfo>()
-  let anyComponentEncoder = false
-  for (const descriptor of Object.values(options.schema.components) as ReadonlyArray<Descriptor<"component", string, any>>) {
-    const ctor = constructionOf(descriptor)
-    if (ctor?.encode !== undefined) anyComponentEncoder = true
-    componentsByName.set(descriptor.name, {
-      descriptor,
-      ordinal: world.ordinalOf(descriptor),
-      validateFn: ctor?.codec["~standard"].validate,
-      encode: ctor?.encode
-    })
-  }
-  const resourcesByName = new Map(
-    resourceDescriptors.map((descriptor, slot) => [descriptor.name, { descriptor, slot }] as const)
-  )
-  const relationsByName = new Map(
-    (Object.values(options.schema.relations) as ReadonlyArray<Relation.Relation.Any>)
-      .map((relation) => [relation.name, relation] as const)
-  )
-  const machinesByName = new Map<string, Machine.StateMachine.Any>()
-  for (const machine of options.machineDefinitions) machinesByName.set(machine.name, machine)
-  for (const provision of machineEntries) machinesByName.set(provision.machine.name, provision.machine)
-  /** Each machine's value schema, made on its first snapshot or restore. */
-  const machineSchemas = new Map<symbol, Construction>()
-  const machineSchema = (machine: Machine.StateMachine.Any): Construction => {
-    let schema = machineSchemas.get(machine.key)
-    if (schema === undefined) {
-      schema = construction(stateCodec(machine.states))
-      machineSchemas.set(machine.key, schema)
-    }
-    return schema
-  }
-  // A value's saved form: its schema's `"~encode"`, or the value as it is.
-  const encoded = (schema: Construction | undefined, value: unknown): Result.Result<unknown, DescriptorModule.SchemaIssues> =>
-    schema?.encode === undefined ? Result.success(value) : schema.encode(value)
-
-  const snapshot = (): Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError> => {
-    if (frameOpen) throw openFrameDefect("runtime.snapshot")
-    if (inTick) throw new Error("runtime.snapshot was called while a schedule is running: it would capture writes a failing system rolls back; take it between ticks")
-    if (pendingCommands.length > 0) return Result.failure({ _tag: "QueuedCommands", count: pendingCommands.length })
-    const savedEntities = world.exportEntities(DescriptorModule.isTransient)
-    if (anyComponentEncoder) {
-      for (let i = 0; i < savedEntities.length; i++) {
-        const entity = savedEntities[i]!
-        const comps = entity.components
-        for (const name in comps) {
-          const encode = componentsByName.get(name)!.encode
-          if (encode === undefined) continue
-          const saved = encode(comps[name])
-          if (!saved.ok) return Result.failure({ _tag: "UnencodableComponent", entityId: entity.id, name, error: saved.error })
-          comps[name] = saved.value
-        }
-      }
-    }
-    const savedResources: Record<string, unknown> = {}
-    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
-      if (resourceStore.present[slot] === 0) continue
-      const descriptor = resourceDescriptors[slot]!
-      if (DescriptorModule.isTransient(descriptor)) continue
-      const saved = encoded(constructionOf(descriptor), Cells.readSlotValue(resourceStore, slot))
-      if (!saved.ok) return Result.failure({ _tag: "UnencodableResource", name: descriptor.name, error: saved.error })
-      savedResources[descriptor.name] = saved.value
-    }
-    const savedMachines: Record<string, unknown> = {}
-    for (const [name, machine] of machinesByName) {
-      const value = getMachine(machine.key)
-      if (value === undefined) continue
-      const saved = encoded(machineSchema(machine), value)
-      if (!saved.ok) return Result.failure({ _tag: "UnencodableMachineState", name, error: saved.error })
-      savedMachines[name] = saved.value
-    }
-    const savedNextStates: Record<string, Snapshot.NextStateSnapshot> = {}
-    if (pendingMachines.size > 0) {
-      for (const [name, machine] of machinesByName) {
-        const pending = pendingMachines.get(machine.key)
-        if (pending === undefined) continue
-        const saved = encoded(machineSchema(machine), pending.value)
-        if (!saved.ok) return Result.failure({ _tag: "UnencodableNextState", name, error: saved.error })
-        savedNextStates[name] = pending.from === undefined
-          ? { state: saved.value, ifChanged: pending.skipIfSame }
-          : { state: saved.value, ifChanged: pending.skipIfSame, from: pending.from }
-      }
-    }
-    const savedScopes: Record<string, ReadonlyArray<number>> = {}
-    for (const [key, members] of world.exportScopes()) {
-      const name = EntityScopeModule.nameOf(key)
-      if (name !== undefined) savedScopes[name] = members
-    }
-    if (options.saves === undefined) {
-      return Result.success({
-        version: Snapshot.version,
-        gameVersion: 0,
-        nextEntity: world.nextEntityValue(),
-        entities: savedEntities,
-        relations: world.exportRelations(),
-        resources: savedResources,
-        machines: savedMachines,
-        nextStates: savedNextStates,
-        scopes: savedScopes
-      })
-    }
-    return Result.success({
-      version: Snapshot.version,
-      gameVersion: options.saves.latest,
-      schema: options.saves.schema,
-      nextEntity: world.nextEntityValue(),
-      entities: savedEntities,
-      relations: world.exportRelations(),
-      resources: savedResources,
-      machines: savedMachines,
-      nextStates: savedNextStates,
-      scopes: savedScopes
-    })
-  }
-
-  const checksum = (): Result.Result<string, Snapshot.SnapshotError> => {
-    if (frameOpen) throw openFrameDefect("runtime.checksum")
-    if (inTick) throw new Error("runtime.checksum was called while a schedule is running: it would hash writes a failing system rolls back; take it between ticks")
-    const saved = snapshot()
-    if (!saved.ok) return saved
-    // Without queued next states, the hash of a save written before they
-    // were saved: replays recorded then still verify.
-    const { nextStates, schema: _schema, ...rest } = saved.value
-    const payload = Object.keys(nextStates).length === 0 ? rest : { ...rest, nextStates }
-    return Result.success(Checksum.checksum(payload))
-  }
-
-  const asyncRestoreIssues: DescriptorModule.SchemaIssues = {
-    _tag: "SchemaIssues",
-    issues: [{ message: "Asynchronous validation is not supported: Ritmo validates synchronously, so use a schema without async checks" }]
-  }
-
-  // Every saved descriptor has a schema; one without (transient) is not in saves.
-  const validate = (value: unknown, descriptor: Descriptor.Any): Result.Result<unknown, DescriptorModule.SchemaIssues> | undefined =>
-    constructionOf(descriptor)?.decode(value)
-
-  const invalidNextState = (name: string, path: ReadonlyArray<string>, message: string) =>
-    Result.failure<Snapshot.RestoreError>({ _tag: "InvalidNextState", name, error: { _tag: "SchemaIssues", issues: [{ message, path }] } })
-
-  /**
-   * A saved next state, decoded and checked against the restored machines as
-   * queueing it would have been: a sub-state queues only while it has a
-   * value, and a machine with a `transitions` graph only moves it allows.
-   */
-  const restoreNextState = (
-    machine: Machine.StateMachine.Any,
-    next: Snapshot.NextStateSnapshot,
-    restoredMachines: ReadonlyMap<symbol, unknown>
-  ): Result.Result<{ value: unknown; skipIfSame: boolean; from?: string }, Snapshot.RestoreError> => {
-    const name = machine.name
-    const decoded = machineSchema(machine).decode(next.state)
-    if (!decoded.ok) return Result.failure({ _tag: "InvalidNextState", name, error: decoded.error })
-    const within = machine.within
-    if (within !== undefined && !restoredMachines.has(machine.key)) {
-      return Result.failure({ _tag: "InactiveSubState", name, parent: within.machine.name, requires: within.state })
-    }
-    const from = next.from
-    if (from !== undefined && !Object.hasOwn(machine.states, from)) return invalidNextState(name, ["from"], `${from} is not a state of ${name}`)
-    const graph = machine.transitions
-    if (graph !== undefined) {
-      const to = stateOf(decoded.value)!
-      if (from === undefined) return invalidNextState(name, ["from"], `${name} declares transitions, so a queued state moves from a state: from is missing`)
-      if (!graph[from]!.includes(to)) return invalidNextState(name, ["state", "_tag"], `${name} has no transition from ${from} to ${to}`)
-    }
-    const value = sharedValue(machine, decoded.value)
-    if (debugEnabled) deepFreeze(value)
-    return Result.success(from === undefined ? { value, skipIfSame: next.ifChanged } : { value, skipIfSame: next.ifChanged, from })
-  }
-
-  const restore = (data: unknown): Result.Result<void, Snapshot.RestoreError> => {
-    const parsed = Snapshot.parse(data)
-    if (!parsed.ok) return parsed
-    const migrated = migrateSave(parsed.value, options.saves)
-    if (!migrated.ok) return migrated
-    const saved = migrated.value
-
-    // Validate everything before touching the world.
-    const savedEntities = saved.entities
-    const entityCount = savedEntities.length
-    const entityIds = new Float64Array(entityCount)
-    const entityEnds = new Int32Array(entityCount)
-    const flatOrds: Array<number> = []
-    const flatVals: Array<unknown> = []
-    let ids: Set<number> | undefined
-    const ensureIds = (): Set<number> => {
-      if (ids === undefined) {
-        ids = new Set<number>()
-        for (let j = 0; j < entityCount; j++) ids.add(entityIds[j]!)
-      }
-      return ids
-    }
-    let prevId = -Infinity
-    // Exactly the save's: ids allocated after a restore do not depend on the world it replaced.
-    // A loop, not a spread: a spread of every id overflows the stack on a large world.
-    let nextEntity = saved.nextEntity
-    const hasRequirements = !requirements.empty
-    const reqCheckEntries: Array<Entity.StagedComponent> | undefined = hasRequirements ? [] : undefined
-    for (let i = 0; i < entityCount; i++) {
-      const entity = savedEntities[i]!
-      const id = entity.id
-      if (id > prevId) {
-        prevId = id
-        if (ids !== undefined) {
-          if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
-          ids.add(id)
-        }
-      } else {
-        if (ids === undefined) {
-          ids = new Set<number>()
-          for (let j = 0; j < i; j++) ids.add(entityIds[j]!)
-        }
-        if (ids.has(id)) return Result.failure({ _tag: "DuplicateEntity", entityId: id })
-        ids.add(id)
-      }
-      entityIds[i] = id
-      if (id >= nextEntity) nextEntity = id + 1
-      if (reqCheckEntries !== undefined) reqCheckEntries.length = 0
-      const rawComps = entity.components
-      for (const name in rawComps) {
-        if (!Object.prototype.hasOwnProperty.call(rawComps, name)) continue
-        const info = componentsByName.get(name)
-        const validateFn = info?.validateFn
-        if (info === undefined || validateFn === undefined) return Result.failure({ _tag: "UnknownComponent", entityId: id, name })
-        const outcome = validateFn(rawComps[name])
-        if (outcome instanceof Promise) {
-          outcome.catch(() => {})
-          return Result.failure({ _tag: "InvalidComponent", entityId: id, name, error: asyncRestoreIssues })
-        }
-        if (outcome.issues !== undefined) {
-          return Result.failure({ _tag: "InvalidComponent", entityId: id, name, error: { _tag: "SchemaIssues", issues: outcome.issues } })
-        }
-        flatOrds.push(info.ordinal)
-        flatVals.push(outcome.value)
-        if (reqCheckEntries !== undefined) reqCheckEntries.push([info.descriptor, outcome.value])
-      }
-      // Transient components are never saved, so a requirement on one is not checked here.
-      if (reqCheckEntries !== undefined) {
-        const missing = missingIn(reqCheckEntries, DescriptorModule.isTransient)
-        if (missing !== undefined) {
-          return Result.failure({ _tag: "MissingRequiredComponent", entityId: id, name: missing[1], requiredBy: missing[0] })
-        }
-      }
-      entityEnds[i] = flatOrds.length
-    }
-    const validatedResources: Array<readonly [number, unknown]> = []
-    for (const [name, raw] of Object.entries(saved.resources)) {
-      const entry = resourcesByName.get(name)
-      const value = entry === undefined ? undefined : validate(raw, entry.descriptor)
-      if (entry === undefined || value === undefined) return Result.failure({ _tag: "UnknownResource", name })
-      if (!value.ok) return Result.failure({ _tag: "InvalidResource", name, error: value.error })
-      validatedResources.push([entry.slot, value.value])
-    }
-    const edges: Array<readonly [Relation.Relation.Any, number, number]> = []
-    for (const [name, groups] of Object.entries(saved.relations)) {
-      const relation = relationsByName.get(name)
-      if (!relation) return Result.failure({ _tag: "UnknownRelation", name })
-      if (groups.length === 0) continue
-      const idSet = ensureIds()
-      const parents = new Map<number, number>()
-      for (const [target, sources] of groups) {
-        for (const source of sources) {
-          const valid = idSet.has(source) && idSet.has(target) && (relation.allowSelf || source !== target) && !parents.has(source)
-          if (!valid) return Result.failure({ _tag: "InvalidRelation", name, sourceId: source, targetId: target })
-          parents.set(source, target)
-          edges.push([relation, source, target])
-        }
-      }
-      if (relation.relationKind === "hierarchy") {
-        for (const [source] of parents) {
-          const seen = new Set<number>([source])
-          for (let current = parents.get(source); current !== undefined; current = parents.get(current)) {
-            if (seen.has(current)) {
-              return Result.failure({ _tag: "InvalidRelation", name, sourceId: source, targetId: parents.get(source)! })
-            }
-            seen.add(current)
-          }
-        }
-      }
-    }
-    // A machine the save does not hold starts from the value the runtime was made with.
-    const restoredMachines = new Map(initialMachines)
-    for (const [name, raw] of Object.entries(saved.machines)) {
-      const machine = machinesByName.get(name)
-      if (!machine) return Result.failure({ _tag: "UnknownMachine", name })
-      const value = machineSchema(machine).decode(raw)
-      if (!value.ok) return Result.failure({ _tag: "InvalidMachineState", name, error: value.error })
-      restoredMachines.set(machine.key, sharedValue(machine, value.value))
-    }
-    // A save has no value for a sub-state whose parent is elsewhere; one that
-    // has a value must have its parent in the state it exists in. A sub-state
-    // missing while its parent is there enters its entry value.
-    for (const machine of options.machineDefinitions) {
-      const within = machine.within
-      if (within === undefined) continue
-      const active = stateOf(restoredMachines.get(within.machine.key)) === within.state
-      if (Object.hasOwn(saved.machines, machine.name)) {
-        if (!active) {
-          return Result.failure({ _tag: "InactiveSubState", name: machine.name, parent: within.machine.name, requires: within.state })
-        }
-      } else if (active && subStateEntry.has(machine.key)) {
-        restoredMachines.set(machine.key, subStateEntry.get(machine.key))
-      } else {
-        restoredMachines.delete(machine.key)
-      }
-    }
-    const restoredNextStates: Array<readonly [symbol, { value: unknown; skipIfSame: boolean; from?: string }]> = []
-    for (const [name, next] of Object.entries(saved.nextStates)) {
-      const machine = machinesByName.get(name)
-      if (!machine) return Result.failure({ _tag: "UnknownMachine", name })
-      const queued = restoreNextState(machine, next, restoredMachines)
-      if (!queued.ok) return queued
-      restoredNextStates.push([machine.key, queued.value])
-    }
-
-    const scoped = new Set<number>()
-    const memberships: Array<readonly [number, symbol]> = []
-    for (const [name, members] of Object.entries(saved.scopes)) {
-      if (!options.scopeDefinitions.some((scope) => scope.name === name)) return Result.failure({ _tag: "UnknownScope", name })
-      if (members.length === 0) continue
-      const idSet = ensureIds()
-      for (const id of members) {
-        if (!idSet.has(id) || scoped.has(id)) return Result.failure({ _tag: "InvalidScope", name, entityId: id })
-        scoped.add(id)
-        memberships.push([id, EntityScopeModule.keyOf(name)])
-      }
-    }
-
-    const rebuiltLocals = localSlots.map(({ make }) => make())
-
-    // Apply. Nothing of the replaced world is published: every reader that
-    // ran before the load finds no record from before it and is lagged, and
-    // the saved entities show as added. Checkpoints taken before it stand
-    // for a world that no longer leads here.
-    if (hostReaders.active()) hostReaders.pull()
-    releaseMarks(0, "restored")
-    pendingCommands.clear()
-    pendingOrigins.length = 0
-    if (pendingMachines.size > 0) pendingMachines.clear()
-    for (const [key, value] of restoredNextStates) pendingMachines.set(key, value)
-    if (previousMachines.size > 0) previousMachines.clear()
-    const loadedAt = world.advanceTick()
-    events.clear(loadedAt)
-    transitionEvents.clear(loadedAt)
-    relationFailures.clear(loadedAt)
-    droppedRelations.clear(loadedAt)
-    for (const reader of allReaders) reader.reverts = undefined
-    world.replaceAll()
-    world.setNextEntity(nextEntity)
-    let start = 0
-    for (let i = 0; i < entityCount; i++) {
-      const end = entityEnds[i]!
-      world.spawnEntityFlat(entityIds[i]!, flatOrds, flatVals, start, end)
-      start = end
-    }
-    for (let i = 0; i < edges.length; i++) {
-      const edge = edges[i]!
-      world.tryRelate(edge[1], edge[0], edge[2])
-    }
-    for (let i = 0; i < memberships.length; i++) {
-      const membership = memberships[i]!
-      world.assignEntityScope(membership[0], membership[1])
-    }
-    // A resource the save does not hold, and every transient one, takes the
-    // value the runtime was made with.
-    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
-      resourceStore.values[slot] = initialResourceValues[slot]
-    }
-    resourceStore.numbers.set(initialResourceNumbers)
-    resourceStore.present.set(initialResourcePresent)
-    resourceStore.numericTx.fill(0)
-    for (let i = 0; i < validatedResources.length; i++) {
-      const entry = validatedResources[i]!
-      Cells.writeSlotDirect(resourceStore, entry[0], entry[1])
-    }
-    resourceChangedAt.fill(loadedAt)
-    machineCurrent.fill(undefined)
-    for (const [key, value] of restoredMachines) setMachine(key, value)
-    verifiedSchedules = new WeakSet()
-    // Locals are not saved: each system starts over from its factory.
-    localSlots.forEach(({ slot }, index) => { (slot.context as { local: unknown }).local = rebuiltLocals[index] })
-    if (hostReaders.active()) hostReaders.restored()
-    return succeeded
-  }
-
-  /** A failed step of `saveRoundTrip`; outside it, so a check allocates no closure. */
-  const roundTripRejected = (
-    step: "Unencodable" | "Invalid",
-    kind: "component" | "resource",
-    name: string,
-    error: DescriptorModule.SchemaIssues
-  ): Result.Result<void, Debug.SaveRoundTripError> =>
-    Result.failure(isAsync(error) ? { _tag: "AsyncSchema", kind, name } : { _tag: step, kind, name, error })
-  /**
-   * `debug.saveRoundTrip`: what a save does to one stored value, with the
-   * functions `snapshot` and `restore` themselves call for it (the `encode`
-   * and `validateFn` of `componentsByName`; `encoded` and the schema's
-   * `decode`, which `validate` runs, for a resource), so the answer cannot
-   * drift from a real save.
-   */
-  /** The component last asked about: a session asks once per traced write, and a system's writes come in runs of one component. */
-  let roundTripName: string | undefined
-  let roundTripInfo: ComponentRestoreInfo | undefined
-  const saveRoundTrip = (kind: "component" | "resource", name: string, value: unknown): Result.Result<void, Debug.SaveRoundTripError> => {
-    if (kind === "component") {
-      if (name !== roundTripName) {
-        roundTripInfo = componentsByName.get(name)
-        roundTripName = name
-      }
-      const info = roundTripInfo
-      const validateFn = info?.validateFn
-      if (info === undefined || validateFn === undefined) return Result.failure({ _tag: "NotSaved", kind, name })
-      let raw = value
-      if (info.encode !== undefined) {
-        const saved = info.encode(value)
-        if (!saved.ok) return roundTripRejected("Unencodable", kind, name, saved.error)
-        raw = saved.value
-      }
-      const outcome = validateFn(raw)
-      if (outcome instanceof Promise) {
-        outcome.catch(() => {})
-        return roundTripRejected("Invalid", kind, name, asyncRestoreIssues)
-      }
-      return outcome.issues === undefined ? succeeded : roundTripRejected("Invalid", kind, name, { _tag: "SchemaIssues", issues: outcome.issues })
-    }
-    const descriptor = resourcesByName.get(name)?.descriptor
-    const schema = descriptor === undefined ? undefined : constructionOf(descriptor)
-    // No resource has that name, or a transient one: it has no schema, and a save leaves it out.
-    if (schema === undefined) return Result.failure({ _tag: "NotSaved", kind, name })
-    const saved = encoded(schema, value)
-    if (!saved.ok) return roundTripRejected("Unencodable", kind, name, saved.error)
-    const loaded = schema.decode(saved.value)
-    return loaded.ok ? succeeded : roundTripRejected("Invalid", kind, name, loaded.error)
-  }
-
-  const tracedRestore = (data: unknown): Result.Result<void, Snapshot.RestoreError> => {
-    if (frameOpen) throw openFrameDefect("runtime.restore")
-    if (inTick) throw new Error("runtime.restore was called while a schedule is running: the running systems' queued commands would land on the restored world; restore between ticks")
-    const result = restore(data)
-    // The restore rebuilt every system's `local`: a Result kept there can no longer be read, so none stays counted as unread.
-    if (debugEnabled && result.ok) forgetUnreadWrites()
-    if (tracing) emit({ type: "restore", frame: frameCount, tick: world.currentTick(), ok: result.ok })
-    return result
-  }
-
-  // Keep at most one window eviction's typed storage. Never pool game
-  // references or the mark itself: callers can retain a released handle.
-  interface CheckpointBuffers {
-    readonly resourceNumbers: Float64Array
-    readonly resourcePresent: Uint8Array
-    readonly resourceChangedAt: Float64Array
-    readonly readerPositions: Float64Array
-  }
-  let spareBuffers: CheckpointBuffers | undefined
-
-  /** What a checkpoint holds beyond the world's mark: flat array copies of the runtime's own stores. */
-  interface RuntimeMark {
-    readonly handle: object
-    readonly owner: object
-    readonly world: WorldMark
-    /** How many ticks the runtime had begun when it was taken. */
-    readonly frame: number
-    readonly resourceValues: Array<unknown>
-    readonly buffers: CheckpointBuffers
-    readonly currentMachines: Array<unknown>
-    readonly pendingMachines: ReadonlyMap<symbol, PendingMachine> | undefined
-    readonly previousMachines: ReadonlyMap<symbol, unknown> | undefined
-    readonly pendingCommands: CommandSnapshot | undefined
-    readonly pendingOrigins: ReadonlyArray<string> | undefined
-    readonly events: Streams.StreamMark
-    readonly transitionEvents: Streams.StreamMark
-    readonly relationFailures: Streams.StreamMark
-    /** Each rewindable service's save, in `rewindables` order; `undefined` when the runtime has none. */
-    readonly rewindables: ReadonlyArray<unknown> | undefined
-    readonly droppedRelations: Streams.StreamMark
-    /** The rewound schedule's systems (their state keys), and 4 flat numbers per system (`since === -1` when not yet run). */
-    readonly readerSystems: ReadonlyArray<SystemDefinition<any, any, any>>
-    readonly released: undefined
-  }
-
-  interface ReleasedMark {
-    readonly owner: object
-    readonly world: Pick<WorldMark, "tick">
-    readonly released: Checkpoint.Released["reason"]
-  }
-
-  // Traces still report the original destination tick for a failed rewind.
-  // Neither that nor the failure reason needs the world or service snapshots.
-  const releaseMark = (mark: RuntimeMark, released: Checkpoint.Released["reason"]): void => {
-    const expired: ReleasedMark = { owner: checkpointOwner, world: { tick: mark.world.tick }, released }
-    CheckpointInternal.bind(mark.handle, expired)
-  }
-
-  /** Identifies this runtime's checkpoints. */
-  const checkpointOwner = {}
-  /** Held checkpoints, oldest first, in step with the world's marks. */
-  const runtimeMarks: Array<RuntimeMark> = []
-  const checkpointWindow = options.checkpoints
-  /** The provided `Checkpoint.rewindable` services, saved with every checkpoint. */
-  const rewindables = RewindableInternal.collect(providedServices)
-  let rewindEpoch = 0
-
-  /** Releases the marks from `from` on (newest last), for `reason`. */
-  const releaseMarks = (from: number, reason: Checkpoint.Released["reason"]): void => {
-    if (runtimeMarks.length === 0) return
-    for (let index = from; index < runtimeMarks.length; index++) releaseMark(runtimeMarks[index]!, reason)
-    if (from === 0) {
-      runtimeMarks.length = 0
-      world.dropMarks()
-    } else {
-      runtimeMarks.length = from
-    }
-    releaseStreams()
-  }
-
-  // Evicting one mark from a nonempty window only changes the bounds of
-  // logs it actually pinned. Rewind and restore still release every stream.
-  const releaseStreams = (evicted?: RuntimeMark): void => {
-    if (events.hasLogs() && (evicted === undefined || evicted.events.logs !== undefined)) {
-      events.release(runtimeMarks.map((mark) => mark.events))
-    }
-    if (transitionEvents.hasLogs() && (evicted === undefined || evicted.transitionEvents.logs !== undefined)) {
-      transitionEvents.release(runtimeMarks.map((mark) => mark.transitionEvents))
-    }
-    if (relationFailures.hasLogs() && (evicted === undefined || evicted.relationFailures.logs !== undefined)) {
-      relationFailures.release(runtimeMarks.map((mark) => mark.relationFailures))
-    }
-    if (droppedRelations.hasLogs() && (evicted === undefined || evicted.droppedRelations.logs !== undefined)) {
-      droppedRelations.release(runtimeMarks.map((mark) => mark.droppedRelations))
-    }
-  }
-
-  /** The systems a schedule runs, transition bundles included, by the key their state is kept under. */
-  const collectRewoundSystems = (steps: ReadonlyArray<Schedule.ScheduleStep>, into: Set<SystemDefinition<any, any, any>>): void => {
-    for (const step of steps) {
-      if (Schedule.isSystemStep(step)) {
-        const system = step as SystemDefinition<any, any, any>
-        if (system.spec.local !== undefined) {
-          throw new Error(`runtime.checkpoint: ${system.name} keeps local state, which a rewind cannot put back: keep it in a resource or a component`)
-        }
-        into.add(stateKey(system))
-      } else if (step.kind === "applyStateTransitions" && step.bundle !== undefined) {
-        for (const schedule of (step.bundle as { readonly entries: ReadonlyArray<{ readonly steps: ReadonlyArray<Schedule.ScheduleStep> }> }).entries) {
-          collectRewoundSystems(schedule.steps, into)
-        }
-      }
-    }
-  }
-  const emptyAnyArray: Array<unknown> = []
-  interface CachedRewoundSystems {
-    readonly systems: ReadonlyArray<SystemDefinition<any, any, any>>
-    readonly slots: Array<SystemSlot | undefined>
-    slotEpoch: number
-    allResolved: boolean
-  }
-  const rewoundSystemsCache = new WeakMap<object, CachedRewoundSystems>()
-  let lastRewoundSchedule: object | undefined
-  let lastRewoundEntry: CachedRewoundSystems | undefined
-  const rewoundSystemsOf = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): CachedRewoundSystems => {
-    let entry: CachedRewoundSystems | undefined
-    if (schedule === lastRewoundSchedule) {
-      entry = lastRewoundEntry!
-    } else {
-      entry = rewoundSystemsCache.get(schedule)
-      if (entry === undefined) {
-        const set = new Set<SystemDefinition<any, any, any>>()
-        collectRewoundSystems(schedule.steps, set)
-        const systems = [...set]
-        entry = { systems, slots: new Array<SystemSlot | undefined>(systems.length), slotEpoch: -1, allResolved: false }
-        rewoundSystemsCache.set(schedule, entry)
-      }
-      lastRewoundSchedule = schedule
-      lastRewoundEntry = entry
-    }
-    if (entry.slotEpoch !== slotEpoch || !entry.allResolved) {
-      const systems = entry.systems
-      const cachedSlots = entry.slots
-      let allResolved = true
-      for (let i = 0; i < systems.length; i++) {
-        const s = slots.get(systems[i]!)
-        cachedSlots[i] = s
-        if (s === undefined) allResolved = false
-      }
-      entry.slotEpoch = slotEpoch
-      entry.allResolved = allResolved
-    }
-    return entry
-  }
-
-  const snapshotBoxedResources = (): Array<unknown> => {
-    const vals = resourceStore.values
-    const len = vals.length
-    if (len === 0) return emptyAnyArray
-    const present = resourceStore.present
-    let hasBoxed = false
-    for (let i = 0; i < len; i++) {
-      if (present[i] === 1) {
-        hasBoxed = true
-        break
-      }
-    }
-    return hasBoxed ? vals.slice() : emptyAnyArray
-  }
-
-  const checkpoint = (schedule: ExecutableScheduleDefinition<S, any, any, any, any>): Checkpoint.Checkpoint<Root> => {
-    if (frameOpen) throw openFrameDefect("runtime.checkpoint")
-    if (inTick) throw new Error("runtime.checkpoint was called while a schedule is running: the running systems' writes are not committed yet; take it between ticks")
-    const entry = rewoundSystemsOf(schedule)
-    const systems = entry.systems
-    const cachedSlots = entry.slots
-    const size = systems.length * 4
-    let buffers = spareBuffers
-    spareBuffers = undefined
-    if (buffers === undefined || buffers.readerPositions.length !== size) {
-      buffers = {
-        readerPositions: new Float64Array(size),
-        resourceNumbers: resourceStore.numbers.slice(),
-        resourcePresent: resourceStore.present.slice(),
-        resourceChangedAt: resourceChangedAt.slice()
-      }
-    } else if (resourceStore.numbers.length > 0) {
-      buffers.resourceNumbers.set(resourceStore.numbers)
-      buffers.resourcePresent.set(resourceStore.present)
-      buffers.resourceChangedAt.set(resourceChangedAt)
-    }
-    const positions = buffers.readerPositions
-    for (let i = 0; i < systems.length; i++) {
-      const reader = cachedSlots[i]?.reader
-      const base = i * 4
-      if (reader === undefined) {
-        positions[base] = -1
-      } else {
-        positions[base] = reader.since
-        positions[base + 1] = reader.lastRun
-        positions[base + 2] = reader.streamSince
-        positions[base + 3] = reader.streamLastRun
-      }
-    }
-    const handle = CheckpointInternal.make()
-    const mark: RuntimeMark = {
-      handle,
-      owner: checkpointOwner,
-      world: world.takeMark(),
-      frame: frameCount,
-      resourceValues: snapshotBoxedResources(),
-      buffers,
-      currentMachines: machineCurrent.length === 0 ? emptyAnyArray : machineCurrent.slice(),
-      pendingMachines: pendingMachines.size === 0 ? undefined : new Map(pendingMachines),
-      previousMachines: previousMachines.size === 0 ? undefined : new Map(previousMachines),
-      pendingCommands: pendingCommands.length === 0 ? undefined : pendingCommands.snapshot(),
-      pendingOrigins: pendingOrigins.length === 0 ? undefined : pendingOrigins.slice(),
-      events: events.mark(),
-      transitionEvents: transitionEvents.mark(),
-      relationFailures: relationFailures.mark(),
-      rewindables: rewindables === undefined ? undefined : RewindableInternal.saveAll(rewindables),
-      droppedRelations: droppedRelations.mark(),
-      readerSystems: systems,
-      released: undefined
-    }
-    CheckpointInternal.bind(handle, mark)
-    runtimeMarks.push(mark)
-    if (runtimeMarks.length > checkpointWindow) {
-      const evicted = runtimeMarks.shift()!
-      releaseMark(evicted, "window")
-      // Service restore can run user code before rewind reads its buffers.
-      // Keep independent snapshots whenever that reentrancy is possible.
-      if (rewindables === undefined) spareBuffers = evicted.buffers
-      world.releaseOldestMark()
-      releaseStreams(evicted)
-    }
-    return handle as Checkpoint.Checkpoint<Root>
-  }
-
-  const addAll = (into: Map<number, Set<number>>, from: ReadonlyMap<number, ReadonlySet<number>>): void => {
-    for (const [ordinal, ids] of from) {
-      let set = into.get(ordinal)
-      if (set === undefined) into.set(ordinal, set = new Set<number>())
-      for (const id of ids) set.add(id)
-    }
-  }
-
-  /** Gives a reader outside the rewound schedule what the rewind changed, for its next run. */
-  const revert = (reader: ReaderState, rewound: WorldRewind, putBack: ReadonlySet<number>): void => {
-    const reverts = reader.reverts ??= { added: new Map(), changed: new Map(), seen: new Map(), removed: new Map(), despawned: new Set(), resources: new Set() }
-    addAll(reverts.added, rewound.back)
-    addAll(reverts.changed, rewound.back)
-    addAll(reverts.changed, rewound.written)
-    for (const [ordinal, ids] of rewound.gone) {
-      let removed = reverts.removed.get(ordinal)
-      if (removed === undefined) reverts.removed.set(ordinal, removed = new Set<number>())
-      let seen = reverts.seen.get(ordinal)
-      for (const [id, addedAt] of ids) {
-        removed.add(id)
-        // Present when the reader last ran: brought back by its next run, it is changed, not added.
-        if (addedAt > reader.lastRun) continue
-        if (seen === undefined) reverts.seen.set(ordinal, seen = new Set<number>())
-        seen.add(id)
-      }
-    }
-    for (const id of rewound.despawned) reverts.despawned.add(id)
-    for (const slot of putBack) reverts.resources.add(slot)
-    // Removals made after the checkpoint that the reader had not read yet: the rewind took them back.
-    for (const [ordinal, id, at] of rewound.removedAfter) {
-      if (at <= reader.lastRun) continue
-      let set = reverts.removed.get(ordinal)
-      if (set === undefined) reverts.removed.set(ordinal, set = new Set<number>())
-      set.add(id)
-    }
-    for (const [id, at] of rewound.despawnedAfter) {
-      if (at > reader.lastRun) reverts.despawned.add(id)
-    }
-  }
-
-  const restoreOptionalMap = <K, V>(target: Map<K, V>, from: ReadonlyMap<K, V> | undefined): void => {
-    if (from === undefined) {
-      if (target.size > 0) target.clear()
-      return
-    }
-    target.clear()
-    for (const [key, value] of from) target.set(key, value)
-  }
-
-  const rewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
-    if (frameOpen) throw openFrameDefect("runtime.rewind")
-    if (inTick) throw new Error("runtime.rewind was called while a schedule is running: the running systems' queued commands would land on the rewound world; rewind between ticks")
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
-    if (mark === undefined || mark.owner !== checkpointOwner) return Result.failure({ _tag: "OtherRuntime" })
-    if (mark.released !== undefined) return Result.failure({ _tag: "Released", reason: mark.released })
-    // Services first: a failed restore leaves the world as it is.
-    if (rewindables !== undefined) {
-      const failed = RewindableInternal.restoreAll(rewindables, mark.rewindables!)
-      if (failed !== undefined) return Result.failure({ _tag: "RestoreFailed", service: failed.service, error: failed.error })
-    }
-    const index = runtimeMarks.length === 1 && runtimeMarks[0] === mark ? 0 : runtimeMarks.indexOf(mark)
-
-    // Restore rewound schedule readers first and detect whether any outside reader needs a diff.
-    rewindEpoch += 1
-    const epoch = rewindEpoch
-    const systems = mark.readerSystems
-    const positions = mark.buffers.readerPositions
-    const cachedSlots = lastRewoundEntry !== undefined && lastRewoundEntry.systems === systems && lastRewoundEntry.slotEpoch === slotEpoch && lastRewoundEntry.allResolved
-      ? lastRewoundEntry.slots
-      : undefined
-    let rewoundCount = 0
-    for (let i = 0; i < systems.length; i++) {
-      const system = systems[i]!
-      const reader = cachedSlots !== undefined ? cachedSlots[i]!.reader : slots.get(system)?.reader
-      if (reader === undefined) continue
-      const base = i * 4
-      const since = positions[base]!
-      if (since < 0) {
-        // A system first run after the checkpoint starts over, as if it never
-        // ran: unregistered, so it holds nothing until its first run again.
-        forgetSlot(system, reader)
-        continue
-      }
-      reader.rewindMark = epoch
-      rewoundCount += 1
-      reader.since = since
-      reader.lastRun = positions[base + 1]!
-      reader.streamSince = positions[base + 2]!
-      reader.streamLastRun = positions[base + 3]!
-      reader.reverts = undefined
-    }
-    let needsDiff = false
-    if (allReaders.size > rewoundCount) {
-      for (const reader of allReaders) {
-        if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) {
-          needsDiff = true
-          break
-        }
-      }
-    }
-
-    let putBack: Set<number> | undefined
-    if (needsDiff) {
-      putBack = new Set<number>()
-      for (let slot = 0; slot < resourceChangedAt.length; slot++) {
-        if (resourceChangedAt[slot]! > mark.world.tick) putBack.add(slot)
-      }
-    }
-    const rewound = world.rewindToMark(mark.world, needsDiff)
-    if (index + 1 < runtimeMarks.length) {
-      for (let newer = index + 1; newer < runtimeMarks.length; newer++) releaseMark(runtimeMarks[newer]!, "rewound")
-      runtimeMarks.length = index + 1
-    }
-
-    if (resourceStore.numbers.length > 0) {
-      const savedResValues = mark.resourceValues
-      if (savedResValues.length > 0) {
-        for (let slot = 0; slot < savedResValues.length; slot++) {
-          resourceStore.values[slot] = savedResValues[slot]
-        }
-      }
-      resourceStore.numbers.set(mark.buffers.resourceNumbers)
-      resourceStore.present.set(mark.buffers.resourcePresent)
-      resourceStore.numericTx.fill(0)
-      resourceChangedAt.set(mark.buffers.resourceChangedAt)
-    }
-    if (machineCurrent.length > 0) {
-      const savedMachines = mark.currentMachines
-      for (let slot = 0; slot < machineCurrent.length; slot++) {
-        machineCurrent[slot] = slot < savedMachines.length ? savedMachines[slot] : undefined
-      }
-    }
-    if (pendingMachines.size > 0 || mark.pendingMachines !== undefined) restoreOptionalMap(pendingMachines, mark.pendingMachines)
-    if (previousMachines.size > 0 || mark.previousMachines !== undefined) restoreOptionalMap(previousMachines, mark.previousMachines)
-    if (pendingCommands.length > 0 || mark.pendingCommands !== undefined) pendingCommands.restore(mark.pendingCommands)
-    if (pendingOrigins.length > 0 || mark.pendingOrigins !== undefined) {
-      pendingOrigins.length = 0
-      if (mark.pendingOrigins !== undefined) {
-        for (let i = 0; i < mark.pendingOrigins.length; i++) pendingOrigins.push(mark.pendingOrigins[i]!)
-      }
-    }
-    // Host readers copy what the undone ticks published before the streams go back.
-    if (hasHostReaders && hostReaders.active()) {
-      hostReaders.pull()
-      hostReaders.rewound(mark.frame)
-    }
-    const hasStreams = events.hasLogs() || transitionEvents.hasLogs() || relationFailures.hasLogs() || droppedRelations.hasLogs()
-    if (hasStreams) {
-      if (events.hasLogs()) events.rewind(mark.events, mark.world.tick)
-      if (transitionEvents.hasLogs()) transitionEvents.rewind(mark.transitionEvents, mark.world.tick)
-      if (relationFailures.hasLogs()) relationFailures.rewind(mark.relationFailures, mark.world.tick)
-      if (droppedRelations.hasLogs()) droppedRelations.rewind(mark.droppedRelations, mark.world.tick)
-      releaseStreams()
-    }
-
-    if (needsDiff) {
-      for (const reader of allReaders) {
-        // A reader that has not run since the checkpoint never saw what the rewind undid.
-        if (reader.rewindMark !== epoch && reader.lastRun > mark.world.tick) revert(reader, rewound, putBack!)
-      }
-    }
-    return succeeded
-  }
-
-  const tracedRewind = (value: Checkpoint.Checkpoint<Root>): Result.Result<void, Checkpoint.RewindError> => {
-    const from = world.currentTick()
-    const mark = CheckpointInternal.internalOf(value) as RuntimeMark | ReleasedMark | undefined
-    const result = rewind(value)
-    // The ticks it undoes run again and count again: none of their failures stays counted as unread.
-    if (result.ok) forgetUnreadWrites()
-    if (tracing || hostListeners.size > 0) {
-      const event: Debug.RewindEvent = { type: "rewind", frame: frameCount, tick: from, toTick: mark?.owner === checkpointOwner ? mark.world.tick : from, ok: result.ok }
-      if (tracing) emit(event)
-      emitHost(event)
-    }
-    return result
+  const internals: RuntimeInternals<S, Root> = {
+    schema: options.schema,
+    saves: options.saves,
+    world,
+    providedServices,
+    resourceDescriptors,
+    resourceStore,
+    initialResourceValues,
+    initialResourceNumbers,
+    initialResourcePresent,
+    resourceChangedAt,
+    machineDefinitions: options.machineDefinitions,
+    machineEntries,
+    scopeDefinitions: options.scopeDefinitions,
+    initialMachines,
+    subStateEntry,
+    getMachineCurrent: () => machineCurrent,
+    getMachine,
+    setMachine,
+    sharedValue,
+    pendingMachines,
+    previousMachines,
+    getPendingCommands: () => pendingCommands,
+    events,
+    transitionEvents,
+    relationFailures,
+    droppedRelations,
+    hostReaders,
+    hasHostReaders: () => hasHostReaders,
+    slots,
+    getSlotEpoch: () => slotEpoch,
+    allReaders,
+    localSlots,
+    stateKey,
+    forgetSlot,
+    getFrameCount: () => frameCount,
+    requirements,
+    missingIn,
+    assertBetweenTicks,
+    resetVerifiedSchedules: () => { verifiedSchedules = new WeakSet() },
+    getCp: () => cp,
+    setCp: (next) => { cp = next },
+    getDebug: () => debug,
+    succeeded
   }
 
   const runtime: Runtime<S, Services, Resources, Root, Machines> = {
@@ -4863,8 +2902,7 @@ const makeValidatedRuntime = <
     resourceValues: options.resources as Resources,
     machineValues: providedMachines,
     tick: (function (s0?: ExecutableScheduleDefinition<S, any, any, any, any>) {
-      if (arguments.length === 1 && !debugEnabled && hostListeners.size === 0 && !tracing) {
-        if (frameOpen) throw openFrameDefect("runtime.tick")
+      if (arguments.length === 1 && debug === undefined) {
         if (ticking) throw new Error("runtime.tick cannot run inside another tick")
         ticking = true
         inTick = true
@@ -4887,325 +2925,67 @@ const makeValidatedRuntime = <
       return tickUnsafe(schedules)
     }) as Runtime<S, Services, Resources, Root, Machines>["tick"],
     tryTick: tryRunSchedule,
-    // The gate is type-only: the functions exist on every runtime.
-    snapshot,
-    checksum,
-    restore: tracedRestore,
-    checkpoint: checkpoint as Runtime<S, Services, Resources, Root, Machines>["checkpoint"],
-    // Restore failures are typed per service in the interface; the runtime only knows their names.
-    rewind: (debugEnabled ? tracedRewind : rewind) as Runtime<S, Services, Resources, Root, Machines>["rewind"],
     events: hostEventReader as Runtime<S, Services, Resources, Root, Machines>["events"],
     inspect,
     send: send as Runtime<S, Services, Resources, Root, Machines>["send"]
   }
-  if (!debugEnabled) {
+  Object.defineProperty(runtime, runtimeInternalsSymbol, { value: internals })
+
+  if (debugSession === undefined) {
     return runtime
   }
 
-  const keyedNames = <A extends { readonly key: symbol }>(entries: Iterable<readonly [string, A]>): Map<symbol, string> =>
-    new Map([...entries].map(([name, value]) => [value.key, name] as const))
-  debugNames = {
-    resources: new Map(resourceDescriptors.map((descriptor) => [descriptor.key, descriptor.name] as const)),
-    events: keyedNames((Object.values(options.schema.events) as ReadonlyArray<Descriptor.Any>).map((descriptor) => [descriptor.name, descriptor] as const)),
-    machines: keyedNames(machinesByName),
-    relations: keyedNames(relationsByName)
-  }
+  debug = debugSession.bind<S, Root>({
+    schema: options.schema,
+    saves: options.saves,
+    world,
+    providedServices,
+    resourceDescriptors,
+    resourceStore,
+    hasResourceKey,
+    machineDefinitions: options.machineDefinitions,
+    machineEntries,
+    providedMachineKeys,
+    scopeDefinitions: options.scopeDefinitions,
+    getMachine,
+    getMachineBySlot: () => machineBySlot,
+    getMachineCurrent: () => machineCurrent,
+    getCommittedMachineOriginals: () => committedMachineOriginals,
+    getMachineDirty: () => machineDirty,
+    getMachineDirtyCount: () => machineDirtyCount,
+    pendingMachines,
+    previousMachines,
+    machineOriginals,
+    activeTransitions,
+    clearChangedMachines: () => { changedMachines = new Set() },
+    getPendingCommands: () => pendingCommands,
+    commandWorld,
+    events,
+    transitionEvents,
+    relationFailures,
+    droppedRelations,
+    dirtyEventSlots,
+    getDirtyEventCount: () => dirtyEventCount,
+    getFrameCount: () => frameCount,
+    getInTick: () => inTick,
+    setInTick: (v) => { inTick = v },
+    getTicking: () => ticking,
+    getPhase: () => phase,
+    evaluateCondition,
+    slotOf,
+    journalReader,
+    beginSystemTransaction,
+    commitSystemTransaction,
+    rollbackSystemTransaction,
+    applyDeferred,
+    applyStateTransitions,
+    advanceFrame,
+    hasRequirement,
+    openFrameDefect,
+    succeeded
+  })
 
-  const worldHooks: WorldHooks = {
-    spawned: (entity, components) => recordEffect({ kind: "spawn", entity, components }),
-    despawned: (entity) => recordEffect({ kind: "despawn", entity }),
-    inserted: (entity, ordinal, value) =>
-      recordEffect({ kind: "insert", entity, component: world.descriptorAt(ordinal).name, value }),
-    overwritten: (entity, ordinal, before, after) =>
-      recordEffect({ kind: "overwrite", entity, component: world.descriptorAt(ordinal).name, before, after }),
-    removed: (entity, ordinal) => recordEffect({ kind: "remove", entity, component: world.descriptorAt(ordinal).name }),
-    related: (entity, relation, target) => recordEffect({ kind: "relate", entity, relation: relation.name, target }),
-    unrelated: (entity, relation) => recordEffect({ kind: "unrelate", entity, relation: relation.name })
-  }
-
-  const dump = (filter?: Debug.DumpFilter<S>): Debug.WorldDump => {
-    const required = (filter?.with ?? []).map((descriptor) => world.ordinalOf(descriptor))
-    const only = filter?.entities === undefined ? undefined : new Set(filter.entities)
-    const limit = filter?.limit ?? Number.POSITIVE_INFINITY
-    const entities: Array<Debug.EntityDump> = []
-    world.forEachLiveChunkRow((chunk, row, id) => {
-      if (entities.length >= limit) return
-      if (only !== undefined && !only.has(id)) return
-      const arch = chunk.arch
-      for (let i = 0; i < required.length; i++) {
-        if (arch.ordToLocal[required[i]!] === -1) return
-      }
-      const components: Record<string, unknown> = {}
-      const ords = arch.ordinals
-      for (let k = 0; k < ords.length; k++) {
-        const ord = ords[k]!
-        components[world.descriptorAt(ord).name] = world.readChunkValue(chunk, row, ord)
-      }
-      const relations: Record<string, number> = {}
-      for (const relation of world.relationDefinitions) {
-        const target = world.relationTarget(relation, id)
-        if (target !== undefined) relations[relation.name] = target
-      }
-      entities.push({ id, components, relations })
-    })
-    const dumpedResources: Record<string, unknown> = {}
-    for (let slot = 0; slot < resourceDescriptors.length; slot++) {
-      if (resourceStore.present[slot] !== 0) {
-        dumpedResources[resourceDescriptors[slot]!.name] = Cells.readSlotValue(resourceStore, slot)
-      }
-    }
-    const dumpedMachines: Record<string, Debug.MachineDump> = {}
-    for (const [name, machine] of machinesByName) {
-      const current = getMachine(machine.key)
-      if (current === undefined) continue
-      const pending = pendingMachines.get(machine.key)
-      const previous = previousMachines.get(machine.key)
-      dumpedMachines[name] = {
-        current: current as Machine.AnyValue,
-        ...(pending === undefined ? {} : { pending: pending.value as Machine.AnyValue }),
-        ...(previous === undefined ? {} : { previous: previous as Machine.AnyValue })
-      }
-    }
-    const pendingList = new Array<{ readonly tag: string; readonly system: string }>(pendingCommands.length)
-    for (let i = 0; i < pendingCommands.length; i++) {
-      pendingList[i] = { tag: commandTag(pendingCommands.kinds[i]!), system: pendingOrigins[i] ?? "(unknown)" }
-    }
-    return {
-      version: 1,
-      frame: frameCount,
-      tick: world.currentTick(),
-      entityCount: world.recordCount(),
-      entities,
-      resources: dumpedResources,
-      machines: dumpedMachines,
-      pendingCommands: pendingList
-    }
-  }
-
-  const streams = (): ReadonlyArray<Debug.StreamStatus> => {
-    const result: Array<Debug.StreamStatus> = []
-    const windowBoundary = world.retainedAfter()
-    const inspectStore = (
-      kind: Debug.StreamStatus["kind"],
-      store: Streams.Streams<unknown>,
-      names: ReadonlyMap<symbol, string>
-    ): void => {
-      for (const entry of store.inspect()) {
-        let holder: { readonly system: string; readonly lastRun: number } | undefined
-        const readers = entry.readers.map((cursor): Debug.StreamReaderStatus => {
-          const known = streamReaders.get(cursor)
-          const system = known?.system ?? "(unknown)"
-          if (holder === undefined || cursor.streamLastRun < holder.lastRun) holder = { system, lastRun: cursor.streamLastRun }
-          return {
-            system,
-            unread: store.since(entry.key, cursor.streamLastRun).length,
-            lagged: known !== undefined && store.lagged(entry.key, known.reader.streamLastRun, known.reader.registeredAt)
-          }
-        })
-        const heldByReader = entry.oldestTick !== undefined && entry.oldestTick <= windowBoundary
-          && holder !== undefined && holder.lastRun < entry.oldestTick
-        result.push({
-          kind,
-          stream: names.get(entry.key) ?? "(unknown)",
-          size: entry.size,
-          capacity: store.capacity,
-          readers,
-          heldBy: heldByReader ? holder!.system : undefined
-        })
-      }
-    }
-    inspectStore("event", events, debugNames.events)
-    inspectStore("transitionEvent", transitionEvents, debugNames.machines)
-    inspectStore("relationFailure", relationFailures as Streams.Streams<unknown>, debugNames.relations)
-    inspectStore("droppedRelation", droppedRelations as Streams.Streams<unknown>, debugNames.relations)
-    return result
-  }
-
-  /**
-   * `debug.beginFrame`: the frame `tryTick(schedule)` runs, one step per
-   * `next()`. It replays `tryTick`, `runScheduleUnsafe`, and `runSteps` in
-   * order (checks, frame advance, host and trace events, steps, ignored
-   * failures), so a stepped frame and a ticked one are the same frame.
-   */
-  const beginFrame = (
-    schedule: ExecutableScheduleDefinition<S, any, any, any, any>
-  ): Result.Result<Debug.FrameCursor<SystemFailure>, MissingRuntimeRequirements | TickOrderViolation> => {
-    if (frameOpen) throw openFrameDefect("debug.beginFrame")
-    if (inTick || ticking) throw new Error("debug.beginFrame was called while a schedule is running: begin a frame between ticks")
-    reportUnread("next-tick")
-    const missing = schedule.requirements
-      .filter((requirement) => !hasRequirement(requirement))
-      .map(({ kind, name }) => ({ kind, name }))
-    if (missing.length > 0) {
-      return watchResult(Result.failure({ kind: "MissingRuntimeRequirements" as const, requirements: missing }), [schedule])
-    }
-    const issues = OrderInternal.tickOrderIssues(schedule.steps)
-    if (issues.length > 0) {
-      return watchResult(Result.failure({ kind: "TickOrderViolation" as const, issues }), [schedule])
-    }
-    const steps = schedule.steps
-    inTick = true
-    try {
-      advanceFrame()
-    } finally {
-      inTick = false
-    }
-    const frame = frameCount
-    const hosted = hostListeners.size > 0
-    if (hosted) emitHost({ type: "tick.start", schedules: [schedule], frame, tick: world.currentTick() })
-    changedMachines = new Set()
-    const label = scheduleName(schedule)
-    // Like `traceSchedule`: the schedule events are emitted when tracing was on at its start.
-    const traced = tracing
-    if (traced) emit({ type: "schedule.start", frame, schedule: label })
-    const started = traced ? now() : 0
-    let index = 0
-    let ended = false
-    frameOpen = true
-    const end = (result: Result.Result<void, SystemFailure>): void => {
-      ended = true
-      frameOpen = false
-      if (traced) emit({ type: "schedule.end", frame, schedule: label, ok: result.ok, ms: HostClockModule.elapsed(started, now()) })
-      if (hosted) {
-        emitHost(result.ok
-          ? { type: "tick.end", schedules: [schedule], frame, outcome: "ok" }
-          : { type: "tick.end", schedules: [schedule], frame, outcome: "failed", error: result.error })
-      }
-    }
-    const runStep = (step: Schedule.ScheduleStep, at: number): Result.Result<void, SystemFailure> => {
-      if (Schedule.isSystemStep(step)) return runSystem(step as SystemDefinition<any, any, any>, schedule, at)
-      if (step.kind === "applyDeferred") {
-        applyDeferred()
-        return succeeded
-      }
-      return applyStateTransitions(step.bundle as never)
-    }
-    const cursor: Debug.FrameCursor<SystemFailure> = {
-      frame,
-      remaining: () => ended ? [] : steps.slice(index).map(DebugInternal.describeStep),
-      next: () => {
-        if (ended) throw new Error("FrameCursor.next was called after the frame ended: begin another frame")
-        if (inTick) throw new Error("FrameCursor.next was called while a step is running: step the frame from the host, between steps")
-        const at = index
-        const step = steps[at]!
-        index += 1
-        inTick = true
-        schedulePath.push(label)
-        let result: Result.Result<void, SystemFailure>
-        try {
-          result = runStep(step, at)
-        } catch (defect) {
-          ended = true
-          frameOpen = false
-          if (hosted) emitHost({ type: "tick.end", schedules: [schedule], frame, outcome: "defect", error: defect })
-          throw defect
-        } finally {
-          schedulePath.pop()
-          inTick = false
-        }
-        if (!result.ok) {
-          end(result)
-          return watchResult(result, [schedule])
-        }
-        const last = index === steps.length
-        if (last) end(result)
-        return Result.success({ step: DebugInternal.describeStep(step), ended: last })
-      }
-    }
-    if (steps.length === 0) end(succeeded)
-    return Result.success(cursor)
-  }
-
-  let describeOnlySchedules = new Set<string>()
-  const handle: Debug.Handle<S, Root> = {
-    beginFrame: beginFrame as Debug.Handle<S, Root>["beginFrame"],
-    // Each call adds to what earlier calls declared: a session or lint target
-    // that names its own schedules or events never drops the game's.
-    nameSchedules(named, opts) {
-      const describeOnly = new Set(opts?.describeOnly ?? [])
-      for (const [name, schedule] of Object.entries(named)) {
-        for (const [earlier, earlierName] of scheduleNames) {
-          if (earlierName === name || earlier === schedule) scheduleNames.delete(earlier)
-        }
-        scheduleNames.set(schedule, name)
-        if (describeOnly.has(name)) describeOnlySchedules.add(name)
-        else describeOnlySchedules.delete(name)
-      }
-    },
-    declareHostEvents(declared) {
-      for (const descriptor of declared) hostEvents.add(descriptor.name)
-    },
-    declareHostReads(declared) {
-      for (const descriptor of declared) hostReads.add(descriptor.name)
-    },
-    describe: () => DebugInternal.describe({
-      schema: options.schema,
-      machines: [...new Set(machinesByName.values())],
-      currentMachine: (machine) => getMachine(machine.key) as Machine.AnyValue | undefined,
-      providesMachine: (machine) => providedMachineKeys.has(machine.key),
-      scopes: options.scopeDefinitions,
-      providedServices: Object.keys(providedServices),
-      serviceLints: Object.entries(providedServices as Record<string, unknown>).flatMap(([name, value]) => {
-        const report = typeof value === "object" && value !== null ? (value as Partial<Debug.ReportsLints>)[Debug.serviceLints] : undefined
-        return typeof report === "function" ? [[name, report.call(value)] as const] : []
-      }),
-      externallyWrittenEvents: new Set([...externallyWrittenEvents, ...hostEvents]),
-      hostReadEvents: hostReads,
-      relationMutations,
-      commandUses,
-      ranSystems,
-      consumedPlacements: [...consumedAt].map(([name, bySchedule]) => [name, [...bySchedule].flatMap(([schedule, steps]) => {
-        const named = scheduleNames.get(schedule)
-          ?? ("transition" in schedule ? DebugInternal.transitionScheduleName(schedule as Machine.StateMachine.AnyTransitionSchedule<S, Root>) : undefined)
-        return [...steps].map(([index, system]) => named === undefined
-          ? `${system} (${scheduleName(schedule)}, step ${index}, unnamed)`
-          : `${system} (${named}#${index})`)
-      })] as const),
-      requirementViolations: [...requirementViolations.values()],
-      nextStateReplacements: [...nextStateReplacements.values()],
-      staleTargets: [...staleTargets.values()],
-      unreadSchemaFailures: unreadSchemaFailuresNow(),
-      writesPastCount: columnWrites?.pastCountNow() ?? [],
-      nonNumberWrites: columnWrites?.nonNumbersNow() ?? [],
-      streamLosses: [...streamLosses.values()],
-      hasResource: (descriptor) => hasResourceKey(descriptor.key),
-      schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),
-      describeOnlySchedules,
-      declaredSaveSchema: options.saves?.schema,
-      declaredSaveVersion: options.saves?.latest
-    }),
-    dump,
-    observe(listener) {
-      traceListeners.add(listener)
-      tracing = true
-      world.setHooks(worldHooks)
-      return () => {
-        traceListeners.delete(listener)
-        if (traceListeners.size === 0) {
-          tracing = false
-          world.setHooks(undefined)
-        }
-      }
-    },
-    observeHost(listener) {
-      hostListeners.add(listener)
-      return () => {
-        hostListeners.delete(listener)
-      }
-    },
-    checkIgnoredFailures: () => reportUnread("session-end"),
-    saveRoundTrip,
-    streams,
-    population: () => {
-      const components: Record<string, number> = {}
-      for (const descriptor of Object.values(options.schema.components) as ReadonlyArray<Descriptor<"component", string, unknown>>) {
-        components[descriptor.name] = world.memberCount(world.ordinalOf(descriptor))
-      }
-      return { entities: world.recordCount(), components }
-    },
-    frame: () => frameCount
-  }
-  return Object.assign(runtime, { debug: handle })
+  return Object.assign(runtime, { debug: debug.handle })
 }
 
 /**
@@ -5237,8 +3017,7 @@ export const make = <
   const Resources extends RuntimeResources<S> = {},
   Root = unknown,
   const ProvidedMachines extends RuntimeMachines<any> = RuntimeMachines,
-  const Enabled extends Debug.Option | undefined = undefined,
-  const Checkpoints extends number = 16
+  const Enabled extends Debug.Enabled | undefined = undefined
 >(options: {
   readonly schema: S
   readonly services: ProvidedServices
@@ -5247,24 +3026,14 @@ export const make = <
   readonly machineDefinitions?: ReadonlyArray<Machine.StateMachine.Any>
   /** Scopes whose members a committed state change despawns; `Game.Runtime.make` passes every `Game.EntityScope`. */
   readonly scopeDefinitions?: ReadonlyArray<EntityScopeModule.EntityScope.Any>
-  /** Attaches a `debug` handle to the runtime, timed by `hostClock`, and freezes every value written to the world; see the `Debug` module. */
+  /** Attaches a `debug` handle to the runtime (`Debug.enable({ hostClock })`); see the `Debug` module. */
   readonly debug?: Enabled
-  /** The game's save migrations (`Snapshot.migrations`), applied by `restore`. */
+  /** The game's save migrations (`Snapshot.migrations`), applied by `Snapshot.restore`. */
   readonly saves?: Snapshot.Migrations
-  /**
-   * How many checkpoints `runtime.checkpoint` keeps, a positive whole number
-   * ({@link Checkpoint.defaultWindow} by default). An invalid literal does not
-   * compile; a computed value that is not a positive safe integer throws.
-   */
-  readonly checkpoints?: ValidPositiveSafeWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
 }): MakeRuntimeResult<S, Simplify<RuntimeServicesOf<ProvidedServices>>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled> => {
   const validated = collectConstructedRegistryValues(options.schema.resources, options.resources)
   if (!validated.ok) {
     return Result.failure({ resources: validated.error }) as never
-  }
-  const checkpoints = (options.checkpoints as number | undefined) ?? Checkpoint.defaultWindow
-  if (!Number.isSafeInteger(checkpoints) || checkpoints < 1) {
-    throw new Error(`Game.Runtime.make: checkpoints must be a positive whole number, got ${checkpoints}`)
   }
   const runtime = makeValidatedRuntime({
     schema: options.schema,
@@ -5274,8 +3043,7 @@ export const make = <
     machineDefinitions: options.machineDefinitions ?? [],
     scopeDefinitions: options.scopeDefinitions ?? [],
     debug: options.debug,
-    saves: options.saves,
-    checkpoints
+    saves: options.saves
   })
   return Result.success(runtime) as never
 }

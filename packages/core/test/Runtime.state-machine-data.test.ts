@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -22,7 +22,7 @@ const makeRuntime = (debug = false) => Game.Runtime.make({
     Game.Runtime.machine(Session, { _tag: "Menu" }),
     Game.Runtime.machine(Turn, { _tag: "Mine", moves: 3 })
   ),
-  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const ReadMode = Game.Inspector("MachineData/ReadMode", { machines: { mode: Game.System.machine(Mode) } }, ({ machines }) => machines.mode.get())
@@ -189,15 +189,15 @@ describe("per-state machine data", () => {
   it("saves the state with its fields and restores it, rejecting bad data by path", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(StartTalk, Game.Schedule.applyStateTransitions(), Type))
-    const saved = worldOf(runtime.snapshot())
+    const saved = worldOf(Snapshot.save(runtime))
     expect(saved.machines["MachineData/Mode"]).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
 
     const restored = makeRuntime()
-    expect(restored.restore(JSON.parse(JSON.stringify(saved)) as unknown)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(restored, JSON.parse(JSON.stringify(saved)) as unknown)).toEqual({ ok: true, value: undefined })
     expect(restored.inspect(ReadMode)).toEqual({ _tag: "Talking", speaker: "Mira", page: 0, typed: 1 })
 
     const reject = (value: unknown) => {
-      const result = restored.restore({ ...saved, machines: { ...saved.machines, "MachineData/Mode": value } })
+      const result = Snapshot.restore(restored, { ...saved, machines: { ...saved.machines, "MachineData/Mode": value } })
       return result.ok ? undefined : result.error
     }
     expect(reject("Talking")).toMatchObject({ _tag: "InvalidMachineState", name: "MachineData/Mode", error: { _tag: "SchemaIssues", issues: [{ path: [] }] } })

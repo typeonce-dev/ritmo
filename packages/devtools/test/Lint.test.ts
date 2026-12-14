@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -19,7 +19,7 @@ const Count = Game.System("LintTest/Count", {
     for (let i = 0; i < count; i++) score[i] = score[i]! + 1
   }
 })
-const runtime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+const runtime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
 
 describe("Lint.run", () => {
   it("fails on a warning and prints each lint with its fix", () => {

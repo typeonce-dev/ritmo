@@ -86,10 +86,10 @@
  * itself. The roster then changes as for any seat that is gone.
  */
 import type { HostClock } from "@typeonce/ritmo"
-import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
+import * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import type * as Clock from "@typeonce/ritmo/Clock"
 import * as Result from "@typeonce/ritmo/Result"
-import type * as Snapshot from "@typeonce/ritmo/Snapshot"
+import * as Snapshot from "@typeonce/ritmo/Snapshot"
 
 import type { AdaptiveDelay, Advanced, Ended, Halted, HiddenOptions, InvalidOptions, InvalidSeat, Left, RuntimeFailed, Seats, Session, SessionError, Source, Status } from "../Netcode.ts"
 import * as Delay from "./delay.ts"
@@ -106,11 +106,6 @@ export interface Driven {
   readonly inspect: (inspector: unknown) => unknown
   readonly services: Readonly<Record<string, unknown>>
   readonly tick: (schedule: unknown) => Result.Result<void, unknown>
-  readonly checkpoint: (schedule: unknown) => Checkpoint.Checkpoint
-  readonly rewind: (checkpoint: Checkpoint.Checkpoint) => Result.Result<void, Checkpoint.RewindError>
-  readonly snapshot: () => Result.Result<Snapshot.WorldSnapshot, Snapshot.SnapshotError>
-  readonly restore: (data: unknown) => Result.Result<void, Snapshot.RestoreError>
-  readonly checksum: () => Result.Result<string, Snapshot.SnapshotError>
   readonly debug?: unknown
 }
 
@@ -208,14 +203,10 @@ export const make = (
    * sends them again until acknowledged.)
    */
   const furthestAhead = 2 * (maxRollback + saveDelay) + Wire.maxInputsPerMessage
+  let checkpoints: Checkpoint.Controller<any, any, any> | undefined
   if (mode === "rollback") {
     if (!wholeNumber(maxRollback, 1)) return invalid("maxRollback", maxRollback, "a whole number of ticks, 1 or more")
-    // The runtime must hold `maxRollback` checkpoints: take that many and go back to the first.
-    const probe: Array<Checkpoint.Checkpoint> = []
-    for (let index = 0; index < maxRollback; index++) probe.push(runtime.checkpoint(options.simulate))
-    if (!runtime.rewind(probe[0]!).ok) {
-      return invalid("maxRollback", maxRollback, "the runtime keeps fewer checkpoints than maxRollback: give Game.Runtime.make a checkpoints option of at least maxRollback")
-    }
+    checkpoints = Checkpoint.make(runtime as any, { window: maxRollback })
   }
 
   const { codec } = seatsState
@@ -621,16 +612,16 @@ export const make = (
   /** Ticks `tick` with the input of every seat, after its checksum and checkpoint. */
   const runTick = (tick: number): boolean => {
     if ((tick - syncTick) % every === 0) {
-      const sum = runtime.checksum()
+      const sum = Snapshot.checksum(runtime as never)
       if (!sum.ok) {
         end({ _tag: "SyncFailed", error: sum.error })
         return false
       }
-      const snapshot = options.keepSnapshots === true ? runtime.snapshot() : undefined
+      const snapshot = options.keepSnapshots === true ? Snapshot.save(runtime as never) : undefined
       sums.set(tick, { sum: sum.value, snapshot: snapshot?.ok === true ? snapshot.value : undefined })
     }
     // After a rollback the checkpoint it rewound to is still held and is this tick's: taking another would spend a slot of the runtime's window for nothing.
-    if (mode === "rollback" && !history.has(tick)) history.set(tick, runtime.checkpoint(options.simulate))
+    if (mode === "rollback" && !history.has(tick)) history.set(tick, checkpoints!.take(options.simulate as never))
     const current: Array<unknown> = []
     // Each key is the canonical JSON of an input, so the list is a JSON array: two runs with other inputs never share it. Lockstep runs nothing on a guess, and a save names none of its ticks.
     let ran = "["
@@ -698,7 +689,7 @@ export const make = (
 
   /** Restores a save every peer restores at its tick, takes its roster, and runs again up to where this peer was. */
   const applySync = (message: Wire.Sync): void => {
-    const restored = runtime.restore(message.save)
+    const restored = Snapshot.restore(runtime as never, message.save)
     if (!restored.ok) {
       end({ _tag: "SyncFailed", error: restored.error })
       return
@@ -789,7 +780,7 @@ export const make = (
 
   const performSync = (): void => {
     pendingSync = false
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime as never)
     if (!saved.ok) {
       end({ _tag: "SyncFailed", error: saved.error })
       return
@@ -1530,7 +1521,7 @@ export const make = (
     const checkpoint = history.get(from)
     const rewound = checkpoint === undefined
       ? Result.failure<Checkpoint.RewindError>({ _tag: "Released", reason: "window" })
-      : runtime.rewind(checkpoint)
+      : checkpoints!.rewind(checkpoint)
     if (!rewound.ok) {
       halted ??= { _tag: "CheckpointLost", error: rewound.error }
       return
@@ -1808,8 +1799,8 @@ export const make = (
     },
     render: (schedule) => runtime.tick(schedule) as never,
     inspect: (inspector) => runtime.inspect(inspector) as never,
-    snapshot: () => runtime.snapshot(),
-    checksum: () => runtime.checksum(),
+    snapshot: () => Snapshot.save(runtime as never),
+    checksum: () => Snapshot.checksum(runtime as never),
     ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })
   }
 

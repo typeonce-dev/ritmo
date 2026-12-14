@@ -1,5 +1,5 @@
 // Rule (playbooks/state-and-upgrades.md 0.23): "runtime.snapshot() and checksum() fail with QueuedCommands while a command waits for a marker: end the schedule with applyDeferred()."
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Pos = Descriptor.ConstructedComponent(z.object({ x: z.number() }))("Game/Pos")
@@ -14,6 +14,6 @@ const Spawner = Game.System(
 const update = Game.Schedule(Spawner)
 
 export const lintTarget = () => ({
-  runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value,
+  runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value,
   schedules: { update }
 })

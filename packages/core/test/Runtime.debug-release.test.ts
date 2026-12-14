@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 
 type V = { readonly x: number; readonly y: number; readonly vx?: number }
@@ -13,7 +13,7 @@ const Changed = Game.Query({ selection: { v: Game.Query.read(Vec) }, filters: [G
 const run = (debug: boolean, next: (current: V) => V) => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   }).value
   let changed = -1
   const Spawn = Game.System("Repro/Spawn", { commands: Game.System.commands(Game.System.spawns(Vec)) }, ({ commands }) => {
@@ -62,7 +62,7 @@ const Stored = Schema.bind(Schema.fragment({ components: { Label, Zero } }), Sch
 const stored = (debug: boolean) => {
   const runtime = Stored.Runtime.make({
     services: Stored.Runtime.services(),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   }).value
   const Write = Stored.Query({ selection: { label: Stored.Query.write(Label), zero: Stored.Query.write(Zero) } })
   const Changed = Stored.Query({ selection: { zero: Stored.Query.write(Zero) }, filters: [Stored.Query.changed(Zero)] })
@@ -97,7 +97,7 @@ const stored = (debug: boolean) => {
   runtime.tick(Stored.Schedule(Negate))
   staged = 0
   runtime.tick(Stored.Schedule(Away, Back, Negate))
-  return { staged, values: runtime.inspect(Values), saved: runtime.snapshot() }
+  return { staged, values: runtime.inspect(Values), saved: Snapshot.save(runtime) }
 }
 
 describe("debug and release runtimes agree", () => {

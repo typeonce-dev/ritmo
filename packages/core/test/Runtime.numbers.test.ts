@@ -14,7 +14,7 @@ const Flow = Game.StateMachine("Numbers/Flow", { Playing: {}, Menu: {} })
 const makeRuntime = (debug = false) => Game.Runtime.make({
   services: Game.Runtime.services(),
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-  ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const Speeds = Game.Query({ selection: { speed: Game.Query.write(Speed) } })

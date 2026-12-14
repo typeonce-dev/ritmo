@@ -3,7 +3,7 @@
  * frame on one test clock, and the reference every peer must agree with:
  * one runtime ticked with the input each seat's session recorded.
  */
-import { Clock, HostClock } from "@typeonce/ritmo"
+import { Clock, HostClock, Snapshot } from "@typeonce/ritmo"
 import { MemoryNetworkLink, MemoryVisibility, Netcode, type NetworkLink } from "@typeonce/ritmo-netcode"
 
 import { Fired, Game, idle, makePeer, makePeerRuntime, pressed, Root, Seats, simulate, step, type Peer, type PlayerInput } from "./game.ts"
@@ -18,8 +18,6 @@ export interface MatchOptions {
   readonly inputDelay?: number
   readonly adaptiveDelay?: Netcode.AdaptiveDelay
   readonly maxRollback?: number
-  /** The runtime's checkpoint window (the runtime's default when omitted). */
-  readonly checkpoints?: number
   /** Frames each seat presses input on; idle afterwards. */
   readonly frames?: number
   /** Idle frames played after `frames`, so every guess settles. */
@@ -61,7 +59,7 @@ export const setUpMatch = (options: MatchOptions) => {
   if (!links.ok) throw new Error(links.error.field)
   /** A peer for `seat`: its runtime, its page, and its session over the seat's link. `fresh` is a page that loaded again: it sets nothing up. */
   const join = (seat: number, fresh: boolean): MatchPeer => {
-    const peer = makePeer({ count, setUp: seat === 0 && !fresh, ...(options.checkpoints === undefined ? {} : { checkpoints: options.checkpoints }), ...(options.left === undefined ? {} : { left: options.left }) })
+    const peer = makePeer({ count, setUp: seat === 0 && !fresh, ...(options.left === undefined ? {} : { left: options.left }) })
     const visibility = MemoryVisibility.make()
     const link = links.value[seat]!
     const shared = {
@@ -238,12 +236,12 @@ export const reference = (
   const runtime = made.value
   const referenceRuntime = makePeerRuntime({ snapshot: () => current }, { count })
   // The same start as the peers: seat 0's set-up world, saved and restored.
-  const saved = referenceRuntime.snapshot()
-  if (!saved.ok || !runtime.restore(JSON.parse(JSON.stringify(saved.value))).ok) throw new Error("the reference could not restore the start")
+  const saved = Snapshot.save(referenceRuntime)
+  if (!saved.ok || !Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved.value))).ok) throw new Error("the reference could not restore the start")
   const sums: Array<string> = []
   const fired: Array<{ readonly tick: number; readonly value: { readonly seat: number; readonly x: number } }> = []
   for (let tick = 0; tick <= ticks; tick++) {
-    const sum = runtime.checksum()
+    const sum = Snapshot.checksum(runtime)
     if (!sum.ok) throw new Error("the reference did not checksum")
     sums.push(sum.value)
     current = peers.map((peer, seat) => {

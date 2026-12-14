@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Entity, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Entity, Schema } from "@typeonce/ritmo"
 import { readResourceValue, unknownEntityId } from "./utils/fixtures.ts"
 
 const Name = Descriptor.TransientComponent<{ value: string }>()("Name")
@@ -896,7 +896,8 @@ describe("Runtime relationships", () => {
         }
       }
     )
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Summary: "" }, checkpoints: 4 }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Summary: "" } }).value
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
     const schedule = Game.Schedule(act, Game.Schedule.applyDeferred(), observe)
     runtime.tick(schedule)
     const whole = { children: childIds.join(","), watchers: watcherIds.join(","), alive: 8 }
@@ -904,11 +905,11 @@ describe("Runtime relationships", () => {
 
     // The parent takes its children with it; the target's watchers stay, pointing at nothing.
     step = "despawn"
-    const checkpoint = runtime.checkpoint(schedule)
+    const checkpoint = checkpoints.take(schedule)
     runtime.tick(schedule)
     expect(seen.alive).toBe(3)
 
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     step = "watch"
     runtime.tick(schedule)
     expect(seen).toEqual(whole)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Controls, Gamepad, Keyboard } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -178,7 +178,7 @@ describe("Controls.players", () => {
     const pool = Players.pool({ left: reused, right: Keyboard.scripted(rightKeys, []), other: shared })
     const PoolService = Descriptor.Service<typeof pool>()("PlayersTest/Pool")
     const Game = Schema.bind(Schema.fragment({}), Root)
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(PoolService, pool)), resources: {}, debug: { hostClock: HostClock.test() } })
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(PoolService, pool)), resources: {}, debug: Debug.enable({ hostClock: HostClock.test() }) })
     if (!runtime.ok) throw new Error("runtime")
     const messages = runtime.value.debug.describe().lints.filter((lint) => lint.code === "service-lint").map((lint) => lint.message)
     expect(messages).toContain(`left and other both bind " ": one key press reaches two players`)

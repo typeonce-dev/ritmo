@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -41,7 +41,7 @@ const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]
 
 const makeRuntime = (kind: RuntimeKind) => kind === "debug"
-  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
   : Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 // --- The kinds of column a system can hold ---
@@ -1869,8 +1869,8 @@ describe.each(cases)("a tick with held staged columns and lookups ($runtimeKind 
     const frame = Game.Schedule(Dose, Apply)
     /** What a save holds: the constructed components (`Armor`, `Mode`), not the transient ones. */
     const saved = () => {
-      const sum = runtime.checksum()
-      return { checksum: sum.ok ? sum.value : "failed", world: worldOf(runtime.snapshot()) }
+      const sum = Snapshot.checksum(runtime)
+      return { checksum: sum.ok ? sum.value : "failed", world: worldOf(Snapshot.save(runtime)) }
     }
     const state = () => ({ values: runtime.inspect(Read), ...saved() })
     return { runtime, stale, setup: Game.Schedule(setup, Apply), frame, state, saved }
@@ -1888,23 +1888,25 @@ describe.each(cases)("a tick with held staged columns and lookups ($runtimeKind 
       states.push(state)
       return result
     }
+    const stagedCp = Checkpoint.make(staged.runtime)
+    const twinCp = Checkpoint.make(twin.runtime)
     both((side) => expect(side.runtime.tick(side.setup).ok).toBe(true))
-    const first = { staged: staged.runtime.checkpoint(staged.frame), twin: twin.runtime.checkpoint(twin.frame) }
+    const first = { staged: stagedCp.take(staged.frame), twin: twinCp.take(twin.frame) }
     both((side) => expect(side.runtime.tick(side.frame).ok).toBe(true))
-    const second = { staged: staged.runtime.checkpoint(staged.frame), twin: twin.runtime.checkpoint(twin.frame) }
+    const second = { staged: stagedCp.take(staged.frame), twin: twinCp.take(twin.frame) }
     both((side) => expect(side.runtime.tick(side.frame).ok).toBe(true))
     const [atSetup, afterOne, afterTwo] = states
     expect(afterOne).not.toEqual(atSetup)
     expect(afterTwo).not.toEqual(afterOne)
 
     // Back to right after the first staged tick, then the same tick again.
-    both((side) => expect(side.runtime.rewind(side === staged ? second.staged : second.twin).ok).toBe(true))
+    both((side) => expect((side === staged ? stagedCp : twinCp).rewind(side === staged ? second.staged : second.twin).ok).toBe(true))
     expect(states[states.length - 1]).toEqual(afterOne)
     both((side) => expect(side.runtime.tick(side.frame).ok).toBe(true))
     expect(states[states.length - 1]).toEqual(afterTwo)
 
     // Back to before any staged tick, then both ticks again.
-    both((side) => expect(side.runtime.rewind(side === staged ? first.staged : first.twin).ok).toBe(true))
+    both((side) => expect((side === staged ? stagedCp : twinCp).rewind(side === staged ? first.staged : first.twin).ok).toBe(true))
     expect(states[states.length - 1]).toEqual(atSetup)
     both((side) => expect(side.runtime.tick(side.frame).ok).toBe(true))
     expect(states[states.length - 1]).toEqual(afterOne)
@@ -1927,14 +1929,14 @@ describe.each(cases)("a tick with held staged columns and lookups ($runtimeKind 
     const restored = makeSide(true)
     expect(restored.runtime.tick(restored.setup).ok).toBe(true)
     expect(restored.saved()).not.toEqual(save)
-    expect(restored.runtime.restore(JSON.parse(JSON.stringify(save.world))).ok).toBe(true)
+    expect(Snapshot.restore(restored.runtime, JSON.parse(JSON.stringify(save.world))).ok).toBe(true)
     expect(restored.saved()).toEqual(save)
 
     // And so has this one, after another staged tick moved it on.
     for (const side of [staged, twin]) expect(side.runtime.tick(side.frame).ok).toBe(true)
     expect(staged.state()).toEqual(twin.state())
     expect(staged.saved().checksum).not.toBe(save.checksum)
-    for (const side of [staged, twin]) expect(side.runtime.restore(JSON.parse(JSON.stringify(save.world))).ok).toBe(true)
+    for (const side of [staged, twin]) expect(Snapshot.restore(side.runtime, JSON.parse(JSON.stringify(save.world))).ok).toBe(true)
     expect(staged.saved()).toEqual(save)
     expect(twin.saved()).toEqual(save)
     expect(staged.stale).toEqual([])

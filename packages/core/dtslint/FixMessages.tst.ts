@@ -1,4 +1,4 @@
-import { Descriptor, Entity, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, Entity, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type { RuntimeServices, ValidateScheduleArray } from "@typeonce/ritmo/Runtime"
 import type { SystemAccessSpec } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -392,15 +392,16 @@ describe("transition schedules", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
+    const checkpoints = Checkpoint.make(runtime)
     runtime.tick(Game.Schedule(Game.Schedule.applyStateTransitions(Game.Schedule.transitions(EnterPlaying))))
     // @ts-expect-error onEnter, onExit, and onTransition schedules run when their machine changes state: bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.tick(EnterPlaying)
     // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.tryTick(EnterPlaying)
     // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
-    runtime.checkpoint(EnterPlaying)
+    checkpoints.take(EnterPlaying)
     // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)
     runtime.debug.beginFrame(EnterPlaying)
     // @ts-expect-error bundle them with Game.Schedule.transitions(...) and pass that to Game.Schedule.applyStateTransitions(...)

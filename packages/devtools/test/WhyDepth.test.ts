@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -50,7 +50,7 @@ const play = () => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(),
     resources: { Aim: { target: 0 }, Heat: 0, Cool: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   }).value
   const session = Session.make(runtime, { hostClock, schedules: { setup, update } })
   session.run("setup")
@@ -133,7 +133,7 @@ describe("why with depth", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Aim: { target: 0 }, Heat: 0, Cool: 0 },
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     const session = Session.make(runtime, { hostClock, schedules: { update: Game.Schedule(HeatUp, CoolDown) } })
     session.run("update", { frames: 2 })
@@ -167,7 +167,7 @@ describe("why with depth", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Aim: { target: 0 }, Heat: 0, Cool: 0 },
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     const session = Session.make(runtime, { hostClock, schedules: { setup, update }, labels: Labels })
     session.run("setup")

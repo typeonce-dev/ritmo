@@ -18,10 +18,10 @@
  * @internal
  */
 
-const scratch = new Float64Array(1)
-const words = new Uint32Array(scratch.buffer)
-const iwords = new Int32Array(scratch.buffer)
-const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
+const scratch = /*#__PURE__*/ new Float64Array(1)
+const words = /*#__PURE__*/ new Uint32Array(scratch.buffer)
+const iwords = /*#__PURE__*/ new Int32Array(scratch.buffer)
+const LITTLE_ENDIAN = /*#__PURE__*/ (() => new Uint8Array(new Uint16Array([1]).buffer)[0] === 1)()
 const HI = LITTLE_ENDIAN ? 1 : 0
 const LO = LITTLE_ENDIAN ? 0 : 1
 
@@ -50,8 +50,8 @@ const clearLow = (x: number): number => {
   return scratch[0]
 }
 
-const TWO_1023 = fromWords(0x7fe00000, 0)
-const TWO_M1022 = fromWords(0x00100000, 0)
+const TWO_1023 = /*#__PURE__*/ fromWords(0x7fe00000, 0)
+const TWO_M1022 = /*#__PURE__*/ fromWords(0x00100000, 0)
 const TWO_53 = 9007199254740992
 
 /** `x * 2^n`, rounded once. */

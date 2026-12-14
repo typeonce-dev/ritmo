@@ -1,4 +1,4 @@
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Result from "@typeonce/ritmo/Result"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
@@ -20,37 +20,37 @@ const OtherGame = Schema.bind(Schema.fragment({ components: { Other } }), OtherR
 const update = Game.Schedule(Game.System("DevtoolsTypes/Noop", {}, () => {}))
 
 describe("Session.make", () => {
-  it("requires a runtime made with debug: { hostClock }", () => {
+  it("requires a runtime made with debug: Debug.enable({ hostClock })", () => {
     const plain = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(Session.make).type.not.toBeCallableWith(plain, { hostClock, schedules: { update } })
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     expect(Session.make).type.toBeCallableWith(debugged, { hostClock, schedules: { update } })
   })
 
   it("requires the host clock that times runs", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     // @ts-expect-error Property 'hostClock' is missing
     Session.make(debugged, { schedules: { update } })
   })
 
   it("rejects schedules of another schema", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const foreign = OtherGame.Schedule(OtherGame.System("DevtoolsTypes/Foreign", {}, () => {}))
     expect(Session.make).type.not.toBeCallableWith(debugged, { hostClock, schedules: { foreign } })
   })
 
   it("describes but does not run describe-only schedules", () => {
     const render = Game.Schedule(Game.System("DevtoolsTypes/Render", {}, () => {}))
-    const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value, { hostClock, schedules: { update }, describe: { render } })
+    const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value, { hostClock, schedules: { update }, describe: { render } })
     expect(session.run).type.toBeCallableWith("update")
     expect(session.run).type.not.toBeCallableWith("render")
     const foreign = OtherGame.Schedule(OtherGame.System("DevtoolsTypes/ForeignRender", {}, () => {}))
-    expect(Session.make).type.not.toBeCallableWith(Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value, { hostClock, schedules: { update }, describe: { foreign } })
+    expect(Session.make).type.not.toBeCallableWith(Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value, { hostClock, schedules: { update }, describe: { foreign } })
   })
 
   it("rejects a described-only schedule named like a runnable one", () => {
     const render = Game.Schedule(Game.System("DevtoolsTypes/RenderTwice", {}, () => {}))
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     // @ts-expect-error already a runnable schedule in schedules
     Session.make(debugged, { hostClock, schedules: { update }, describe: { update: render } })
     const session = Session.make(debugged, { hostClock, schedules: { update }, describe: { render } })
@@ -58,7 +58,7 @@ describe("Session.make", () => {
   })
 
   it("runs only named schedules and filters by the runtime's descriptors", () => {
-    const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value, { hostClock, schedules: { update } })
+    const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value, { hostClock, schedules: { update } })
     expect(session.run).type.toBeCallableWith("update")
     expect(session.run).type.not.toBeCallableWith("updat")
     expect(session.journal).type.toBeCallableWith({ component: Position })
@@ -92,17 +92,17 @@ describe("Invariant.fromInspector", () => {
     }, ({ queries, resources }) =>
       queries.positions.rows().some((row) => row.values.position.x > resources.limit.get()) ? "over limit" : undefined))
 
-    const provided = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 10 }, debug: { hostClock } }).value
+    const provided = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 10 }, debug: Debug.enable({ hostClock }) }).value
     Session.make(provided, { hostClock, schedules: { update }, invariants: [UnderLimit] })
 
-    const missing = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const missing = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     // @ts-expect-error the runtime is missing resource DevtoolsTypes/Limit
     Session.make(missing, { hostClock, schedules: { update }, invariants: [UnderLimit] })
   })
 
   it("rejects invariants of another game", () => {
     const Foreign = Invariant.fromInspector(OtherGame.Inspector("DevtoolsTypes/Foreign", {}, () => undefined))
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     expect(Session.make).type.not.toBeCallableWith(debugged, { hostClock, schedules: { update }, invariants: [Foreign] })
     expect(Session.make).type.toBeCallableWith(debugged, { hostClock, schedules: { update }, invariants: [Invariant.fromInspector(Game.Inspector("DevtoolsTypes/Own", {}, () => undefined))] })
   })
@@ -114,14 +114,14 @@ describe("Session labels", () => {
     new Map(queries.positions.rows().map((row) => [row.id, "mover"] as const)))
 
   it("takes an inspector of entity id to label", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const session = Session.make(debugged, { hostClock, schedules: { update }, labels: Labels })
     expect(session.run).type.toBeCallableWith("update")
     expect(session.why(1, Position).data).type.toBe<ReadonlyArray<Format.Line>>()
   })
 
   it("rejects an inspector that returns anything else", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const Names = Game.Inspector("DevtoolsTypes/Names", { queries: { positions: Positions } }, ({ queries }) =>
       new Map(queries.positions.rows().map((row) => [String(row.id), "mover"] as const)))
     // @ts-expect-error labels must return a ReadonlyMap<number, string> from entity id to label
@@ -134,15 +134,15 @@ describe("Session labels", () => {
   it("is checked against the runtime's provisions", () => {
     const Limited = Game.Inspector("DevtoolsTypes/LimitedLabels", { resources: { limit: Game.System.readResource(Limit) } }, ({ resources }) =>
       new Map([[1, `limit ${resources.limit.get()}`]]))
-    const provided = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 10 }, debug: { hostClock } }).value
+    const provided = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 10 }, debug: Debug.enable({ hostClock }) }).value
     expect(Session.make).type.toBeCallableWith(provided, { hostClock, schedules: { update }, labels: Limited })
-    const missing = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const missing = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     // @ts-expect-error the runtime is missing resource DevtoolsTypes/Limit
     Session.make(missing, { hostClock, schedules: { update }, labels: Limited })
   })
 
   it("rejects labels of another game", () => {
-    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const debugged = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const ForeignLabels = OtherGame.Inspector("DevtoolsTypes/ForeignLabels", {}, () => new Map<number, string>())
     expect(Session.make).type.not.toBeCallableWith(debugged, { hostClock, schedules: { update }, labels: ForeignLabels })
   })
@@ -155,7 +155,7 @@ describe("Session labels", () => {
 
 describe("Lint.run", () => {
   it("returns a report and takes host events of the runtime's schema only", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 1 }, debug: { hostClock } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 1 }, debug: Debug.enable({ hostClock }) }).value
     expect(Lint.run({ runtime, schedules: { update }, hostEvents: [Request] }).data).type.toBe<Lint.Report>()
     expect(Lint.run).type.not.toBeCallableWith({ runtime, schedules: { update }, hostEvents: [Foreign] })
     expect(runtime.debug.declareHostEvents).type.not.toBeCallableWith([Foreign])
@@ -166,7 +166,7 @@ describe("Lint.run", () => {
     expect(runtime.debug.declareHostReads).type.toBeCallableWith([Request])
   })
 
-  it("requires a runtime made with debug: { hostClock }", () => {
+  it("requires a runtime made with debug: Debug.enable({ hostClock })", () => {
     const plain = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 1 } }).value
     expect(Lint.run).type.not.toBeCallableWith({ runtime: plain, schedules: { update } })
   })
@@ -186,7 +186,7 @@ describe("Replay.recorder", () => {
       Saved.Runtime.service(Page, { toast: () => {} }),
       Saved.Runtime.service(Mapped, { snapshot: () => new Map() })
     ),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   }).value
   const base = { name: "update", keep: 10, step: Clock.hz(1), sink: Replay.memorySink(), hostClock }
 
@@ -234,7 +234,7 @@ describe("Replay.session", () => {
   const Cap = Descriptor.ConstructedResource(Codecs.number)("DevtoolsTypes/ReplayCap")
   const Saved = Schema.bind(Schema.fragment({ components: { Place }, resources: { Cap } }), Root)
   const make = () => ({
-    runtime: Saved.Runtime.make({ services: Saved.Runtime.services(), debug: { hostClock } }).value,
+    runtime: Saved.Runtime.make({ services: Saved.Runtime.services(), debug: Debug.enable({ hostClock }) }).value,
     schedules: { update: Saved.Schedule() },
     hostClock
   })
@@ -271,7 +271,7 @@ describe("Session.step", () => {
   const Render = Game.System("DevtoolsTypes/StepRender", {}, () => {})
   const stepped = Game.Schedule(Move, Game.Schedule.applyDeferred(), Game.Schedule(Hurt))
   const render = Game.Schedule(Render)
-  const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 1 }, debug: { hostClock } }).value, {
+  const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), resources: { Limit: 1 }, debug: Debug.enable({ hostClock }) }).value, {
     hostClock,
     schedules: { stepped, render }
   })

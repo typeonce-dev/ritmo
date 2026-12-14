@@ -74,18 +74,19 @@
  * declare const tick: number
  * declare const wrongTick: number
  * // ---cut---
+ * const checkpoints = Checkpoint.make(runtime)
  * const history = new Map<number, Checkpoint.Checkpoint<typeof Root>>()
  *
  * // Every tick: keep where it starts, then run it with the input known so far.
- * history.set(tick, runtime.checkpoint(simulate))
+ * history.set(tick, checkpoints.take(simulate))
  * runtime.tick(simulate)
  *
  * // Real input for an earlier tick differs from the guess: go back and run again.
- * const rewound = runtime.rewind(history.get(wrongTick)!)
+ * const rewound = checkpoints.rewind(history.get(wrongTick)!)
  * if (rewound.ok) {
  *   for (let at = wrongTick; at <= tick; at++) {
  *     // The one rewound to is still held, and is this tick's.
- *     if (at > wrongTick) history.set(at, runtime.checkpoint(simulate))
+ *     if (at > wrongTick) history.set(at, checkpoints.take(simulate))
  *     runtime.tick(simulate)
  *   }
  * }
@@ -93,11 +94,15 @@
  */
 import type { Descriptor } from "./Descriptor.ts"
 import * as Internal from "./internal/checkpoint.ts"
+import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
 import * as RewindableInternal from "./internal/rewindable.ts"
+import { attachRuntimeCheckpoints } from "./internal/runtimeCheckpoints.ts"
+import type { Runtime } from "./internal/modules/Runtime.ts"
 import * as Result from "./Result.ts"
 import type * as Requirement from "./Requirement.ts"
 import type * as Schedule from "./internal/modules/Schedule.ts"
 import type { SystemDefinition } from "./internal/modules/System.ts"
+import type { Schema } from "./Schema.ts"
 
 declare const checkpointTypeId: unique symbol
 
@@ -294,3 +299,67 @@ export type ValidateRewindable<Selected> =
   [ScheduleIssues<Selected>] extends [never]
     ? unknown
     : { readonly __fixCheckpoint__: ScheduleIssues<Selected> }
+
+type SchemaOf<R> = R extends Runtime<infer S, any, any, any, any> ? S : never
+type ServicesOf<R> = R extends Runtime<any, infer Services, any, any, any> ? Services : never
+type RootOf<R> = R extends Runtime<any, any, any, infer Root, any> ? Root : never
+
+/**
+ * In-memory checkpoint and rewind controller bound to one runtime by
+ * {@link make}.
+ */
+export interface Controller<
+  S extends Schema.Any = Schema.Any,
+  Services extends Record<string, unknown> = Record<string, unknown>,
+  Root = unknown
+> {
+  /**
+   * Marks the world now, between ticks, so {@link rewind} can put it back
+   * exactly: for rollback and client prediction, not for saving (use
+   * `Snapshot.save`). `schedule` is the one that will be ticked again after a
+   * rewind: its systems' read positions rewind with the world, and every other
+   * reader sees the rewind as changes. Schedules using services other than
+   * input sources and plain data, or keeping `local` state, do not compile,
+   * naming the fix.
+   *
+   * Calling it while a schedule is running throws.
+   */
+  readonly take: <const Selected extends Schedule.ExecutableScheduleDefinition<S, any, Root, any, any>>(
+    schedule: Selected & ValidateRewindable<Selected>
+  ) => Checkpoint<Root>
+  /**
+   * Puts the world back to `checkpoint`, exactly as it was when it was taken,
+   * and restores every {@link rewindable} service to its save then.
+   * Checkpoints taken after it are released; it stays usable. Fails, changing
+   * nothing, with a rewindable service whose `restore` failed
+   * (`RestoreFailed`, typed by that `restore`), a checkpoint of another
+   * runtime or one the controller released. Calling it while a schedule is
+   * running throws.
+   */
+  readonly rewind: (
+    checkpoint: Checkpoint<Root>
+  ) => Result.Result<void, RewindError<RestoreFailures<Services>>>
+}
+
+/**
+ * Attaches an in-memory checkpoint controller to `runtime`. Games that never
+ * call `Checkpoint.make` never bundle checkpoint or rewind machinery.
+ *
+ * Create one controller per runtime and share it; calling `Checkpoint.make` a
+ * second time on the same runtime throws.
+ *
+ * `window` is how many checkpoints the controller keeps, a positive whole
+ * number ({@link defaultWindow} by default). An invalid literal does not
+ * compile; a computed value that is not a positive safe integer throws.
+ */
+export const make = <
+  R extends Runtime<any, any, any, any, any>,
+  const Window extends number = never
+>(
+  runtime: R,
+  options?: {
+    readonly window?: [Window] extends [never] ? number
+      : ValidPositiveSafeWhole<Window, "window must be a positive whole number (1 or more)">
+  }
+): Controller<SchemaOf<R>, ServicesOf<R>, RootOf<R>> =>
+  attachRuntimeCheckpoints(runtime, (options?.window as number | undefined) ?? defaultWindow) as Controller<SchemaOf<R>, ServicesOf<R>, RootOf<R>>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -39,7 +39,7 @@ const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(Move, Hurt, Tally)
 
 const makeRuntime = () => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) })
   if (!made.ok) throw new Error("the resources did not validate")
   return made.value
 }
@@ -140,8 +140,8 @@ describe("session.step", () => {
     const { runtime, session } = makeSession()
     const frame = session.step("update")
     frame.next()
-    expect(() => runtime.snapshot()).toThrow(/stepped frame is open/)
-    expect(() => runtime.checksum()).toThrow(/stepped frame is open/)
+    expect(() => Snapshot.save(runtime)).toThrow(/stepped frame is open/)
+    expect(() => Snapshot.checksum(runtime)).toThrow(/stepped frame is open/)
     expect(() => session.run("update")).toThrow(/session\.run\(update\) was called while frame f2 of update is being stepped: call finish\(\) on it first/)
     expect(() => session.step("update")).toThrow(/session\.step\(update\)/)
     frame.finish()
@@ -162,7 +162,7 @@ describe("session.step", () => {
         session.run("update")
       }
       session.run("update")
-      const checksum = runtime.checksum()
+      const checksum = Snapshot.checksum(runtime)
       return { journal: session.journal({ verbose: true }).text, checksum: checksum.ok ? checksum.value : undefined, dump: session.dump().data }
     }
     const stepped = play(true)
@@ -208,7 +208,7 @@ describe("session.step", () => {
       services: Game.Runtime.services(),
       resources: { Score: 0 },
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     })
     if (!made.ok) throw new Error("the resources did not validate")
     const session = Session.make(made.value, { hostClock, schedules: { gated } })

@@ -154,7 +154,7 @@ const lint = async (entry: string): Promise<number> => {
   }
   const target: unknown = await make()
   if (!isTarget(target)) {
-    console.error(`lintTarget in ${entry} must return { runtime, schedules, describe? } with a runtime made with debug: { hostClock }`)
+    console.error(`lintTarget in ${entry} must return { runtime, schedules, describe? } with a runtime made with debug: Debug.enable({ hostClock })`)
     return 2
   }
   const report = Lint.run(target)

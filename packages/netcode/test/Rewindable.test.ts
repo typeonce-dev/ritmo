@@ -97,8 +97,8 @@ describe("Netcode.rollback with a rewindable service", () => {
 
     const [host, guest] = peers
     expect(host!.session.status().rollbacks).toBeGreaterThan(0)
-    // One restore per rollback, and one when the session checks its checkpoint window at start.
-    expect(host!.physics.counts.restores).toBe(host!.session.status().rollbacks + 1)
+    // One restore per rollback.
+    expect(host!.physics.counts.restores).toBe(host!.session.status().rollbacks)
     // Every peer verified its checksums against the others', and agrees on the library's world too.
     expect(host!.session.status().verified).toBeGreaterThan(100)
     const tick = Math.min(host!.session.status().tick, guest!.session.status().tick)

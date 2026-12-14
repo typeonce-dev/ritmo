@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { Codec, StandardSchema } from "@typeonce/ritmo/Descriptor"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 import { Session } from "@typeonce/ritmo-devtools"
@@ -78,7 +78,7 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
     const made = Game.Runtime.make({
       services: Game.Runtime.services(),
       resources: { Kept: entry.saved as never },
-      ...(debug ? { debug: { hostClock } } : {})
+      ...(debug ? { debug: Debug.enable({ hostClock }) } : {})
     })
     if (!made.ok) throw new Error(`${entry.name}: the runtime was not made: ${JSON.stringify(made.error)}`)
     return made.value
@@ -128,11 +128,11 @@ const tryValue = (entry: Case, path: Path, value: unknown) => {
 
   // The real thing: save this world, and load the save into a fresh runtime.
   let failure: string | undefined
-  const saved = runtime.snapshot()
+  const saved = Snapshot.save(runtime)
   if (!saved.ok) {
     failure = saved.error._tag
   } else {
-    const loaded = make(false).restore(saved.value)
+    const loaded = Snapshot.restore(make(false), saved.value)
     if (!loaded.ok) failure = loaded.error._tag
   }
   return { warnings, nonFinite, failure }
@@ -205,7 +205,7 @@ describe("save-breaking-value", () => {
           }
           if (how === "spawn") commands.spawn(Game.Command.spawn([Body, next]))
         })
-        const make = (debug: boolean) => Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: { hostClock } } : {}) }).value
+        const make = (debug: boolean) => Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock }) } : {}) }).value
         const runtime = make(true)
         const session = Session.make(runtime as never, {
           hostClock,
@@ -213,8 +213,8 @@ describe("save-breaking-value", () => {
         } as never) as unknown as { run(name: string): unknown; report(): { readonly data: { readonly warnings: ReadonlyArray<{ readonly code: string }> } } }
         session.run("setup")
         session.run("update")
-        const saved = runtime.snapshot()
-        const fails = !saved.ok || !make(false).restore(saved.value).ok
+        const saved = Snapshot.save(runtime)
+        const fails = !saved.ok || !Snapshot.restore(make(false), saved.value).ok
         expect(fails, `${how} ${JSON.stringify(next)}`).toBe(next.y < 0 || Number.isNaN(next.x))
         const codes = session.report().data.warnings.map((warning) => warning.code).filter((found) => found === code || found === "non-finite-value")
         // The NaN is reported as the non-finite number it is, once.
@@ -262,7 +262,7 @@ describe("save-breaking-value", () => {
     })
 
     const sessionOf = (update: ExecutableScheduleDefinition<typeof Game.schema, any, typeof Root, any, any>) => {
-      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Total: 0 }, debug: { hostClock } })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Total: 0 }, debug: Debug.enable({ hostClock }) })
       if (!made.ok) throw new Error("the runtime was not made")
       const runtime = made.value
       const session = Session.make(runtime, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update } })
@@ -274,8 +274,8 @@ describe("save-breaking-value", () => {
       }
       /** Whether a save of the world as it is now loads into a fresh runtime. */
       const loads = (): boolean => {
-        const saved = runtime.snapshot()
-        return saved.ok && fresh().restore(saved.value).ok
+        const saved = Snapshot.save(runtime)
+        return saved.ok && Snapshot.restore(fresh(), saved.value).ok
       }
       const warned = () => session.report().data.warnings.filter((warning) => warning.code === code)
       return { runtime, session, loads, warned }
@@ -367,7 +367,7 @@ describe("save-breaking-value", () => {
           count: 6,
           firstFrame: 2,
           lastFrame: 3,
-          message: "Save/Damage left e1 Save/Health as -3, which its schema rejects (Too small: expected number to be >=0): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidComponent (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
+          message: "Save/Damage left e1 Save/Health as -3, which its schema rejects (Too small: expected number to be >=0): Snapshot.save(runtime) saves it, and Snapshot.restore(runtime, save) fails with InvalidComponent (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
         },
         {
           code,
@@ -375,7 +375,7 @@ describe("save-breaking-value", () => {
           count: 1,
           firstFrame: 2,
           lastFrame: 2,
-          message: "Save/Tally left Save/Total as 0.5, which its schema rejects (Invalid input: expected int, received number): runtime.snapshot() saves it, and runtime.restore() of that save fails with InvalidResource (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
+          message: "Save/Tally left Save/Total as 0.5, which its schema rejects (Invalid input: expected int, received number): Snapshot.save(runtime) saves it, and Snapshot.restore(runtime, save) fails with InvalidResource (first at f2). Write a value the schema accepts: a typed write (column[i] = v, write, update, set, a spawn) is not validated, and a schema whose output is branded makes the compiler require a validated value. If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form"
         }
       ])
     })
@@ -482,7 +482,7 @@ describe("save-breaking-value", () => {
       const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), Damage, Death))
       expect(session.run("update").data.ok).toBe(true)
       // Health is -3 and the despawns are queued: a real snapshot() refuses this world.
-      expect(runtime.snapshot()).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
+      expect(Snapshot.save(runtime)).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
       expect(warned()).toEqual([])
       expect(session.run("update", { frames: 2 }).data.ok).toBe(true)
       expect(loads()).toBe(true)
@@ -503,7 +503,7 @@ describe("save-breaking-value", () => {
       })
       const { runtime, session, loads, warned } = sessionOf(Game.Schedule(Game.Schedule.applyDeferred(), HurtOnce, QueueOnce))
       expect(session.run("update").data.ok).toBe(true)
-      expect(runtime.snapshot()).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
+      expect(Snapshot.save(runtime)).toMatchObject({ ok: false, error: { _tag: "QueuedCommands" } })
       expect(warned()).toEqual([])
       // The spawn is applied, nothing else is queued, and the three entities still hold -3.
       expect(session.run("update").data.ok).toBe(true)
@@ -591,7 +591,7 @@ describe("save-breaking-value", () => {
       const made = Game.Runtime.make({
         services: Game.Runtime.services(),
         machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-        ...(debug ? { debug: { hostClock } } : {})
+        ...(debug ? { debug: Debug.enable({ hostClock }) } : {})
       })
       if (!made.ok) throw new Error("the runtime was not made")
       return made.value
@@ -605,9 +605,9 @@ describe("save-breaking-value", () => {
       }
       expect(session.run("setup").data.ok).toBe(true)
       const ok = session.run("update").data.ok
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error("the world was not saved")
-      const loaded = make(false).restore(saved.value)
+      const loaded = Snapshot.restore(make(false), saved.value)
       return { ok, loaded, warned: session.report().data.warnings.filter((warning) => warning.code === code) }
     }
 
@@ -673,7 +673,7 @@ describe("save-breaking-value", () => {
     const play = (kind: typeof kinds[number], where: "component" | "resource", mends: boolean) => {
       const { Value, Kept, Game } = makeGame(kind.schema)
       const make = (debug: boolean) => {
-        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: kind.fine() as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: kind.fine() as never }, ...(debug ? { debug: Debug.enable({ hostClock }) } : {}) })
         if (!made.ok) throw new Error(`${kind.name}: the runtime was not made: ${JSON.stringify(made.error)}`)
         return made.value
       }
@@ -713,9 +713,9 @@ describe("save-breaking-value", () => {
       }
       expect(session.run("setup").data.ok).toBe(true)
       expect(session.run("update").data.ok).toBe(true)
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error(`${kind.name}: the world was not saved`)
-      return { loads: make(false).restore(saved.value).ok, warned: session.report().data.warnings.filter((warning) => warning.code === code) }
+      return { loads: Snapshot.restore(make(false), saved.value).ok, warned: session.report().data.warnings.filter((warning) => warning.code === code) }
     }
 
     for (const kind of kinds) {
@@ -737,7 +737,7 @@ describe("save-breaking-value", () => {
     const play = (schema: Codec<any, any>, value: unknown) => {
       const { Value, Game } = makeGame(schema)
       const make = (debug: boolean) => {
-        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: { at: 0, hp: 1 } as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: { at: 0, hp: 1 } as never }, ...(debug ? { debug: Debug.enable({ hostClock }) } : {}) })
         if (!made.ok) throw new Error("the runtime was not made")
         return made.value
       }
@@ -759,10 +759,10 @@ describe("save-breaking-value", () => {
       }
       expect(session.run("setup").data.ok).toBe(true)
       expect(session.run("update").data.ok).toBe(true)
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error("the world was not saved")
       const warnings = session.report().data.warnings.filter((warning) => warning.code === code || warning.code === "non-finite-value")
-      return { loads: make(false).restore(saved.value).ok, warnings: warnings.map((warning) => [warning.code, warning.message] as const) }
+      return { loads: Snapshot.restore(make(false), saved.value).ok, warnings: warnings.map((warning) => [warning.code, warning.message] as const) }
     }
     const strict = z.object({ at: z.number(), hp: z.number().min(0) })
     // This schema takes a NaN: the save of one loads back.
@@ -817,7 +817,7 @@ describe("save-breaking-value", () => {
         }
         resources.kept.set(-2)
       })
-      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { SameKept: 0 }, debug: { hostClock } })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { SameKept: 0 }, debug: Debug.enable({ hostClock }) })
       if (!made.ok) throw new Error("the runtime was not made")
       const session = Session.make(made.value, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()), update: Game.Schedule(Write) } })
       expect(session.run("setup").data.ok).toBe(true)
@@ -832,7 +832,7 @@ describe("save-breaking-value", () => {
     it("stores an output its own validation rejects, even through setRaw: the warning is true, and says to give the schema a ~encode", () => {
       const { Value, Kept, Game } = makeGame(z.string().transform((text) => text.length))
       const make = (debug: boolean) => {
-        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: "ab" as never }, ...(debug ? { debug: { hostClock } } : {}) })
+        const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Kept: "ab" as never }, ...(debug ? { debug: Debug.enable({ hostClock }) } : {}) })
         if (!made.ok) throw new Error("the runtime was not made")
         return made.value
       }
@@ -861,13 +861,13 @@ describe("save-breaking-value", () => {
       expect(session.run("setup").data.ok).toBe(true)
       expect(session.run("update").data.ok).toBe(true)
       // setRaw stored the lengths, 4 and 6, and the schema takes only strings back.
-      const saved = runtime.snapshot()
+      const saved = Snapshot.save(runtime)
       if (!saved.ok) throw new Error("the world was not saved")
-      expect(make(false).restore(saved.value)).toMatchObject({ ok: false, error: { _tag: expect.stringMatching(/^Invalid(Component|Resource)$/) } })
+      expect(Snapshot.restore(make(false), saved.value)).toMatchObject({ ok: false, error: { _tag: expect.stringMatching(/^Invalid(Component|Resource)$/) } })
       const messages = session.report().data.warnings.filter((warning) => warning.code === code && warning.message.startsWith("Save/LoadText")).map((warning) => warning.message)
       expect(messages).toEqual([
-        expect.stringMatching(/^Save\/LoadText left e1 Save\/Value as 4, which its schema rejects \(.*\): runtime\.snapshot\(\) saves it, and runtime\.restore\(\) of that save fails with InvalidComponent/),
-        expect.stringMatching(/^Save\/LoadText left Save\/Kept as 6, which its schema rejects \(.*\): runtime\.snapshot\(\) saves it, and runtime\.restore\(\) of that save fails with InvalidResource/)
+        expect.stringMatching(/^Save\/LoadText left e1 Save\/Value as 4, which its schema rejects \(.*\): Snapshot\.save\(runtime\) saves it, and Snapshot\.restore\(runtime, save\) fails with InvalidComponent/),
+        expect.stringMatching(/^Save\/LoadText left Save\/Kept as 6, which its schema rejects \(.*\): Snapshot\.save\(runtime\) saves it, and Snapshot\.restore\(runtime, save\) fails with InvalidResource/)
       ])
       for (const message of messages) {
         expect(message).toContain("If setRaw or updateRaw wrote this value, the schema changes its value when it decodes: give it a \"~encode\" that turns the stored value back into the saved form")
@@ -889,7 +889,7 @@ describe("save-breaking-value", () => {
           for (let i = 0; i < count; i++) odd[i] = odd[i]! - 5
         }
       })
-      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
       const session = Session.make(runtime, { hostClock, schedules: { update: Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Write) } })
       const run = session.run("update", { frames: 2 })
       return { run, warnings: session.report().data.warnings.filter((warning) => warning.code === code) }
@@ -950,7 +950,7 @@ describe("save-breaking-value", () => {
         queries.all.write(entity.value, "health", breakLast ? -7 : 10)
         resources.score.set(breakLast ? -9 : 10)
       })
-      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) })
       if (!made.ok) throw new Error("the runtime was not made")
       const session = Session.make(made.value, {
         hostClock,
@@ -1007,7 +1007,7 @@ describe("save-breaking-value", () => {
         resources.board.set(next)
       })
       const initial = { rev: 0, cells: Array.from({ length: 64 }, (_, i) => i), past: [] as Array<Array<number>> }
-      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Board: initial }, debug: { hostClock } })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Board: initial }, debug: Debug.enable({ hostClock }) })
       if (!made.ok) throw new Error("the runtime was not made")
       const session = Session.make(made.value, { hostClock, schedules: { update: Game.Schedule(Step) } })
       boardCount.reset()
@@ -1073,7 +1073,7 @@ describe("save-breaking-value", () => {
         if (corrupt) shared.set("gold", -3)
         resources.bag.set(shared)
       })
-      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Bag: [["gold", 1]] }, debug: { hostClock } })
+      const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Bag: [["gold", 1]] }, debug: Debug.enable({ hostClock }) })
       if (!made.ok) throw new Error("the runtime was not made")
       const session = Session.make(made.value, { hostClock, schedules: { update: Game.Schedule(Touch) } })
       encodeCalls = 0

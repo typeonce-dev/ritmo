@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 
 // A transient component set only at spawn is gone for good after a load:
 // restored entities keep their saved components and have none of it.
@@ -47,7 +47,7 @@ const Fade = Game.System("Lost/Fade", {
 const lost = (runtime: { readonly debug: { readonly describe: () => { readonly lints: ReadonlyArray<{ readonly code: string; readonly message: string }> } } }) =>
   runtime.debug.describe().lints.filter((lint) => lint.code === "transient-component-never-inserted")
 
-const make = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+const make = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
 
 describe("transient-component-never-inserted", () => {
   it("warns when a transient component spawned next to saved ones is never inserted, naming both fixes", () => {
@@ -92,7 +92,7 @@ describe("transient-component-never-inserted", () => {
     }, () => {})
     const named = { setup: Tagged.Schedule(SpawnHero, Tagged.Schedule.applyDeferred()), update: Tagged.Schedule(Walk) }
 
-    const prototype = Tagged.Runtime.make({ services: Tagged.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const prototype = Tagged.Runtime.make({ services: Tagged.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     prototype.debug.nameSchedules(named)
     expect(lost(prototype)).toEqual([])
 
@@ -100,7 +100,7 @@ describe("transient-component-never-inserted", () => {
     const saving = Tagged.Runtime.make({
       services: Tagged.Runtime.services(),
       saves: Snapshot.migrations("0123456789abcdef"),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     saving.debug.nameSchedules(named)
     expect(lost(saving).map((lint) => lint.code)).toEqual(["transient-component-never-inserted"])
@@ -112,9 +112,9 @@ describe("transient-component-never-inserted", () => {
     }, ({ queries }) => queries.movers.count())
     const runtime = make()
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     if (!saved.ok) throw new Error("the world saves")
-    expect(runtime.restore(JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
+    expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
     expect(runtime.inspect(Movers)).toBe(0)
     runtime.tick(Game.Schedule(Place, Game.Schedule.applyDeferred()))
     expect(runtime.inspect(Movers)).toBe(1)

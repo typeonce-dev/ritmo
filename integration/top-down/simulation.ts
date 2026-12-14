@@ -17,7 +17,7 @@
  * }
  * ```
  */
-import { HostClock, Snapshot } from "@typeonce/ritmo"
+import { Debug, HostClock, Snapshot } from "@typeonce/ritmo"
 import * as Result from "@typeonce/ritmo/Result"
 import type { InputCapture } from "@typeonce/ritmo-browser"
 import type { Replay } from "@typeonce/ritmo-devtools"
@@ -55,7 +55,7 @@ const makeRuntime = (controls: InputCapture.SourceOf<ControlsValue>, hostClock: 
     resources: initialResources(frame),
     machines: initialMachines(),
     saves: Snapshot.migrations("7b002efacba93ac0"),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   return Result.match(made, {
     onSuccess: (runtime) => {

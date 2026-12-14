@@ -1,5 +1,5 @@
 // Regression fixture: a game whose saved state uses Ritmo-owned descriptors (Clock.resource, Random.codec, Tag, EntityState) plus one library schema passes ritmo-devtools lint cleanly and prints its fingerprint.
-import { Clock, Descriptor, HostClock, Random, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Random, Schema, Snapshot } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const step = Clock.hz(60)
@@ -44,7 +44,7 @@ export const lintTarget = () => {
     services: Game.Runtime.services(),
     resources: { Time: Clock.start(step), Rng: Random.seed(1) },
     saves: Snapshot.migrations("fa4ead425df67790"),
-    debug: { hostClock: HostClock.test() }
+    debug: Debug.enable({ hostClock: HostClock.test() })
   })
   if (!made.ok) throw new Error(JSON.stringify(made.error))
   return { runtime: made.value, schedules: { update } }

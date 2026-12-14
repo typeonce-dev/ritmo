@@ -1,6 +1,6 @@
 // A replay target for the Verify tests and the `verify` CLI test: one mover whose x grows by its input's dx.
 // With VERIFY_NONDETERMINISTIC=1 every build moves one further than the one before, so two runs differ.
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Replay } from "@typeonce/ritmo-devtools"
 
@@ -17,7 +17,7 @@ let builds = 0
 // The default extra is -0, the identity for +, so a mover at -0 with a dx of -0 stays at -0.
 export const makeGame = (input: Schedule.Source<{ readonly dx: number }>, extra: () => number = () => -0) => {
   const hostClock = HostClock.test()
-  const made = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Input, input)), debug: { hostClock } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Input, input)), debug: Debug.enable({ hostClock }) })
   if (!made.ok) throw new Error("fixture")
   const Move = Game.System("VerifyFixture/Move", {
     queries: { movers: Game.Query({ selection: { position: Game.Query.write(Position) } }) },

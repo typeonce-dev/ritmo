@@ -63,7 +63,7 @@ import type { Descriptor } from "@typeonce/ritmo/Descriptor"
 import * as Result from "@typeonce/ritmo/Result"
 import type { ExecutableScheduleDefinition, Source } from "@typeonce/ritmo/Schedule"
 import type { Schema } from "@typeonce/ritmo/Schema"
-import type * as Snapshot from "@typeonce/ritmo/Snapshot"
+import * as Snapshot from "@typeonce/ritmo/Snapshot"
 import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import type * as CoreDescriptor from "@typeonce/ritmo/Descriptor"
 import * as Random from "@typeonce/ritmo/Random"
@@ -482,12 +482,12 @@ export const run = <
       const ticked = runtime.tryTick(setup)
       if (!ticked.ok) return { kind: "invalid", error: { _tag: "InvalidOptions", message: `setup failed with every input neutral: ${JSON.stringify(ticked.error)}` } }
     }
-    const start = runtime.snapshot()
+    const start = Snapshot.save(runtime as never)
     if (!start.ok) return { kind: "invalid", error: { _tag: "Unreplayable", error: start.error } }
     // The run starts from what its replay starts from: the save, loaded. What
     // setup left in flight (an event no system read yet) is in neither, so a
     // bug the run finds is a bug the replay plays to.
-    const restored = target.runtime.restore(start.value)
+    const restored = Snapshot.restore(target.runtime as never, start.value)
     if (!restored.ok) return { kind: "invalid", error: { _tag: "InvalidOptions", message: `the world after setup does not load again: ${JSON.stringify(restored.error)}` } }
 
     const sink = Replay.memorySink()

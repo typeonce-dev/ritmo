@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -65,6 +65,7 @@ const setup = () => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Plans, plans), Game.Runtime.service(Nodes, registry))
   }).value
+  const checkpoints = Checkpoint.make(runtime)
   /** Runs one tick of the simulation with `plan`, then draws when asked. */
   const tick = (plan: Plan, draw = true) => {
     plans.next = plan
@@ -72,40 +73,40 @@ const setup = () => {
     if (draw) expect(runtime.tick(render).ok).toBe(true)
   }
   const nodes = () => [...registry.entries()]
-  return { runtime, registry, tick, nodes }
+  return { runtime, checkpoints, registry, tick, nodes }
 }
 
 describe("RenderSync after a rewind", () => {
   it("keeps the node of an entity whose value the ticks after the rewind changed again", () => {
-    const { runtime, registry, tick, nodes } = setup()
+    const { checkpoints, registry, tick, nodes } = setup()
     tick({ _tag: "Spawn", x: 1 })
     const [[id, node]] = nodes() as [[number, FakeNode]]
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Move", x: 3 })
     expect(node.x).toBe(3)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Move", x: 4 })
     expect(registry.get(id)).toBe(node)
     expect(node).toMatchObject({ x: 4, destroyed: false })
   })
 
   it("puts back the value of before when the ticks after the rewind leave it alone", () => {
-    const { runtime, tick, nodes } = setup()
+    const { checkpoints, tick, nodes } = setup()
     tick({ _tag: "Spawn", x: 1 })
     const [[, node]] = nodes() as [[number, FakeNode]]
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Move", x: 3 })
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Idle" })
     expect(node).toMatchObject({ x: 1, destroyed: false })
   })
 
   it("keeps the node of an entity the rewind took away and the ticks after it spawned again under the same id", () => {
-    const { runtime, registry, tick, nodes } = setup()
-    const checkpoint = runtime.checkpoint(simulate)
+    const { checkpoints, registry, tick, nodes } = setup()
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Spawn", x: 2 })
     const [[id, node]] = nodes() as [[number, FakeNode]]
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Spawn", x: 5 })
     expect(registry.size).toBe(1)
     expect(registry.get(id)).toBe(node)
@@ -113,36 +114,36 @@ describe("RenderSync after a rewind", () => {
   })
 
   it("destroys the node of an entity the rewind took away for good", () => {
-    const { runtime, registry, tick, nodes } = setup()
-    const checkpoint = runtime.checkpoint(simulate)
+    const { checkpoints, registry, tick, nodes } = setup()
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Spawn", x: 2 })
     const [[, node]] = nodes() as [[number, FakeNode]]
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Idle" })
     expect(registry.size).toBe(0)
     expect(node.destroyed).toBe(true)
   })
 
   it("makes a node again for an entity the rewind brought back", () => {
-    const { runtime, registry, tick, nodes } = setup()
+    const { checkpoints, registry, tick, nodes } = setup()
     tick({ _tag: "Spawn", x: 1 })
     const [[id, node]] = nodes() as [[number, FakeNode]]
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Despawn" })
     expect(node.destroyed).toBe(true)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Idle" })
     expect(registry.get(id)).toMatchObject({ x: 1, destroyed: false })
   })
 
   it("sees nothing at all when it did not draw the ticks that were rewound", () => {
-    const { runtime, registry, tick, nodes } = setup()
+    const { checkpoints, registry, tick, nodes } = setup()
     tick({ _tag: "Spawn", x: 1 })
     const [[id, node]] = nodes() as [[number, FakeNode]]
-    const checkpoint = runtime.checkpoint(simulate)
+    const checkpoint = checkpoints.take(simulate)
     tick({ _tag: "Despawn" }, false)
     tick({ _tag: "Spawn", x: 7 }, false)
-    expect(runtime.rewind(checkpoint).ok).toBe(true)
+    expect(checkpoints.rewind(checkpoint).ok).toBe(true)
     tick({ _tag: "Idle" })
     expect(registry.size).toBe(1)
     expect(registry.get(id)).toBe(node)

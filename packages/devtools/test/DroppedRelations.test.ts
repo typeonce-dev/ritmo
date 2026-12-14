@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Session } from "@typeonce/ritmo-devtools"
 
 const hostClock = HostClock.test()
@@ -33,7 +33,7 @@ const DropTargets = Game.System("Game/DropTargets", {
 
 describe("dropped relations in a session", () => {
   it("journals each edge a target's despawn drops and describes its readers", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
     const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
     const update = Game.Schedule(Kill, Game.Schedule.applyDeferred(), DropTargets)
     const session = Session.make(runtime, { hostClock, schedules: { setup, update } })

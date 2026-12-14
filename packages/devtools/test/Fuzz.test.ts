@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
@@ -57,7 +57,7 @@ const make = (playback: Replay.Playback) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(PadInput, playback.source(PadInput)), Game.Runtime.service(Rules, { combo: [1, 2, 3, 1] })),
     resources: { Progress: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("fixture")
   return { runtime: made.value, schedules: { setup, update }, hostClock }

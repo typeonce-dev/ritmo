@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 describe("columnar batch API and struct SoA components", () => {
@@ -30,7 +30,8 @@ describe("columnar batch API and struct SoA components", () => {
     })
     const schedule = Game.Schedule(Advance)
 
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const checkpoints = Checkpoint.make(runtime, { window: 4 })
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
 
     let keptBatch: { readonly count: number; readonly x: { readonly [i: number]: number }; readonly y: { readonly [i: number]: number } } | undefined
@@ -50,7 +51,7 @@ describe("columnar batch API and struct SoA components", () => {
       const initialY0 = batch.y[0]!
       const initialX5 = batch.x[5]!
 
-      const mark = runtime.checkpoint(schedule)
+      const mark = checkpoints.take(schedule)
       expect(runtime.tick(schedule).ok).toBe(true)
 
       // Outer inspector batch and match cell remain live and observe updated values after nested tick.
@@ -63,7 +64,7 @@ describe("columnar batch API and struct SoA components", () => {
       const afterTick2X0 = batch.x[0]!
 
       // Rewind back to mark inside the same outer inspector.
-      expect(runtime.rewind(mark).ok).toBe(true)
+      expect(checkpoints.rewind(mark).ok).toBe(true)
       const afterRewindX0 = batch.x[0]!
       const afterRewindY0 = batch.y[0]!
       const afterRewindMatch = queries.all.read(match.value, "x")
@@ -164,7 +165,7 @@ describe("columnar batch API and struct SoA components", () => {
       expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
       expect(runtime.tick(stepSchedule).ok).toBe(true)
       expect(runtime.tick(stepSchedule).ok).toBe(true)
-      const checksum = runtime.checksum()
+      const checksum = Snapshot.checksum(runtime)
       if (!checksum.ok) throw new Error("checksum failed")
       return {
         ...runtime.inspect(ReadBatches),
@@ -191,8 +192,7 @@ describe("columnar batch API and struct SoA components", () => {
     const make = (debug = false) => Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Idle" })),
-      checkpoints: 4,
-      ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+      ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
     }).value
 
     const Seed = Game.System("StructSoA/Seed", {
@@ -225,11 +225,12 @@ describe("columnar batch API and struct SoA components", () => {
 
     for (const debug of [false, true]) {
       const runtime = make(debug)
+      const checkpoints = Checkpoint.make(runtime, { window: 4 })
       expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred())).ok).toBe(true)
 
       // 1. Batch writes + rows() + get() + single()
       const moveSchedule = Game.Schedule(Move)
-      const cp = runtime.checkpoint(moveSchedule)
+      const cp = checkpoints.take(moveSchedule)
       expect(runtime.tick(moveSchedule).ok).toBe(true)
       expect(runtime.inspect(ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 4, y: 1 }, vel: { x: 6, y: -1 }, tag: { label: "a", tier: 1 } } },
@@ -311,21 +312,21 @@ describe("columnar batch API and struct SoA components", () => {
       expect(runtime.inspect(ReadAll)).toEqual(beforeFail)
 
       // 5. snapshot(), restore(), and checksum() round-trip constructed SoA structs (skipping transient Vel)
-      const saved = JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
+      const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
       const restored = make(debug)
-      expect(restored.restore(saved).ok).toBe(true)
+      expect(Snapshot.restore(restored, saved).ok).toBe(true)
       expect(restored.inspect(ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 100, y: 200 }, vel: undefined, tag: { label: "updated", tier: 9 } } },
         { id: 2, values: { pos: { x: 8, y: 25 }, vel: undefined, tag: { label: "b", tier: 2 } } }
       ])
-      const c1 = runtime.checksum()
-      const c2 = restored.checksum()
+      const c1 = Snapshot.checksum(runtime)
+      const c2 = Snapshot.checksum(restored)
       expect(c1.ok).toBe(true)
       expect(c2.ok).toBe(true)
       if (c1.ok && c2.ok) expect(c1.value).toBe(c2.value)
 
       // 6. Checkpoint rewind restores both constructed Pos and transient Vel
-      expect(runtime.rewind(cp).ok).toBe(true)
+      expect(checkpoints.rewind(cp).ok).toBe(true)
       expect(runtime.inspect(ReadAll)).toEqual([
         { id: 1, values: { pos: { x: 1, y: 2 }, vel: { x: 3, y: -1 }, tag: { label: "a", tier: 1 } } },
         { id: 2, values: { pos: { x: 10, y: 20 }, vel: { x: -2, y: 5 }, tag: { label: "b", tier: 2 } } }
@@ -494,10 +495,10 @@ describe("columnar batch API and struct SoA components", () => {
 
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Capture)).ok).toBe(true)
-    const snap = runtime.snapshot()
+    const snap = Snapshot.save(runtime)
     expect(snap.ok).toBe(true)
     if (!snap.ok) return
-    expect(runtime.restore(snap.value).ok).toBe(true)
+    expect(Snapshot.restore(runtime, snap.value).ok).toBe(true)
     expect(() => runtime.inspect(ReadLeaked)).toThrow(/previous run|stale|after the system/i)
   })
 
@@ -531,7 +532,7 @@ describe("columnar batch API and struct SoA components", () => {
 
     for (const debug of [true, false]) {
       outcomes.length = 0
-      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) }).value
+      const runtime = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) }).value
       expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Use)).ok).toBe(true)
       expect(outcomes).toEqual([{ x: 3, y: 4 }, { x: 3, y: 4 }])
     }

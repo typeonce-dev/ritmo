@@ -118,7 +118,7 @@ describe("session.events across a save that seats a peer", () => {
     for (const count of mode === "rollback" ? [2, 4] : [2]) {
       it(`a page that loads again: every peer confirms each tick once, as the host ran it (${mode}, ${count} seats)`, { timeout: 30_000 }, () => {
         const { ticks: saved, wrap } = saves()
-        const match = setUpMatch({ mode, count, seed: 4, latencyMS: 60, jitterMS: 30, loss: 0.05, inputDelay: 4, maxRollback: 24, checkpoints: 24, checksumEvery: 10, wrap })
+        const match = setUpMatch({ mode, count, seed: 4, latencyMS: 60, jitterMS: 30, loss: 0.05, inputDelay: 4, maxRollback: 24, checksumEvery: 10, wrap })
         const watchers = match.peers.map(watch)
         const readAll = () => watchers.forEach((watcher) => watcher.read())
         for (let at = 0; at < 120; at++) {
@@ -144,7 +144,7 @@ describe("session.events across a save that seats a peer", () => {
       // Lockstep hidden seats run in the hitches block below.
       if (mode === "rollback") it(`a page hidden under "resync-on-return": every peer confirms each tick once, as the host ran it (${mode}, ${count} seats)`, { timeout: 30_000 }, () => {
         const { ticks: saved, wrap } = saves()
-        const match = setUpMatch({ mode, count, seed: 5, latencyMS: 60, jitterMS: 30, loss: 0.05, inputDelay: 4, maxRollback: 24, checkpoints: 24, checksumEvery: 10, hidden: { afterMS: 30_000, policy: "resync-on-return" }, wrap })
+        const match = setUpMatch({ mode, count, seed: 5, latencyMS: 60, jitterMS: 30, loss: 0.05, inputDelay: 4, maxRollback: 24, checksumEvery: 10, hidden: { afterMS: 30_000, policy: "resync-on-return" }, wrap })
         const watchers = match.peers.map(watch)
         const readAll = () => watchers.forEach((watcher, seat) => {
           if (!match.peers[seat]!.visibility.hidden()) watcher.read()
@@ -195,7 +195,7 @@ describe("session.events across a save that seats a peer", () => {
         const { ticks: saved, wrap } = saves()
         const latencyMS = 30 + (seed % 4) * 25
         const random = Random.make(seed * 7919)
-        const match = setUpMatch({ mode, count, seed, latencyMS, jitterMS: latencyMS / 2, loss: 0.05, checksumEvery: 10, timeoutMS: 3000, adaptiveDelay: { min: 2, max: 6 }, maxRollback: 48, checkpoints: 48, wrap, ...(path === "hidden" ? { hidden: { afterMS: 30_000, policy: "resync-on-return" as const } } : {}) })
+        const match = setUpMatch({ mode, count, seed, latencyMS, jitterMS: latencyMS / 2, loss: 0.05, checksumEvery: 10, timeoutMS: 3000, adaptiveDelay: { min: 2, max: 6 }, maxRollback: 48, wrap, ...(path === "hidden" ? { hidden: { afterMS: 30_000, policy: "resync-on-return" as const } } : {}) })
         const watchers = match.peers.map(watch)
         const seated = 1 + (seed % (count - 1))
         const owed = match.peers.map(() => 0)

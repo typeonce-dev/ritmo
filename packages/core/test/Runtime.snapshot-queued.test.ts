@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -52,7 +52,7 @@ const make = (flow: FlowState = { _tag: "Menu" }) => Game.Runtime.make({
 /** The live runtime's save, through JSON, restored into a fresh runtime. */
 const loaded = (live: ReturnType<typeof make>) => {
   const runtime = make()
-  expect(runtime.restore(JSON.parse(JSON.stringify(worldOf(live.snapshot()))))).toEqual({ ok: true, value: undefined })
+  expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(worldOf(Snapshot.save(live)))))).toEqual({ ok: true, value: undefined })
   return runtime
 }
 
@@ -60,7 +60,7 @@ describe("snapshot and checksum with queued work", () => {
   it("a save keeps a queued next state, and the next marker applies it", () => {
     const live = make()
     live.tick(Game.Schedule(Play))
-    expect(worldOf(live.snapshot()).nextStates).toEqual({ "Queued/Flow": { state: { _tag: "Playing", level: 2 }, ifChanged: false } })
+    expect(worldOf(Snapshot.save(live)).nextStates).toEqual({ "Queued/Flow": { state: { _tag: "Playing", level: 2 }, ifChanged: false } })
     const restored = loaded(live)
     live.tick(apply)
     restored.tick(apply)
@@ -71,18 +71,18 @@ describe("snapshot and checksum with queued work", () => {
   it("a save keeps a queued transition with the state it moves from", () => {
     const live = make()
     live.tick(Game.Schedule(GoLive))
-    expect(worldOf(live.snapshot()).nextStates).toEqual({ "Queued/Round": { state: { _tag: "Live" }, ifChanged: false, from: "Lobby" } })
+    expect(worldOf(Snapshot.save(live)).nextStates).toEqual({ "Queued/Round": { state: { _tag: "Live" }, ifChanged: false, from: "Lobby" } })
     const restored = loaded(live)
     live.tick(apply)
     restored.tick(apply)
     expect(restored.inspect(Read).round).toBe("Live")
-    expect(restored.checksum()).toEqual(live.checksum())
+    expect(Snapshot.checksum(restored)).toEqual(Snapshot.checksum(live))
   })
 
   it("a save keeps a setIfChanged, which still skips an unchanged value", () => {
     const live = make({ _tag: "Playing", level: 1 })
     live.tick(Game.Schedule(PlayIfChanged))
-    expect(worldOf(live.snapshot()).nextStates).toEqual({ "Queued/Flow": { state: { _tag: "Playing", level: 1 }, ifChanged: true } })
+    expect(worldOf(Snapshot.save(live)).nextStates).toEqual({ "Queued/Flow": { state: { _tag: "Playing", level: 1 }, ifChanged: true } })
     const restored = loaded(live)
     const entered: Array<string> = []
     const Entered = Game.System("Queued/Entered", {}, () => { entered.push("entered") })
@@ -90,8 +90,8 @@ describe("snapshot and checksum with queued work", () => {
     live.tick(withEnter)
     restored.tick(withEnter)
     expect(entered).toEqual([])
-    expect(restored.checksum()).toEqual(live.checksum())
-    expect(worldOf(restored.snapshot()).nextStates).toEqual({})
+    expect(Snapshot.checksum(restored)).toEqual(Snapshot.checksum(live))
+    expect(worldOf(Snapshot.save(restored)).nextStates).toEqual({})
   })
 
   it("the checksum differs with a queued next state and without", () => {
@@ -99,24 +99,24 @@ describe("snapshot and checksum with queued work", () => {
     const idle = make()
     queued.tick(Game.Schedule(Play))
     idle.tick(Game.Schedule(Noop))
-    expect(queued.checksum()).not.toEqual(idle.checksum())
+    expect(Snapshot.checksum(queued)).not.toEqual(Snapshot.checksum(idle))
   })
 
   it("a save taken while a command is queued is a typed failure", () => {
     const live = make()
     live.tick(Game.Schedule(Game.Schedule.applyStateTransitions(), SpawnAfterMarker))
-    expect(live.snapshot()).toEqual({ ok: false, error: { _tag: "QueuedCommands", count: 1 } })
-    expect(live.checksum()).toEqual({ ok: false, error: { _tag: "QueuedCommands", count: 1 } })
+    expect(Snapshot.save(live)).toEqual({ ok: false, error: { _tag: "QueuedCommands", count: 1 } })
+    expect(Snapshot.checksum(live)).toEqual({ ok: false, error: { _tag: "QueuedCommands", count: 1 } })
     live.tick(Game.Schedule(Game.Schedule.applyDeferred()))
-    expect(live.snapshot().ok).toBe(true)
+    expect(Snapshot.save(live).ok).toBe(true)
   })
 
   it("a save without next states loads with nothing queued", () => {
     const live = make()
-    const { nextStates: _, ...older } = worldOf(live.snapshot())
+    const { nextStates: _, ...older } = worldOf(Snapshot.save(live))
     const runtime = make()
     runtime.tick(Game.Schedule(Play))
-    expect(runtime.restore(JSON.parse(JSON.stringify(older))).ok).toBe(true)
+    expect(Snapshot.restore(runtime, JSON.parse(JSON.stringify(older))).ok).toBe(true)
     runtime.tick(apply)
     expect(runtime.inspect(Read).flow).toEqual({ _tag: "Menu" })
   })
@@ -124,27 +124,27 @@ describe("snapshot and checksum with queued work", () => {
   it("a queued sub-state value is restored while its parent is in its state, and rejected otherwise", () => {
     const live = make({ _tag: "Playing", level: 1 })
     live.tick(Game.Schedule(Fire))
-    const saved = JSON.parse(JSON.stringify(worldOf(live.snapshot())))
+    const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(live))))
     expect(saved.nextStates).toEqual({ "Queued/Turn": { state: { _tag: "Fire" }, ifChanged: false } })
-    expect(make().restore(saved).ok).toBe(true)
+    expect(Snapshot.restore(make(), saved).ok).toBe(true)
 
     // The same queued value in a save whose parent is in Menu: no sub-state value to replace.
     const inMenu = { ...saved, machines: { ...saved.machines, "Queued/Flow": { _tag: "Menu" } } }
     delete inMenu.machines["Queued/Turn"]
     const runtime = make()
-    const before = runtime.checksum()
-    expect(runtime.restore(inMenu)).toEqual({
+    const before = Snapshot.checksum(runtime)
+    expect(Snapshot.restore(runtime, inMenu)).toEqual({
       ok: false,
       error: { _tag: "InactiveSubState", name: "Queued/Turn", parent: "Queued/Flow", requires: "Playing" }
     })
-    expect(runtime.checksum()).toEqual(before)
+    expect(Snapshot.checksum(runtime)).toEqual(before)
   })
 
   it("rejects a queued state that is not a state, and a move the graph does not allow", () => {
     const live = make()
-    const saved = worldOf(live.snapshot())
+    const saved = worldOf(Snapshot.save(live))
     const tags = (nextStates: unknown) => {
-      const result = make().restore({ ...saved, nextStates })
+      const result = Snapshot.restore(make(), { ...saved, nextStates })
       return result.ok ? "ok" : result.error._tag
     }
     expect(tags({ "Queued/Flow": { state: { _tag: "Paused" }, ifChanged: false } })).toBe("InvalidNextState")

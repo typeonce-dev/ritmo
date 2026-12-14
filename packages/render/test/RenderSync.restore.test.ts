@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 
@@ -81,7 +81,7 @@ const setup = () => {
   const saveOf = (bodies: ReadonlyArray<Spawned>): unknown => {
     const other = setup()
     other.spawn(bodies)
-    const saved = other.runtime.snapshot()
+    const saved = Snapshot.save(other.runtime)
     if (!saved.ok) throw new Error("fixture")
     return JSON.parse(JSON.stringify(saved.value))
   }
@@ -99,7 +99,7 @@ describe("RenderSync after a restore", () => {
     const [ship, rock] = spawn([{ label: "ship" }, { label: "rock" }])
     draw()
     const rockNode = registry.get(rock!)!
-    expect(runtime.restore(saveOf([{ label: "ship" }])).ok).toBe(true)
+    expect(Snapshot.restore(runtime, saveOf([{ label: "ship" }])).ok).toBe(true)
     draw()
     expect(nodes()).toEqual({ [ship!]: { label: "ship", parent: "root", x: 4 } })
     expect(rockNode.destroyed).toBe(true)
@@ -116,7 +116,7 @@ describe("RenderSync after a restore", () => {
       [turret!]: { label: "turret", parent: "tank", x: 6 },
       [crate!]: { label: "crate", parent: "root", x: 5 }
     })
-    expect(runtime.restore(saveOf([{ label: "base" }, { label: "truck" }, { label: "flag", parent: 1 }])).ok).toBe(true)
+    expect(Snapshot.restore(runtime, saveOf([{ label: "base" }, { label: "truck" }, { label: "flag", parent: 1 }])).ok).toBe(true)
     draw()
     expect(nodes()).toEqual({
       [tank!]: { label: "base", parent: "root", x: 4 },

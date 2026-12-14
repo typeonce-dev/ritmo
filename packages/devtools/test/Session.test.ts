@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import { Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -66,7 +66,7 @@ const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(),
   resources: { Score: 0 },
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Paused" })),
-  debug: { hostClock }
+  debug: Debug.enable({ hostClock })
 }).value
 
 const makeSession = () => {
@@ -80,7 +80,7 @@ describe("Session", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Paused" })),
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     const Read = Game.System("Dev/HeldReader", { events: { hit: Game.System.readEvent(Hit) } }, () => {})
     const update = Game.Schedule.pauseWhile([Game.Condition.inState(Flow, "Paused")], Read)
@@ -119,7 +119,7 @@ describe("Session", () => {
         services: Game.Runtime.services(),
         resources: { Score: 0 },
         machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Paused" })),
-        debug: { hostClock: clock }
+        debug: Debug.enable({ hostClock: clock })
       }).value
       const session = Session.make(runtime, { hostClock: clock, schedules: { setup, update } })
       const runs = [session.run("setup").text, session.run("update", { frames: 5 }).text]
@@ -162,7 +162,7 @@ describe("Session", () => {
   })
 
   it("reports expected failures and thrown defects as stops", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value
     const Fail = Game.System("Dev/Fail", {}, () => Result.failure("Broken" as const))
     const Throw = Game.System("Dev/Throw", {}, () => {
       throw new Error("kaboom")
@@ -204,7 +204,7 @@ describe("Session", () => {
     const Queue = Game.System("Dev/QueueLate", { commands: Game.System.commands(Game.System.spawns(Health)) }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Health, 1]))
     })
-    const runtime2 = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value
+    const runtime2 = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value
     const late = Session.make(runtime2, { hostClock, schedules: { late: Game.Schedule(Queue) } })
     late.run("late", { frames: 2 })
     expect(late.report().data.warnings).toMatchObject([
@@ -252,7 +252,7 @@ describe("Format.system services", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(Game.Runtime.service(Feed, { take: () => [] }), Game.Runtime.service(Log, { log: () => {} })),
       resources: { Score: 0 },
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     const session = Session.make(runtime, { hostClock, schedules: { update: Game.Schedule(Drain) } })
     const text = session.system("Dev/Drain").text
@@ -304,7 +304,7 @@ describe("Format.state", () => {
 
 describe("Session report streams", () => {
   it("lists streams held past the frame window by a reader", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value
     const Emit = Game.System("Dev/EmitHit", { events: { hit: Game.System.writeEvent(Hit) } }, ({ events }) => {
       events.hit.emit(1)
     })
@@ -324,7 +324,7 @@ describe("Session next states and resources", () => {
       services: Game.Runtime.services(),
       resources: { Score: 0 },
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Paused" })),
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }).value
     const session = Session.make(runtime, { hostClock, schedules: { update: Game.Schedule(Play, Game.Schedule.applyDeferred()) } })
     const run = session.run("update", { frames: 3 })
@@ -353,7 +353,7 @@ describe("describe-only schedules", () => {
     services: Game.Runtime.services(),
     resources: { Score: 0 },
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   }).value
   const update = Game.Schedule(Damage)
 
@@ -384,7 +384,7 @@ describe("Session risk checks", () => {
   const RiskGame = Schema.bind(Schema.fragment({ components: { Velocity, Shot }, resources: { Total }, events: { Blast } }), Root)
 
   const makeRiskSession = (update: ReturnType<typeof RiskGame.Schedule>) => {
-    const runtime = RiskGame.Runtime.make({ services: RiskGame.Runtime.services(), resources: { Total: { sum: 0 } }, debug: { hostClock } }).value
+    const runtime = RiskGame.Runtime.make({ services: RiskGame.Runtime.services(), resources: { Total: { sum: 0 } }, debug: Debug.enable({ hostClock }) }).value
     return Session.make(runtime, { hostClock, schedules: { update } })
   }
 
@@ -437,7 +437,7 @@ describe("Session risk checks", () => {
       }
       resources.tuning.set({ speed: 200 + heal })
     })
-    const made = RangeGame.Runtime.make({ services: RangeGame.Runtime.services(), resources: { Tuning: { speed: 0 } }, debug: { hostClock } })
+    const made = RangeGame.Runtime.make({ services: RangeGame.Runtime.services(), resources: { Tuning: { speed: 0 } }, debug: Debug.enable({ hostClock }) })
     if (!made.ok) throw new Error("invalid fixture")
     const session = Session.make(made.value, { hostClock, schedules: { setup: RangeGame.Schedule(SpawnHero, RangeGame.Schedule.applyDeferred()), update: RangeGame.Schedule(Heal) } })
     expect(session.run("setup").data.warnings).toEqual({ "out-of-range": 1 })

@@ -8,7 +8,7 @@
  * Scores are normalized by the `calibration` case in `harness.ts` (see
  * `scripts/bench.ts`).
  */
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Clock, Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type { ScheduleEntry } from "@typeonce/ritmo/Schedule"
@@ -864,7 +864,7 @@ const snapshotChecksum: BenchCase = {
     return {
       prepare: () => runtime.tick(frame),
       run: () => {
-        if (!runtime.checksum().ok) throw new Error("Failed to checksum benchmark world")
+        if (!Snapshot.checksum(runtime).ok) throw new Error("Failed to checksum benchmark world")
       }
     }
   }
@@ -881,7 +881,7 @@ const snapshotRoundTrip: BenchCase = {
     return {
       prepare: () => runtime.tick(frame),
       run: () => {
-        const restored = runtime.restore(JSON.parse(JSON.stringify(worldOf(runtime.snapshot()))))
+        const restored = Snapshot.restore(runtime, JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime)))))
         if (!restored.ok) throw new Error("snapshot round-trip failed")
       }
     }
@@ -1073,6 +1073,7 @@ const checkpointNumeric: BenchCase = {
   description: "Retain a checkpoint before a dense numeric update, including the partial final chunk",
   setup: () => {
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     populate(runtime, N, 0)
     const Decay = Game.System("Bench/CheckpointNumeric", {
       queries: { healths: Game.Query({ selection: { health: Game.Query.write(Health) } }) }
@@ -1084,7 +1085,7 @@ const checkpointNumeric: BenchCase = {
     const schedule = Game.Schedule(Decay)
     return {
       run: () => {
-        runtime.checkpoint(schedule)
+        checkpoints.take(schedule)
         return runtime.tick(schedule)
       }
     }
@@ -1096,11 +1097,12 @@ const checkpointTick: BenchCase = {
   description: "Take a checkpoint, then integrate velocity into position on 10k entities (compare query/iterate-write-10k)",
   setup: () => {
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     populate(runtime, N, 0)
     const schedule = Game.Schedule(moveAll)
     return {
       run: () => {
-        runtime.checkpoint(schedule)
+        checkpoints.take(schedule)
         runtime.tick(schedule)
       }
     }
@@ -1116,20 +1118,21 @@ const rollback: BenchCase = {
   v8Flags: steadyAllocation,
   setup: () => {
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     populate(runtime, N / 2, N / 2)
     const schedule = Game.Schedule(moveAll)
     const ahead = () => {
-      const first = runtime.checkpoint(schedule)
+      const first = checkpoints.take(schedule)
       runtime.tick(schedule)
       for (let tick = 1; tick < 8; tick++) {
-        runtime.checkpoint(schedule)
+        checkpoints.take(schedule)
         runtime.tick(schedule)
       }
       return first
     }
     return {
       run: () => {
-        if (!runtime.rewind(ahead()).ok) throw new Error("the first checkpoint must still be held")
+        if (!checkpoints.rewind(ahead()).ok) throw new Error("the first checkpoint must still be held")
         ahead()
       }
     }

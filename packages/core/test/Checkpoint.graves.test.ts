@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import * as Streams from "@typeonce/ritmo/internal/streams"
+import { keptStream, markStream, releaseStream, rewindStream } from "@typeonce/ritmo/internal/streamsCheckpoints"
 import { makeWorld } from "@typeonce/ritmo/internal/world"
+import { attachWorldCheckpoints } from "@typeonce/ritmo/internal/worldCheckpoints"
 
 /**
  * What a held checkpoint keeps of the message and despawn logs after they
@@ -27,38 +29,38 @@ describe("a held checkpoint keeps of the message log", () => {
   it("only the batches published before it", () => {
     const streams = Streams.make<number>(1024)
     publish(streams, 1, 4)
-    const mark = streams.mark()
+    const mark = markStream(streams)
     publish(streams, 4, 50)
-    expect(streams.kept(Hit)).toBe(1)
-    streams.rewind(mark, 3)
+    expect(keptStream(streams, Hit)).toBe(1)
+    rewindStream(streams, mark, 3)
     expect(streams.since(Hit, 0)).toEqual([3])
-    expect(streams.kept(Hit)).toBe(0)
+    expect(keptStream(streams, Hit)).toBe(0)
   })
 
   it("the batches published up to the newest one, for the oldest one", () => {
     const streams = Streams.make<number>(1024)
     publish(streams, 1, 4)
-    const older = streams.mark()
+    const older = markStream(streams)
     publish(streams, 4, 10)
-    streams.mark()
+    markStream(streams)
     publish(streams, 10, 50)
     // Ticks 3 and 9, in the log when the older and the newer were taken.
-    expect(streams.kept(Hit)).toBe(2)
+    expect(keptStream(streams, Hit)).toBe(2)
     // With the newer one released, tick 9 is past the newest held.
-    streams.release([older])
-    expect(streams.kept(Hit)).toBe(1)
-    streams.rewind(older, 3)
+    releaseStream(streams, [older])
+    expect(keptStream(streams, Hit)).toBe(1)
+    rewindStream(streams, older, 3)
     expect(streams.since(Hit, 0)).toEqual([3])
   })
 
   it("brings back every batch a rewind to the newer one needs, after an older one", () => {
     const streams = Streams.make<number>(1024)
     publish(streams, 1, 4)
-    streams.mark()
+    markStream(streams)
     publish(streams, 4, 10)
-    const newer = streams.mark()
+    const newer = markStream(streams)
     publish(streams, 10, 50)
-    streams.rewind(newer, 9)
+    rewindStream(streams, newer, 9)
     expect(streams.since(Hit, 0)).toEqual([9])
   })
 })
@@ -66,6 +68,7 @@ describe("a held checkpoint keeps of the message log", () => {
 describe("a held checkpoint keeps of the despawn log", () => {
   it("only the records made before it", () => {
     const world = makeWorld(Game.schema, 1024)
+    const cp = attachWorldCheckpoints(world._checkpointHost)
     /** One frame with no reader: despawns one entity, and drops all but the newest record. */
     const despawnOne = (): number => {
       world.advanceTick()
@@ -78,11 +81,11 @@ describe("a held checkpoint keeps of the despawn log", () => {
     despawnOne()
     despawnOne()
     const before = despawnOne()
-    const mark = world.takeMark()
+    const mark = cp.takeMark()
     for (let frame = 0; frame < 50; frame++) despawnOne()
-    expect(world.keptLifecycleEntries()).toBe(1)
-    world.rewindToMark(mark)
+    expect(cp.keptLifecycleEntries()).toBe(1)
+    cp.rewindToMark(mark)
     expect(world.despawnedSince(0)).toEqual([before])
-    expect(world.keptLifecycleEntries()).toBe(0)
+    expect(cp.keptLifecycleEntries()).toBe(0)
   })
 })

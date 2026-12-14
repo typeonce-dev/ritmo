@@ -16,7 +16,15 @@
  * capacity; past it the oldest batches are dropped and the readers that had
  * not seen them report `lagged`.
  */
-interface Log<T> {
+export interface StreamGrave<T> {
+  readonly positions: Array<number>
+  readonly ticks: Array<number>
+  readonly batches: Array<ReadonlyArray<T>>
+  readonly surviveRestore: Array<boolean>
+  end: number
+}
+
+export interface StreamLog<T> {
   readonly ticks: Array<number>
   /** Batches are never mutated after `append`, so single-batch reads return them uncopied. */
   readonly batches: Array<ReadonlyArray<T>>
@@ -29,52 +37,8 @@ interface Log<T> {
   /** How many batches were ever dropped from the front: the position of `batches[head]` among all batches. */
   base: number
   /** While a checkpoint is held: the dropped batches a rewind can put back. */
-  grave: Grave<T> | undefined
+  grave: StreamGrave<T> | undefined
 }
-
-/**
- * Batches dropped since the oldest held checkpoint was taken, with their
- * positions, oldest first. Only those before `end`, where the log stood when
- * the newest one was taken, are kept: no rewind brings back a batch
- * published after every held checkpoint, so one checkpoint held for long
- * keeps no more than the log held when it was taken.
- */
-interface Grave<T> {
-  readonly positions: Array<number>
-  readonly ticks: Array<number>
-  readonly batches: Array<ReadonlyArray<T>>
-  readonly surviveRestore: Array<boolean>
-  end: number
-}
-
-const makeGrave = <T>(end: number): Grave<T> => ({ positions: [], ticks: [], batches: [], surviveRestore: [], end })
-
-/** Forgets the entries of `grave` from `index` on. */
-const truncateGrave = (grave: Grave<unknown>, index: number): void => {
-  grave.positions.length = index
-  grave.ticks.length = index
-  grave.batches.length = index
-  grave.surviveRestore.length = index
-}
-
-/** Index of the first entry of `grave` at or past `position`. */
-const graveIndexOf = (grave: Grave<unknown>, position: number): number => {
-  let low = 0
-  let high = grave.positions.length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (grave.positions[middle]! >= position) high = middle
-    else low = middle + 1
-  }
-  return low
-}
-
-/** Where each stream's log stood when a checkpoint was taken. */
-export interface StreamMark {
-  readonly logs: ReadonlyMap<symbol, { readonly base: number; readonly end: number; readonly droppedThrough: number }> | undefined
-}
-
-const emptyStreamMark: StreamMark = { logs: undefined }
 
 /**
  * A registered reader's position: the tick of its previous completed run.
@@ -122,43 +86,46 @@ export interface Streams<T> {
    * messages survive it. Every reader that ran before `tick` reports lagged.
    */
   clear(tick: number): void
-  /** Marks where every log stands; until the mark is released, dropped batches are kept for {@link rewind}. */
-  mark(): StreamMark
-  /**
-   * Puts every log back to what it held at `mark`. Host messages published
-   * after `tick` (the mark's tick) are kept: the host sent them, and nothing
-   * re-sends them.
-   */
-  rewind(mark: StreamMark, tick: number): void
-  /** Forgets the dropped batches no mark in `held` (the marks still held) can bring back. */
-  release(held: ReadonlyArray<StreamMark>): void
-  /** Every key with retained entries or registered readers. */
-  inspect(): ReadonlyArray<StreamInspection>
-  /** How many dropped batches of `key` are kept for a rewind to a held mark. */
-  kept(key: symbol): number
   /** Whether any log key has been created on this stream store. */
   hasLogs(): boolean
   readonly capacity: number
+  /** Internal backing maps, accessed by optional checkpoint and debug modules. */
+  readonly _logs: Map<symbol, StreamLog<T>>
+  readonly _readers: Map<symbol, Set<Cursor>>
+}
+
+export const firstAfterTick = (ticks: ReadonlyArray<number>, head: number, since: number): number => {
+  let low = head
+  let high = ticks.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (ticks[middle]! > since) high = middle
+    else low = middle + 1
+  }
+  return low
+}
+
+/** Every key with retained entries or registered readers. Tree-shaken unless debug calls it. */
+export const inspectStreams = <T>(streams: Streams<T>): ReadonlyArray<StreamInspection> => {
+  const keys = new Set<symbol>([...streams._logs.keys(), ...streams._readers.keys()])
+  return [...keys].map((key) => {
+    const log = streams._logs.get(key)
+    return {
+      key,
+      size: log?.size ?? 0,
+      oldestTick: log !== undefined && log.head < log.ticks.length ? log.ticks[log.head] : undefined,
+      readers: [...(streams._readers.get(key) ?? [])]
+    }
+  })
 }
 
 export const make = <T>(capacity: number): Streams<T> => {
-  const logs = new Map<symbol, Log<T>>()
+  const logs = new Map<symbol, StreamLog<T>>()
   const readers = new Map<symbol, Set<Cursor>>()
   /** The tick of the last `clear`: a reader that ran before it missed what it dropped. */
   let clearedAt = 0
 
-  const firstAfter = (ticks: ReadonlyArray<number>, head: number, since: number): number => {
-    let low = head
-    let high = ticks.length
-    while (low < high) {
-      const middle = (low + high) >>> 1
-      if (ticks[middle]! > since) high = middle
-      else low = middle + 1
-    }
-    return low
-  }
-
-  const logFor = (key: symbol): Log<T> => {
+  const logFor = (key: symbol): StreamLog<T> => {
     let log = logs.get(key)
     if (log === undefined) {
       log = { ticks: [], batches: [], surviveRestore: [], head: 0, size: 0, droppedThrough: 0, base: 0, grave: undefined }
@@ -167,7 +134,7 @@ export const make = <T>(capacity: number): Streams<T> => {
     return log
   }
 
-  const compact = (log: Log<T>): void => {
+  const compact = (log: StreamLog<T>): void => {
     const head = log.head
     if (head === 0) return
     if (head === log.ticks.length) {
@@ -185,7 +152,7 @@ export const make = <T>(capacity: number): Streams<T> => {
     }
   }
 
-  const dropFront = (log: Log<T>, count: number): void => {
+  const dropFront = (log: StreamLog<T>, count: number): void => {
     if (count === 0) return
     const head = log.head
     for (let index = 0; index < count; index++) log.size -= log.batches[head + index]!.length
@@ -227,7 +194,7 @@ export const make = <T>(capacity: number): Streams<T> => {
     since(key, since) {
       const log = logs.get(key)
       if (log === undefined || log.head === log.batches.length) return noValues
-      const start = firstAfter(log.ticks, log.head, since)
+      const start = firstAfterTick(log.ticks, log.head, since)
       const count = log.batches.length - start
       if (count === 0) return noValues
       if (count === 1) return log.batches[start]!
@@ -241,7 +208,7 @@ export const make = <T>(capacity: number): Streams<T> => {
     eachBatch(key, since, visit) {
       const log = logs.get(key)
       if (log === undefined || log.head === log.batches.length) return
-      for (let index = firstAfter(log.ticks, log.head, since); index < log.batches.length; index++) {
+      for (let index = firstAfterTick(log.ticks, log.head, since); index < log.batches.length; index++) {
         visit(log.batches[index]!, log.surviveRestore[index]!)
       }
     },
@@ -258,7 +225,7 @@ export const make = <T>(capacity: number): Streams<T> => {
         if (cursors !== undefined) {
           for (const cursor of cursors) boundary = Math.min(boundary, cursor.streamLastRun)
         }
-        let count = firstAfter(log.ticks, head, boundary) - head
+        let count = firstAfterTick(log.ticks, head, boundary) - head
         // No reader has run yet: a host message waits for the first one.
         if (count > 0 && (cursors === undefined || cursors.size === 0)) {
           for (let index = 0; index < count; index++) {
@@ -286,7 +253,7 @@ export const make = <T>(capacity: number): Streams<T> => {
       if (logs.size === 0) return
       for (const log of logs.values()) {
         if (log.head === log.batches.length) continue
-        const start = firstAfter(log.ticks, log.head, tick)
+        const start = firstAfterTick(log.ticks, log.head, tick)
         for (let index = start; index < log.batches.length; index++) log.size -= log.batches[index]!.length
         log.ticks.length = start
         log.batches.length = start
@@ -323,124 +290,11 @@ export const make = <T>(capacity: number): Streams<T> => {
         })
       }
     },
-    mark() {
-      if (logs.size === 0) return emptyStreamMark
-      const marked = new Map<symbol, { readonly base: number; readonly end: number; readonly droppedThrough: number }>()
-      for (const [key, log] of logs) {
-        const end = log.base + (log.batches.length - log.head)
-        log.grave ??= makeGrave(end)
-        log.grave.end = end
-        marked.set(key, { base: log.base, end, droppedThrough: log.droppedThrough })
-      }
-      return { logs: marked }
-    },
-    rewind(mark, tick) {
-      if (logs.size === 0) return
-      for (const [key, log] of logs) {
-        const kept = mark.logs?.get(key)
-        const head = log.head
-        const activeLen = log.batches.length - head
-        const ticks: Array<number> = []
-        const batches: Array<ReadonlyArray<T>> = []
-        const surviveRestore: Array<boolean> = []
-        if (kept !== undefined) {
-          const grave = log.grave
-          // Batches dropped since the mark come back from the grave, the rest from the log.
-          if (grave !== undefined) {
-            for (let index = graveIndexOf(grave, kept.base); index < grave.positions.length && grave.positions[index]! < kept.end; index++) {
-              ticks.push(grave.ticks[index]!)
-              batches.push(grave.batches[index]!)
-              surviveRestore.push(grave.surviveRestore[index]!)
-            }
-          }
-          for (let index = Math.max(kept.base, log.base) - log.base; index < kept.end - log.base; index++) {
-            ticks.push(log.ticks[head + index]!)
-            batches.push(log.batches[head + index]!)
-            surviveRestore.push(log.surviveRestore[head + index]!)
-          }
-        }
-        const from = firstAfter(log.ticks, head, tick)
-        for (let index = from; index < log.ticks.length; index++) {
-          if (!log.surviveRestore[index]) continue
-          ticks.push(log.ticks[index]!)
-          batches.push(log.batches[index]!)
-          surviveRestore.push(true)
-        }
-        if (log.grave !== undefined && kept !== undefined) {
-          // What came back is in the log again, and the mark is the newest held.
-          truncateGrave(log.grave, graveIndexOf(log.grave, kept.base))
-          log.grave.end = kept.end
-        }
-        log.ticks.length = 0
-        log.batches.length = 0
-        log.surviveRestore.length = 0
-        log.head = 0
-        for (let index = 0; index < ticks.length; index++) {
-          log.ticks.push(ticks[index]!)
-          log.batches.push(batches[index]!)
-          log.surviveRestore.push(surviveRestore[index]!)
-        }
-        log.size = batches.reduce((size, batch) => size + batch.length, 0)
-        if (kept !== undefined) {
-          log.base = kept.base
-          log.droppedThrough = kept.droppedThrough
-        } else {
-          // Every batch of a log made after the mark was published after it.
-          log.base += activeLen
-          if (log.grave !== undefined) {
-            truncateGrave(log.grave, 0)
-            log.grave.end = log.base
-          }
-        }
-      }
-    },
-    release(held) {
-      if (logs.size === 0) return
-      for (const [key, log] of logs) {
-        const grave = log.grave
-        if (grave === undefined) continue
-        let from = log.base
-        let end = 0
-        let marked = false
-        for (const mark of held) {
-          const kept = mark.logs?.get(key)
-          if (kept === undefined) continue
-          marked = true
-          from = Math.min(from, kept.base)
-          end = Math.max(end, kept.end)
-        }
-        if (!marked) {
-          log.grave = held.length === 0 ? undefined : makeGrave(log.base)
-          continue
-        }
-        // Past the newest mark still held: released with the newer ones.
-        truncateGrave(grave, graveIndexOf(grave, end))
-        grave.end = end
-        const drop = graveIndexOf(grave, from)
-        grave.positions.splice(0, drop)
-        grave.ticks.splice(0, drop)
-        grave.batches.splice(0, drop)
-        grave.surviveRestore.splice(0, drop)
-      }
-    },
-    inspect() {
-      const keys = new Set<symbol>([...logs.keys(), ...readers.keys()])
-      return [...keys].map((key) => {
-        const log = logs.get(key)
-        return {
-          key,
-          size: log?.size ?? 0,
-          oldestTick: log !== undefined && log.head < log.ticks.length ? log.ticks[log.head] : undefined,
-          readers: [...(readers.get(key) ?? [])]
-        }
-      })
-    },
-    kept(key) {
-      return logs.get(key)?.grave?.positions.length ?? 0
-    },
     hasLogs() {
       return logs.size > 0
     },
-    capacity
+    capacity,
+    _logs: logs,
+    _readers: readers
   }
 }

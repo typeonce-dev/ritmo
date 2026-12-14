@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 
 const hostClock = HostClock.test()
 
@@ -35,7 +35,7 @@ const update = Game.Schedule(Spawn, Game.Schedule.applyDeferred(), Move, Listen,
 const makeRuntime = () => Game.Runtime.make({
   services: Game.Runtime.services(),
   machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" })),
-  debug: { hostClock }
+  debug: Debug.enable({ hostClock })
 }).value
 
 const stepAll = (cursor: Debug.FrameCursor): void => {
@@ -100,13 +100,14 @@ describe("debug.beginFrame", () => {
 
   it("refuses everything that would interleave with the open frame", () => {
     const runtime = makeRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     const begun = runtime.debug.beginFrame(update)
     if (!begun.ok) throw new Error("did not begin")
     begun.value.next()
     expect(() => runtime.tick(update)).toThrow(/runtime\.tick was called while a stepped frame is open/)
     expect(() => runtime.tryTick(update)).toThrow(/runtime\.tryTick was called while a stepped frame is open/)
     expect(() => runtime.send(Ping, 1)).toThrow(/runtime\.send\(Stepping\/Ping\) was called while a stepped frame is open/)
-    expect(() => runtime.checkpoint(update)).toThrow(/runtime\.checkpoint was called while a stepped frame is open/)
+    expect(() => checkpoints.take(update)).toThrow(/Checkpoint\.take was called while a stepped frame is open/)
     expect(() => runtime.debug.beginFrame(update)).toThrow(/debug\.beginFrame was called while a stepped frame is open/)
     // Reading the world stays possible.
     expect(runtime.debug.dump().pendingCommands).toHaveLength(1)

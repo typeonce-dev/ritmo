@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Descriptor, Schema } from "@typeonce/ritmo"
 import { CHUNK_CAP, makeWorld } from "@typeonce/ritmo/internal/world"
+import { attachWorldCheckpoints } from "@typeonce/ritmo/internal/worldCheckpoints"
+import { forEachLiveChunkRow } from "@typeonce/ritmo/internal/worldSnapshot"
 
 const Health = Descriptor.TransientComponent(0)("WorldPages/Health")
 const Speed = Descriptor.TransientComponent(0)("WorldPages/Speed")
@@ -119,7 +121,7 @@ describe("chunked ordered archetype storage", () => {
     assertChunkInvariants(world)
 
     const visited: Array<readonly [number, number]> = []
-    world.forEachLiveChunkRow((_ch, _row, id) => {
+    forEachLiveChunkRow(world._snapshotHost, (_ch, _row, id) => {
       visited.push([id, world.valueAt(id, health) as number])
     })
     expect(visited).toEqual([[low, 10], [mid, 20], [high, 30]])
@@ -133,6 +135,7 @@ describe("chunked ordered archetype storage", () => {
 
   it("restores retired chunks on rewind, over chunks created since for new ids", () => {
     const world = makeWorld(Game.schema, 64)
+    const cp = attachWorldCheckpoints(world._checkpointHost)
     const health = world.ordinalOf(Health)
     const first = [1, 2, 3].map((value) => {
       const id = world.allocateEntity()
@@ -140,7 +143,7 @@ describe("chunked ordered archetype storage", () => {
       return id
     })
     const originalChunk = world.chunkOf(first[0]!)
-    const mark = world.takeMark()
+    const mark = cp.takeMark()
     for (const id of first) world.destroyEntity(id)
     expect(liveChunkCount(world)).toBe(0)
 
@@ -152,7 +155,7 @@ describe("chunked ordered archetype storage", () => {
     })
     expect(world.chunkOf(later[0]!)).not.toBe(originalChunk)
 
-    world.rewindToMark(mark)
+    cp.rewindToMark(mark)
     expect(world.chunkOf(first[0]!)).toBe(originalChunk)
     expect(first.map((id) => world.valueAt(id, health))).toEqual([1, 2, 3])
     expect(later.map((id) => world.hasRecord(id))).toEqual([false, false])
@@ -165,16 +168,18 @@ describe("chunked ordered archetype storage", () => {
 
   it("releases chunks created after a mark on rewind", () => {
     const world = makeWorld(Game.schema, 64)
-    const mark = world.takeMark()
+    const cp = attachWorldCheckpoints(world._checkpointHost)
+    const mark = cp.takeMark()
     world.spawnEntity(world.allocateEntity(), [[Health, 1], [Name, "late"]])
     expect(liveChunkCount(world)).toBe(1)
-    world.rewindToMark(mark)
+    cp.rewindToMark(mark)
     expect(liveChunkCount(world)).toBe(0)
     expect(world.recordCount()).toBe(0)
   })
 
   it("serves accurate lookups and lazy repair after batch compaction dirties chunk row directories", () => {
     const world = makeWorld(Game.schema, 64)
+    const cp = attachWorldCheckpoints(world._checkpointHost)
     const health = world.ordinalOf(Health)
     const speed = world.ordinalOf(Speed)
     const ids: Array<number> = []
@@ -205,7 +210,7 @@ describe("chunked ordered archetype storage", () => {
     // Subsequent batch-destroy on the dirty chunk uses monotone binary search accurately.
     const dead2 = [alive[1]!, alive[7]!, alive[20]!]
     const alive2 = alive.filter((id) => !dead2.includes(id))
-    const mark = world.takeMark()
+    const mark = cp.takeMark()
     world.destroyBatch(dead2, 0, dead2.length)
     expect(ch.rowDirDirty).toBe(true)
     expect(world.recordCount()).toBe(alive2.length)
@@ -219,7 +224,7 @@ describe("chunked ordered archetype storage", () => {
     assertChunkInvariants(world)
 
     // Rewinding across a dirty-compacted chunk restores clean directory state.
-    world.rewindToMark(mark)
+    cp.rewindToMark(mark)
     expect(ch.rowDirDirty).toBe(false)
     expect(world.recordCount()).toBe(alive.length)
     assertChunkInvariants(world)

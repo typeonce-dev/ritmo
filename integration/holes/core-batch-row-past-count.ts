@@ -1,5 +1,5 @@
 // Rule (Query.each JSDoc): "a batch's rows are 0 to count - 1; its columns are as long as the chunk's storage." The oxlint rule no-row-index-past-count reads a loop over a batch's own count; a helper that is handed the column and a row count is out of its sight.
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Health = Descriptor.ConstructedComponent(z.number())("Game/Health")
@@ -30,7 +30,7 @@ const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(Heal)
 
 export const lintTarget = () => {
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
   // The lint is about what ran: the row is found as the run that assigned it commits.
   for (const schedule of [setup, update]) {
     const ticked = runtime.tick(schedule)

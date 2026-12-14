@@ -19,7 +19,7 @@ export default defineRule({
     },
     messages: {
       unchecked:
-        "`{{stream}}.all()` does not report entities replaced by `runtime.restore(...)` or dropped by ring-buffer overflow. Check `{{stream}}.lagged()` in this system and rebuild mirrored state from queries when it is true."
+        "`{{stream}}.all()` does not report entities replaced by `Snapshot.restore(...)` or dropped by ring-buffer overflow. Check `{{stream}}.lagged()` in this system and rebuild mirrored state from queries when it is true."
     },
     schema: []
   },

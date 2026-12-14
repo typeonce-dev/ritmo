@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type { ExecutableScheduleDefinition } from "@typeonce/ritmo/Schedule"
 
 const hostClock = HostClock.test()
@@ -27,7 +27,7 @@ const erased = (schedule: ExecutableScheduleDefinition<any, any, any, any, any, 
 
 const machines = Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Menu" }))
 const make = () => Game.Runtime.make({ services: Game.Runtime.services(), machines }).value
-const makeDebug = () => Game.Runtime.make({ services: Game.Runtime.services(), machines, debug: { hostClock } }).value
+const makeDebug = () => Game.Runtime.make({ services: Game.Runtime.services(), machines, debug: Debug.enable({ hostClock }) }).value
 
 const unflushed = "TickQuery/Aim needs this tick's commands for queries.enemies, but TickQuery/SpawnWave queues them with no applyDeferred() in between: add Game.Schedule.applyDeferred() after TickQuery/SpawnWave"
 const late = "TickQuery/SpawnWave queues commands that TickQuery/Aim needs this tick (queries.enemies), but it runs after TickQuery/Aim: move TickQuery/SpawnWave before the applyDeferred() that precedes TickQuery/Aim, or read queries.enemies without thisTick"

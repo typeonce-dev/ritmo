@@ -1,4 +1,4 @@
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Format, Session } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "tstyche"
 
@@ -9,7 +9,7 @@ const Score = Descriptor.TransientResource<number>()("WhyTypes/Score")
 const Root = Schema.defineRoot("WhyTypes")
 const Game = Schema.bind(Schema.fragment({ components: { Health }, resources: { Score } }), Root)
 const update = Game.Schedule(Game.System("WhyTypes/Noop", {}, () => {}))
-const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock } }).value, { hostClock, schedules: { update } })
+const session = Session.make(Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock }) }).value, { hostClock, schedules: { update } })
 
 describe("Session why depth", () => {
   it("takes a depth next to limit, and returns lines carrying their depth", () => {

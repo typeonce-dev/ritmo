@@ -34,7 +34,6 @@ const network = (random: Random.Random) => ({
   loss: random.integer(0, 11) / 100,
   ...(random.next() < 0.5 ? { inputDelay: random.integer(0, 12) } : { adaptiveDelay: { min: 0, max: random.integer(2, 12) } }),
   maxRollback: 40,
-  checkpoints: 40,
   checksumEvery: 10
 })
 

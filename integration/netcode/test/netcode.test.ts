@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Random } from "@typeonce/ritmo"
+import { Random, Snapshot } from "@typeonce/ritmo"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
 import { draw, idle, makeRuntime, playerInput, setup, simulate, type GameRuntime, type PlayerInput, type Screen } from "../game.ts"
@@ -24,8 +24,8 @@ const player = (seed: number, frames: number): ReadonlyArray<PlayerInput> => {
 const script = [player(1, 600), player(2, 600)] as const
 
 /** The whole world's checksum: equal checksums are equal worlds. */
-const world = (target: { readonly checksum: GameRuntime["checksum"] }) => {
-  const sum = target.checksum()
+const world = (target: Peer["session"] | GameRuntime) => {
+  const sum = "checksum" in target ? target.checksum() : Snapshot.checksum(target)
   if (!sum.ok) throw new Error("checksum failed")
   return sum.value
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -190,33 +190,33 @@ describe("sub-states", () => {
   it("saves no value for an inactive sub-state and restores into either side", () => {
     const playing = makeRuntime("Playing")
     playing.tick(Game.Schedule(setPhase("Battle"), Game.Schedule.applyStateTransitions(transitions)))
-    const battle = worldOf(playing.snapshot())
+    const battle = worldOf(Snapshot.save(playing))
     expect(battle.machines).toEqual({ "SubStates/Session": { _tag: "Playing" }, "SubStates/Phase": { _tag: "Battle" }, "SubStates/Turn": { _tag: "Mine" } })
 
     const menu = makeRuntime("Menu")
-    const atMenu = worldOf(menu.snapshot())
+    const atMenu = worldOf(Snapshot.save(menu))
     expect(atMenu.machines).toEqual({ "SubStates/Session": { _tag: "Menu" } })
 
     // Restoring the menu save into a playing runtime clears the sub-states.
-    expect(playing.restore(atMenu)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(playing, atMenu)).toEqual({ ok: true, value: undefined })
     log.length = 0
     playing.tick(Game.Schedule(Read))
     expect(log).toEqual(["phase=undefined turn=undefined events=[]"])
 
     // And the battle save brings them back.
-    expect(menu.restore(battle)).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(menu, battle)).toEqual({ ok: true, value: undefined })
     log.length = 0
     menu.tick(Game.Schedule(Read))
     expect(log).toEqual(["phase=Battle turn=Mine events=[]"])
 
     // A sub-state value whose parent is elsewhere is rejected.
-    expect(menu.restore({ ...atMenu, machines: { "SubStates/Session": { _tag: "Menu" }, "SubStates/Phase": { _tag: "Battle" } } })).toEqual({
+    expect(Snapshot.restore(menu, { ...atMenu, machines: { "SubStates/Session": { _tag: "Menu" }, "SubStates/Phase": { _tag: "Battle" } } })).toEqual({
       ok: false,
       error: { _tag: "InactiveSubState", name: "SubStates/Phase", parent: "SubStates/Session", requires: "Playing" }
     })
 
     // A save without the sub-state while its parent is there enters the entry value.
-    expect(menu.restore({ ...atMenu, machines: { "SubStates/Session": { _tag: "Playing" } } })).toEqual({ ok: true, value: undefined })
+    expect(Snapshot.restore(menu, { ...atMenu, machines: { "SubStates/Session": { _tag: "Playing" } } })).toEqual({ ok: true, value: undefined })
     log.length = 0
     menu.tick(Game.Schedule(Read))
     expect(log).toEqual(["phase=Setup turn=undefined events=[]"])
@@ -226,7 +226,7 @@ describe("sub-states", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
       machines: Game.Runtime.machines(Game.Runtime.machine(Session, { _tag: "Menu" }), Game.Runtime.machine(Phase, { _tag: "Setup" })),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     runtime.debug.nameSchedules({ update: Game.Schedule(setSession("Playing"), Game.Schedule.applyStateTransitions(transitions)) })
     const description = runtime.debug.describe()

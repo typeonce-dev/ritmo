@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 
 const Hit = Descriptor.Event<number>()("StreamLoss/Hit")
@@ -22,7 +22,7 @@ describe("the stream-loss-unread lint", () => {
       if (events.hit.lagged()) return
       events.hit.all()
     })
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     runtime.tick(Game.Schedule(Count, Checked))
     runtime.tick(Game.Schedule(Emit))
     runtime.tick(Game.Schedule())
@@ -40,7 +40,7 @@ describe("the stream-loss-unread lint", () => {
     }, ({ events }) => {
       events.hit.all()
     })
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     runtime.tick(Game.Schedule(Paused))
     expect(lintsOf(runtime)).toEqual([
       "info: StreamLoss/Paused reads events StreamLoss/Hit under pauseWhile and never checks lagged(): a long pause drops entries past the stream's capacity"

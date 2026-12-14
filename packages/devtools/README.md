@@ -16,8 +16,7 @@ feature: `playwright` and `vite` for runs in browser engines
 and `rolldown` and `oxlint` for `ritmo-devtools scan`.
 
 The package reads the core `Debug` handle, which exists only on runtimes made
-with `debug: { hostClock }`. Production runtimes carry no handle and pay
-nothing; a debug runtime freezes every value it is handed, so leave `debug`
+with `debug: Debug.enable({ hostClock })`. Production runtimes carry no handle and never bundle debug code; a debug runtime freezes every value it is handed, so leave `debug`
 off in what ships and in long headless runs that use no devtools. The modules read no platform globals: give the runtime and the
 session the same `HostClock` (`HostClock.test()` headless, so every timing is
 0 and text output is identical across runs; `BrowserHostClock.make(window)`
@@ -28,7 +27,7 @@ A dev-only debug handle in a browser game:
 ```ts
 const made = Game.Runtime.make({
   services,
-  debug: import.meta.env.DEV ? { hostClock: BrowserHostClock.make(window) } : undefined
+  debug: import.meta.env.DEV ? Debug.enable({ hostClock: BrowserHostClock.make(window) }) : undefined
 })
 if (!made.ok) throw new Error("runtime failed to start")
 const runtime = made.value
@@ -42,7 +41,7 @@ headless with a `Session`.
 1. **Get a headless runtime.** Keep the game's simulation (schema, systems,
    and the schedules ticked at the fixed step) in modules that import no
    renderer or page API. Build those schedules on a runtime made with
-   `debug: { hostClock: HostClock.test() }`, and feed input from
+   `debug: Debug.enable({ hostClock: HostClock.test() })`, and feed input from
    `Keyboard.scripted(bindings, timeline)` (from `@typeonce/ritmo-browser`)
    instead of the page. Put that in a script that makes the runtime, the
    `Session`, and the run (see the cheat sheet below), and run it with Node.
@@ -105,7 +104,7 @@ const keyboard = Keyboard.scripted(bindings, [
   { frame: 32, press: ["jump"], release: ["jump"] } // a tap within one frame
 ])
 const hostClock = HostClock.test()           // every timing 0: identical text on every run
-const made = Game.Runtime.make({ services, resources, machines, debug: { hostClock } })
+const made = Game.Runtime.make({ services, resources, machines, debug: Debug.enable({ hostClock }) })
 if (!made.ok) throw new Error("runtime failed to start")
 const runtime = made.value
 // An invariant is a typed, read-only Inspector that returns a violation
@@ -297,7 +296,7 @@ import { makeRuntime, setup, update } from "./simulation/index.ts"
 
 export const lintTarget = async () => {
   const { render } = await import("./render/index.ts")
-  return { runtime: makeRuntime({ debug: { hostClock: HostClock.test() } }), schedules: { setup, update }, describe: { render } }
+  return { runtime: makeRuntime({ debug: Debug.enable({ hostClock: HostClock.test() }) }), schedules: { setup, update }, describe: { render } }
 }
 ```
 
@@ -446,14 +445,14 @@ export default defineConfig({ plugins: [ReplayVitePlugin.plugin()] })
 <!-- example-check:
 import { readFileSync } from "node:fs"
 const Input = Descriptor.Service<Schedule.Source<{ readonly dx: number }>>()("Game/Input")
-declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: { readonly hostClock: HostClock.HostClock } }) => typeof runtime
+declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: Debug.Enabled }) => typeof runtime
 const Labels = Game.Inspector("labels", {}, () => new Map<Entity.EntityId<typeof Root>, string>())
 -->
 ```ts
 // In Node: make(playback) builds the game with the recorded input.
 const make = (playback: Replay.Playback) => {
   const hostClock = HostClock.test()       // replay text is identical on every run
-  const runtime = makeRuntime({ input: playback.source(Input), debug: { hostClock } })
+  const runtime = makeRuntime({ input: playback.source(Input), debug: Debug.enable({ hostClock }) })
   return { runtime, schedules: { simulate }, hostClock }
 }
 const file = Replay.parse(JSON.parse(readFileSync(".replays/....json", "utf8")))
@@ -529,13 +528,13 @@ built-ins out of it.
 
 <!-- example-check:
 const Input = Descriptor.Service<Schedule.Source<{ readonly dx: number }>>()("Game/Input")
-declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: { readonly hostClock: HostClock.HostClock } }) => typeof runtime
+declare const makeRuntime: (options: { readonly input: Schedule.Source<{ readonly dx: number }>; readonly debug: Debug.Enabled }) => typeof runtime
 -->
 ```ts
 // src/replay-target.ts
 export const replayTarget = (playback: Replay.Playback) => {
   const hostClock = HostClock.test()
-  return { runtime: makeRuntime({ input: playback.source(Input), debug: { hostClock } }), schedules: { simulate }, hostClock }
+  return { runtime: makeRuntime({ input: playback.source(Input), debug: Debug.enable({ hostClock }) }), schedules: { simulate }, hostClock }
 }
 ```
 

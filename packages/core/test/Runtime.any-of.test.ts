@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("AnyOf/Position")
 const Sprite = Descriptor.TransientComponent<string>()("AnyOf/Sprite")
@@ -8,7 +8,7 @@ const Paved = Descriptor.TransientComponent<{}>()("AnyOf/Paved")
 const Root = Schema.defineRoot("AnyOf")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Sprite, Paved } }), Root)
 
-const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
 
 const Redraw = Game.Query({
   selection: { position: Game.Query.read(Position) },
@@ -107,7 +107,8 @@ describe("Game.Query.anyOf", () => {
 })
 
 it("shares exact anyOf intervals without sharing reader progress or branch history", () => {
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 4 }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+  const checkpoints = Checkpoint.make(runtime, { window: 4 })
   const fast = observer()
   const runs: number[][] = []
   const other = Game.System("AnyOf/Paused", { queries: { redraw: Redraw } }, ({ queries }) => {
@@ -125,9 +126,9 @@ it("shares exact anyOf intervals without sharing reader progress or branch histo
   expect(fast.runs.slice(1)).toEqual([[3], [], [37]])
   expect(paused.runs[1]).toEqual([3, 37])
 
-  const point = runtime.checkpoint(frame)
+  const point = checkpoints.take(frame)
   for (const x of [7, 11, 7]) {
-    expect(runtime.rewind(point).ok).toBe(true)
+    expect(checkpoints.rewind(point).ok).toBe(true)
     const update = touch("AnyOf/Branch", (index) => index === x, "position")
     expect(runtime.tick(Game.Schedule(update, fast.system, paused.system)).ok).toBe(true)
     expect(fast.runs.at(-1)).toEqual([x])

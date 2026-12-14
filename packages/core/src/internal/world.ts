@@ -40,14 +40,16 @@ import * as RelationErrors from "./relations.ts"
 import * as Result from "../Result.ts"
 import type { Schema } from "../Schema.ts"
 import type { WatchFailure } from "./cells.ts"
-import { deepFreeze } from "./freeze.ts"
+import type { WorldCheckpointController, WorldCheckpointHost } from "./worldCheckpoints.ts"
+import type { WorldDebugConfig, WorldDebugController } from "./debugWorld.ts"
+import type { WorldSnapshotHost } from "./worldSnapshot.ts"
 import { isProvenNumeric, isTag, structFieldNumericOf, structFieldsOf } from "./schema.ts"
 
 /** Marks a component slot that an entity does not hold. */
-export const ABSENT: unique symbol = Symbol("ritmo/absent")
+export const ABSENT: unique symbol = /*#__PURE__*/ Symbol("ritmo/absent")
 
 /** Singleton value returned for `Descriptor.Tag` components. */
-export const TAG_VALUE: Readonly<Record<string, never>> = Object.freeze({})
+export const TAG_VALUE: Readonly<Record<string, never>> = /*#__PURE__*/ Object.freeze({})
 
 /** Maximum rows per archetype chunk (4096 rows = 32 KiB per Float64 column; cuts chunk overhead 4x at 100k–5M entities and keeps <=4k entity worlds single-chunk). */
 export const CHUNK_CAP = 4096
@@ -56,7 +58,7 @@ export const CHUNK_CAP = 4096
 const MIN_CHUNK_CAP = 16
 
 /** Shared read-only column returned for `Descriptor.Tag` selections in batches. */
-export const TAG_COLUMN: ReadonlyArray<Readonly<Record<string, never>>> = new Array(CHUNK_CAP).fill(TAG_VALUE)
+export const TAG_COLUMN: ReadonlyArray<Readonly<Record<string, never>>> = /*#__PURE__*/ new Array(CHUNK_CAP).fill(TAG_VALUE)
 
 /** Component storage kinds. */
 export const COMP_TAG = 0
@@ -74,7 +76,7 @@ const DENSE_ID_LIMIT = 0x4000_0000 // 2^30
 const INT32_ID_LIMIT = 0x8000_0000 // 2^31
 
 /** Smallest power of two in `[MIN_CHUNK_CAP, CHUNK_CAP]` >= `needed`. */
-const nextChunkCap = (needed: number): number => {
+export const nextChunkCap = (needed: number): number => {
   if (needed <= MIN_CHUNK_CAP) return MIN_CHUNK_CAP
   if (needed >= CHUNK_CAP) return CHUNK_CAP
   return 1 << (32 - Math.clz32(needed - 1))
@@ -214,7 +216,7 @@ export interface Chunk {
  * in absolute log positions) and a `head` cursor so front trims are O(1)
  * amortized and never push a tick per entity.
  */
-interface TickLog {
+export interface TickLog {
   readonly ids: Array<number>
   head: number
   readonly runTicks: Array<number>
@@ -226,7 +228,7 @@ interface TickLog {
   grave: Grave | undefined
 }
 
-interface Grave {
+export interface Grave {
   readonly positions: Array<number>
   readonly ids: Array<number>
   readonly ticks: Array<number>
@@ -245,24 +247,7 @@ const makeLog = (): TickLog => ({
   grave: undefined
 })
 
-const truncateGrave = (grave: Grave, index: number): void => {
-  grave.positions.length = index
-  grave.ids.length = index
-  grave.ticks.length = index
-}
-
-const graveIndexOf = (grave: Grave, position: number): number => {
-  let low = 0
-  let high = grave.positions.length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (grave.positions[middle]! >= position) high = middle
-    else low = middle + 1
-  }
-  return low
-}
-
-const appendLog = (log: TickLog, id: number, tick: number): void => {
+export const appendLog = (log: TickLog, id: number, tick: number): void => {
   const nextEnd = log.tailPos + 1
   log.tailPos = nextEnd
   log.ids.push(id)
@@ -291,9 +276,7 @@ const appendLogBatch = (log: TickLog, ids: ReadonlyArray<number>, count: number,
   }
 }
 
-const EMPTY_KEPT_LOG: KeptLog = Object.freeze({ base: 0, end: 0, droppedThrough: 0 })
-
-const forgetLog = (log: TickLog): void => {
+export const forgetLog = (log: TickLog): void => {
   log.base = log.tailPos
   log.ids.length = 0
   log.head = 0
@@ -400,115 +383,21 @@ const trimHeldLog = (
   if (active > capacity) dropFront(log, active - capacity)
 }
 
-interface KeptLog {
+export interface KeptLog {
   readonly base: number
   readonly end: number
   readonly droppedThrough: number
 }
 
-const keptLog = (log: TickLog): KeptLog => {
-  const end = log.tailPos
-  log.grave ??= { positions: [], ids: [], ticks: [], end }
-  log.grave.end = end
-  return { base: log.base, end, droppedThrough: log.droppedThrough }
-}
-
-const rewindLog = (log: TickLog, kept: KeptLog | undefined, collectAfter: boolean): ReadonlyArray<readonly [id: number, tick: number]> => {
-  const grave = log.grave
-  if (kept !== undefined && log.base === kept.base && log.tailPos === kept.end) {
-    if (grave !== undefined) {
-      truncateGrave(grave, graveIndexOf(grave, kept.base))
-      grave.end = kept.end
-    }
-    log.droppedThrough = kept.droppedThrough
-    return emptyArray
-  }
-  const after: Array<readonly [number, number]> = []
-  const end = kept === undefined ? -1 : kept.end
-  const ids: Array<number> = []
-  const ticks: Array<number> = []
-  if (grave !== undefined) {
-    for (let index = 0; index < grave.ids.length; index++) {
-      const position = grave.positions[index]!
-      if (kept !== undefined && position >= kept.base && position < end) {
-        ids.push(grave.ids[index]!)
-        ticks.push(grave.ticks[index]!)
-      } else if (collectAfter && position >= end) {
-        after.push([grave.ids[index]!, grave.ticks[index]!])
-      }
-    }
-  }
-  const activeLen = log.tailPos - log.base
-  let run = log.runHead
-  const head = log.head
-  for (let index = 0; index < activeLen; index++) {
-    const position = log.base + index
-    while (log.runEnds[run]! <= position) run++
-    const t = log.runTicks[run]!
-    if (position < end) {
-      ids.push(log.ids[head + index]!)
-      ticks.push(t)
-    } else if (collectAfter) {
-      after.push([log.ids[head + index]!, t])
-    }
-  }
-  if (kept === undefined) {
-    log.base = log.tailPos
-    if (grave !== undefined) {
-      truncateGrave(grave, 0)
-      grave.end = log.base
-    }
-  } else {
-    if (grave !== undefined) {
-      truncateGrave(grave, graveIndexOf(grave, kept.base))
-      grave.end = kept.end
-    }
-    log.base = kept.base
-    log.droppedThrough = kept.droppedThrough
-  }
-  log.ids.length = 0
-  log.head = 0
-  log.runTicks.length = 0
-  log.runEnds.length = 0
-  log.runHead = 0
-  log.tailPos = log.base
-  for (let index = 0; index < ids.length; index++) {
-    appendLog(log, ids[index]!, ticks[index]!)
-  }
-  return after
-}
-
-const releaseLog = (log: TickLog, kept: ReadonlyArray<KeptLog | undefined>, held: boolean): void => {
-  const grave = log.grave
-  if (grave === undefined) return
-  if (!held) {
-    log.grave = undefined
-    return
-  }
-  let from = log.base
-  let end = 0
-  for (const entry of kept) {
-    if (entry === undefined) continue
-    from = Math.min(from, entry.base)
-    end = Math.max(end, entry.end)
-  }
-  truncateGrave(grave, graveIndexOf(grave, end))
-  grave.end = end
-  const drop = graveIndexOf(grave, from)
-  grave.positions.splice(0, drop)
-  grave.ids.splice(0, drop)
-  grave.ticks.splice(0, drop)
-}
-
 /** Sparse value-only snapshot of a chunk's modified columns and changed ticks for a checkpoint mark. */
-interface KeptChunkValues {
+export interface KeptChunkValues {
   readonly cols: Array<Float64Array | Array<unknown> | undefined>
   reprs: Uint8Array
   readonly changed: Array<Float64Array | null | undefined>
 }
 
 /** Full structural snapshot of a chunk for a checkpoint mark. */
-interface KeptChunkStruct {
+export interface KeptChunkStruct {
   readonly len: number
   readonly ids: Int32Array | Float64Array
   readonly wideIds: boolean
@@ -519,7 +408,7 @@ interface KeptChunkStruct {
   readonly changed: Array<Float64Array | undefined>
 }
 
-interface KeptArch {
+export interface KeptArch {
   readonly chunks: Array<Chunk>
   readonly entityCount: number
 }
@@ -552,12 +441,10 @@ export interface WorldRewind {
   readonly despawnedAfter: ReadonlyArray<readonly [id: number, tick: number]>
 }
 
-const emptyMap = new Map<never, never>()
-const emptySet = new Set<never>()
 const emptyArray: ReadonlyArray<never> = []
-const noSources: ReadonlyArray<number> = Object.freeze([])
+const noSources: ReadonlyArray<number> = /*#__PURE__*/ Object.freeze([])
 
-const addTo = (map: Map<number, Set<number>>, ordinal: number, id: number): void => {
+export const addTo = (map: Map<number, Set<number>>, ordinal: number, id: number): void => {
   let set = map.get(ordinal)
   if (set === undefined) {
     set = new Set()
@@ -566,7 +453,7 @@ const addTo = (map: Map<number, Set<number>>, ordinal: number, id: number): void
   set.add(id)
 }
 
-type ComponentDescriptor = Descriptor<"component", string, any>
+export type ComponentDescriptor = Descriptor<"component", string, any>
 
 export interface CandidateSlice {
   readonly ids: ReadonlyArray<number>
@@ -586,7 +473,7 @@ export interface WorldHooks {
 
 export type World = ReturnType<typeof makeWorld>
 
-const copyColumn = (
+export const copyColumn = (
   src: Float64Array | Array<unknown>,
   repr: number,
   len: number,
@@ -622,7 +509,7 @@ const copyColumn = (
 }
 
 
-const copyIds = (src: Int32Array | Float64Array, wide: boolean, len: number, cap: number): Int32Array | Float64Array => {
+export const copyIds = (src: Int32Array | Float64Array, wide: boolean, len: number, cap: number): Int32Array | Float64Array => {
   if (wide) {
     const dst = new Float64Array(cap)
     if (src.length <= cap) dst.set(src)
@@ -635,24 +522,16 @@ const copyIds = (src: Int32Array | Float64Array, wide: boolean, len: number, cap
   return dst
 }
 
-/**
- * The first row from `from` up to `end` where two number columns hold different values, or `-1`. Different as
- * `Object.is` has it: `-0` over `0` is another value, and NaN over NaN is the value it held. Four rows a turn until one
- * differs, because nearly every column a debug runtime asks about was written inside its rows only: a row costs
- * under half of what one comparison a turn does.
- */
-const firstRowChanged = (before: Float64Array, after: Float64Array, from: number, end: number): number => {
-  let i = from
-  for (; i + 4 <= end; i += 4) {
-    if (
-      !Object.is(before[i], after[i]) || !Object.is(before[i + 1], after[i + 1])
-      || !Object.is(before[i + 2], after[i + 2]) || !Object.is(before[i + 3], after[i + 3])
-    ) break
-  }
-  for (; i < end; i++) {
-    if (!Object.is(before[i], after[i])) return i
-  }
-  return -1
+export const getAddedTick = (chunk: Chunk, localComp: number, row: number): number => {
+  const arr = chunk.added[localComp]
+  return arr === undefined ? chunk.defaultAddedTick[localComp]! : arr[row]!
+}
+
+export const getChangedTick = (chunk: Chunk, localComp: number, row: number): number => {
+  const ch = chunk.changed[localComp]
+  if (ch !== undefined) return ch[row]!
+  const ad = chunk.added[localComp]
+  return ad === undefined ? chunk.defaultAddedTick[localComp]! : ad[row]!
 }
 
 /**
@@ -661,10 +540,10 @@ const firstRowChanged = (before: Float64Array, after: Float64Array, from: number
 export const makeWorld = <S extends Schema.Any>(
   schema: S,
   lifecycleCapacity: number,
-  freezesValues = false,
-  failedWrite: WatchFailure | undefined = undefined,
-  columnWatch: ColumnWatch | undefined = undefined
+  debugConfig: WorldDebugConfig | undefined = undefined,
+  failedWrite: WatchFailure | undefined = undefined
 ) => {
+  const freezesValues = debugConfig?.freezesValues === true
   let nextEntity = 1
   let liveEntityCount = 0
 
@@ -1210,16 +1089,6 @@ export const makeWorld = <S extends Schema.Any>(
     }
   }
 
-  const reclaimChunkIds = (): void => {
-    if (retiredChunkIds.size === 0) return
-    const oldest = marks[0]?.id ?? Infinity
-    for (const [cid, lastMark] of retiredChunkIds) {
-      if (lastMark >= oldest) continue
-      retiredChunkIds.delete(cid)
-      freeChunkIds.push(cid)
-    }
-  }
-
   const widenChunkIds = (chunk: Chunk): void => {
     if (chunk.wideIds) return
     const old = chunk.ids as Int32Array
@@ -1288,18 +1157,6 @@ export const makeWorld = <S extends Schema.Any>(
       chunk.changed[localComp] = arr
     }
     return arr
-  }
-
-  const getAddedTick = (chunk: Chunk, localComp: number, row: number): number => {
-    const arr = chunk.added[localComp]
-    return arr === undefined ? chunk.defaultAddedTick[localComp]! : arr[row]!
-  }
-
-  const getChangedTick = (chunk: Chunk, localComp: number, row: number): number => {
-    const ch = chunk.changed[localComp]
-    if (ch !== undefined) return ch[row]!
-    const ad = chunk.added[localComp]
-    return ad === undefined ? chunk.defaultAddedTick[localComp]! : ad[row]!
   }
 
   const setAddedTick = (chunk: Chunk, localComp: number, row: number, t: number): void => {
@@ -1530,133 +1387,31 @@ export const makeWorld = <S extends Schema.Any>(
     dirtyHasObj = true
   }
 
-  // --- Rows past a batch's count (debug runtimes only) ---
-  // A batch column is the chunk's own storage: a `Float64Array` as long as the chunk's capacity, or an array that
-  // grows when assigned past its end. `column[i] = v` with `i >= count` compiles, throws nothing, and is no entity's
-  // value. A debug runtime finds it when the run commits (`reportWritesPastCount`), from the copy a transaction
-  // already keeps of each column it writes. Nothing below runs, and no array below is filled, in a release runtime.
-
-  /** The length a generic column had when the transaction saved it, by its index in `dirtyCols`, and that transaction. */
-  const savedLengths: Array<number> = []
-  const savedLengthTx: Array<number> = []
-  /** The structure the world had when the running system's transaction began (see `watchTransaction`). */
-  let watchedStructEpoch = -1
-
-  /**
-   * `saveChunkColumn`, for a generic (array) column a system is about to be handed: a debug runtime also notes how
-   * long the array is. A row past `count` assigned in an earlier run, or through a column kept from one, left it
-   * longer than the chunk's rows, and that is not the doing of the run that saves it now. Every caller asks first
-   * whether the transaction has saved the column, so the column takes the next place in `dirtyCols`.
-   */
-  const saveGenericColumn = columnWatch === undefined ? saveChunkColumn : (chunk: Chunk, colIdx: number): void => {
-    if (chunk.arch.colRepr[colIdx] !== REPR_F64) {
-      savedLengths[dirtyColCount] = chunk.cols[colIdx]!.length
-      savedLengthTx[dirtyColCount] = transaction
-    }
-    saveChunkColumn(chunk, colIdx)
-  }
-
-  /** Notes the world a system's run starts from, right after its transaction began (debug runtimes only). */
-  const watchTransaction = (): void => {
-    watchedStructEpoch = structEpoch
-  }
-
-  /**
-   * Tells `columnWatch` the rows past `count` that the run about to commit assigned, in the columns it was handed
-   * for writing. Called by a debug runtime before it commits a system's transaction, and by nothing else.
-   *
-   * A direct batch column is a chunk column the transaction saved (`dirtyCols`), so the copy made before the
-   * system's first write is at hand:
-   * - a `Float64Array` column is compared with its copy over the rows from the chunk's row count to its capacity.
-   *   A row there that holds another value was assigned by the system: nothing else writes those rows during a
-   *   run (a single-row write, a staged row, and `setRaw` address a row of an entity).
-   * - an array column is compared by length with the length noted when it was saved: one that grew was assigned
-   *   past its end.
-   *
-   * Both rest on the chunk having the rows, and the column the storage, it had when the column was saved. A run
-   * makes no structural change (commands apply between runs, and `restore` and `rewind` are refused during a
-   * tick), and this function still checks nothing when the world's structure moved since `watchTransaction`:
-   * a despawn or a move leaves a stale value past the rows, and a spawn makes a row of what was past them.
-   * An array column whose length this transaction did not note (`saveGenericColumn`) is not checked either:
-   * the length an older transaction left at its place says nothing about this run.
-   *
-   * Not seen: a row past `count` assigned the value it already held; an index at or past a `Float64Array`'s
-   * capacity, or one that is not a whole number, which a typed array drops; and a negative or fractional index
-   * into an array column, which becomes a property and leaves the length alone.
-   */
-  const reportWritesPastCount = (): void => {
-    const watch = columnWatch
-    if (watch === undefined) return
-    // A staged copy answers for itself: writing it back touches the rows of its entities only.
-    for (let i = 0; i < stagedWrites.length; i++) stagedWrites[i]!.reportPastCount(watch)
-    if (dirtyColCount === 0) return
-    if (watchedStructEpoch !== structEpoch) return
-    const tx = transaction
-    for (let d = 0; d < dirtyColCount; d++) {
-      const chunk = dirtyChunks[d]!
-      const c = dirtyCols[d]!
-      const col = chunk.cols[c]!
-      const rows = chunk.len
-      const arch = chunk.arch
-      if (arch.colRepr[c] === REPR_F64) {
-        // The copy `saveF64Column` made of the whole storage when this transaction first wrote the column.
-        const before = chunk.before[c] as Float64Array
-        const end = col.length
-        const after = col as Float64Array
-        const first = firstRowChanged(before, after, rows, end)
-        if (first === -1) continue
-        let written = 1
-        for (let i = first + 1; i < end; i++) {
-          if (!Object.is(before[i], after[i])) written += 1
-        }
-        watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
-      } else {
-        if (savedLengthTx[d] !== tx) continue
-        const from = savedLengths[d]!
-        const end = col.length
-        if (end <= from) continue
-        let written = 0
-        let first = -1
-        for (let i = from; i < end; i++) {
-          // A row the assignment skipped over is a hole, not a row the system wrote.
-          if (i in col) {
-            if (written === 0) first = i
-            written += 1
-          }
-        }
-        if (written > 0) watch.pastCount(arch.colOrdinal[c]!, arch.colFieldIdx[c]!, first, rows, written)
-      }
-    }
-  }
-
-  /**
-   * Tells `columnWatch` about a value that is not a number and is about to be stored in a number column of
-   * component `ordinal`: a `Float64Array` holds numbers only, so `null` is stored as 0, `true` as 1, and
-   * `undefined` as NaN. Called from the branches a debug runtime already takes to freeze the value.
-   */
-  const watchNumberWrite = (watch: ColumnWatch, ordinal: number, value: unknown, inRun: boolean): void => {
-    const kind = compKinds[ordinal]!
-    if (kind === COMP_SCALAR) {
-      if (compProvenNumeric[ordinal] === true && typeof value !== "number") watch.nonNumber(ordinal, -1, value, value, inRun)
-      return
-    }
-    if (kind !== COMP_STRUCT) return
-    const numeric = compStructFieldNumeric[ordinal]!
-    const fields = compStructFields[ordinal]!
-    // A struct value that is no object fails at the write itself, as it does in a release runtime.
-    if (typeof value !== "object" || value === null) return
-    const rec = value as Record<string, unknown>
-    for (let f = 0; f < fields.length; f++) {
-      if (numeric[f] === true && typeof rec[fields[f]!] !== "number") watch.nonNumber(ordinal, f, rec[fields[f]!], value, inRun)
-    }
-  }
+  // --- Optional debug controller (undefined in release builds) ---
+  const debugCtrl: WorldDebugController | undefined = debugConfig === undefined
+    ? undefined
+    : debugConfig.attach({
+        compKinds,
+        compProvenNumeric,
+        compStructFieldNumeric,
+        compStructFields,
+        stagedWrites,
+        dirtyChunks,
+        dirtyCols,
+        getDirtyColCount: () => dirtyColCount,
+        getTransaction: () => transaction,
+        getStructEpoch: () => structEpoch,
+        saveChunkColumn
+      })
+  const saveGenericColumn = debugCtrl === undefined ? saveChunkColumn : debugCtrl.saveGenericColumn
+  const freezeValue = debugCtrl?.freeze
 
   /** Single-row write to one physical column inside or outside a transaction. */
   const writePhysicalCell = (chunk: Chunk, colIdx: number, row: number, value: unknown): void => {
     const arch = chunk.arch
     const col = chunk.cols[colIdx]!
     if (!inTransaction) {
-      if (newestMark !== undefined) keepChunkColumnValue(chunk, colIdx, false)
+      if (newestMark !== undefined) cp!.keepChunkColumnValue(chunk, colIdx, false)
       const old = col[row]
       ;(col as Array<unknown>)[row] = value
       if (differs(old, value)) stampChangedRow(chunk, arch.colLocalComp[colIdx]!, row)
@@ -1688,8 +1443,8 @@ export const makeWorld = <S extends Schema.Any>(
 
   const writeChunkValueInTx = (chunk: Chunk, row: number, ordinal: number, value: unknown): void => {
     if (freezesValues) {
-      deepFreeze(value)
-      if (columnWatch !== undefined) watchNumberWrite(columnWatch, ordinal, value, true)
+      freezeValue!(value)
+      debugCtrl!.watchNumberWrite(ordinal, value, true)
     }
     const kind = compKinds[ordinal]!
     if (kind === COMP_TAG) return
@@ -1781,249 +1536,9 @@ export const makeWorld = <S extends Schema.Any>(
     timeline += 1
   }
 
-  // --- Checkpoints ---
-  const marks: Array<WorldMark> = []
+  // --- Checkpoints (attached lazily when `Checkpoint.make` is used) ---
   let newestMark: WorldMark | undefined
-  let markCount = 0
-  const spareValueMaps: Array<Map<Chunk, KeptChunkValues>> = []
-  const spareKeptValues: Array<KeptChunkValues> = []
-
-  const releaseKeptEntry = (kept: KeptChunkValues): void => {
-    const cols = kept.cols
-    const reprs = kept.reprs
-    for (let c = 0; c < cols.length; c++) {
-      const col = cols[c]
-      if (col === undefined) continue
-      cols[c] = undefined
-      if (col instanceof Float64Array) {
-        pushF64(col)
-      } else if (reprs[c] === REPR_OBJ && spareArrCols.length < 16) {
-        col.length = 0
-        spareArrCols.push(col)
-      }
-    }
-    const ch = kept.changed
-    for (let k = 0; k < ch.length; k++) ch[k] = undefined
-    if (spareKeptValues.length < 16) spareKeptValues.push(kept)
-  }
-
-  const releaseKeptValuesPool = (mark: WorldMark): void => {
-    if (mark.singleKept !== undefined) {
-      releaseKeptEntry(mark.singleKept)
-      mark.singleKept = undefined
-      mark.singleChunk = undefined
-    }
-    const map = mark.valueChunks
-    if (map === undefined) return
-    for (const kept of map.values()) releaseKeptEntry(kept)
-    if (spareValueMaps.length < 8) {
-      map.clear()
-      spareValueMaps.push(map)
-    }
-    mark.valueChunks = undefined
-  }
-
-  const allocKeptValues = (arch: Archetype): KeptChunkValues => {
-    for (let i = spareKeptValues.length - 1; i >= 0; i--) {
-      const k = spareKeptValues[i]!
-      if (k.cols.length === arch.colCount && k.changed.length === arch.ordinals.length) {
-        spareKeptValues.splice(i, 1)
-        k.reprs = arch.colRepr
-        return k
-      }
-    }
-    return {
-      cols: new Array(arch.colCount),
-      reprs: arch.colRepr,
-      changed: new Array(arch.ordinals.length)
-    }
-  }
-
-  const allocPooledCopy = (src: Float64Array | Array<unknown>, repr: number, len: number, cap: number): Float64Array | Array<unknown> => {
-    if (repr === REPR_F64) {
-      const dst = popF64(cap)
-      const s = src as Float64Array
-      if (s.length <= cap) dst.set(s)
-      else dst.set(s.subarray(0, len))
-      return dst
-    }
-    const reuse = repr === REPR_OBJ && spareArrCols.length > 0 ? spareArrCols.pop()! : undefined
-    return copyColumn(src, repr, len, cap, reuse)
-  }
-
-  /**
-   * Preserves physical column `c` of `chunk` into `newestMark` the first time
-   * `c` is modified after `newestMark` was taken. Uses inline `singleChunk`
-   * for single-chunk workloads (zero Map ops!) and zero-copy pointer handoff
-   * of `chunk.before[c]` when called from `commitTransaction`.
-   */
-  const keepChunkColumnValue = (chunk: Chunk, c: number, fromTx: boolean): void => {
-    const mark = newestMark
-    if (mark === undefined || chunk.structKeptIn === mark.id) return
-    const arch = chunk.arch
-    let entry: KeptChunkValues | undefined
-    if (mark.valueChunks === undefined) {
-      if (mark.singleChunk === undefined) {
-        entry = allocKeptValues(arch)
-        mark.singleChunk = chunk
-        mark.singleKept = entry
-        chunk.valueKeptIn = mark.id
-      } else if (mark.singleChunk === chunk) {
-        entry = mark.singleKept!
-      } else {
-        const map = spareValueMaps.length > 0 ? spareValueMaps.pop()! : new Map<Chunk, KeptChunkValues>()
-        map.set(mark.singleChunk, mark.singleKept!)
-        mark.singleChunk = undefined
-        mark.singleKept = undefined
-        entry = allocKeptValues(arch)
-        map.set(chunk, entry)
-        mark.valueChunks = map
-        chunk.valueKeptIn = mark.id
-      }
-    } else {
-      const map = mark.valueChunks
-      entry = map.get(chunk)
-      if (entry === undefined) {
-        entry = allocKeptValues(arch)
-        map.set(chunk, entry)
-        chunk.valueKeptIn = mark.id
-      }
-    }
-    if (entry.cols[c] !== undefined) return
-    const tx = transaction
-    const repr = arch.colRepr[c]!
-    if (fromTx && chunk.colSavedIn[c] === tx && chunk.before[c] !== undefined) {
-      // Zero-copy pointer handoff: `chunk.before[c]` already holds the exact pre-tick column!
-      entry.cols[c] = chunk.before[c]!
-      chunk.before[c] = undefined
-    } else {
-      const copied = allocPooledCopy(chunk.cols[c]!, repr, chunk.len, chunk.cap)
-      if (fromTx && chunk.colSavedIn[c] !== tx && sparseCount > 0) {
-        replaySparseIntoBefore(chunk, c, copied)
-      }
-      entry.cols[c] = copied
-    }
-    const localComp = arch.colLocalComp[c]!
-    if (entry.changed[localComp] === undefined) {
-      const chArr = chunk.changed[localComp]
-      entry.changed[localComp] = chArr === undefined ? null : chArr.slice()
-    }
-  }
-
-  /** Snapshots all columns of `chunk` into `newestMark` (used on structural overwrite). */
-  const keepChunkValues = (chunk: Chunk, fromTx = false): void => {
-    const mark = newestMark
-    if (mark === undefined || chunk.structKeptIn === mark.id) return
-    for (let c = 0; c < chunk.arch.colCount; c++) {
-      keepChunkColumnValue(chunk, c, fromTx)
-    }
-  }
-
-  /** Snapshots archetype chunk list before structural mutation. */
-  const keepArch = (arch: Archetype): void => {
-    const mark = newestMark
-    if (mark === undefined) return
-    let map = mark.archs
-    if (map === undefined) mark.archs = map = new Map()
-    if (!map.has(arch)) {
-      map.set(arch, { chunks: arch.chunks.slice(), entityCount: arch.entityCount })
-    }
-  }
-
-  /** Snapshots chunk full structure before structural mutation. */
-  const keepChunkStruct = (chunk: Chunk): void => {
-    const mark = newestMark
-    if (mark === undefined) return
-    keepArch(chunk.arch)
-    if (chunk.structKeptIn === mark.id) return
-    chunk.structKeptIn = mark.id
-    const arch = chunk.arch
-    const len = chunk.len
-    const cap = chunk.cap
-    let existingVal: KeptChunkValues | undefined
-    if (mark.singleChunk === chunk) {
-      existingVal = mark.singleKept
-      mark.singleChunk = undefined
-      mark.singleKept = undefined
-    } else if (mark.valueChunks !== undefined) {
-      existingVal = mark.valueChunks.get(chunk)
-      if (existingVal !== undefined) mark.valueChunks.delete(chunk)
-    }
-    const colsCopy = new Array<Float64Array | Array<unknown>>(arch.colCount)
-    const reprsCopy = arch.colRepr
-    const chCopy = new Array<Float64Array | undefined>(arch.ordinals.length)
-    for (let c = 0; c < arch.colCount; c++) {
-      const saved = existingVal?.cols[c]
-      if (saved !== undefined) {
-        colsCopy[c] = saved
-      } else {
-        colsCopy[c] = copyColumn(chunk.cols[c]!, arch.colRepr[c]!, len, cap)
-      }
-    }
-    for (let k = 0; k < arch.ordinals.length; k++) {
-      const savedCh = existingVal?.changed[k]
-      if (savedCh !== undefined) {
-        chCopy[k] = savedCh === null ? undefined : savedCh
-      } else {
-        const ch = chunk.changed[k]
-        chCopy[k] = ch === undefined ? undefined : ch.slice()
-      }
-    }
-    const addedCopy = new Array<Float64Array | undefined>(arch.ordinals.length)
-    for (let k = 0; k < arch.ordinals.length; k++) {
-      const ad = chunk.added[k]
-      if (ad !== undefined) {
-        chunk.addedShared[k] = 1
-        addedCopy[k] = ad
-      }
-    }
-    let map = mark.structChunks
-    if (map === undefined) mark.structChunks = map = new Map()
-    map.set(chunk, {
-      len,
-      ids: copyIds(chunk.ids, chunk.wideIds, len, cap),
-      wideIds: chunk.wideIds,
-      cols: colsCopy,
-      reprs: reprsCopy,
-      defaultAddedTick: chunk.defaultAddedTick.slice(),
-      added: addedCopy,
-      changed: chCopy
-    })
-  }
-
-  const keepTarget = (key: symbol, sourceId: number): void => {
-    const mark = newestMark
-    if (mark === undefined) return
-    let targetsMap = mark.targets
-    if (targetsMap === undefined) mark.targets = targetsMap = new Map()
-    let kept = targetsMap.get(key)
-    if (kept === undefined) targetsMap.set(key, kept = new Map())
-    if (!kept.has(sourceId)) kept.set(sourceId, relationTargets.get(key)?.get(sourceId))
-  }
-
-  const keepSources = (key: symbol, targetId: number): void => {
-    const mark = newestMark
-    if (mark === undefined) return
-    let sourcesMap = mark.sources
-    if (sourcesMap === undefined) mark.sources = sourcesMap = new Map()
-    let kept = sourcesMap.get(key)
-    if (kept === undefined) sourcesMap.set(key, kept = new Map())
-    if (!kept.has(targetId)) kept.set(targetId, relatedSources.get(key)?.get(targetId)?.slice())
-  }
-
-  const keepScope = (id: number, scopeKey: symbol): void => {
-    const mark = newestMark
-    if (mark === undefined) return
-    let entityScopesMap = mark.entityScopes
-    if (entityScopesMap === undefined) mark.entityScopes = entityScopesMap = new Map()
-    if (!entityScopesMap.has(id)) entityScopesMap.set(id, scopeByEntity.get(id))
-    let scopesMap = mark.scopes
-    if (scopesMap === undefined) mark.scopes = scopesMap = new Map()
-    if (!scopesMap.has(scopeKey)) {
-      const members = scopeMembers.get(scopeKey)
-      scopesMap.set(scopeKey, members === undefined ? undefined : new Set(members))
-    }
-  }
+  let cp: WorldCheckpointController | undefined
 
   // --- Transaction lifecycle ---
   let exhausted: object | undefined
@@ -2072,12 +1587,12 @@ export const makeWorld = <S extends Schema.Any>(
           const col = chunk.cols[c]!
           const before = chunk.before[c]!
           if (trackingPhase && chunk.phaseIn !== phase) savePhaseChunkFromTx(chunk)
-          if (hasMark) keepChunkColumnValue(chunk, c, true)
+          if (hasMark) cp!.keepChunkColumnValue(chunk, c, true)
           const len = chunk.len
           if (freezesValues && repr === REPR_OBJ) {
             for (let i = 0; i < len; i++) {
               const after = col[i]
-              if (after !== before[i]) deepFreeze(after)
+              if (after !== before[i]) freezeValue!(after)
             }
           }
           const logged = changedLogFrom[ord] !== undefined
@@ -2152,7 +1667,7 @@ export const makeWorld = <S extends Schema.Any>(
           if (dup) continue
         }
         if (trackingPhase && chunk.phaseIn !== phase) savePhaseChunkFromTx(chunk)
-        if (hasMark) keepChunkColumnValue(chunk, c, true)
+        if (hasMark) cp!.keepChunkColumnValue(chunk, c, true)
         const before = sparseOlds[i]
         const after = chunk.cols[c]![row]
         if (differs(before, after)) {
@@ -2324,7 +1839,7 @@ export const makeWorld = <S extends Schema.Any>(
   /** Splits full `chunk` at `cIdx` in `arch.chunks` into two half-full chunks. */
   const splitChunk = (arch: Archetype, cIdx: number): void => {
     const left = arch.chunks[cIdx]!
-    if (newestMark !== undefined) keepChunkStruct(left)
+    if (newestMark !== undefined) cp!.keepChunkStruct(left)
     const half = left.len >>> 1
     const moveCount = left.len - half
     const right = allocChunk(arch, left.wideIds, moveCount)
@@ -2377,7 +1892,7 @@ export const makeWorld = <S extends Schema.Any>(
     const chunks = arch.chunks
     const nChunks = chunks.length
     if (nChunks === 0) {
-      if (newestMark !== undefined) keepArch(arch)
+      if (newestMark !== undefined) cp!.keepArch(arch)
       const ch = allocChunk(arch, id >= INT32_ID_LIMIT)
       chunks.push(ch)
       ch.ids[0] = id
@@ -2393,7 +1908,7 @@ export const makeWorld = <S extends Schema.Any>(
     const last = chunks[nChunks - 1]!
     if (id > last.ids[last.len - 1]!) {
       if (last.len < CHUNK_CAP) {
-        if (newestMark !== undefined) keepChunkStruct(last)
+        if (newestMark !== undefined) cp!.keepChunkStruct(last)
         if (last.len === last.cap) growChunk(last, last.len + 1)
         if (id >= INT32_ID_LIMIT && !last.wideIds) widenChunkIds(last)
         const row = last.len++
@@ -2405,7 +1920,7 @@ export const makeWorld = <S extends Schema.Any>(
         setLoc(id, last.id, row)
         return { chunk: last, row }
       }
-      if (newestMark !== undefined) keepArch(arch)
+      if (newestMark !== undefined) cp!.keepArch(arch)
       const ch = allocChunk(arch, id >= INT32_ID_LIMIT)
       chunks.push(ch)
       ch.ids[0] = id
@@ -2428,7 +1943,7 @@ export const makeWorld = <S extends Schema.Any>(
       }
       ch = chunks[cIdx]!
     }
-    if (newestMark !== undefined) keepChunkStruct(ch)
+    if (newestMark !== undefined) cp!.keepChunkStruct(ch)
     if (ch.len === ch.cap) growChunk(ch, ch.len + 1)
     if (id >= INT32_ID_LIMIT && !ch.wideIds) widenChunkIds(ch)
     const row = lowerBoundIds(ch.ids, ch.len, id)
@@ -2478,7 +1993,7 @@ export const makeWorld = <S extends Schema.Any>(
   /** Removes a single row from `chunk`, keeping remaining rows in ascending order. */
   const removeRowFromChunk = (chunk: Chunk, row: number): void => {
     const arch = chunk.arch
-    if (newestMark !== undefined) keepChunkStruct(chunk)
+    if (newestMark !== undefined) cp!.keepChunkStruct(chunk)
     const last = chunk.len - 1
     if (last === 0) {
       chunk.len = 0
@@ -2551,7 +2066,7 @@ export const makeWorld = <S extends Schema.Any>(
   const compactChunkRows = (chunk: Chunk, sortedDeadRows: ReadonlyArray<number>, deadCount = sortedDeadRows.length): void => {
     if (deadCount === 0) return
     const arch = chunk.arch
-    if (newestMark !== undefined) keepChunkStruct(chunk)
+    if (newestMark !== undefined) cp!.keepChunkStruct(chunk)
     const oldLen = chunk.len
     if (deadCount === oldLen) {
       chunk.len = 0
@@ -2818,60 +2333,6 @@ export const makeWorld = <S extends Schema.Any>(
     }
   }
 
-  /** Zero-allocation entity spawn from flat `(ords, vals)` slices (used by `restore`). */
-  const spawnEntityFlat = (
-    id: number,
-    flatOrds: ReadonlyArray<number>,
-    flatVals: ReadonlyArray<unknown>,
-    start: number,
-    end: number
-  ): void => {
-    const count = end - start
-    scratchOrds.length = count
-    scratchVals.length = count
-    let sorted = true
-    for (let i = 0; i < count; i++) {
-      const ord = flatOrds[start + i]!
-      if (i > 0 && ord <= scratchOrds[i - 1]!) sorted = false
-      scratchOrds[i] = ord
-      scratchVals[i] = flatVals[start + i]
-    }
-    if (!sorted) {
-      for (let i = 1; i < count; i++) {
-        const ord = scratchOrds[i]!
-        const val = scratchVals[i]
-        let j = i - 1
-        while (j >= 0 && scratchOrds[j]! > ord) {
-          scratchOrds[j + 1] = scratchOrds[j]!
-          scratchVals[j + 1] = scratchVals[j]
-          j -= 1
-        }
-        scratchOrds[j + 1] = ord
-        scratchVals[j + 1] = val
-      }
-    }
-    const arch = getOrCreateArchetype(scratchOrds)
-    const { chunk, row } = insertRowSlot(arch, id)
-    for (let i = 0; i < count; i++) {
-      const ord = scratchOrds[i]!
-      writeInitComponent(chunk, row, ord, scratchVals[i])
-      setAddedTick(chunk, i, row, tick)
-      if (changedLogFrom[ord] !== undefined) {
-        appendLog(logFor(changedLogs, ord, false), id, tick)
-      }
-      memberCounts[ord] = memberCounts[ord]! + 1
-      componentVersions[ord] = componentVersions[ord]! + 1
-    }
-    entitiesVersion += 1
-    if (hooks !== undefined) {
-      const written: Record<string, unknown> = {}
-      for (let i = 0; i < count; i++) {
-        written[descriptors[scratchOrds[i]!]!.name] = scratchVals[i]
-      }
-      hooks.spawned(id, written)
-    }
-  }
-
   /**
    * Bulk tail-fill batch spawn for runs of consecutive `CmdKind.Spawn` drafts
    * with no hooks or relations: resolves the archetype once for identical
@@ -2960,12 +2421,12 @@ export const makeWorld = <S extends Schema.Any>(
         let ch = chunks.length > 0 ? chunks[chunks.length - 1]! : undefined
         const remaining = runEnd - pos
         if (ch === undefined || ch.len === CHUNK_CAP) {
-          if (newestMark !== undefined) keepArch(arch)
+          if (newestMark !== undefined) cp!.keepArch(arch)
           const wide = ids[runEnd - 1]! >= INT32_ID_LIMIT
           ch = allocChunk(arch, wide, Math.min(CHUNK_CAP, remaining))
           chunks.push(ch)
         } else {
-          if (newestMark !== undefined) keepChunkStruct(ch)
+          if (newestMark !== undefined) cp!.keepChunkStruct(ch)
           const targetLen = Math.min(CHUNK_CAP, ch.len + remaining)
           if (targetLen > ch.cap) growChunk(ch, targetLen)
           if (ids[pos + Math.min(CHUNK_CAP - ch.len, remaining) - 1]! >= INT32_ID_LIMIT && !ch.wideIds) {
@@ -3139,7 +2600,7 @@ export const makeWorld = <S extends Schema.Any>(
 
     if (dstArch === srcArch) {
       // Pure in-place overwrite (no archetype migration!).
-      if (newestMark !== undefined) keepChunkValues(srcChunk)
+      if (newestMark !== undefined) cp!.keepChunkValues(srcChunk)
       for (let i = 0; i < entries.length; i++) {
         const ord = ordinalOf(entries[i]![0])
         const val = entries[i]![1]
@@ -3228,7 +2689,7 @@ export const makeWorld = <S extends Schema.Any>(
     if (scopeByEntity.size === 0) return
     const scopeKey = scopeByEntity.get(id)
     if (scopeKey === undefined) return
-    if (newestMark !== undefined) keepScope(id, scopeKey)
+    if (newestMark !== undefined) cp!.keepScope(id, scopeKey)
     scopeByEntity.delete(id)
     const members = scopeMembers.get(scopeKey)
     members?.delete(id)
@@ -3238,7 +2699,7 @@ export const makeWorld = <S extends Schema.Any>(
   const assignEntityScope = (id: number, scopeKey: symbol): void => {
     if (!isLive(id)) return
     clearEntityScope(id)
-    if (newestMark !== undefined) keepScope(id, scopeKey)
+    if (newestMark !== undefined) cp!.keepScope(id, scopeKey)
     let members = scopeMembers.get(scopeKey)
     if (members === undefined) {
       members = new Set()
@@ -3264,7 +2725,7 @@ export const makeWorld = <S extends Schema.Any>(
     relationTargets.get(relation.key)?.get(sourceId)
 
   const addRelatedSource = (relation: Relation.Relation.Any, targetId: number, sourceId: number): void => {
-    if (newestMark !== undefined) keepSources(relation.key, targetId)
+    if (newestMark !== undefined) cp!.keepSources(relation.key, targetId)
     let store = relatedSources.get(relation.key)
     if (store === undefined) relatedSources.set(relation.key, store = new Map())
     const entries = store.get(targetId)
@@ -3273,7 +2734,7 @@ export const makeWorld = <S extends Schema.Any>(
   }
 
   const removeRelatedSource = (relation: Relation.Relation.Any, targetId: number, sourceId: number): void => {
-    if (newestMark !== undefined) keepSources(relation.key, targetId)
+    if (newestMark !== undefined) cp!.keepSources(relation.key, targetId)
     const store = relatedSources.get(relation.key)
     const entries = store?.get(targetId)
     if (store === undefined || entries === undefined) return
@@ -3286,7 +2747,7 @@ export const makeWorld = <S extends Schema.Any>(
     const targets = relationTargets.get(relation.key)
     const previousTarget = targets?.get(sourceId)
     if (previousTarget === undefined) return
-    if (newestMark !== undefined) keepTarget(relation.key, sourceId)
+    if (newestMark !== undefined) cp!.keepTarget(relation.key, sourceId)
     targets!.delete(sourceId)
     activeRelations -= 1
     removeRelatedSource(relation, previousTarget, sourceId)
@@ -3322,7 +2783,7 @@ export const makeWorld = <S extends Schema.Any>(
     if (previousTarget !== undefined && previousTarget !== targetId) {
       removeRelatedSource(relation, previousTarget, sourceId)
     }
-    if (newestMark !== undefined) keepTarget(relation.key, sourceId)
+    if (newestMark !== undefined) cp!.keepTarget(relation.key, sourceId)
     if (previousTarget === undefined) activeRelations += 1
     targets.set(sourceId, targetId)
     if (previousTarget !== targetId) addRelatedSource(relation, targetId, sourceId)
@@ -3352,7 +2813,7 @@ export const makeWorld = <S extends Schema.Any>(
       if (!seenChildren.has(childId)) return Result.failure(RelationErrors.childSetMismatchError(parentId, relation.name))
     }
     if (childIds.length > 0) {
-      if (newestMark !== undefined) keepSources(relation.key, parentId)
+      if (newestMark !== undefined) cp!.keepSources(relation.key, parentId)
       relatedSources.get(relation.key)!.set(parentId, [...childIds])
       bumpRelation(relation.key)
     }
@@ -3371,7 +2832,7 @@ export const makeWorld = <S extends Schema.Any>(
         const relation = relationDefinitions[i]!
         const sources = relatedSourceIds(relation, id)
         if (sources.length > 0) {
-          if (newestMark !== undefined) keepSources(relation.key, id)
+          if (newestMark !== undefined) cp!.keepSources(relation.key, id)
           relatedSources.get(relation.key)!.delete(id)
         }
         if (relation.linkedDespawn) {
@@ -3428,8 +2889,8 @@ export const makeWorld = <S extends Schema.Any>(
         continue
       }
       if (newestMark !== undefined) {
-        keepChunkStruct(dst)
-        keepChunkStruct(src)
+        cp!.keepChunkStruct(dst)
+        cp!.keepChunkStruct(src)
       }
       if (combined > dst.cap) growChunk(dst, combined)
       if (src.wideIds && !dst.wideIds) widenChunkIds(dst)
@@ -3690,8 +3151,8 @@ export const makeWorld = <S extends Schema.Any>(
         }
         if (allMatch) {
           if (newestMark !== undefined) {
-            keepChunkStruct(srcChunk)
-            keepArch(dstArch)
+            cp!.keepChunkStruct(srcChunk)
+            cp!.keepArch(dstArch)
           }
           // Move entire chunk's surviving columns into a chunk of dstArch in one tight pass!
           const dstChunk = allocChunk(dstArch, srcChunk.wideIds, len)
@@ -3808,8 +3269,8 @@ export const makeWorld = <S extends Schema.Any>(
         }
         if (allMatch) {
           if (newestMark !== undefined) {
-            keepChunkStruct(srcChunk)
-            keepArch(dstArch)
+            cp!.keepChunkStruct(srcChunk)
+            cp!.keepArch(dstArch)
           }
           const dstChunk = allocChunk(dstArch, srcChunk.wideIds, len)
           const dstCap = dstChunk.cap
@@ -3883,536 +3344,6 @@ export const makeWorld = <S extends Schema.Any>(
     }
   }
 
-  // --- Checkpoint mark take/release/rewind ---
-
-  const takeMark = (): WorldMark => {
-    tick += 1
-    markCount += 1
-    let keptRemoved: Array<KeptLog | undefined> | undefined
-    if (anyRemovedLog) {
-      keptRemoved = new Array<KeptLog | undefined>(removedLogs.length)
-      for (let i = 0; i < removedLogs.length; i++) {
-        const log = removedLogs[i]
-        keptRemoved[i] = log === undefined ? undefined : keptLog(log)
-      }
-    }
-    const mark: WorldMark = {
-      id: markCount,
-      tick,
-      frameStart,
-      nextEntity,
-      singleChunk: undefined,
-      singleKept: undefined,
-      valueChunks: undefined,
-      structChunks: undefined,
-      archs: undefined,
-      targets: undefined,
-      sources: undefined,
-      scopes: undefined,
-      entityScopes: undefined,
-      removedLogs: keptRemoved,
-      despawnedLog: despawnedLog.tailPos === 0 && despawnedLog.droppedThrough === 0 ? EMPTY_KEPT_LOG : keptLog(despawnedLog)
-    }
-    marks.push(mark)
-    newestMark = mark
-    return mark
-  }
-
-  const holdsMark = (mark: WorldMark): boolean => marks.includes(mark)
-
-  const releaseLogs = (): void => {
-    const held = marks.length > 0
-    if (anyRemovedLog) {
-      for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
-        const log = removedLogs[ordinal]
-        if (log !== undefined && (!held || log.grave !== undefined)) {
-          releaseLog(log, marks.map((mark) => mark.removedLogs?.[ordinal]), held)
-        }
-      }
-    }
-    if (despawnedLog.grave !== undefined) {
-      releaseLog(despawnedLog, marks.map((mark) => mark.despawnedLog), held)
-    }
-  }
-
-  const releaseOldestMark = (): void => {
-    const evicted = marks.shift()
-    if (evicted !== undefined) releaseKeptValuesPool(evicted)
-    if (marks.length === 0) newestMark = undefined
-    releaseLogs()
-    reclaimChunkIds()
-  }
-
-  const dropMarks = (): void => {
-    for (let i = 0; i < marks.length; i++) releaseKeptValuesPool(marks[i]!)
-    marks.length = 0
-    newestMark = undefined
-    releaseLogs()
-    reclaimChunkIds()
-  }
-
-  const restoreKeptChunkValuesDirect = (ch: Chunk, kept: KeptChunkValues): void => {
-    const len = ch.len
-    const cap = ch.cap
-    const cols = kept.cols
-    const archReprs = ch.arch.colRepr
-    for (let c = 0; c < cols.length; c++) {
-      const keptCol = cols[c]
-      if (keptCol === undefined) continue
-      const curRepr = archReprs[c]!
-      if (curRepr === REPR_F64) {
-        const dst = ch.cols[c] as Float64Array
-        if (keptCol instanceof Float64Array && keptCol.length === dst.length) {
-          // O(1) zero-copy pointer swap; old `dst` returns to F64 pool via `releaseKeptValuesPool`.
-          ch.cols[c] = keptCol
-          cols[c] = dst
-        } else {
-          ch.cols[c] = copyColumn(keptCol, REPR_F64, len, cap, dst)
-        }
-      } else if (!(keptCol instanceof Float64Array)) {
-        // O(1) zero-copy pointer swap for REPR_SMI / REPR_OBJ columns!
-        const old = ch.cols[c]!
-        ch.cols[c] = keptCol
-        cols[c] = old
-      } else {
-        ch.cols[c] = copyColumn(keptCol, curRepr, len, cap, ch.cols[c])
-      }
-      ch.colSavedIn[c] = 0
-    }
-    const chArr = kept.changed
-    for (let k = 0; k < chArr.length; k++) {
-      const saved = chArr[k]
-      if (saved !== undefined) ch.changed[k] = saved === null ? undefined : saved.slice()
-    }
-    ch.valueKeptIn = 0
-  }
-
-  const rewindToMark = (mark: WorldMark, collectDiff = true): WorldRewind => {
-    timeline += 1
-    const index = marks.indexOf(mark)
-
-    // Ultra-fast single-mark value-only rewind (zero Maps, zero slices — Arena & 1-tick rollback!).
-    if (
-      !collectDiff
-      && index === marks.length - 1
-      && mark.archs === undefined
-      && mark.structChunks === undefined
-      && mark.targets === undefined
-      && mark.sources === undefined
-      && mark.scopes === undefined
-      && mark.entityScopes === undefined
-    ) {
-      if (mark.singleChunk !== undefined) {
-        restoreKeptChunkValuesDirect(mark.singleChunk, mark.singleKept!)
-      } else if (mark.valueChunks !== undefined) {
-        for (const [ch, kept] of mark.valueChunks) restoreKeptChunkValuesDirect(ch, kept)
-      }
-      nextEntity = mark.nextEntity
-      frameStart = mark.frameStart
-      if (anyRemovedLog) {
-        for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
-          const log = removedLogs[ordinal]
-          if (log !== undefined) rewindLog(log, mark.removedLogs?.[ordinal], false)
-        }
-      }
-      rewindLog(despawnedLog, mark.despawnedLog, false)
-      releaseKeptValuesPool(mark)
-      newestMark = mark
-      if (retiredChunkIds.size > 0) reclaimChunkIds()
-      return {
-        tick: mark.tick,
-        written: emptyMap,
-        back: emptyMap,
-        gone: emptyMap,
-        despawned: emptySet,
-        removedAfter: emptyArray,
-        despawnedAfter: emptyArray
-      }
-    }
-
-    let mergedArchs: Map<Archetype, KeptArch> | undefined
-    let mergedStructs: Map<Chunk, KeptChunkStruct> | undefined
-    let mergedValues: Map<Chunk, KeptChunkValues> | undefined
-    let targets: Map<symbol, Map<number, number | undefined>> | undefined
-    let sources: Map<symbol, Map<number, ReadonlyArray<number> | undefined>> | undefined
-    let scopes: Map<symbol, ReadonlySet<number> | undefined> | undefined
-    let entityScopes: Map<number, symbol | undefined> | undefined
-
-    const mergeValueEntry = (ch: Chunk, kept: KeptChunkValues): void => {
-      mergedValues ??= new Map()
-      const prev = mergedValues.get(ch)
-      if (prev === undefined) {
-        mergedValues.set(ch, {
-          cols: kept.cols.slice(),
-          reprs: kept.reprs.slice(),
-          changed: kept.changed.slice()
-        })
-      } else {
-        for (let c = 0; c < kept.cols.length; c++) {
-          if (kept.cols[c] !== undefined) {
-            prev.cols[c] = kept.cols[c]
-            prev.reprs[c] = kept.reprs[c]!
-          }
-        }
-        for (let k = 0; k < kept.changed.length; k++) {
-          if (kept.changed[k] !== undefined) prev.changed[k] = kept.changed[k]
-        }
-      }
-    }
-
-    for (let at = marks.length - 1; at >= index; at--) {
-      const held = marks[at]!
-      if (held.archs !== undefined) {
-        mergedArchs ??= new Map()
-        for (const [arch, kept] of held.archs) mergedArchs.set(arch, kept)
-      }
-      if (held.structChunks !== undefined) {
-        mergedStructs ??= new Map()
-        for (const [ch, kept] of held.structChunks) mergedStructs.set(ch, kept)
-      }
-      if (held.singleChunk !== undefined) {
-        mergeValueEntry(held.singleChunk, held.singleKept!)
-      } else if (held.valueChunks !== undefined) {
-        for (const [ch, kept] of held.valueChunks) mergeValueEntry(ch, kept)
-      }
-      if (held.targets !== undefined) {
-        targets ??= new Map()
-        for (const [key, entries] of held.targets) {
-          let into = targets.get(key)
-          if (into === undefined) targets.set(key, into = new Map())
-          for (const [id, target] of entries) into.set(id, target)
-        }
-      }
-      if (held.sources !== undefined) {
-        sources ??= new Map()
-        for (const [key, entries] of held.sources) {
-          let into = sources.get(key)
-          if (into === undefined) sources.set(key, into = new Map())
-          for (const [id, list] of entries) into.set(id, list)
-        }
-      }
-      if (held.scopes !== undefined) {
-        scopes ??= new Map()
-        for (const [key, members] of held.scopes) scopes.set(key, members)
-      }
-      if (held.entityScopes !== undefined) {
-        entityScopes ??= new Map()
-        for (const [id, key] of held.entityScopes) entityScopes.set(id, key)
-      }
-    }
-
-    const structMarkId = new Map<Chunk, number>()
-    const valueMarkId = new Map<Chunk, number>()
-    if (mergedStructs !== undefined || mergedValues !== undefined) {
-      for (let at = marks.length - 1; at >= index; at--) {
-        const held = marks[at]!
-        if (held.structChunks !== undefined) {
-          for (const ch of held.structChunks.keys()) structMarkId.set(ch, held.id)
-        }
-        if (held.singleChunk !== undefined) {
-          valueMarkId.set(held.singleChunk, held.id)
-        } else if (held.valueChunks !== undefined) {
-          for (const ch of held.valueChunks.keys()) valueMarkId.set(ch, held.id)
-        }
-      }
-    }
-
-    // Collect pre-rewind state for outside readers if `collectDiff` is true.
-    type PreEntity = { readonly ords: Map<number, readonly [added: number, changed: number]> }
-    let preEntities: Map<number, PreEntity> | undefined
-    const affectedIds = collectDiff ? new Set<number>() : undefined
-    if (collectDiff) {
-      preEntities = new Map()
-      const recordChunkPre = (ch: Chunk): void => {
-        const ords = ch.arch.ordinals
-        for (let r = 0; r < ch.len; r++) {
-          const id = ch.ids[r]!
-          affectedIds!.add(id)
-          if (preEntities!.has(id)) continue
-          const m = new Map<number, readonly [number, number]>()
-          for (let k = 0; k < ords.length; k++) {
-            m.set(ords[k]!, [getAddedTick(ch, k, r), getChangedTick(ch, k, r)])
-          }
-          preEntities!.set(id, { ords: m })
-        }
-      }
-      if (mergedArchs !== undefined) {
-        for (const arch of mergedArchs.keys()) {
-          for (let c = 0; c < arch.chunks.length; c++) recordChunkPre(arch.chunks[c]!)
-        }
-      }
-      if (mergedStructs !== undefined) {
-        for (const ch of mergedStructs.keys()) recordChunkPre(ch)
-      }
-      if (mergedValues !== undefined) {
-        for (const ch of mergedValues.keys()) recordChunkPre(ch)
-      }
-    }
-
-    // 1. Structural restore of touched archetypes & chunks.
-    if (mergedArchs !== undefined) {
-      // First clear directory entries for all current chunks of touched archetypes.
-      for (const arch of mergedArchs.keys()) {
-        for (let ci = 0; ci < arch.chunks.length; ci++) {
-          const ch = arch.chunks[ci]!
-          for (let r = 0; r < ch.len; r++) clearLoc(ch.ids[r]!)
-        }
-      }
-      // Restore chunk contents for every chunk in mergedStructs.
-      if (mergedStructs !== undefined) {
-        for (const [ch, kept] of mergedStructs) {
-          const cap = nextChunkCap(kept.len)
-          ch.len = kept.len
-          ch.cap = cap
-          ch.wideIds = kept.wideIds
-          ch.ids = copyIds(kept.ids, kept.wideIds, kept.len, cap)
-          for (let c = 0; c < kept.cols.length; c++) {
-            ch.cols[c] = copyColumn(kept.cols[c]!, ch.arch.colRepr[c]!, kept.len, cap)
-            ch.before[c] = undefined
-            ch.colSavedIn[c] = 0
-          }
-          ch.defaultAddedTick.set(kept.defaultAddedTick)
-          for (let k = 0; k < kept.added.length; k++) {
-            ch.added[k] = kept.added[k]
-            ch.addedShared[k] = index > 0 && kept.added[k] !== undefined ? 1 : 0
-            ch.changed[k] = kept.changed[k] === undefined ? undefined : kept.changed[k]!.slice()
-          }
-          ch.structKeptIn = 0
-          ch.valueKeptIn = 0
-          ch.structVersion += 1
-          ch.live = true
-          chunksById[ch.id] = ch
-          retiredChunkIds.delete(ch.id)
-        }
-      }
-      // Restore each touched archetype's chunk list and rebuild directory entries.
-      const touchedOrds = new Set<number>()
-      for (const [arch, kept] of mergedArchs) {
-        // Retire any chunks created after mark that are not in kept.chunks.
-        const keptSet = new Set(kept.chunks)
-        for (let ci = 0; ci < arch.chunks.length; ci++) {
-          const ch = arch.chunks[ci]!
-          if (!keptSet.has(ch)) retireChunk(ch)
-        }
-        arch.chunks = kept.chunks.slice()
-        arch.entityCount = kept.entityCount
-        arch.chunkEpoch += 1
-        for (let ci = 0; ci < arch.chunks.length; ci++) {
-          const ch = arch.chunks[ci]!
-          ch.live = true
-          if (ch.rowDirDirty) {
-            ch.rowDirDirty = false
-            ch.rowDirLookups = 0
-            dirtyRowChunkCount -= 1
-          }
-          chunksById[ch.id] = ch
-          retiredChunkIds.delete(ch.id)
-          for (let r = 0; r < ch.len; r++) {
-            setLoc(ch.ids[r]!, ch.id, r)
-          }
-        }
-        for (let k = 0; k < arch.ordinals.length; k++) touchedOrds.add(arch.ordinals[k]!)
-      }
-      // Recompute exact memberCounts for touched ordinals and bump versions.
-      for (const ord of touchedOrds) {
-        let total = 0
-        for (let a = 0; a < archetypes.length; a++) {
-          const arch = archetypes[a]!
-          if (arch.ordToLocal[ord] !== -1) total += arch.entityCount
-        }
-        memberCounts[ord] = total
-        componentVersions[ord] = componentVersions[ord]! + 1
-      }
-      entitiesVersion += 1
-      structEpoch += 1
-    }
-
-    // 2. Value-only restore for chunks whose values were saved at an older (or sole) mark.
-    const diffWritten: Array<readonly [ord: number, id: number]> | undefined = collectDiff ? [] : undefined
-    if (mergedValues !== undefined) {
-      for (const [ch, kept] of mergedValues) {
-        const sId = structMarkId.get(ch)
-        const vId = valueMarkId.get(ch)!
-        if (sId !== undefined && sId <= vId) continue
-        const len = ch.len
-        const cap = ch.cap
-        for (let c = 0; c < kept.cols.length; c++) {
-          const keptCol = kept.cols[c]
-          if (keptCol === undefined) continue
-          if (diffWritten !== undefined) {
-            const curCol = ch.cols[c]!
-            const ord = ch.arch.colOrdinal[c]!
-            const ids = ch.ids
-            for (let r = 0; r < len; r++) {
-              if (differs(curCol[r], keptCol[r])) diffWritten.push([ord, ids[r]!])
-            }
-          }
-          const repr = ch.arch.colRepr[c]!
-          ch.cols[c] = copyColumn(keptCol, repr, len, cap, ch.cols[c])
-          ch.colSavedIn[c] = 0
-        }
-        for (let k = 0; k < kept.changed.length; k++) {
-          const saved = kept.changed[k]
-          if (saved !== undefined) ch.changed[k] = saved === null ? undefined : saved.slice()
-        }
-        ch.valueKeptIn = 0
-      }
-    }
-
-    // 3. Relations & scopes restore.
-    if (targets !== undefined) {
-      for (const [key, entries] of targets) {
-        let live = relationTargets.get(key)
-        for (const [id, target] of entries) {
-          const had = live?.has(id) === true
-          if (target === undefined) {
-            if (had) {
-              live!.delete(id)
-              activeRelations -= 1
-            }
-          } else {
-            if (live === undefined) relationTargets.set(key, live = new Map())
-            if (!had) activeRelations += 1
-            live.set(id, target)
-          }
-        }
-        bumpRelation(key)
-      }
-    }
-    if (sources !== undefined) {
-      for (const [key, entries] of sources) {
-        let live = relatedSources.get(key)
-        for (const [id, list] of entries) {
-          if (list === undefined) live?.delete(id)
-          else {
-            if (live === undefined) relatedSources.set(key, live = new Map())
-            live.set(id, list as Array<number>)
-          }
-        }
-        bumpRelation(key)
-      }
-    }
-    if (scopes !== undefined) {
-      for (const [key, list] of scopes) {
-        if (list === undefined) scopeMembers.delete(key)
-        else scopeMembers.set(key, list as Set<number>)
-      }
-    }
-    if (entityScopes !== undefined) {
-      for (const [id, key] of entityScopes) {
-        if (key === undefined) scopeByEntity.delete(id)
-        else scopeByEntity.set(id, key)
-      }
-    }
-
-    nextEntity = mark.nextEntity
-    frameStart = mark.frameStart
-
-    const removedAfter: Array<readonly [number, number, number]> = []
-    if (anyRemovedLog) {
-      for (let ordinal = 0; ordinal < removedLogs.length; ordinal++) {
-        const log = removedLogs[ordinal]
-        if (log === undefined) continue
-        const entries = rewindLog(log, mark.removedLogs?.[ordinal], collectDiff)
-        if (collectDiff) {
-          for (let i = 0; i < entries.length; i++) {
-            const entry = entries[i]!
-            removedAfter.push([ordinal, entry[0], entry[1]])
-          }
-        }
-      }
-    }
-    const despawnedAfter = rewindLog(despawnedLog, mark.despawnedLog, collectDiff)
-
-    // Compute diff for outside readers if requested.
-    let written: Map<number, Set<number>> | undefined
-    let back: Map<number, Set<number>> | undefined
-    let gone: Map<number, Map<number, number>> | undefined
-    let despawned: Set<number> | undefined
-    if (collectDiff) {
-      written = new Map()
-      back = new Map()
-      gone = new Map()
-      despawned = new Set()
-      if (diffWritten !== undefined) {
-        for (let i = 0; i < diffWritten.length; i++) {
-          const entry = diffWritten[i]!
-          addTo(written, entry[0], entry[1])
-        }
-      }
-      // Add all entities restored into touched chunks to `affectedIds`.
-      if (mergedArchs !== undefined) {
-        for (const arch of mergedArchs.keys()) {
-          for (let ci = 0; ci < arch.chunks.length; ci++) {
-            const ch = arch.chunks[ci]!
-            for (let r = 0; r < ch.len; r++) affectedIds!.add(ch.ids[r]!)
-          }
-        }
-      }
-      const markTick = mark.tick
-      for (const id of affectedIds!) {
-        const pre = preEntities!.get(id)
-        const postChunk = chunkOf(id)
-        if (postChunk === undefined) {
-          if (pre !== undefined) {
-            despawned.add(id)
-            for (const [ord, [addedAt, changedAt]] of pre.ords) {
-              if (changedAt > markTick) addTo(written, ord, id)
-              let gMap = gone.get(ord)
-              if (gMap === undefined) gone.set(ord, gMap = new Map())
-              gMap.set(id, addedAt)
-            }
-          }
-          continue
-        }
-        const postOrds = postChunk.arch.ordinals
-        // Check components present before rewind.
-        if (pre !== undefined) {
-          for (const [ord, [addedAt, changedAt]] of pre.ords) {
-            if (changedAt > markTick) addTo(written, ord, id)
-            if (postChunk.arch.ordToLocal[ord] === -1) {
-              let gMap = gone.get(ord)
-              if (gMap === undefined) gone.set(ord, gMap = new Map())
-              gMap.set(id, addedAt)
-            }
-          }
-        }
-        // Check components brought back by rewind.
-        for (let k = 0; k < postOrds.length; k++) {
-          const ord = postOrds[k]!
-          if (pre === undefined || !pre.ords.has(ord)) {
-            addTo(back, ord, id)
-          }
-        }
-      }
-    }
-
-    for (let at = index; at < marks.length; at++) releaseKeptValuesPool(marks[at]!)
-    marks.length = index + 1
-    mark.structChunks = undefined
-    mark.archs = undefined
-    mark.targets = undefined
-    mark.sources = undefined
-    mark.scopes = undefined
-    mark.entityScopes = undefined
-    newestMark = mark
-    releaseLogs()
-    if (retiredChunkIds.size > 0) reclaimChunkIds()
-
-    if (!collectDiff) {
-      return {
-        tick: mark.tick,
-        written: emptyMap,
-        back: emptyMap,
-        gone: emptyMap,
-        despawned: emptySet,
-        removedAfter: emptyArray,
-        despawnedAfter: emptyArray
-      }
-    }
-    return { tick: mark.tick, written: written!, back: back!, gone: gone!, despawned: despawned!, removedAfter, despawnedAfter }
-  }
-
   // --- Frame & tick advancement ---
   const advanceTick = (): number => {
     tick += 1
@@ -4449,184 +3380,6 @@ export const makeWorld = <S extends Schema.Any>(
     if (startPos >= log.tailPos) return noSources
     const startIdx = log.head + (startPos - log.base)
     return log.ids.slice(startIdx)
-  }
-
-  // --- Ordered iteration & export ---
-
-  /** Collects all live chunks sorted by their minimum id and visits every entity in ascending id order. */
-  const forEachLiveChunkRow = (visit: (chunk: Chunk, row: number, id: number) => void): void => {
-    if (liveEntityCount === 0) return
-    const liveChunks: Array<Chunk> = []
-    for (let a = 0; a < archetypes.length; a++) {
-      const chs = archetypes[a]!.chunks
-      for (let c = 0; c < chs.length; c++) {
-        if (chs[c]!.len > 0) liveChunks.push(chs[c]!)
-      }
-    }
-    if (liveChunks.length === 0) return
-    if (liveChunks.length === 1) {
-      const ch = liveChunks[0]!
-      for (let r = 0; r < ch.len; r++) visit(ch, r, ch.ids[r]!)
-      return
-    }
-    liveChunks.sort((a, b) => a.ids[0]! - b.ids[0]!)
-    // Fast check: non-overlapping chunks?
-    let overlapping = false
-    for (let i = 1; i < liveChunks.length; i++) {
-      const prev = liveChunks[i - 1]!
-      if (prev.ids[prev.len - 1]! >= liveChunks[i]!.ids[0]!) {
-        overlapping = true
-        break
-      }
-    }
-    if (!overlapping) {
-      for (let i = 0; i < liveChunks.length; i++) {
-        const ch = liveChunks[i]!
-        for (let r = 0; r < ch.len; r++) visit(ch, r, ch.ids[r]!)
-      }
-      return
-    }
-    // K-way merge across overlapping chunks.
-    const cursors = new Int32Array(liveChunks.length)
-    while (true) {
-      let bestIdx = -1
-      let bestId = Infinity
-      for (let i = 0; i < liveChunks.length; i++) {
-        const ch = liveChunks[i]!
-        const cur = cursors[i]!
-        if (cur < ch.len) {
-          const id = ch.ids[cur]!
-          if (id < bestId) {
-            bestId = id
-            bestIdx = i
-          }
-        }
-      }
-      if (bestIdx === -1) break
-      const ch = liveChunks[bestIdx]!
-      const row = cursors[bestIdx]!
-      cursors[bestIdx] = row + 1
-      visit(ch, row, bestId)
-    }
-  }
-
-  const exportEntities = (
-    skip: (descriptor: ComponentDescriptor) => boolean
-  ): Array<{ readonly id: number; readonly components: Record<string, unknown> }> => {
-    const out: Array<{ readonly id: number; readonly components: Record<string, unknown> }> = []
-    forEachLiveChunkRow((chunk, row, id) => {
-      const components: Record<string, unknown> = {}
-      const ords = chunk.arch.ordinals
-      for (let k = 0; k < ords.length; k++) {
-        const ord = ords[k]!
-        const desc = descriptors[ord]!
-        if (!skip(desc)) components[desc.name] = readChunkValue(chunk, row, ord)
-      }
-      out.push({ id, components })
-    })
-    return out
-  }
-
-  const exportRelations = (): Record<string, Array<readonly [number, ReadonlyArray<number>]>> => {
-    const exported: Record<string, Array<readonly [number, ReadonlyArray<number>]>> = {}
-    for (const relation of relationDefinitions) {
-      const map = relatedSources.get(relation.key)
-      exported[relation.name] = map === undefined || map.size === 0
-        ? []
-        : [...map.entries()]
-            .sort(([left], [right]) => left - right)
-            .map(([target, sources]) => [target, [...sources]] as const)
-    }
-    return exported
-  }
-
-  const exportScopes = (): Array<readonly [symbol, ReadonlyArray<number>]> =>
-    scopeMembers.size === 0
-      ? []
-      : [...scopeMembers]
-          .sort(([left], [right]) => (left.description ?? "") < (right.description ?? "") ? -1 : (left.description ?? "") > (right.description ?? "") ? 1 : 0)
-          .map(([key, members]) => [key, [...members].sort((left, right) => left - right)] as const)
-
-  const replaceAll = (): void => {
-    timeline += 1
-    if (hooks !== undefined) {
-      const listener = droppedEdge
-      droppedEdge = undefined
-      for (let i = 0; i < removedLogs.length; i++) if (removedLogs[i] !== undefined) forgetLog(removedLogs[i]!)
-      forgetLog(despawnedLog)
-      recording = false
-      const ids: Array<number> = []
-      forEachLiveChunkRow((_ch, _r, id) => ids.push(id))
-      for (let i = 0; i < ids.length; i++) destroyEntity(ids[i]!)
-      recording = true
-      droppedEdge = listener
-      replacedAt = tick
-      return
-    }
-    for (let i = 0; i < removedLogs.length; i++) if (removedLogs[i] !== undefined) forgetLog(removedLogs[i]!)
-    forgetLog(despawnedLog)
-    // Recycle directory pages into pools instead of discarding them.
-    for (let p = 0; p < locChunkPages.length; p++) {
-      const cPage = locChunkPages[p]
-      const rPage = locRowPages[p]
-      if (cPage !== undefined && freeLocChunkPages.length < 64) {
-        cPage.fill(-1)
-        freeLocChunkPages.push(cPage)
-      }
-      if (rPage !== undefined && freeLocRowPages.length < 64) {
-        freeLocRowPages.push(rPage)
-      }
-      locChunkPages[p] = undefined
-      locRowPages[p] = undefined
-      locPageCounts[p] = 0
-    }
-    locChunkPages.length = 0
-    locRowPages.length = 0
-    locPageCounts.length = 0
-    sparseLoc.clear()
-    liveEntityCount = 0
-    // Clear all archetype chunks and recycle full Float64Array buffers.
-    for (let a = 0; a < archetypes.length; a++) {
-      const arch = archetypes[a]!
-      for (let c = 0; c < arch.chunks.length; c++) {
-        const ch = arch.chunks[c]!
-        ch.live = false
-        ch.rowDirDirty = false
-        ch.rowDirLookups = 0
-        chunksById[ch.id] = undefined
-        if (ch.ids instanceof Float64Array && ch.ids.length === CHUNK_CAP) pushF64(ch.ids)
-        for (let k = 0; k < ch.cols.length; k++) {
-          if (arch.colRepr[k] === REPR_F64) {
-            const col = ch.cols[k] as Float64Array
-            if (col.length === CHUNK_CAP) pushF64(col)
-          }
-        }
-      }
-      arch.chunks.length = 0
-      arch.entityCount = 0
-      arch.chunkEpoch += 1
-    }
-    dirtyRowChunkCount = 0
-    chunksById.length = 0
-    freeChunkIds.length = 0
-    retiredChunkIds.clear()
-    for (let ord = 0; ord < descriptors.length; ord++) {
-      memberCounts[ord] = 0
-      componentVersions[ord] = componentVersions[ord]! + 1
-    }
-    entitiesVersion += 1
-    structEpoch += 1
-    if (activeRelations > 0) {
-      for (const key of relationTargets.keys()) bumpRelation(key)
-      relationTargets.clear()
-      relatedSources.clear()
-      activeRelations = 0
-    }
-    if (scopeByEntity.size > 0) {
-      scopeByEntity.clear()
-      scopeMembers.clear()
-    }
-    replacedAt = tick
   }
 
   const setNextEntity = (value: number, _ids?: ReadonlySet<number>): void => {
@@ -4750,7 +3503,6 @@ export const makeWorld = <S extends Schema.Any>(
     valueAt,
     readChunkValue,
     writeChunkValueInTx,
-    forEachLiveChunkRow,
     entityIdOf,
 
     // Component & archetype metadata
@@ -4784,13 +3536,13 @@ export const makeWorld = <S extends Schema.Any>(
     saveGenericColumn,
     saveF64Column,
     /** How many generic columns have had their length noted for a column watch. For tests: a release runtime notes none. */
-    notedColumnLengths: (): number => savedLengths.length,
-    watchTransaction,
-    reportWritesPastCount,
+    notedColumnLengths: (): number => debugCtrl?.notedColumnLengths() ?? 0,
+    watchTransaction: (): void => debugCtrl?.watchTransaction(),
+    reportWritesPastCount: (): void => debugCtrl?.reportWritesPastCount(),
     /** For a debug runtime's command queue: a value a spawn or insert is about to store. Absent in a release runtime. */
-    watchSpawnedValue: columnWatch === undefined
+    watchSpawnedValue: debugCtrl?.columnWatch === undefined
       ? undefined
-      : (ordinal: number, value: unknown): void => watchNumberWrite(columnWatch, ordinal, value, false),
+      : (ordinal: number, value: unknown): void => debugCtrl.watchNumberWrite(ordinal, value, false),
     isColumnF64: (ordinal: number, fieldIdx = -1): boolean =>
       fieldIdx < 0 ? compProvenNumeric[ordinal] === true : compStructFieldNumeric[ordinal]?.[fieldIdx] === true,
     hasStagedWrites: (): boolean => stagedWrites.length > 0,
@@ -4812,7 +3564,6 @@ export const makeWorld = <S extends Schema.Any>(
     reservationFailed: (): boolean => exhausted !== undefined,
     allocateEntity,
     spawnEntity,
-    spawnEntityFlat,
     spawnBatch,
     writeComponent,
     insertComponents,
@@ -4825,18 +3576,12 @@ export const makeWorld = <S extends Schema.Any>(
     assignEntityScope,
     destroyEntityScope,
 
-    // Phases & checkpoints
+    // Phases
     beginPhase,
     commitPhase: clearPhase,
     rollbackPhase,
-    takeMark,
-    holdsMark,
-    rewindToMark,
-    releaseOldestMark,
-    dropMarks,
-    markCount: (): number => marks.length,
-    keptLifecycleEntries: (): number =>
-      removedLogs.reduce((count, log) => count + (log?.grave?.positions.length ?? 0), despawnedLog.grave?.positions.length ?? 0),
+    /** Lazily attached checkpoint controller (present only when `Checkpoint.make` is used). */
+    checkpointController: (): WorldCheckpointController | undefined => cp,
 
     // Relations
     relationDefinitions,
@@ -4907,11 +3652,97 @@ export const makeWorld = <S extends Schema.Any>(
     despawnedLagged: (since: number, registeredAt: number): boolean =>
       Math.max(despawnedLog.droppedThrough, replacedAt) > Math.max(since, registeredAt),
 
-    // Export / restore
-    exportEntities,
-    exportRelations,
-    exportScopes,
-    replaceAll,
+    // Internal hosts for optional Snapshot and Checkpoint modules
+    _snapshotHost: {
+      archetypes,
+      descriptors,
+      relationDefinitions,
+      relationTargets,
+      relatedSources,
+      scopeMembers,
+      scopeByEntity,
+      removedLogs,
+      despawnedLog,
+      locChunkPages,
+      locRowPages,
+      locPageCounts,
+      freeLocChunkPages,
+      freeLocRowPages,
+      sparseLoc,
+      chunksById,
+      freeChunkIds,
+      retiredChunkIds,
+      memberCounts,
+      componentVersions,
+      changedLogFrom,
+      changedLogs,
+      scratchOrds,
+      scratchVals,
+      getLiveEntityCount: () => liveEntityCount,
+      setLiveEntityCount: (v: number) => { liveEntityCount = v },
+      setDirtyRowChunkCount: (v: number) => { dirtyRowChunkCount = v },
+      getTick: () => tick,
+      bumpTimeline: () => { timeline += 1 },
+      bumpEntitiesVersion: () => { entitiesVersion += 1 },
+      bumpStructEpoch: () => { structEpoch += 1 },
+      getActiveRelations: () => activeRelations,
+      setActiveRelations: (v: number) => { activeRelations = v },
+      setReplacedAt: (v: number) => { replacedAt = v },
+      getHooks: () => hooks,
+      getDroppedEdge: () => droppedEdge,
+      setDroppedEdgeRaw: (fn) => { droppedEdge = fn },
+      setRecording: (v: boolean) => { recording = v },
+      readChunkValue,
+      destroyEntity,
+      pushF64,
+      bumpRelation,
+      getOrCreateArchetype,
+      insertRowSlot,
+      writeInitComponent,
+      setAddedTick,
+      logForChanged: (ord: number) => logFor(changedLogs, ord, false)
+    } satisfies WorldSnapshotHost,
+    _checkpointHost: {
+      archetypes,
+      chunksById,
+      freeChunkIds,
+      retiredChunkIds,
+      spareArrCols,
+      removedLogs,
+      despawnedLog,
+      memberCounts,
+      componentVersions,
+      relationTargets,
+      relatedSources,
+      scopeMembers,
+      scopeByEntity,
+      getAnyRemovedLog: () => anyRemovedLog,
+      getTick: () => tick,
+      incTick: () => { tick += 1; return tick },
+      getFrameStart: () => frameStart,
+      setFrameStart: (v: number) => { frameStart = v },
+      getNextEntity: () => nextEntity,
+      setNextEntity: (v: number) => { nextEntity = v },
+      bumpTimeline: () => { timeline += 1 },
+      bumpEntitiesVersion: () => { entitiesVersion += 1 },
+      bumpStructEpoch: () => { structEpoch += 1 },
+      getDirtyRowChunkCount: () => dirtyRowChunkCount,
+      setDirtyRowChunkCount: (v: number) => { dirtyRowChunkCount = v },
+      getActiveRelations: () => activeRelations,
+      setActiveRelations: (v: number) => { activeRelations = v },
+      getTransaction: () => transaction,
+      getSparseCount: () => sparseCount,
+      setNewestMark: (mark: WorldMark | undefined) => { newestMark = mark },
+      setController: (ctrl: WorldCheckpointController) => { cp = ctrl },
+      popF64,
+      pushF64,
+      replaySparseIntoBefore,
+      clearLoc,
+      setLoc,
+      chunkOf,
+      retireChunk,
+      bumpRelation
+    } satisfies WorldCheckpointHost,
     nextEntityValue: (): number => nextEntity,
     setNextEntity
   }

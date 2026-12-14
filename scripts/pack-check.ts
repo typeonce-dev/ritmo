@@ -111,7 +111,7 @@ writeFileSync(path.join(consumer, "tsconfig.json"), JSON.stringify({
 }, null, 2))
 
 const program = `
-import { Clock, Descriptor, Entity, FixedLoop, HostClock, Ops, Random, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, Entity, FixedLoop, HostClock, Ops, Random, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Result from "@typeonce/ritmo/Result"
 import { Angle, Collide2, FlowField, Segment2, Vec2 } from "@typeonce/ritmo-math"
 import { BrowserHostClock, BrowserTickSource, Controls, Keyboard } from "@typeonce/ritmo-browser"
@@ -128,7 +128,7 @@ const SimRoot = Schema.defineRoot("Consumer/Sim")
 const Sim = Schema.bind(Schema.fragment({ resources: { Time } }), SimRoot)
 const AdvanceTime = Clock.system(Sim, { name: "Consumer/AdvanceTime", resource: Time })
 const repeated = Determinism.check(({ hostClock }) => {
-  const made = Sim.Runtime.make({ services: Sim.Runtime.services(), resources: { Time: Clock.start(step) }, debug: { hostClock } })
+  const made = Sim.Runtime.make({ services: Sim.Runtime.services(), resources: { Time: Clock.start(step) }, debug: Debug.enable({ hostClock }) })
   if (!made.ok) throw new Error("initial clock must be valid")
   return { runtime: made.value, schedules: { update: Sim.Schedule(AdvanceTime) } }
 }, { schedule: "update", frames: Clock.duration(step, 0.5).steps, hostClock: HostClock.test() })
@@ -142,7 +142,7 @@ const Spawn = Game.System("Consumer/Spawn", { commands: Game.System.commands(Gam
   if (draft.ok) commands.spawn(draft.value)
 })
 const hostClock = HostClock.test()
-const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
 const session = Session.make(runtime, { hostClock, schedules: { setup: Game.Schedule(Spawn, Game.Schedule.applyDeferred()) } })
 const ran = session.run("setup")
 const controls = Controls.actions({ buttons: ["jump"] }).merge({ keyboard: Keyboard.scripted({ jump: [" "] }, [{ frame: 0, press: ["jump"] }]) })
@@ -174,7 +174,7 @@ if ("NodeRegistry" in Pixi || "RenderSync" in Pixi) throw new Error("Pixi publis
 if ("makeEntityId" in Entity || "makeHandle" in Entity || "draft" in Entity) throw new Error("core publishes the runtime's entity constructors")
 const seats = Netcode.seats({ "~standard": { version: 1, vendor: "consumer", validate: (value: unknown) => ({ value: value as { readonly fire: boolean } }) } }, { count: 2, idle: { fire: false } })
 const links = MemoryNetworkLink.make({ peers: 2, hostClock, seed: 1, latencyMS: 16 })
-const saved = runtime.snapshot()
+const saved = Snapshot.save(runtime)
 if (!seats.ok || !links.ok || !saved.ok || typeof WebSocketNetworkLink.make !== "function" || Desync.compare(saved.value, saved.value).data.length !== 0) throw new Error("netcode misbehaves when packed")
 console.log(JSON.stringify({
   ok: ran.data.ok && Result.success(1).ok,
@@ -199,21 +199,21 @@ if (output !== expected) throw new Error(`consumer printed ${output}, expected $
 console.log(output)
 
 step("run the published devtools CLI")
-writeFileSync(path.join(consumer, "lint.mjs"), `import { HostClock, Schema } from "@typeonce/ritmo"; const Game = Schema.bind(Schema.fragment({}), Schema.defineRoot("Pack")); export const lintTarget = () => ({ runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value, schedules: { update: Game.Schedule() } });\n`)
+writeFileSync(path.join(consumer, "lint.mjs"), `import { Debug, HostClock, Schema } from "@typeonce/ritmo"; const Game = Schema.bind(Schema.fragment({}), Schema.defineRoot("Pack")); export const lintTarget = () => ({ runtime: Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value, schedules: { update: Game.Schedule() } });\n`)
 const lintOutput = run(path.join(consumer, "node_modules", ".bin", "ritmo-devtools"), ["lint", "lint.mjs"], consumer)
 if (!lintOutput.includes("0 warnings")) throw new Error(`published lint CLI failed: ${lintOutput}`)
 
 // Node alone: the consumer installs neither playwright nor vite, the optional peers browser engines need.
 writeFileSync(path.join(consumer, "verify.mjs"), [
   `import { writeFileSync } from "node:fs"`,
-  `import { Clock, HostClock, Schema } from "@typeonce/ritmo"`,
+  `import { Clock, Debug, HostClock, Schema } from "@typeonce/ritmo"`,
   `import { Replay } from "@typeonce/ritmo-devtools"`,
   `const step = Clock.hz(1)`,
   `const Time = Clock.resource("Pack/Time", step)`,
   `const Root = Schema.defineRoot("Pack")`,
   `const Game = Schema.bind(Schema.fragment({ resources: { Time } }), Root)`,
   `const update = Game.Schedule(Clock.system(Game, { name: "Pack/Clock", resource: Time }))`,
-  `const make = (hostClock) => Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.start(step) }, debug: { hostClock } }).value`,
+  `const make = (hostClock) => Game.Runtime.make({ services: Game.Runtime.services(), resources: { Time: Clock.start(step) }, debug: Debug.enable({ hostClock }) }).value`,
   `export const replayTarget = () => { const hostClock = HostClock.test(); return { runtime: make(hostClock), schedules: { update }, hostClock } }`,
   `if (process.argv[2] === "record") {`,
   `  const runtime = make(HostClock.test())`,

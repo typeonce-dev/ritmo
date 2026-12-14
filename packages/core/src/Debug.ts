@@ -1,9 +1,9 @@
 /**
  * Opt-in runtime introspection for tools, tests, and coding agents.
  *
- * A runtime made with `debug: { hostClock }` carries a `debug` handle. Runtimes made
+ * A runtime made with `debug: Debug.enable({ hostClock })` carries a `debug` handle. Runtimes made
  * without it have no handle at all, so production code cannot reach into
- * internals by accident and pays nothing for them.
+ * internals by accident and never bundles debug code.
  *
  * A debug runtime costs more each frame than one without, even with no
  * listener attached, because it freezes every value it is handed (see below).
@@ -55,7 +55,7 @@
  *
  * @example
  * ```ts
- * // `runtime` was made with `debug: { hostClock: HostClock.standard }`.
+ * // `runtime` was made with `debug: Debug.enable({ hostClock: HostClock.standard })`.
  * runtime.debug.nameSchedules({ setup, update })
  *
  * const stop = runtime.debug.observe((event) => {
@@ -68,6 +68,7 @@
  */
 import type { FieldMeta, SchemaIssues } from "./Descriptor.ts"
 import type { HostClock } from "./HostClock.ts"
+import { makeDebugCapability } from "./internal/debugRuntime.ts"
 import type * as Machine from "./internal/modules/Machine.ts"
 import type * as Result from "./Result.ts"
 import type { MissingRuntimeRequirements, TickOrderViolation } from "./internal/modules/Runtime.ts"
@@ -78,7 +79,7 @@ import type { Schema } from "./Schema.ts"
 export const formatVersion = 1 as const
 
 /**
- * The debug handle of a runtime made with `debug: { hostClock }`.
+ * The debug handle of a runtime made with `debug: Debug.enable({ hostClock })`.
  */
 export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
   /**
@@ -127,7 +128,7 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
   /**
    * Delivers what the host does to the runtime, until the returned function
    * is called: each tick's start and end (with the schedule values it runs),
-   * each `runtime.send`, and each `runtime.rewind`. Unlike `observe`, it turns no tracing on, so a
+   * each `runtime.send`, and each `Checkpoint` rewind. Unlike `observe`, it turns no tracing on, so a
    * tool can listen for a whole play session (replay recorders do).
    */
   readonly observeHost: (listener: (event: HostEvent<S, Root>) => void) => () => void
@@ -142,8 +143,8 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
   /**
    * Whether a save gives `value` back as the value of the constructed
    * component or resource named `name` (a descriptor name, as traces and
-   * dumps print it): the two steps `runtime.snapshot()` and then
-   * `runtime.restore(...)` apply to that one value, run with the same
+   * dumps print it): the two steps `Snapshot.save(runtime)` and then
+   * `Snapshot.restore(runtime, ...)` apply to that one value, run with the same
    * functions. The value is encoded when the schema has a `"~encode"`, and
    * the saved form is validated by the schema.
    *
@@ -165,7 +166,7 @@ export interface Handle<S extends Schema.Any = Schema.Any, Root = unknown> {
    *
    * @example
    * ```ts
-   * const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+   * const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
    * // ---cut---
    * const kept = runtime.debug.saveRoundTrip("component", "Game/Health", -3)
    * if (!kept.ok && kept.error._tag === "Invalid") console.log(kept.error.error.issues[0]?.message)
@@ -1148,12 +1149,11 @@ export type TraceEvent =
   | RewindEvent
   | FailureIgnoredEvent
 
+declare const debugEnabledTypeId: unique symbol
+
 /**
- * The `debug` runtime option: `{ hostClock }` attaches a handle, timing
- * traces with that clock, and freezes every value written to the world. A
- * value that may be `undefined` (`import.meta.env.DEV ? { hostClock } :
- * undefined`) attaches it when present and types `debug` as optional, so code
- * checks it before use.
+ * The option passed to {@link enable}: `{ hostClock }` times trace events
+ * with that clock.
  *
  * The clock times trace events only: a runtime without `debug` reads no
  * clock. A headless runtime shared by tests and long bot runs takes `debug`
@@ -1166,7 +1166,43 @@ export interface Option {
 }
 
 /**
- * The member a runtime made with `debug: { hostClock }` carries.
+ * Branded debug capability returned by {@link enable} and passed as the
+ * `debug` option of `Game.Runtime.make`. Passing a plain `{ hostClock }`
+ * object does not compile: importing {@link enable} is what keeps debug code
+ * out of release bundles.
+ *
+ * A value that may be `undefined`
+ * (`import.meta.env.DEV ? Debug.enable({ hostClock }) : undefined`) attaches
+ * the handle when present and types `runtime.debug` as optional, so code
+ * checks it before use and production builds drop all debug code.
+ */
+export interface Enabled {
+  readonly [debugEnabledTypeId]: {
+    readonly __fixDebug__: "pass Debug.enable({ hostClock }) to attach debug tools, or omit debug in release builds"
+  }
+}
+
+/**
+ * Enables debug introspection, tracing, value freezing, and runtime lints for
+ * a runtime: pass the returned capability to `Game.Runtime.make({ debug })`.
+ *
+ * Guard with `import.meta.env.DEV ? Debug.enable({ hostClock }) : undefined`
+ * so production builds tree-shake all debug code and skip value freezing.
+ *
+ * @example
+ * ```ts
+ * const runtime = Game.Runtime.make({
+ *   services,
+ *   debug: Debug.enable({ hostClock: HostClock.test() })
+ * }).value
+ * runtime.debug.nameSchedules({ update })
+ * ```
+ */
+export const enable = (option: Option): Enabled =>
+  makeDebugCapability(option)
+
+/**
+ * The member a runtime made with `debug: Debug.enable({ hostClock })` carries.
  */
 export interface Member<S extends Schema.Any, Root> {
   readonly debug: Handle<S, Root>

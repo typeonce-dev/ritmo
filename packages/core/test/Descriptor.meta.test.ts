@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 
 const Health = Descriptor.ConstructedComponent(Codecs.struct({ hp: Codecs.number, name: Codecs.string }))("Meta/Health", {
@@ -24,7 +24,7 @@ const makeRuntime = (speed: number) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
     resources: { Tuning: { speed }, Wind: { force: 1 }, Frame: { index: 0 } },
-    debug: { hostClock: HostClock.test() }
+    debug: Debug.enable({ hostClock: HostClock.test() })
   })
   if (!made.ok) throw new Error("invalid fixture")
   return made.value
@@ -65,12 +65,12 @@ describe("descriptor meta", () => {
       return made.value
     }
     const runtime = make(120)
-    const snapshot = runtime.snapshot()
+    const snapshot = Snapshot.save(runtime)
     expect(snapshot.ok).toBe(true)
     expect(JSON.stringify(snapshot)).not.toContain("px/s")
     const other = make(5)
-    expect(snapshot.ok && other.restore(snapshot.value).ok).toBe(true)
-    expect(other.snapshot()).toEqual(snapshot)
+    expect(snapshot.ok && Snapshot.restore(other, snapshot.value).ok).toBe(true)
+    expect(Snapshot.save(other)).toEqual(snapshot)
   })
 
   it("throws, naming the descriptor, on a malformed option from an unchecked caller", () => {

@@ -16,7 +16,7 @@
  * each such limit is marked `Limit:` where it is applied.
  */
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 
@@ -40,7 +40,7 @@ const runtimes = ["release", "debug"] as const
 type RuntimeKind = typeof runtimes[number]
 
 const makeRuntime = (kind: RuntimeKind) => kind === "debug"
-  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+  ? Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
   : Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 // --- Queries ---
@@ -580,7 +580,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
     current = tick
     tickIndex = index
     const result = runtime.tick(frame)
-    const sum = runtime.checksum()
+    const sum = Snapshot.checksum(runtime)
     seen.push(`tick ${index}: ${result.ok ? "ok" : JSON.stringify(result.error)}, checksum ${sum.ok ? sum.value : "failed"}`)
     for (const line of runtime.inspect(Read)) seen.push(`tick ${index}, world: ${line}`)
   })

@@ -1,4 +1,4 @@
-import { Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Inspector, Random, Result, Schema } from "@typeonce/ritmo"
 import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
@@ -21,18 +21,19 @@ describe("Cluster 4 compile-time guardrails", () => {
     void bad
   })
 
-  it("rejects invalid literal checkpoints in Runtime.make and accepts a computed number", () => {
-    expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 8 }).ok).type.toBe<true>()
+  it("rejects invalid literal window in Checkpoint.make and accepts a computed number", () => {
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    expect(Checkpoint.make(runtime, { window: 8 })).type.not.toRaiseError()
     const dynamicSize: number = 8
-    expect(Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: dynamicSize }).ok).type.toBe<true>()
-    const fromParameter = (window: number) => Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: window })
-    expect(fromParameter(4).ok).type.toBe<true>()
-    // @ts-expect-error checkpoints must be a positive whole number
-    Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 0 })
-    // @ts-expect-error checkpoints must be a positive whole number
-    Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: -3 })
-    // @ts-expect-error checkpoints must be a positive whole number
-    Game.Runtime.make({ services: Game.Runtime.services(), checkpoints: 1.5 })
+    expect(Checkpoint.make(runtime, { window: dynamicSize })).type.not.toRaiseError()
+    const fromParameter = (window: number) => Checkpoint.make(runtime, { window })
+    expect(fromParameter(4)).type.not.toRaiseError()
+    // @ts-expect-error window must be a positive whole number
+    Checkpoint.make(runtime, { window: 0 })
+    // @ts-expect-error window must be a positive whole number
+    Checkpoint.make(runtime, { window: -3 })
+    // @ts-expect-error window must be a positive whole number
+    Checkpoint.make(runtime, { window: 1.5 })
   })
 
   it("rejects inverted or non-whole literal bounds in Random.range and Random.integer", () => {

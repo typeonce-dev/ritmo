@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { number as finiteNumber, struct } from "./codecs.ts"
 
@@ -398,7 +398,7 @@ const makeHarness = (debug: boolean) => {
   const runtime = Game.Runtime.make({
     services: Game.Runtime.services(),
     machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "A" })),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   }).value
 
   const materializeCell = (spec: ValueSpec, current: CellValue): CellValue => {
@@ -684,7 +684,7 @@ const makeHarness = (debug: boolean) => {
       highA: runtime.inspect(HighValuesA),
       highB: runtime.inspect(HighValuesB),
       seen: { ...seen },
-      checksum: runtime.checksum(),
+      checksum: Snapshot.checksum(runtime),
       rawFailures
     }
     runtime.tick(Game.Schedule(UseKept))
@@ -1011,8 +1011,8 @@ const simulateDifferential = (seed: number, steps: number) => {
       const allFinite = [...optRecs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y) && (v.vx === undefined || Number.isFinite(v.vx)))
         && [...plainCs.values()].every((v) => Number.isFinite(v.x) && Number.isFinite(v.y))
       if (allFinite) {
-        const snapRelRes = rel.runtime.snapshot()
-        const snapDbgRes = dbg.runtime.snapshot()
+        const snapRelRes = Snapshot.save(rel.runtime)
+        const snapDbgRes = Snapshot.save(dbg.runtime)
         if (!snapRelRes.ok || !snapDbgRes.ok) {
           problems.push(`snapshot failed: rel=${snapRelRes.ok}, dbg=${snapDbgRes.ok}`)
         } else {
@@ -1022,18 +1022,18 @@ const simulateDifferential = (seed: number, steps: number) => {
           const restoredDbg = Game.Runtime.make({
             services: Game.Runtime.services(),
             machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "A" })),
-            debug: { hostClock: HostClock.test() }
+            debug: Debug.enable({ hostClock: HostClock.test() })
           }).value
           const restoredRel = Game.Runtime.make({
             services: Game.Runtime.services(),
             machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "A" }))
           }).value
-          const res1 = restoredDbg.restore(JSON.parse(snapRel))
-          const res2 = restoredRel.restore(JSON.parse(snapDbg))
+          const res1 = Snapshot.restore(restoredDbg, JSON.parse(snapRel))
+          const res2 = Snapshot.restore(restoredRel, JSON.parse(snapDbg))
           if (!res1.ok || !res2.ok) problems.push(`cross-mode restore failed: dbg=${res1.ok}, rel=${res2.ok}`)
           else {
-            const c1 = restoredDbg.checksum()
-            const c2 = restoredRel.checksum()
+            const c1 = Snapshot.checksum(restoredDbg)
+            const c2 = Snapshot.checksum(restoredRel)
             if (!c1.ok || !c2.ok || c1.value !== c2.value) {
               problems.push(`restored checksum differs: dbg=${JSON.stringify(c1)}, rel=${JSON.stringify(c2)}`)
             }
@@ -1190,6 +1190,8 @@ const simulateDifferential = (seed: number, steps: number) => {
   checkBoth(`seed ${seed}, setup`, true)
 
   const CHECKPOINT_WINDOW = 16
+  const relCp = Checkpoint.make(rel.runtime, { window: CHECKPOINT_WINDOW })
+  const dbgCp = Checkpoint.make(dbg.runtime, { window: CHECKPOINT_WINDOW })
   let cpSeq = 0
   const liveWindow: Array<number> = []
   const recordCheckpoint = (): number => {
@@ -1201,8 +1203,8 @@ const simulateDifferential = (seed: number, steps: number) => {
 
   const marks: Array<{
     readonly cpId: number
-    readonly relCp: ReturnType<typeof rel.runtime.checkpoint>
-    readonly dbgCp: ReturnType<typeof dbg.runtime.checkpoint>
+    readonly relCp: ReturnType<typeof relCp.take>
+    readonly dbgCp: ReturnType<typeof dbgCp.take>
     readonly sides: typeof sides
     readonly cells: typeof cells
     readonly wides: typeof wides
@@ -1219,15 +1221,15 @@ const simulateDifferential = (seed: number, steps: number) => {
     if (roll < 0.36) {
       if (rng.next() < 0.18) {
         const preId = recordCheckpoint()
-        const preRel = rel.runtime.checkpoint(rel.readers)
-        const preDbg = dbg.runtime.checkpoint(dbg.readers)
+        const preRel = relCp.take(rel.readers)
+        const preDbg = dbgCp.take(dbg.readers)
         const p = writesPlan("ok")
         rel.setPlan(p)
         dbg.setPlan(p)
         rel.runtime.tick(Game.Schedule(rel.Run, rel.Reader, rel.PeerReader))
         dbg.runtime.tick(Game.Schedule(dbg.Run, dbg.Reader, dbg.PeerReader))
-        expect(rel.runtime.rewind(preRel).ok, `${where} rel pre-write rewind`).toBe(true)
-        expect(dbg.runtime.rewind(preDbg).ok, `${where} dbg pre-write rewind`).toBe(true)
+        expect(relCp.rewind(preRel).ok, `${where} rel pre-write rewind`).toBe(true)
+        expect(dbgCp.rewind(preDbg).ok, `${where} dbg pre-write rewind`).toBe(true)
         liveWindow.length = liveWindow.indexOf(preId) + 1
       } else {
         const p = writesPlan("ok")
@@ -1298,8 +1300,8 @@ const simulateDifferential = (seed: number, steps: number) => {
     } else if (roll < 0.92) {
       marks.push({
         cpId: recordCheckpoint(),
-        relCp: rel.runtime.checkpoint(rel.readers),
-        dbgCp: dbg.runtime.checkpoint(dbg.readers),
+        relCp: relCp.take(rel.readers),
+        dbgCp: dbgCp.take(dbg.readers),
         sides: new Map(sides),
         cells: new Map(cells),
         wides: new Map(wides),
@@ -1315,8 +1317,8 @@ const simulateDifferential = (seed: number, steps: number) => {
       const mark = marks[at]!
       const windowIdx = liveWindow.indexOf(mark.cpId)
       const expectOk = windowIdx !== -1
-      const relRw = rel.runtime.rewind(mark.relCp)
-      const dbgRw = dbg.runtime.rewind(mark.dbgCp)
+      const relRw = relCp.rewind(mark.relCp)
+      const dbgRw = dbgCp.rewind(mark.dbgCp)
       expect(relRw.ok, `${where} rel rewind`).toBe(expectOk)
       expect(dbgRw.ok, `${where} dbg rewind`).toBe(expectOk)
       if (!expectOk) {
@@ -1435,17 +1437,19 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       queries.q.rows().map((row) => [row.id, row.values.lo, row.values.hi]))
 
     const sched = BigGame.Schedule(Bump)
+    const checkpoints = Checkpoint.make(runtime)
     runtime.tick(BigGame.Schedule(Spawn, BigGame.Schedule.applyDeferred()))
     expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 37]])
-    const cp = runtime.checkpoint(sched)
+    const cp = checkpoints.take(sched)
     runtime.tick(sched)
     expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 47]])
-    expect(runtime.rewind(cp).ok).toBe(true)
+    expect(checkpoints.rewind(cp).ok).toBe(true)
     expect(runtime.inspect(ReadHigh)).toEqual([[1, 1, 37]])
   })
 
   it("preserves copy-on-write added ticks across multi-mark rewinds", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const checkpoints = Checkpoint.make(runtime)
     const SpawnOne = Game.System("Cow/SpawnOne", {
       commands: Game.System.commands(Game.System.spawns(Cell, Left))
     }, ({ commands }) => {
@@ -1464,21 +1468,22 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     runtime.tick(Game.Schedule(SpawnOne, Game.Schedule.applyDeferred()))
     expect(runtime.inspect(AddedReader)).toEqual([1])
 
-    const c1 = runtime.checkpoint(mutSched)
+    const c1 = checkpoints.take(mutSched)
     runtime.tick(mutSched)
-    const c2 = runtime.checkpoint(mutSched)
+    const c2 = checkpoints.take(mutSched)
     runtime.tick(mutSched)
 
-    expect(runtime.rewind(c2).ok).toBe(true)
+    expect(checkpoints.rewind(c2).ok).toBe(true)
     runtime.tick(Game.Schedule(SpawnOne, Game.Schedule.applyDeferred()))
     expect(runtime.inspect(AddedReader)).toEqual([2])
 
-    expect(runtime.rewind(c1).ok).toBe(true)
+    expect(checkpoints.rewind(c1).ok).toBe(true)
     expect(runtime.inspect(LeftValues)).toEqual([[1, 1]])
   })
 
   it("shares structural and changed caches across systems and invalidates on writes and rewinds", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
+    const checkpoints = Checkpoint.make(runtime)
     const Spawn = Game.System("Cache/Spawn", {
       commands: Game.System.commands(Game.System.spawns(Cell, Left))
     }, ({ commands }) => {
@@ -1506,12 +1511,12 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     expect(seenA).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     expect(seenB).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 
-    const cp = runtime.checkpoint(step)
+    const cp = checkpoints.take(step)
     runtime.tick(step)
     expect(seenA).toEqual([2, 4, 6, 8, 10])
     expect(seenB).toEqual([2, 4, 6, 8, 10])
 
-    expect(runtime.rewind(cp).ok).toBe(true)
+    expect(checkpoints.rewind(cp).ok).toBe(true)
     runtime.tick(step)
     expect(seenA).toEqual([2, 4, 6, 8, 10])
     expect(seenB).toEqual([2, 4, 6, 8, 10])
@@ -1548,7 +1553,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
   it("tracks same-run spawned ids as a contiguous range and rejects stale numeric targets", () => {
     const runtime = Game.Runtime.make({
       services: Game.Runtime.services(),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     }).value
     let keptId: Id | undefined
     const SpawnAndKill = Game.System("Range/SpawnAndKill", {

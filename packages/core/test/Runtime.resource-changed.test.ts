@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 import { worldOf } from "./saved.ts"
@@ -22,7 +22,7 @@ const makeRuntime = () => unwrap(
   Game.Runtime.make({
     services: Runtime.services(),
     resources: { Score: 0, Hud: { label: "a", tags: ["x"] }, Open: true },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   }))
 
 /** A writer whose next value is set by the test. */
@@ -113,7 +113,7 @@ describe("Game.System.changedResource", () => {
       services: Runtime.services(),
       resources: { Score: 0, Hud: { label: "a", tags: ["x"] }, Open: true },
       machines: Runtime.machines(Runtime.machine(Flow, { _tag: "On" })),
-      debug: { hostClock }
+      debug: Debug.enable({ hostClock })
     }))
     const schedule = Game.Schedule(SetFlow, Game.Schedule.applyStateTransitions(), w.system, r.system)
 
@@ -135,8 +135,8 @@ describe("Game.System.changedResource", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(w.system, r.system))
     runtime.tick(Game.Schedule(r.system))
-    const saved = worldOf(runtime.snapshot())
-    const restored = runtime.restore(JSON.parse(JSON.stringify(saved)))
+    const saved = worldOf(Snapshot.save(runtime))
+    const restored = Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved)))
     expect(restored).toEqual({ ok: true, value: undefined })
     runtime.tick(Game.Schedule(r.system))
     expect(r.seen).toEqual([[true, true], [false, false], [true, true]])

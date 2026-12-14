@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Lint, Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
 
@@ -38,7 +38,7 @@ const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 
 const make = () => {
   const hostClock = HostClock.test()
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
   return { runtime, hostClock }
 }
 

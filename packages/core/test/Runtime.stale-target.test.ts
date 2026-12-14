@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Command from "@typeonce/ritmo/Command"
 
 const Boss = Descriptor.TransientComponent<{}>()("StaleTarget/Boss")
@@ -10,7 +10,7 @@ const Bosses = Game.Inspector("StaleTarget/Bosses", { queries: { bosses: Game.Qu
 
 describe("a spawned id used after its run", () => {
   it("is skipped by despawn and remove, traced, and linted", () => {
-    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+    const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
     let kept: Command.SpawnedId<typeof Root, "StaleTarget/Boss" | "StaleTarget/Mark"> | undefined
     const Spawn = Game.System("StaleTarget/Spawn", { commands: Game.System.commands(Game.System.spawns(Boss, Mark)) }, ({ commands }) => {
       kept = commands.spawn(Game.Command.spawn([Boss, {}], [Mark, {}]))

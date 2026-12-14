@@ -1,4 +1,4 @@
-import { Clock, Descriptor, HostClock, type Random, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, type Random, Schema } from "@typeonce/ritmo"
 import type * as Result from "@typeonce/ritmo/Result"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import type * as System from "@typeonce/ritmo/System"
@@ -30,7 +30,7 @@ const make = (playback: Replay.Playback) => ({
   runtime: unwrap(Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Pad, playback.source(Pad)), Game.Runtime.service(Rules, { speed: 1 })),
     resources: { Limit: 3 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })),
   schedules: { setup, update },
   hostClock
@@ -97,7 +97,7 @@ describe("Fuzz.run", () => {
     const bare = (playback: Replay.Playback) => ({
       runtime: unwrap(Game.Runtime.make({
         services: Game.Runtime.services(Game.Runtime.service(Pad, playback.source(Pad)), Game.Runtime.service(Rules, { speed: 1 })),
-        debug: { hostClock }
+        debug: Debug.enable({ hostClock })
       })),
       schedules: { update },
       hostClock
@@ -112,7 +112,7 @@ describe("Fuzz.run", () => {
       runtime: unwrap(Game.Runtime.make({
         services: Game.Runtime.services(Game.Runtime.service(Pad, playback.source(Pad)), Game.Runtime.service(Page, { toast: () => {} })),
         resources: { Limit: 3 },
-        debug: { hostClock }
+        debug: Debug.enable({ hostClock })
       })),
       schedules: { toasting },
       hostClock
@@ -132,7 +132,7 @@ describe("Fuzz.seats and run's network", () => {
   })
   const Read = Game.System("FuzzTypes/Read", { services: { seats: Game.System.consumeService(Seats) } }, () => {})
   const networked = (playback: Replay.Playback) => ({
-    runtime: unwrap(Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, playback.source(Seats))), resources: { Limit: 3 }, debug: { hostClock } })),
+    runtime: unwrap(Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Seats, playback.source(Seats))), resources: { Limit: 3 }, debug: Debug.enable({ hostClock }) })),
     schedules: { update: Game.Schedule(Read), remember: Game.Schedule(Remember) },
     hostClock
   })
@@ -200,7 +200,7 @@ describe("Replay.session", () => {
     const bare = (playback: Replay.Playback) => ({
       runtime: unwrap(Game.Runtime.make({
         services: Game.Runtime.services(Game.Runtime.service(Pad, playback.source(Pad)), Game.Runtime.service(Rules, { speed: 1 })),
-        debug: { hostClock }
+        debug: Debug.enable({ hostClock })
       })),
       schedules: { update },
       hostClock

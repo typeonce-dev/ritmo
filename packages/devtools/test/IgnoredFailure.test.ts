@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, HostClock, Result, Schema } from "@typeonce/ritmo"
 import { Replay, Session } from "@typeonce/ritmo-devtools"
 
 const Root = Schema.defineRoot("IgnoredFailure")
@@ -13,7 +13,7 @@ const update = Game.Schedule(Tick)
 
 const make = () => {
   const hostClock = HostClock.test()
-  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock } }).value
+  const runtime = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock }) }).value
   return { runtime, hostClock }
 }
 

@@ -259,7 +259,7 @@ describe("hidden: over a slow, jittery link", () => {
 
   it("agrees when a seat hides under a long input delay (rollback)", () => {
     // A message overtaken by a later one lowered the acknowledgements, so the hide announced fewer inputs than the others already ran with.
-    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, inputDelay: 30, maxRollback: 60, checkpoints: 60, checksumEvery: 10, hidden: { afterMS: 10_000, policy: "resync-on-return" } })
+    const match = setUpMatch({ mode: "rollback", count: 3, seed: 11, latencyMS: 250, jitterMS: 200, inputDelay: 30, maxRollback: 60, checksumEvery: 10, hidden: { afterMS: 10_000, policy: "resync-on-return" } })
     playOn(match, 200)
     match.peers[2]!.visibility.hide()
     playOn(match, 300)

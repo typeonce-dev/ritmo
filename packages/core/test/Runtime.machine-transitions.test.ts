@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Machine from "@typeonce/ritmo/Machine"
 import type { NextMachineWriteView } from "@typeonce/ritmo/System"
 import * as Codecs from "./codecs.ts"
@@ -32,7 +32,7 @@ const makeRuntime = (round: RoundValue, options: { readonly debug?: boolean } = 
     Game.Runtime.machine(Phase, { _tag: "Setup" }),
     Game.Runtime.machine(Free, { _tag: "A" })
   ),
-  ...(options.debug === true ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(options.debug === true ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const log: Array<string> = []

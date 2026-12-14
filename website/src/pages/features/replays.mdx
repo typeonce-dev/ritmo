@@ -41,7 +41,7 @@ Node, the game builds itself with the recorded input in place of the
 devices:
 
 ```ts twoslash title="debug.ts"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -57,7 +57,7 @@ const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Dashes } }), Root)
 const update = Game.Schedule()
 const makeGame = (controls: Schedule.Source<Input>, hostClock: HostClock.HostClock) => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Controls, controls)), resources: { Dashes: 0 }, debug: { hostClock } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Controls, controls)), resources: { Dashes: 0 }, debug: Debug.enable({ hostClock }) })
   if (!made.ok) throw new Error("setup")
   return made.value
 }
@@ -103,7 +103,7 @@ simulation's updates. It saves on a key, when a tick fails, or the moment a
 rule you wrote breaks.
 
 ```ts twoslash title="dev.ts"
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -115,7 +115,7 @@ const Score = Descriptor.ConstructedResource(codec(S.Finite))("Game/Score")
 const Root = Schema.defineRoot("Game")
 const Game = Schema.bind(Schema.fragment({ resources: { Score } }), Root)
 const update = Game.Schedule()
-const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: { hostClock: HostClock.standard } })
+const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Score: 0 }, debug: Debug.enable({ hostClock: HostClock.standard }) })
 if (!made.ok) throw new Error("setup")
 const runtime = made.value
 declare const ScoreNeverDrops: Invariant.Invariant

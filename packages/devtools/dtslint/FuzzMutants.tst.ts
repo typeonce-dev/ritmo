@@ -1,4 +1,4 @@
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Fuzz, type Replay } from "@typeonce/ritmo-devtools"
 import type { Netcode } from "@typeonce/ritmo-netcode"
@@ -23,7 +23,7 @@ const makeSaved = (_playback: Replay.Playback) => {
   const made = SavedGame.Runtime.make({
     services: SavedGame.Runtime.services(),
     resources: { Time: Clock.start(step) },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("failed")
   return { runtime: made.value, schedules: { simulate: savedSim }, hostClock }

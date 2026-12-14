@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import type * as Query from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
 
@@ -45,7 +45,7 @@ const dose = (name: string, count: number) => Game.System(`Rows/Dose/${name}`, {
 const make = (debug: boolean, units: number) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(),
-    ...(debug ? { debug: { hostClock: HostClock.test() } } : {})
+    ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   })
   if (!made.ok) throw new Error("the runtime was not made")
   expect(made.value.tick(Game.Schedule(seed("first", units), Game.Schedule.applyDeferred())).ok).toBe(true)
@@ -102,25 +102,25 @@ for (const debug of [false, true]) {
         const { runtime, schedule, counts } = arm((mode, count) => {
           for (const index of outside(count)) read.push(mode.get(index))
         })
-        const before = worldOf(runtime.snapshot())
+        const before = worldOf(Snapshot.save(runtime))
         expect(runtime.tick(schedule).ok).toBe(true)
         expect(counts).toEqual([rows])
         expect(read).toEqual(outside(rows).map(() => undefined))
-        expect(worldOf(runtime.snapshot()).entities.map((entity) => entity.components["Rows/Mode"])).toEqual(before.entities.map((entity) => entity.components["Rows/Mode"]))
+        expect(worldOf(Snapshot.save(runtime)).entities.map((entity) => entity.components["Rows/Mode"])).toEqual(before.entities.map((entity) => entity.components["Rows/Mode"]))
       })
 
       for (const [name, call] of methods) {
         if (name !== "get") it(`${name} on a ${staged ? "staged" : "direct"} batch throws a defect that names the component, the index and the rows`, () => {
           for (const index of outside(rows)) {
             const { runtime, schedule, counts } = arm((mode) => { call(mode, index) })
-            const before = worldOf(runtime.snapshot())
+            const before = worldOf(Snapshot.save(runtime))
             expect(() => runtime.tick(schedule), `index ${index}`).toThrow(
               `Index ${index} is not a row of the Rows/Mode column of this batch, which has ${rows} rows (0 to ${rows - 1}): `
               + "loop `for (let i = 0; i < count; i++)` with the `count` of the batch that holds the column, and pass that i"
             )
             expect(counts).toEqual([rows])
             // The run that threw is rolled back, and the runtime goes on.
-            expect(worldOf(runtime.snapshot()).entities).toEqual(before.entities)
+            expect(worldOf(Snapshot.save(runtime)).entities).toEqual(before.entities)
             expect(runtime.tick(Game.Schedule(seed("after", 1), Game.Schedule.applyDeferred())).ok).toBe(true)
           }
         })

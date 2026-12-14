@@ -56,7 +56,6 @@ import type * as Entity from "./internal/modules/Entity.ts"
 import type * as EntityScope from "./internal/modules/EntityScope.ts"
 import { buildSchema, emptySchema, mergeSchemas } from "./internal/fragments.ts"
 import { type exitApplyDeferredMessage, makeGame } from "./internal/game.ts"
-import type { ValidPositiveSafeWhole } from "./internal/numbers.ts"
 import type * as Condition from "./internal/modules/Condition.ts"
 import type * as Inspector from "./internal/modules/Inspector.ts"
 import type * as Machine from "./internal/modules/Machine.ts"
@@ -1189,24 +1188,15 @@ export namespace Schema {
         const ProvidedServices extends Runtime.RuntimeServices<Record<string, unknown>>,
         const Resources extends Runtime.RuntimeResources<S> = {},
         const ProvidedMachines extends Runtime.RuntimeMachines<any> = Runtime.RuntimeMachines,
-        const Enabled extends Debug.Option | undefined = undefined,
-        const Checkpoints extends number = never
+        const Enabled extends Debug.Enabled | undefined = undefined
       >(options: {
         readonly services: ProvidedServices
         readonly resources?: Resources & Runtime.ExactResources<S, Resources>
         readonly machines?: ProvidedMachines
-        /** Attaches a `debug` handle to the runtime; see the `Debug` module. */
+        /** Attaches a `debug` handle to the runtime (`Debug.enable({ hostClock })`); see the `Debug` module. */
         readonly debug?: Enabled
-        /** The game's save migrations (`Snapshot.migrations`): `restore` upgrades older saves with them. */
+        /** The game's save migrations (`Snapshot.migrations`): `Snapshot.restore` upgrades older saves with them. */
         readonly saves?: Snapshot.Migrations
-        /**
-         * How many checkpoints `runtime.checkpoint` keeps, a positive whole
-         * number (`Checkpoint.defaultWindow` by default). An invalid literal
-         * does not compile; a computed value that is not a positive safe
-         * integer throws.
-         */
-        readonly checkpoints?: [Checkpoints] extends [never] ? number
-          : ValidPositiveSafeWhole<Checkpoints, "checkpoints must be a positive whole number (1 or more)">
       }) => Runtime.MakeRuntimeResult<S, RuntimeServicesOf<ProvidedServices>, Resources, Root, RuntimeMachinesOf<ProvidedMachines>, Enabled>
       service: typeof Runtime.service
       services: typeof Runtime.services

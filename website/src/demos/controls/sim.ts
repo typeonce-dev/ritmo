@@ -4,7 +4,7 @@
 // never keys. The browser host (game.ts) and the determinism fingerprint
 // (fingerprint.ts) build this same world.
 import type { HostClock } from "@typeonce/ritmo"
-import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, Schema } from "@typeonce/ritmo"
 import { Controls, Gamepad, InputCapture, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { Schema as S } from "effect"
@@ -243,7 +243,7 @@ export const createControlsSimulation = (controls: ControlsSource) => Game.Runti
 
 /** The same world with the debug handle on, for replays and headless sessions. */
 export const createDebugSimulation = (controls: ControlsSource, hostClock: HostClock.HostClock) => {
-  const made = Game.Runtime.make({ ...world(controls), debug: { hostClock } })
+  const made = Game.Runtime.make({ ...world(controls), debug: Debug.enable({ hostClock }) })
   // Named, a debug session can say which system spawned what.
   if (made.ok) made.value.debug.nameSchedules({ setup: setupSchedule, update: updateSchedule })
   return made

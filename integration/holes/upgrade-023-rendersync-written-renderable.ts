@@ -1,6 +1,6 @@
 /* oxlint-disable ritmo/keep-simulation-headless -- render fixture, lives in host/render code */
 // Rule (playbooks/state-and-upgrades.md 0.23 & packages/render/README.md): "RenderSync makes a node again whenever a system writes its renderable with a new value."
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { NodeRegistry, RenderSync } from "@typeonce/ritmo-render"
 import { z } from "zod"
 
@@ -36,7 +36,7 @@ const render = Game.Schedule(Draw)
 export const lintTarget = () => ({
   runtime: Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Nodes, NodeRegistry.make({ attach: () => {}, detach: () => {} }))),
-    debug: { hostClock: HostClock.test() }
+    debug: Debug.enable({ hostClock: HostClock.test() })
   }).value,
   schedules: { update },
   describe: { render }

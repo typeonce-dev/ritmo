@@ -4,7 +4,7 @@
  * machines, and schedules. It is typechecked with the repository and run by
  * `packages/core/test/Concepts.test.ts`.
  */
-import { Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import type { QueryBatch } from "@typeonce/ritmo/Query"
 import { worldOf } from "./saved.ts"
@@ -178,7 +178,7 @@ export const runConcepts = (frames: number): { readonly log: ReadonlyArray<strin
     }
   }
 
-  const saved = JSON.stringify(worldOf(runtime.snapshot()))
-  const restored = runtime.restore(JSON.parse(saved))
+  const saved = JSON.stringify(worldOf(Snapshot.save(runtime)))
+  const restored = Snapshot.restore(runtime, JSON.parse(saved))
   return { log, failure: restored.ok ? undefined : restored.error._tag }
 }

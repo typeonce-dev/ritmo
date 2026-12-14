@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -16,7 +16,7 @@ const Game = Schema.bind(Schema.fragment({
   requires: [Schema.requires(Player, Position, Velocity), Schema.requires(Ghost, Trail)]
 }), Root)
 
-const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } }).value
+const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) }).value
 
 const Movers = Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Velocity], without: [Player] })
 
@@ -124,11 +124,11 @@ describe("Schema.requires at runtime", () => {
   it("restores entities that keep their requirements, and rejects one that does not", () => {
     const runtime = makeRuntime()
     runtime.tick(Game.Schedule(SpawnMover, Game.Schedule.applyDeferred(), Promote, Game.Schedule.applyDeferred()))
-    const saved = JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
-    expect(runtime.restore(saved)).toEqual({ ok: true, value: undefined })
+    const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
+    expect(Snapshot.restore(runtime, saved)).toEqual({ ok: true, value: undefined })
 
     delete saved.entities[0].components["Requires/Velocity"]
-    expect(runtime.restore(saved)).toEqual({
+    expect(Snapshot.restore(runtime, saved)).toEqual({
       ok: false,
       error: { _tag: "MissingRequiredComponent", entityId: 1, name: "Requires/Velocity", requiredBy: "Requires/Player" }
     })
@@ -141,8 +141,8 @@ describe("Schema.requires at runtime", () => {
     }, ({ commands }) => {
       commands.spawn(Game.Command.spawn([Ghost, {}], [Trail, 0]))
     }), Game.Schedule.applyDeferred()))
-    const saved = JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
-    expect(runtime.restore(saved)).toEqual({ ok: true, value: undefined })
+    const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
+    expect(Snapshot.restore(runtime, saved)).toEqual({ ok: true, value: undefined })
   })
 
   it("rejects a saved component requiring a transient one when bound from erased fragments", () => {

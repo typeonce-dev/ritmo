@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Clock, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 import type { Netcode } from "@typeonce/ritmo-netcode"
 import * as Codecs from "../../core/test/codecs.ts"
@@ -34,7 +34,7 @@ const makeGame = (leaks: boolean) => (playback: Replay.Playback) => {
   const made = Game.Runtime.make({
     services: Game.Runtime.services(Game.Runtime.service(Seats, playback.source(Seats))),
     resources: { Score: 0 },
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error("fixture")
   return { runtime: made.value, schedules: { setup: Game.Schedule(), update: Game.Schedule(play(leaks)) }, hostClock }
@@ -132,7 +132,7 @@ describe("Fuzz.run over a network", () => {
       const made = Table.Runtime.make({
         services: Table.Runtime.services(Table.Runtime.service(Seats, playback.source(Seats))),
         resources: { Score: 0, Out: 0 },
-        debug: { hostClock }
+        debug: Debug.enable({ hostClock })
       })
       if (!made.ok) throw new Error("fixture")
       return { runtime: made.value, schedules: { update: Table.Schedule(sit(leaks)) }, hostClock }

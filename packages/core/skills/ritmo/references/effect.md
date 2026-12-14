@@ -28,9 +28,9 @@ export const codec = <S extends Schema.Top & { readonly DecodingServices: never;
   -->
   ```ts
   const SaveText = Schema.fromJsonString(Schema.Unknown)
-  const saved = runtime.snapshot()
+  const saved = Snapshot.save(runtime)
   if (saved.ok) storage.setItem("save", Schema.encodeSync(SaveText)(saved.value))
-  const loaded = runtime.restore(Schema.decodeUnknownSync(SaveText)(storage.getItem("save")))
+  const loaded = Snapshot.restore(runtime, Schema.decodeUnknownSync(SaveText)(storage.getItem("save")))
   ```
 
 **Check:** a test saves and restores every value through `JSON.stringify` and `JSON.parse`.

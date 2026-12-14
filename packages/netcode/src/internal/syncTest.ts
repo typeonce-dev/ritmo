@@ -10,9 +10,9 @@
  * run's. A rewind is exact, so a difference is state the rewind did not put
  * back: the simulation read something outside the world.
  */
-import type * as Checkpoint from "@typeonce/ritmo/Checkpoint"
+import * as Checkpoint from "@typeonce/ritmo/Checkpoint"
 import * as Result from "@typeonce/ritmo/Result"
-import type * as Snapshot from "@typeonce/ritmo/Snapshot"
+import * as Snapshot from "@typeonce/ritmo/Snapshot"
 
 import type { Advanced, InvalidOptions, RewindDiffers, RuntimeFailed, Seats, Source, SyncTest, SyncTestError, SyncTestStatus } from "../Netcode.ts"
 import { createSource, send, stateOf } from "./seats.ts"
@@ -54,12 +54,7 @@ export const make = (
   }
   const depth = options.rewind
   if (!Number.isSafeInteger(depth) || depth < 1) return invalid("rewind", depth, "a whole number of ticks, 1 or more")
-  // The runtime must hold `rewind` checkpoints: take that many and go back to the first.
-  const probe: Array<Checkpoint.Checkpoint> = []
-  for (let index = 0; index < depth; index++) probe.push(runtime.checkpoint(options.simulate))
-  if (!runtime.rewind(probe[0]!).ok) {
-    return invalid("rewind", depth, "the runtime keeps fewer checkpoints than rewind: give Game.Runtime.make a checkpoints option of at least rewind")
-  }
+  const checkpoints = Checkpoint.make(runtime as any, { window: depth })
 
   const count = options.seats.count
   const predict = options.predict ?? ((previous: unknown) => previous)
@@ -76,12 +71,12 @@ export const make = (
 
   /** The checksum (and save, when kept) of the world now. */
   const measure = (): Sum | undefined => {
-    const sum = runtime.checksum()
+    const sum = Snapshot.checksum(runtime as never)
     if (!sum.ok) {
       failed = { _tag: "SyncFailed", error: sum.error }
       return undefined
     }
-    const snapshot = keep ? runtime.snapshot() : undefined
+    const snapshot = keep ? Snapshot.save(runtime as never) : undefined
     return { sum: sum.value, snapshot: snapshot?.ok === true ? snapshot.value : undefined }
   }
 
@@ -105,7 +100,7 @@ export const make = (
 
   /** Ticks `tick` with its recorded inputs, after its checkpoint. */
   const runTick = (tick: number): boolean => {
-    history.set(tick, runtime.checkpoint(options.simulate))
+    history.set(tick, checkpoints.take(options.simulate as never))
     seatFeed.setCurrent(inputs.get(tick)!)
     const ticked = runtime.tick(options.simulate)
     if (ticked.ok) return true
@@ -138,7 +133,7 @@ export const make = (
     const checkpoint = history.get(from)
     const rewound = checkpoint === undefined
       ? Result.failure<Checkpoint.RewindError>({ _tag: "Released", reason: "window" })
-      : runtime.rewind(checkpoint)
+      : checkpoints.rewind(checkpoint)
     if (!rewound.ok) {
       failed = { _tag: "CheckpointLost", error: rewound.error }
       return Result.failure(failed)
@@ -162,8 +157,8 @@ export const make = (
     status: (): SyncTestStatus => ({ tick: next, verified, again, rollbacks }),
     render: (schedule) => runtime.tick(schedule) as never,
     inspect: (inspector) => runtime.inspect(inspector) as never,
-    snapshot: () => runtime.snapshot(),
-    checksum: () => runtime.checksum(),
+    snapshot: () => Snapshot.save(runtime as never),
+    checksum: () => Snapshot.checksum(runtime as never),
     ...(runtime.debug === undefined ? {} : { debug: runtime.debug as never })
   })
 }

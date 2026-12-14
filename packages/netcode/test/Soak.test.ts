@@ -20,7 +20,6 @@ const soak = (mode: "rollback" | "lockstep", count: number, seed: number) => {
     loss: random.integer(0, 11) / 100,
     ...(random.next() < 0.5 ? { inputDelay: random.integer(0, 31) } : { adaptiveDelay: { min: 0, max: random.integer(2, 31) } }),
     maxRollback: 60,
-    checkpoints: 60,
     checksumEvery: 10,
     hidden: { afterMS: 10_000, policy: then }
   })

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import type { Codec } from "@typeonce/ritmo/Descriptor"
 import { Session } from "@typeonce/ritmo-devtools"
 import { z } from "zod"
@@ -59,7 +59,7 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
       services: Game.Runtime.services(),
       resources: { Kept: copy(entry.saved) as never },
       machines: Game.Runtime.machines(Game.Runtime.machine(Flow, { _tag: "Playing" })),
-      ...(debug ? { debug: { hostClock } } : {})
+      ...(debug ? { debug: Debug.enable({ hostClock }) } : {})
     })
     if (!made.ok) throw new Error(`${entry.name}: not made: ${JSON.stringify(made.error)}`)
     return made.value
@@ -142,10 +142,10 @@ const run = (entry: Case, shape: Shape, path: Path, first: unknown, second: unkn
     const before = { save: counted(code), nonFinite: counted("non-finite-value") }
     session.run(tick)
     let failure: string | undefined
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     if (!saved.ok) failure = saved.error._tag
     else {
-      const loaded = make(false).restore(saved.value)
+      const loaded = Snapshot.restore(make(false), saved.value)
       if (!loaded.ok) failure = loaded.error._tag
     }
     return { warned: counted(code) > before.save, nonFinite: counted("non-finite-value") > before.nonFinite, failure }

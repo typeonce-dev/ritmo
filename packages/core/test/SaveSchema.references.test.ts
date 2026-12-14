@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Schema as EffectSchema } from "effect"
 import { z } from "zod"
-import { Clock, Descriptor, Entity, HostClock, Random, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Debug, Descriptor, Entity, HostClock, Random, Schema, Snapshot } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 
 /** Exact helper from `packages/core/skills/ritmo/references/effect.md`. */
@@ -51,7 +51,7 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
       const made = Game.Runtime.make({
         services: Game.Runtime.services(),
         resources: { Time: Clock.start(step), Rng: Random.seed(1) },
-        debug: { hostClock: HostClock.test() }
+        debug: Debug.enable({ hostClock: HostClock.test() })
       })
       if (!made.ok) throw new Error(JSON.stringify(made.error))
       return made.value.debug.describe()
@@ -88,7 +88,7 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
       const made = Game.Runtime.make({
         services: Game.Runtime.services(),
         resources: { Time: Clock.start(step), Stock: [], Born: "1970-01-01T00:00:00.000Z" },
-        debug: { hostClock: HostClock.test() }
+        debug: Debug.enable({ hostClock: HostClock.test() })
       })
       if (!made.ok) throw new Error(JSON.stringify(made.error))
       const desc = made.value.debug.describe()
@@ -123,7 +123,7 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
       const made = Game.Runtime.make({
         services: Game.Runtime.services(),
         resources: { Time: Clock.start(step), Born: "1970-01-01T00:00:00.000Z" },
-        debug: { hostClock: HostClock.test() }
+        debug: Debug.enable({ hostClock: HostClock.test() })
       })
       if (!made.ok) throw new Error(JSON.stringify(made.error))
       const desc = made.value.debug.describe()
@@ -148,7 +148,7 @@ describe("Save schema fingerprinting of Ritmo-owned schemas and reference helper
       services: Game.Runtime.services(),
       resources: { Time: Clock.start(step), Born: "1970-01-01T00:00:00.000Z" },
       saves: Snapshot.migrations(fpDeadline as "a1b2c3d4e5f60718"),
-      debug: { hostClock: HostClock.test() }
+      debug: Debug.enable({ hostClock: HostClock.test() })
     })
     if (!pinned.ok) throw new Error(JSON.stringify(pinned.error))
     expect(pinned.value.debug.describe().lints.filter((l) => l.code.startsWith("save-schema-"))).toEqual([])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Random, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Random, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import { worldOf } from "./saved.ts"
 
 const Rng = Descriptor.ConstructedResource(Random.codec)("RandomResource/Rng")
@@ -37,9 +37,9 @@ describe("Random as a resource", () => {
     })
     runtime.tick(Game.Schedule(Fail))
     expect(runtime.inspect(State)).toBe(42)
-    const saved = JSON.parse(JSON.stringify(worldOf(runtime.snapshot())))
-    expect(runtime.restore(saved).ok).toBe(true)
-    expect(runtime.restore({ ...saved, resources: { "RandomResource/Rng": -1 } }).ok).toBe(false)
+    const saved = JSON.parse(JSON.stringify(worldOf(Snapshot.save(runtime))))
+    expect(Snapshot.restore(runtime, saved).ok).toBe(true)
+    expect(Snapshot.restore(runtime, { ...saved, resources: { "RandomResource/Rng": -1 } }).ok).toBe(false)
     expect(Random.seed(-1)).toBe(0xffffffff)
   })
 

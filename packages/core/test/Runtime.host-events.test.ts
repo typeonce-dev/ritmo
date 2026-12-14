@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Debug, Descriptor, HostClock, Result, Schema, Snapshot } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import * as Codecs from "./codecs.ts"
 
@@ -19,7 +19,7 @@ const makeRuntime = () => {
   return made.value
 }
 const makeDebugRuntime = () => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Count: 0 }, debug: { hostClock: HostClock.test() } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), resources: { Count: 0 }, debug: Debug.enable({ hostClock: HostClock.test() }) })
   if (!made.ok) throw new Error("the runtime did not build")
   return made.value
 }
@@ -115,13 +115,13 @@ describe("runtime.events", () => {
     const runtime = makeRuntime()
     const pings = runtime.events(Ping)
     expectOk(runtime.tick(step))
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     expectOk(saved)
     if (!saved.ok) return
     expect(values(pings.take())).toEqual([[1, 1]])
     expectOk(runtime.tick(step))
     expectOk(runtime.tick(step))
-    expectOk(runtime.restore(JSON.parse(JSON.stringify(saved.value))))
+    expectOk(Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved.value))))
     expect(pings.take()).toEqual([])
     expect(pings.lost()).toEqual({ _tag: "EventsLost", from: 2, to: 4, reason: "restore" })
     expectOk(runtime.tick(step))
@@ -133,22 +133,23 @@ describe("runtime.events", () => {
     const runtime = makeRuntime()
     const pings = runtime.events(Ping)
     expectOk(runtime.tick(step))
-    const saved = runtime.snapshot()
+    const saved = Snapshot.save(runtime)
     if (!saved.ok) throw new Error("snapshot failed")
     pings.take()
-    expectOk(runtime.restore(saved.value))
+    expectOk(Snapshot.restore(runtime, saved.value))
     expect(pings.lost()).toBeUndefined()
   })
 
   it("reports the ticks a rewind undid, drops their unread events, and hands out the ticks run again", () => {
     const runtime = makeDebugRuntime()
+    const checkpoints = Checkpoint.make(runtime)
     const pings = runtime.events(Ping)
     expectOk(runtime.tick(step))
-    const checkpoint = runtime.checkpoint(step)
+    const checkpoint = checkpoints.take(step)
     expectOk(runtime.tick(step))
     expect(values(pings.take())).toEqual([[1, 1], [2, 2]])
     expectOk(runtime.tick(step))
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expect(pings.take()).toEqual([])
     expect(pings.lost()).toEqual({ _tag: "EventsLost", from: 2, to: 4, reason: "rewind" })
     expectOk(runtime.tick(step))
@@ -158,14 +159,15 @@ describe("runtime.events", () => {
 
   it("reports nothing for a rewind to before the reader was made beyond the ticks it saw", () => {
     const runtime = makeRuntime()
-    const checkpoint = runtime.checkpoint(step)
+    const checkpoints = Checkpoint.make(runtime)
+    const checkpoint = checkpoints.take(step)
     expectOk(runtime.tick(step))
     const pings = runtime.events(Ping)
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expect(pings.lost()).toBeUndefined()
     expectOk(runtime.tick(step))
     expectOk(runtime.tick(step))
-    expectOk(runtime.rewind(checkpoint))
+    expectOk(checkpoints.rewind(checkpoint))
     expect(pings.lost()).toEqual({ _tag: "EventsLost", from: 2, to: 4, reason: "rewind" })
   })
 

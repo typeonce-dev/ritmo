@@ -341,16 +341,16 @@ describe("Runtime snapshots", () => {
   it("snapshot, checksum, and restore take every schema: saved and transient values alike", () => {
     const Mixed = Schema.bind(Schema.fragment({ components: { Place, Sprite }, resources: { Frame } }), Root)
     const mixed = Mixed.Runtime.make({ services: Mixed.Runtime.services(), resources: { Frame: 0 } }).value
-    expect(mixed.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
-    expect(mixed.restore(null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
-    expect(mixed.checksum()).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(Snapshot.save(mixed)).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(Snapshot.restore(mixed, null)).type.toBe<Result.Result<void, import("@typeonce/ritmo/Snapshot").RestoreError>>()
+    expect(Snapshot.checksum(mixed)).type.toBe<Result.Result<string, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
   })
 
   it("saves components with a schema and guards stored handles", () => {
     const Marker = Descriptor.Tag("SnapshotTypes/Marker")
     const Loadable = Schema.bind(Schema.fragment({ components: { Marker, Place } }), Root)
     const loadable = Loadable.Runtime.make({ services: Loadable.Runtime.services() }).value
-    expect(loadable.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(Snapshot.save(loadable)).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
 
     const isLabelHandle = Entity.isHandle(Root, Label)
     expect(isLabelHandle).type.toBe<(raw: unknown) => raw is Entity.Handle<typeof Root, typeof Label>>()
@@ -402,7 +402,7 @@ describe("Codecs", () => {
     const Root = Schema.defineRoot("DecodeTypes")
     const Game = Schema.bind(Schema.fragment({ components: { Stats, Team, Player } }), Root)
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
-    expect(runtime.snapshot()).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
+    expect(Snapshot.save(runtime)).type.toBe<Result.Result<import("@typeonce/ritmo/Snapshot").WorldSnapshot, import("@typeonce/ritmo/Snapshot").SnapshotError>>()
   })
 })
 

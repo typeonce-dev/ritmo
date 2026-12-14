@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { HostClock, Result, Schema } from "@typeonce/ritmo"
-import type * as Debug from "@typeonce/ritmo/Debug"
+import { Debug, HostClock, Result, Schema } from "@typeonce/ritmo"
 
 const Root = Schema.defineRoot("TransitionRequests")
 const Game = Schema.bind(Schema.fragment({ resources: {} }), Root)
@@ -22,7 +21,7 @@ const makeRuntime = (options: { readonly debug?: boolean } = {}) => Game.Runtime
     Game.Runtime.machine(Gate, { _tag: "Closed" }),
     Game.Runtime.machine(Stage, { _tag: "Intro" })
   ),
-  ...(options.debug === true ? { debug: { hostClock: HostClock.test() } } : {})
+  ...(options.debug === true ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
 }).value
 
 const log: Array<string> = []

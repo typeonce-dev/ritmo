@@ -4,7 +4,7 @@
  * one test clock; and the reference every peer must agree with: one runtime
  * ticked with the input each seat's session recorded.
  */
-import { HostClock } from "@typeonce/ritmo"
+import { HostClock, Snapshot } from "@typeonce/ritmo"
 import type * as Runtime from "@typeonce/ritmo/Runtime"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 
@@ -104,8 +104,8 @@ export const truth = (peers: readonly [Peer, Peer], ticks: number) => {
   let current: ReadonlyArray<PlayerInput> = [idle, idle]
   const { runtime, screen } = makeRuntime({ snapshot: () => current })
   if (!runtime.tick(setup).ok) fail("setup", "truth")
-  const saved = runtime.snapshot()
-  if (!saved.ok || !runtime.restore(JSON.parse(JSON.stringify(saved.value))).ok) fail("start", "truth")
+  const saved = Snapshot.save(runtime)
+  if (!saved.ok || !Snapshot.restore(runtime, JSON.parse(JSON.stringify(saved.value))).ok) fail("start", "truth")
   const hits: Array<Runtime.EventRecord<HitValue>> = []
   for (let tick = 0; tick < ticks; tick++) {
     current = [peers[0].recorded.get(tick) ?? idle, peers[1].recorded.get(tick) ?? idle]

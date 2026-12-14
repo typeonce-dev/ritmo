@@ -1,4 +1,4 @@
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import type * as Snapshot from "@typeonce/ritmo/Snapshot"
 import { Desync, Replay, Rendered, Verify } from "@typeonce/ritmo-devtools"
@@ -11,7 +11,7 @@ const Game = Schema.bind(Schema.fragment({}), Root)
 const Move = Game.System("VerifyTypes/Move", { services: { input: Game.System.service(Input) } }, () => {})
 const hostClock = HostClock.test()
 const make = (playback: Replay.Playback) => ({
-  runtime: Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Input, playback.source(Input))), debug: { hostClock } }).value,
+  runtime: Game.Runtime.make({ services: Game.Runtime.services(Game.Runtime.service(Input, playback.source(Input))), debug: Debug.enable({ hostClock }) }).value,
   schedules: { update: Game.Schedule(Move) },
   hostClock
 })

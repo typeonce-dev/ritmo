@@ -1,5 +1,5 @@
 // Rule (Query.setRaw JSDoc): "setRaw validates outside data against the schema and returns a Result; a rejected value writes nothing." A call written as a statement compiles and loses the write.
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
 const Health = Descriptor.ConstructedComponent(z.object({ hp: z.number().min(0) }))("Game/Health")
@@ -22,7 +22,7 @@ const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(LoadHealth)
 
 export const lintTarget = () => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), debug: { hostClock: HostClock.test() } })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), debug: Debug.enable({ hostClock: HostClock.test() }) })
   if (!made.ok) throw new Error(JSON.stringify(made.error))
   const runtime = made.value
   // The lint is about what ran: an unread failed Result is listed once its system has run again, or a later tick has ended.

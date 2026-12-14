@@ -23,7 +23,7 @@ export default defineRule({
     },
     messages: {
       mutated:
-        "`{{name}}` is declared outside this system and mutated inside it: module or closed-over state survives `runtime.restore`, ignores rollback/rewind, and is shared across runtimes. Move saved state to a component or resource, unsaved per-system state to `local`, and read `Checkpoint.rewindable`'s `.current` fresh each run."
+        "`{{name}}` is declared outside this system and mutated inside it: module or closed-over state survives `Snapshot.restore`, ignores rollback/rewind, and is shared across runtimes. Move saved state to a component or resource, unsaved per-system state to `local`, and read `Checkpoint.rewindable`'s `.current` fresh each run."
     },
     schema: []
   },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Descriptor, HostClock, Schema } from "@typeonce/ritmo"
+import { Debug, Descriptor, HostClock, Schema } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Rows/Position")
 const Health = Descriptor.TransientComponent(0)("Rows/Health")
@@ -9,7 +9,7 @@ const Root = Schema.defineRoot("Rows")
 const Game = Schema.bind(Schema.fragment({ components: { Position, Health, Shield, Enemy } }), Root)
 
 const make = (debug = false) => {
-  const made = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: { hostClock: HostClock.test() } } : {}) })
+  const made = Game.Runtime.make({ services: Game.Runtime.services(), ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {}) })
   if (!made.ok) throw new Error("runtime")
   return made.value
 }

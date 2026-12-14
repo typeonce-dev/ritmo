@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema, Snapshot } from "@typeonce/ritmo"
 import { checksum } from "@typeonce/ritmo/internal/checksum"
 import * as Codecs from "./codecs.ts"
 
@@ -25,7 +25,7 @@ const spawning = (run: (context: Parameters<typeof Spawn.run>[0]) => void) =>
   Game.Schedule(Game.System("Checksum/Spawn", spawnAccess, run), Game.Schedule.applyDeferred())
 
 const checksumOf = (runtime: ReturnType<typeof makeRuntime>) => {
-  const sum = runtime.checksum()
+  const sum = Snapshot.checksum(runtime)
   if (!sum.ok) throw new Error("checksum failed")
   return sum.value
 }
@@ -75,9 +75,9 @@ describe("runtime.checksum", () => {
   it("throws while a schedule is running", () => {
     const runtime = makeRuntime()
     const Inside = Game.System("Checksum/Inside", {}, () => {
-      runtime.checksum()
+      Snapshot.checksum(runtime)
     })
-    expect(() => runtime.tick(Game.Schedule(Inside))).toThrow("runtime.checksum was called while a schedule is running")
+    expect(() => runtime.tick(Game.Schedule(Inside))).toThrow("Snapshot.checksum was called while a schedule is running")
   })
 })
 
@@ -96,16 +96,16 @@ describe("runtime.checksum of a world read back from its JSON save", () => {
     })
     const writer = make()
     expect(writer.tick(JsonGame.Schedule(SpawnStats, JsonGame.Schedule.applyDeferred())).ok).toBe(true)
-    const saved = writer.snapshot()
+    const saved = Snapshot.save(writer)
     if (!saved.ok) throw new Error("snapshot failed")
     const reader = make()
-    expect(reader.restore(JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
-    expect(reader.checksum()).toEqual(writer.checksum())
+    expect(Snapshot.restore(reader, JSON.parse(JSON.stringify(saved.value))).ok).toBe(true)
+    expect(Snapshot.checksum(reader)).toEqual(Snapshot.checksum(writer))
   })
 })
 
 const worldOf = (runtime: ReturnType<typeof makeRuntime>) => {
-  const saved = runtime.snapshot()
+  const saved = Snapshot.save(runtime)
   if (!saved.ok) throw new Error("snapshot failed")
   return saved.value
 }

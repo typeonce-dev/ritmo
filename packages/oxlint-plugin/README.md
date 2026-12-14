@@ -168,7 +168,7 @@ The simulation runs in tests, bots, replays, and on servers, where there is no p
 | Reported | Setup instead |
 |---|---|
 | Page globals: `window`, `document`, `navigator`, `matchMedia`, ... | Capture input in the host with `Keyboard`, `Gamepad`, `Pointer`, or `Touch` (merged with `Controls`) from `@typeonce/ritmo-browser` and `InputCapture` into a resource that systems read. Pass page state (size, settings) in with `runtime.send(...)` or a resource. |
-| Host I/O: `localStorage`, `fetch`, `location`, ... | Do the I/O in host code and pass the result in with `runtime.send(...)` or a resource. Save and load the world in the host with `runtime.snapshot()` and `runtime.restore(...)`. |
+| Host I/O: `localStorage`, `fetch`, `location`, ... | Do the I/O in host code and pass the result in with `runtime.send(...)` or a resource. Save and load the world in the host with `Snapshot.save(runtime)` and `Snapshot.restore(runtime, ...)`. |
 | Sound: `Audio`, `AudioContext` | Publish what happened as an event (`Game.System.writeEvent(Hit)`), and play the sound from a render or host system that reads it (`Game.System.readEvent(Hit)`) and requests the game's audio as a service (`Game.System.service(Audio)`), so a headless test can provide one that records. Under a netcode session, play it from `session.events(Hit)`, so a rolled-back tick does not play it twice. |
 | Connections to other peers: `WebSocket`, `RTCPeerConnection`, `RTCDataChannel` | For online play, run the simulation under a [`@typeonce/ritmo-netcode`](https://github.com/typeonce-dev/ritmo/blob/main/packages/netcode/README.md) session: host code opens the connection and wraps it in a link, and remote input reaches the simulation through `Netcode.seats`. |
 | Renderer and UI imports, types included: `pixi.js`, `three`, `@typeonce/ritmo-render`, `react`, `preact`, ... | Draw from a render schedule in render code: mirror entities into nodes with `RenderSync` and a `NodeRegistry` from `@typeonce/ritmo-render`, and declare renderer services (a node registry) and their types there; renderer nodes stay in the registry. The schema and simulation systems name no renderer type, so another renderer can replace this one. |
@@ -304,7 +304,7 @@ View, UI, and host files are outside the simulation override, so these calls are
 
 ### `ritmo/no-module-state-in-simulation`
 
-Module-level and closed-over mutable variables sit outside the ECS world: they survive `runtime.restore(save)`, ignore `runtime.rewind(checkpoint)` and failed-system rollback, and are shared across every runtime instance in tests and netcode matches.
+Module-level and closed-over mutable variables sit outside the ECS world: they survive `Snapshot.restore(runtime, save)`, ignore `checkpoints.rewind(checkpoint)` and failed-system rollback, and are shared across every runtime instance in tests and netcode matches.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
@@ -380,7 +380,7 @@ Reports `queries.<slot>.rows()` inside `Game.System` callbacks only; `Game.Inspe
 
 ### `ritmo/check-stream-lagged`
 
-After `runtime.restore(save)` or ring-buffer overflow, `removed` and `despawned` streams report `lagged() === true` instead of listing every entity from the replaced world. Reading `.all()` without checking `.lagged()` leaves mirrored state stale.
+After `Snapshot.restore(runtime, save)` or ring-buffer overflow, `removed` and `despawned` streams report `lagged() === true` instead of listing every entity from the replaced world. Reading `.all()` without checking `.lagged()` leaves mirrored state stale.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
@@ -405,36 +405,36 @@ Reports `removed.<slot>.all()` or `despawned.<slot>.all()` in a `Game.System` or
 
 ### `ritmo/handle-runtime-result`
 
-`runtime.tick(...)`, `tryTick(...)`, `restore(...)`, `rewind(...)`, `snapshot()`, and `checksum()` return a `Result`, and so do a netcode session's or sync test's `advance(...)`, `drop(...)`, `render(...)`, `snapshot()`, and `checksum()`. Dropping any of them hides the failure (`InvalidSeat`, `Desynced`, `TickFailed`, `InvalidSnapshot`, `Released`, `QueuedCommands`), and passing one on where any value is accepted stores or logs the `{ ok, value }` wrapper instead of the value.
+`runtime.tick(...)`, `tryTick(...)`, `Snapshot.save(runtime)`, `Snapshot.restore(runtime, save)`, `Snapshot.checksum(runtime)`, and `checkpoints.rewind(...)` return a `Result`, and so do a netcode session's or sync test's `advance(...)`, `drop(...)`, `render(...)`, `snapshot()`, and `checksum()`. Dropping any of them hides the failure (`InvalidSeat`, `Desynced`, `TickFailed`, `InvalidSnapshot`, `Released`, `QueuedCommands`), and passing one on where any value is accepted stores or logs the `{ ok, value }` wrapper instead of the value.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
 runtime.tick(update)                                             // reported
-runtime.restore(save)                                            // reported
-if (!runtime.restore(save)) showLoadError()                      // reported: a Result is an object, always true
-runtime.rewind(checkpoint)                                       // reported
-persist(runtime.snapshot())                                      // reported
-log(`hash ${runtime.checksum()}`)                                // reported
+Snapshot.restore(runtime, save)                                  // reported
+if (!Snapshot.restore(runtime, save)) showLoadError()            // reported: a Result is an object, always true
+checkpoints.rewind(checkpoint)                                   // reported
+persist(Snapshot.save(runtime))                                  // reported
+log(`hash ${Snapshot.checksum(runtime)}`)                        // reported
 session.drop(seat)                                               // reported
 session.advance(input)                                           // reported
 
 // instead
 const ran = runtime.tick(update)
 if (!ran.ok) console.error(ran.error)                            // names the system and why
-const restored = runtime.restore(save)
+const restored = Snapshot.restore(runtime, save)
 if (!restored.ok) showLoadError(restored.error)
-const rewound = runtime.rewind(checkpoint)
+const rewound = checkpoints.rewind(checkpoint)
 if (!rewound.ok) resync(rewound.error)                           // Released or OtherRuntime
-const saved = runtime.snapshot()
+const saved = Snapshot.save(runtime)
 if (saved.ok) persist(saved.value)
 const dropped = session.drop(seat)
 if (!dropped.ok) console.error(dropped.error)                    // InvalidSeat
 void runtime.tick(render)                                        // ignored on purpose
 ```
 
-A runtime is a receiver named like one (`runtime`, `game.runtime`, `worldRuntime`), the `.value` of a `Game.Runtime.make(...)` held in a `const` of the same file (`made.value`, or `game` after `const game = made.value`), or a method destructured from one in a `const` (`const { tick } = runtime`). A netcode session or sync test is matched the same way: a receiver named like one (`session`, `netSession`, `match.session`, `syncTest`), the `.value` of `Netcode.rollback(...)`, `Netcode.lockstep(...)`, or `Netcode.syncTest(...)` held in a `const`, or a method destructured from one.
+A runtime is a receiver named like one (`runtime`, `game.runtime`, `worldRuntime`), the `.value` of a `Game.Runtime.make(...)` held in a `const` of the same file (`made.value`, or `game` after `const game = made.value`), or a method destructured from one in a `const` (`const { tick } = runtime`). A checkpoint controller is a receiver named like one (`checkpoints`, `cp`) or the return of `Checkpoint.make(...)` held in a `const`. A netcode session or sync test is matched the same way: a receiver named like one (`session`, `netSession`, `match.session`, `syncTest`), the `.value` of `Netcode.rollback(...)`, `Netcode.lockstep(...)`, or `Netcode.syncTest(...)` held in a `const`, or a method destructured from one.
 
-Catches these calls used as a statement, as the value an arrow returns to a caller that drops it (`forEach`, `addEventListener`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), as any but the last expression of a sequence (`runtime.tick(update), draw()`), tested as a condition (`!`, `if`, `while`, `for`, `? :`, the left of `&&` / `||`), or passed on unchecked: as a call argument, inside a template string, an object or array literal, a spread, or an operand, also through `??`, `? :`, and `as`. A variable, a field, a `return`, `.ok`, and `void` keep the `Result` for the code to check (`() => void runtime.tick(update)` ignores it on purpose). A `tick`, `tryTick`, `restore`, `rewind`, `advance`, `drop`, or `render` result passed to a function is left to that function (a test's `expectOk(runtime.tick(update))`), unless it only prints or encodes (`JSON.stringify`, `String`, `console.*`). A `snapshot()` or `checksum()` result is data on its way somewhere, so passing it to any function unchecked is reported; a helper that takes that `Result` itself gets it once it is named: `const checksum = runtime.checksum(); helper(checksum)`. Options: `{ "runtimePattern": "^(runtime|world)$", "sessionPattern": "^(session|peer)$" }` (case-insensitive regular expressions; defaults `runtime$` and `(?:session|syncTest)$`).
+Catches these calls used as a statement, as the value an arrow returns to a caller that drops it (`forEach`, `addEventListener`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`), as any but the last expression of a sequence (`runtime.tick(update), draw()`), tested as a condition (`!`, `if`, `while`, `for`, `? :`, the left of `&&` / `||`), or passed on unchecked: as a call argument, inside a template string, an object or array literal, a spread, or an operand, also through `??`, `? :`, and `as`. A variable, a field, a `return`, `.ok`, and `void` keep the `Result` for the code to check (`() => void runtime.tick(update)` ignores it on purpose). A `tick`, `tryTick`, `restore`, `rewind`, `advance`, `drop`, or `render` result passed to a function is left to that function (a test's `expectOk(runtime.tick(update))`), unless it only prints or encodes (`JSON.stringify`, `String`, `console.*`). A `Snapshot.save(...)` or `Snapshot.checksum(...)` (or session `snapshot()` / `checksum()`) result is data on its way somewhere, so passing it to any function unchecked is reported; a helper that takes that `Result` itself gets it once it is named: `const checksum = Snapshot.checksum(runtime); helper(checksum)`. Options: `{ "runtimePattern": "^(runtime|world)$", "sessionPattern": "^(session|peer)$" }` (case-insensitive regular expressions; defaults `runtime$` and `(?:session|syncTest)$`).
 
 ### `ritmo/prefix-descriptor-and-system-names`
 
