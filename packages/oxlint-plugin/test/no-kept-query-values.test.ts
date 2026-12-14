@@ -39,7 +39,9 @@ tester.run("no-kept-query-values", rule, {
     // A function not passed to a system is a helper.
     "const cache = new Map()\nconst run = ({ queries }) => { cache.set(1, queries.targets.each()[0]) }",
     // A service may keep what it is given: the rule cannot see what it does.
-    system("services.cache.remember(queries.targets.each()[0])")
+    system("services.cache.remember(queries.targets.each()[0])"),
+    // `eachById`: keeping entity ids and individual column values is safe.
+    system("queries.targets.eachById((batch, i) => { local.ids.push(batch.entities[i]!); local.positions.push(batch.position[i]!) })")
   ],
   invalid: [
     {
@@ -165,6 +167,14 @@ tester.run("no-kept-query-values", rule, {
     {
       code: `let kept\nGame.Inspector("Game/I", { queries: { targets: Targets } }, ({ queries }) => { kept = queries.targets.each() })`,
       errors: [{ messageId: "batch", data: { name: "queries.targets.each()" } }]
+    },
+    {
+      code: system("queries.targets.eachById((batch) => { local.batch = batch })"),
+      errors: [{ messageId: "batch", data: { name: "batch" } }]
+    },
+    {
+      code: system("queries.targets.eachById(({ position }) => { local.col = position })"),
+      errors: [{ messageId: "column", data: { name: "position" } }]
     }
   ]
 })

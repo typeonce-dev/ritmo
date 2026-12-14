@@ -1994,6 +1994,15 @@ const makeValidatedRuntime = <
       return this.bound.each(this.reader.since, this.reader.reverts) as unknown as ReadonlyArray<QueryBatch<S, Q>>
     }
 
+    eachById(visit: (batch: QueryBatch<S, Q>, index: number, stop: () => void) => void): void {
+      this.queried.accessed = true
+      this.bound.eachById(
+        this.reader.since,
+        this.reader.reverts,
+        visit as unknown as (batch: Record<string, unknown>, index: number, stop: () => void) => void
+      )
+    }
+
     count(): number {
       return this.bound.count(this.reader.since, this.reader.reverts)
     }

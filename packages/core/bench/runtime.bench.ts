@@ -185,6 +185,46 @@ const iterateOptional: BenchCase = {
   }
 }
 
+const eachByIdBench: BenchCase = {
+  name: "query/each-by-id-10k",
+  description: "Visit 10k entities interleaved across 4 archetypes in ascending id order with eachById (optional tag + write)",
+  setup: () => {
+    const runtime = makeRuntime()
+    const SeedInterleaved = Game.System("Bench/SeedInterleaved", {
+      commands: Game.System.commands(Game.System.spawns(Health, Hot, Marker))
+    }, ({ commands }) => {
+      for (let i = 0; i < N; i++) {
+        let cmd = Game.Command.spawn([Health, i])
+        if ((i & 1) !== 0) cmd = Game.Command.extend(cmd, [Hot, {}])
+        if ((i & 2) !== 0) cmd = Game.Command.extend(cmd, [Marker, {}])
+        commands.spawn(cmd)
+      }
+    })
+    runtime.tick(Game.Schedule(SeedInterleaved, Game.Schedule.applyDeferred()))
+    const StepOrdered = Game.System("Bench/StepOrdered", {
+      queries: {
+        units: Game.Query({
+          selection: {
+            health: Game.Query.write(Health),
+            hot: Game.Query.optional(Hot)
+          }
+        })
+      },
+      resources: { sum: Game.System.writeResource(Sum) }
+    }, ({ queries, resources }) => {
+      let total = 0
+      queries.units.eachById((batch, i) => {
+        const next = batch.health[i]! + (batch.hot !== undefined ? 2 : 1)
+        batch.health[i] = next
+        total += next
+      })
+      resources.sum.set(total)
+    })
+    const schedule = Game.Schedule(StepOrdered)
+    return { run: () => runtime.tick(schedule) }
+  }
+}
+
 const rows: BenchCase = {
   name: "query/rows-10k",
   description: "Read 10k entities into plain rows (a required and an optional slot each), as a view layer does once a frame",
@@ -1102,6 +1142,7 @@ export const cases: ReadonlyArray<BenchCase> = [
   despawn,
   iterateRead,
   iterateOptional,
+  eachByIdBench,
   rows,
   iterateWrite,
   numberWrite,
