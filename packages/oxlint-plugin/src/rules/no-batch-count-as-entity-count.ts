@@ -97,10 +97,11 @@ const scopesAround = (node: ESTree.Node): ReadonlyArray<ESTree.Node> => {
 }
 
 /**
- * `queries.x.each()` returns one batch per storage chunk, so its `length` is
- * the number of chunks: 0 for no entity, 1 for three, 3 for five thousand.
- * Read as the number of entities it is right in a small test and wrong in the
- * game. `queries.x.count()` is the number of entities.
+ * `queries.x.each()` returns one batch per set of components (archetype),
+ * split every 4096 entities, so its `length` is the number of batches: 0 for
+ * no entity, 1 for three with the same components, 2 for five thousand. Read
+ * as the number of entities it is right in a small test and wrong in the game.
+ * `queries.x.count()` is the number of entities.
  *
  * The rule reports only what nothing marks as a number of batches: a name
  * with `batch` or `chunk` anywhere in the statement, `count()` of the same
@@ -116,7 +117,7 @@ export default defineRule({
     },
     messages: {
       batchCount:
-        "`{{text}}` is the number of batches, not of entities: `each()` returns one batch per storage chunk, so three entities stored together give 1 and five thousand give 3. Use `{{query}}.count()` for how many entities match, or add up `count` over the batches. If the number of batches is what this needs, keep it in a `const` named for it (`batchCount`)."
+        "`{{text}}` is the number of batches, not of entities: `each()` returns one batch per set of components (archetype), split every 4096 entities, so three matching entities with the same components give 1 and five thousand give 2. Use `{{query}}.count()` for how many entities match, or add up `count` over the batches. If the number of batches is what this needs, keep it in a `const` named for it (`batchCount`)."
     },
     schema: []
   },

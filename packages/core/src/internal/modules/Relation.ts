@@ -184,6 +184,30 @@ export namespace Relation {
   }
 }
 
+export interface BoundRelationReadAccess<R extends Relation.Any, Root = unknown> {
+  readonly mode: "readRelation"
+  readonly descriptor: R
+  readonly __schemaRoot?: Root | undefined
+}
+
+export interface BoundOptionalRelationReadAccess<R extends Relation.Any, Root = unknown> {
+  readonly mode: "optionalRelation"
+  readonly descriptor: R
+  readonly __schemaRoot?: Root | undefined
+}
+
+export interface BoundRelatedReadAccess<R extends Relation.Any, Root = unknown> {
+  readonly mode: "readRelated"
+  readonly descriptor: R
+  readonly __schemaRoot?: Root | undefined
+}
+
+export interface BoundOptionalRelatedReadAccess<R extends Relation.Any, Root = unknown> {
+  readonly mode: "optionalRelated"
+  readonly descriptor: R
+  readonly __schemaRoot?: Root | undefined
+}
+
 /** The query slot {@link read} returns; carried by `Game.Query.readRelation`. */
 export interface RelationReadAccess<
   R extends Relation.Any,
@@ -238,6 +262,10 @@ export type SelectionAccess<S extends Schema.Any, Root = unknown> =
   | OptionalRelationReadAccess<Relation.Any, S, Root>
   | RelatedReadAccess<Relation.Any, S, Root>
   | OptionalRelatedReadAccess<Relation.Any, S, Root>
+  | BoundRelationReadAccess<Relation.Any, Root>
+  | BoundOptionalRelationReadAccess<Relation.Any, Root>
+  | BoundRelatedReadAccess<Relation.Any, Root>
+  | BoundOptionalRelatedReadAccess<Relation.Any, Root>
 
 /**
  * A query slot with the entity's target in `relation` (`ChildOf` gives the

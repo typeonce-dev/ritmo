@@ -4,10 +4,10 @@
  */
 import * as DescriptorModule from "../../Descriptor.ts"
 import type { Descriptor, StateDefinitions, EntityStateDescriptor, SchemaIssues, StateEncodedOf, StateName, StateValueOf } from "../../Descriptor.ts"
-import type { EntityId, EntityRef } from "./Entity.ts"
+import type { EntityId, EntityProofs, EntityRef, RootEntityId } from "./Entity.ts"
 import type * as Result from "../../Result.ts"
 import type * as Relation from "./Relation.ts"
-import type { Schema } from "../../Schema.ts"
+import type { RootToken, Schema } from "../../Schema.ts"
 import type { ExtraFields } from "../exact.ts"
 import { isTag } from "../schema.ts"
 
@@ -435,7 +435,7 @@ export namespace Query {
 
   type RelationDescriptors<T extends Any> = {
     readonly [K in keyof T["selection"]]:
-      T["selection"][K] extends Relation.RelationReadAccess<infer R, any, any> | Relation.RelatedReadAccess<infer R, any, any> ? R : never
+      T["selection"][K] extends { readonly mode: "readRelation" | "readRelated"; readonly descriptor: infer R } ? R : never
   }[keyof T["selection"]] | T["withRelations"][number] | T["withRelated"][number]
 
   /** The relations a query proves its entities have: its required relation slots, `withRelations`, and `withRelated`. */
@@ -798,16 +798,35 @@ type BatchWriteColumn<D extends ComponentDescriptor> =
     ? StructWriteColumns<Descriptor.Value<D>>
     : WritableColumn<ReadonlyValue<Descriptor.Value<D>>>
 
+type RelationBatchSlot<Access> =
+  Access extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root>>
+  : Access extends Relation.BoundRelationReadAccess<any, infer Root> ? ReadonlyColumn<RootEntityId<Root>>
+  : Access extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root> | undefined>
+  : Access extends Relation.BoundOptionalRelationReadAccess<any, infer Root> ? ReadonlyColumn<RootEntityId<Root> | undefined>
+  : Access extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>>>
+  : Access extends Relation.BoundRelatedReadAccess<any, infer Root> ? ReadonlyColumn<ReadonlyArray<RootEntityId<Root>>>
+  : Access extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>> | undefined>
+  : Access extends Relation.BoundOptionalRelatedReadAccess<any, infer Root> ? ReadonlyColumn<ReadonlyArray<RootEntityId<Root>> | undefined>
+  : never
+
 /** The column view of one selection entry inside a {@link QueryBatch}. */
 export type BatchSlot<Access> =
   Access extends ReadAccess<infer D> ? BatchReadColumn<D>
   : Access extends OptionalReadAccess<infer D> ? BatchReadColumn<D> | undefined
   : Access extends WriteAccess<infer D> ? BatchWriteColumn<D>
-  : Access extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root>>
-  : Access extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<EntityId<S, Root> | undefined>
-  : Access extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>>>
-  : Access extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyColumn<ReadonlyArray<EntityId<S, Root>> | undefined>
-  : never
+  : RelationBatchSlot<Access>
+
+/**
+ * Bound form of {@link QueryBatch} for a game with a `RootToken`: identical to
+ * `QueryBatch<typeof Game.schema, Q>`, without carrying the full
+ * `SchemaDefinition` in printed types.
+ */
+export type BoundQueryBatch<Q extends Query.Any> = {
+  readonly count: number
+  readonly entities: ReadonlyColumn<BoundQueryEntity<Q>>
+} & {
+  readonly [K in keyof Q["selection"]]: BatchSlot<Q["selection"][K]>
+}
 
 /**
  * One contiguous columnar batch yielded by `queries.x.each()`.
@@ -818,14 +837,38 @@ export type BatchSlot<Access> =
  * storage behind it is longer than the batch. Valid only during the run that
  * handed it out.
  */
-export type QueryBatch<S extends Schema.Any, Q extends Query.Any> = {
-  readonly count: number
-  readonly entities: ReadonlyColumn<QueryEntity<S, Q>>
-} & {
-  readonly [K in keyof Q["selection"]]: BatchSlot<Q["selection"][K]>
+export type QueryBatch<S extends Schema.Any, Q extends Query.Any> =
+  [Query.Root<Q>] extends [RootToken]
+    ? BoundQueryBatch<Q>
+    : {
+        readonly count: number
+        readonly entities: ReadonlyColumn<QueryEntity<S, Q>>
+      } & {
+        readonly [K in keyof Q["selection"]]: BatchSlot<Q["selection"][K]>
+      }
+
+declare const queryMatchMarker: unique symbol
+declare const queryMatchBrand: unique symbol
+
+/**
+ * Named brand carried by {@link QueryMatch}. `[queryMatchMarker]` marks a
+ * resolved match (distinct from `batch.entities[i]` and raw ids), while
+ * `[queryMatchBrand]` is optional with `| undefined` so matches from two
+ * different queries of the same game can be compared with `===` / `!==`
+ * without TS2367, while {@link MatchOf} still checks the exact producing query.
+ */
+export interface QueryMatchBrand<Q extends Query.Any> {
+  readonly [queryMatchMarker]: true
+  readonly [queryMatchBrand]?: ((query: Q) => Q) | undefined
 }
 
-declare const queryMatchBrand: unique symbol
+/**
+ * Bound form of {@link QueryMatch} for a game with a `RootToken`: identical to
+ * `QueryMatch<typeof Game.schema, Q>`, without carrying the full
+ * `SchemaDefinition` in printed types.
+ */
+export type BoundQueryMatch<Q extends Query.Any> =
+  BoundQueryEntity<Q> & QueryMatchBrand<Q>
 
 /**
  * One resolved entity from `queries.x.single()`, `singleOptional()`, `get(id)`,
@@ -841,7 +884,21 @@ declare const queryMatchBrand: unique symbol
  * `queries.other.get(match)`.
  */
 export type QueryMatch<S extends Schema.Any, Q extends Query.Any> =
-  QueryEntity<S, Q> & { readonly [queryMatchBrand]: (query: Q) => Q }
+  [Query.Root<Q>] extends [RootToken]
+    ? BoundQueryMatch<Q>
+    : QueryEntity<S, Q> & QueryMatchBrand<Q>
+
+/**
+ * Bound form of {@link MatchOf} for a game with a `RootToken`: skips the
+ * `RootToken` check and omits `SchemaDefinition`.
+ */
+export type BoundMatchOf<Q extends Query.Any, Match> =
+  [Match] extends [BoundQueryMatch<Q>] ? Match
+  : [Match] extends [{ readonly [queryMatchMarker]: true }]
+    ? "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
+    : [undefined] extends [Match]
+      ? "this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it"
+      : "pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead"
 
 /**
  * The `entity` argument of `queries.x.read(...)`, `write(...)`, `update(...)`,
@@ -849,12 +906,17 @@ export type QueryMatch<S extends Schema.Any, Q extends Query.Any> =
  * handed out, as it is; otherwise the message naming the fix.
  */
 export type MatchOf<S extends Schema.Any, Q extends Query.Any, Match> =
-  [Match] extends [{ readonly [queryMatchBrand]: unknown }]
-    ? [Match] extends [QueryMatch<S, Q>] ? Match
-      : "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
+  [Match] extends [QueryMatch<S, Q>] ? Match
+  : [Match] extends [{ readonly [queryMatchMarker]: true }]
+    ? "this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns"
     : [undefined] extends [Match]
       ? "this match can be undefined: singleOptional() holds undefined when no entity matches, so check `value !== undefined` before using it"
       : "pass a match this query handed out (get(id), single(), singleOptional(), children(...), descendants(...)): inside each(), read and write the batch's columns by index instead"
+
+/** Bound form of {@link ProvenEntityOf} for a game with a `RootToken`. */
+export type BoundProvenEntityOf<Q extends Query.Any, Entity> =
+  [Entity] extends [BoundQueryEntity<Q>] ? Entity
+    : "this entity is not proven to match this query: pass entities[i] of this query's each(), or resolve the entity with queries.x.get(id) and pass the match that returns"
 
 /**
  * The `entity` argument of `queries.x.setRaw(...)`: an entity this query
@@ -866,12 +928,33 @@ export type ProvenEntityOf<S extends Schema.Any, Q extends Query.Any, Entity> =
     : "this entity is not proven to match this query: pass entities[i] of this query's each(), or resolve the entity with queries.x.get(id) and pass the match that returns"
 
 /**
+ * Bound form of {@link QueryEntity} for a game with a `RootToken`: identical
+ * to `QueryEntity<typeof Game.schema, Q>`, without carrying the full
+ * `SchemaDefinition` in printed types.
+ */
+export type BoundQueryEntity<Q extends Query.Any> =
+  RootEntityId<Query.Root<Q>> & EntityProofs<Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
+
+/**
  * The proven entity identity type of a query (`batch.entities[i]`, and every
  * {@link QueryMatch}). At runtime it is the numeric `EntityId`; at compile time
  * it carries the query's component and relation proofs for `commands`.
  */
 export type QueryEntity<S extends Schema.Any, Q extends Query.Any> =
-  EntityRef<S, Query.Root<Q>, Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
+  [Query.Root<Q>] extends [RootToken]
+    ? BoundQueryEntity<Q>
+    : EntityRef<S, Query.Root<Q>, Query.Proven<Q>, Query.Excluded<Q>, Query.ProvenRelations<Q>>
+
+type RelationQueryValue<Access> =
+  Access extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root>
+  : Access extends Relation.BoundRelationReadAccess<any, infer Root> ? RootEntityId<Root>
+  : Access extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root> | undefined
+  : Access extends Relation.BoundOptionalRelationReadAccess<any, infer Root> ? RootEntityId<Root> | undefined
+  : Access extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>>
+  : Access extends Relation.BoundRelatedReadAccess<any, infer Root> ? ReadonlyArray<RootEntityId<Root>>
+  : Access extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>> | undefined
+  : Access extends Relation.BoundOptionalRelatedReadAccess<any, infer Root> ? ReadonlyArray<RootEntityId<Root>> | undefined
+  : never
 
 /**
  * The plain values of one entity of a query: one field per entry of its
@@ -884,11 +967,17 @@ export type QueryValues<T extends Query.Any> = {
     T["selection"][K] extends ReadAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>>
     : T["selection"][K] extends OptionalReadAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>> | undefined
     : T["selection"][K] extends WriteAccess<infer D> ? ReadonlyValue<Descriptor.Value<D>>
-    : T["selection"][K] extends Relation.RelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root>
-    : T["selection"][K] extends Relation.OptionalRelationReadAccess<any, infer S extends Schema.Any, infer Root> ? EntityId<S, Root> | undefined
-    : T["selection"][K] extends Relation.RelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>>
-    : T["selection"][K] extends Relation.OptionalRelatedReadAccess<any, infer S extends Schema.Any, infer Root> ? ReadonlyArray<EntityId<S, Root>> | undefined
-    : never
+    : RelationQueryValue<T["selection"][K]>
+}
+
+/**
+ * Bound form of {@link QueryRow} for a game with a `RootToken`: structurally
+ * identical to `QueryRow<typeof Game.schema, Q>`, without carrying the full
+ * `SchemaDefinition` in printed types.
+ */
+export interface BoundQueryRow<Q extends Query.Any> {
+  readonly id: RootEntityId<Query.Root<Q>>
+  readonly values: QueryValues<Q>
 }
 
 /**

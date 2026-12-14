@@ -765,18 +765,18 @@ export namespace Schema {
        * Converts an entity id or an entity from a query into a durable handle, optionally
        * with an intent component that later resolution must prove.
        */
-      handle: <const D extends ComponentDescriptor<S> | undefined = undefined>(
-        target: Entity.HandleTarget<S, Root>,
+      handle: <const Target, const D extends ComponentDescriptor<S> | undefined = undefined>(
+        target: Entity.HandleTargetArg<S, Root, Target>,
         intent?: D
       ) => Entity.Handle<Root, D>
       /**
        * The entity id a handle names, to compare with ids (`Game.Entity.id(a)
-       * === entity.id`) instead of storing the id beside the handle. Like the
+       * === entity`) instead of storing the id beside the handle. Like the
        * handle, it proves nothing about liveness. To resolve a handle, pass
        * the handle itself to `queries.x.get(handle)`, which also checks its
        * intent component. Two handles of the same entity are `===`.
        */
-      id: (handle: Entity.Handle<Root, ComponentDescriptor<S> | undefined>) => Entity.EntityId<S, Root>
+      id: <const Target>(handle: Entity.HandleArg<Root, ComponentDescriptor<S>, Target>) => Entity.EntityId<S, Root>
     }
     readonly Query: {
       /**
@@ -823,13 +823,13 @@ export namespace Schema {
         ]
       >(...filters: Filters) => QueryModule.AnyOfFilter<Filters[number]["descriptor"]>
       /** The entity's target in the relation; matches only entities that have one. See `Relation.read`. */
-      readRelation: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.RelationReadAccess<R, S, Root>
+      readRelation: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundRelationReadAccess<R, Root> : Relation.RelationReadAccess<R, S, Root>
       /** Like `readRelation`, but entities without a target still match: their slot is `undefined`. */
-      optionalRelation: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.OptionalRelationReadAccess<R, S, Root>
+      optionalRelation: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundOptionalRelationReadAccess<R, Root> : Relation.OptionalRelationReadAccess<R, S, Root>
       /** The ids of the entities related to this one (`ChildOf` gives the children); matches only entities with at least one. */
-      readRelated: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.RelatedReadAccess<R, S, Root>
+      readRelated: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundRelatedReadAccess<R, Root> : Relation.RelatedReadAccess<R, S, Root>
       /** Like `readRelated`, but entities with none still match: their slot is `undefined`. */
-      optionalRelated: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.OptionalRelatedReadAccess<R, S, Root>
+      optionalRelated: <R extends RelationDescriptor<S>>(descriptor: R) => [Root] extends [RootToken] ? Relation.BoundOptionalRelatedReadAccess<R, Root> : Relation.OptionalRelatedReadAccess<R, S, Root>
     }
     readonly Command: {
       /**
@@ -857,10 +857,10 @@ export namespace Schema {
        * draft needs the relation in `Game.System.relates(...)`, like
        * `commands.relate`.
        */
-      relate: <P extends Entity.ComponentProof, R extends RelationDescriptor<S>, Relates = never>(
+      relate: <P extends Entity.ComponentProof, R extends RelationDescriptor<S>, const Target, Relates = never>(
         draft: Entity.EntityDraft<S, P, Root, Relates>,
         relation: R,
-        target: Entity.EntityId<S, Root>
+        target: Entity.IdArg<S, Root, Target>
       ) => Entity.EntityDraft<S, P, Root, Relates | R>
     }
     /**

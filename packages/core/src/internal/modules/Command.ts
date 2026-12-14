@@ -638,15 +638,19 @@ type RemoveAllowed<D, Removes> =
  * (`cond ? a : b`) is checked for every one of them.
  */
 type DespawnRejections<E, Despawns> =
-  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
-    ? [Extract<Proves, Despawns>] extends [never]
-      ? `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns)`
-      : never
-    : E extends { readonly [spawnedTypeId]: (_: never) => infer Spawned }
-      ? [Extract<Spawned, Names<Despawns>>] extends [never]
-        ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
+  E extends unknown
+    ? typeof spawnedTypeId extends keyof E
+      ? E extends { readonly [spawnedTypeId]?: ((_: never) => infer Spawned) | undefined }
+        ? [Extract<Spawned, Names<Despawns>>] extends [never]
+          ? `despawn needs an entity spawned with ${Names<Despawns>} (declared in despawns)`
+          : never
         : never
-      : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
+      : E extends { readonly __entity: true; readonly __proves?: ((_: infer Proves) => void) | undefined }
+        ? [Extract<Proves, Despawns>] extends [never]
+          ? `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns)`
+          : never
+        : `despawn needs an entity from a query proving ${Names<Despawns>} (declared in despawns), not a raw id: pass entities[i] from each() or the match from get(id) / single()`
+    : never
 
 type DespawnAllowed<E, Despawns> =
   DespawnRejections<E, Despawns> extends infer Rejection extends string
@@ -654,6 +658,16 @@ type DespawnAllowed<E, Despawns> =
     : unknown
 
 declare const spawnedTypeId: unique symbol
+
+/**
+ * Named brand carried by {@link SpawnedId}. Optional with `| undefined` so
+ * ids from two different spawns (or a spawn and a query) of the same game can
+ * be compared with `===` / `!==` without TS2367.
+ */
+export interface SpawnedBrand<Components extends string> {
+  readonly __entity: true
+  readonly [spawnedTypeId]?: ((_: never) => Components) | undefined
+}
 
 /**
  * The id `spawn` / `spawnIn` return: an `EntityId` that also records the
@@ -666,7 +680,7 @@ declare const spawnedTypeId: unique symbol
  * Stored as a plain `EntityId`, it is a raw id again.
  */
 export type SpawnedId<S extends Schema.Any, Root, Components extends string> =
-  Entity.EntityId<S, Root> & { readonly [spawnedTypeId]: (_: never) => Components }
+  Entity.EntityId<S, Root> & SpawnedBrand<Components>
 
 /** One message per missing requirement: `"Player requires Velocity"`. */
 type MissingMessages<Pairs> = Pairs extends readonly [infer From extends string, infer To extends string] ? `${From} requires ${To}` : never
@@ -700,15 +714,19 @@ type DraftRequirementsMet<S extends Schema.Any, P> =
 
 /** What one possible target holds: a query's proof, or a `SpawnedId`'s draft. A raw id proves nothing. */
 type HeldBy<E> =
-  E extends { readonly __entity: Record<string, true>; readonly __proves?: (_: infer Proves) => void }
-    ? Names<Proves>
-    : E extends { readonly [spawnedTypeId]: (_: never) => infer Spawned extends string }
-      ? Spawned
-      : never
+  E extends unknown
+    ? typeof spawnedTypeId extends keyof E
+      ? E extends { readonly [spawnedTypeId]?: ((_: never) => infer Spawned extends string) | undefined }
+        ? Spawned
+        : never
+      : E extends { readonly __entity: true; readonly __proves?: ((_: infer Proves) => void) | undefined }
+        ? Names<Proves>
+        : never
+    : never
 
 /** What one possible target's query proves absent: its `without`. */
 type LackedBy<E> =
-  E extends { readonly __entity: Record<string, true>; readonly __lacks?: (_: infer Lacks) => void }
+  E extends { readonly __entity: true; readonly __lacks?: ((_: infer Lacks) => void) | undefined }
     ? Names<Lacks>
     : never
 
@@ -783,11 +801,9 @@ type RemoveRequirementsMet<S extends Schema.Any, E, Removed extends string> =
 
 /** A remove target: an entity from a query, or the id `spawn` returned in this run (raw ids are rejected, even in a union). */
 type RemoveTargetRejections<S extends Schema.Any, Root, E> =
-  E extends Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> }
+  E extends Entity.EntityId<S, Root> & { readonly __entity: true }
     ? never
-    : E extends SpawnedId<S, Root, string>
-      ? never
-      : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
+    : "remove needs an entity from a query (pass entities[i] from each() or the match from get(id) / single()) or the id spawn returned in this run, not a raw id"
 
 type RemoveTargetAllowed<S extends Schema.Any, Root, E> =
   RemoveTargetRejections<S, Root, E> extends infer Rejection extends string
@@ -818,11 +834,6 @@ export type RequiredDescriptors<S extends Schema.Any, Names extends string> =
     : Extract<Schema.ComponentDescriptor<S>, { readonly name: Exclude<RequiredClosure<Schema.Requires<S>, Names>, Names> }>
 
 type SchemaComponent<S extends Schema.Any> = Extract<Schema.Components<S>[keyof Schema.Components<S>], ComponentDescriptor>
-
-/** An entity a system has proven something about: an entity from a query, or the id `spawn` returned. */
-type EntityTarget<S extends Schema.Any, Root> =
-  | (Entity.EntityId<S, Root> & { readonly __entity: Record<string, true> })
-  | SpawnedId<S, Root, string>
 
 /** The keys every member of a union of proofs requires (what a draft holds in every case). */
 type RequiredKeys<P> = P extends unknown ? { [K in keyof P]-?: {} extends Pick<P, K> ? never : K }[keyof P] & string : never
@@ -898,8 +909,8 @@ export interface CommandsApi<
    */
   readonly insert: [Inserts] extends [never]
     ? MethodNotDeclared<"insert", "inserts">
-    : <const E extends Entity.EntityId<S, Root> | EntityTarget<S, Root>, const Entries extends ReadonlyArray<SchemaEntry<S> | UncheckedEntry>>(
-        entity: E,
+    : <const E, const Entries extends ReadonlyArray<SchemaEntry<S> | UncheckedEntry>>(
+        entity: Entity.IdArg<S, Root, E>,
         ...entries: InsertEntries<S, E, Entries, Inserts>
       ) => Entity.EntityId<S, Root>
   /**
@@ -948,18 +959,18 @@ export interface CommandsApi<
    */
   readonly relate: [Relates] extends [never]
     ? MethodNotDeclared<"relate", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Any>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Any>, const E, const Target>(
+        entity: Entity.IdArg<S, Root, E>,
         relation: R,
-        target: Entity.IdParameter<S, Root>
+        target: Entity.IdArg<S, Root, Target>
       ) => void
   /**
    * Queues removal of one outgoing relation when present.
    */
   readonly unrelate: [Relates] extends [never]
     ? MethodNotDeclared<"unrelate", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Any>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Any>, const E>(
+        entity: Entity.IdArg<S, Root, E>,
         relation: R
       ) => void
   /**
@@ -967,10 +978,10 @@ export interface CommandsApi<
    */
   readonly reorderChildren: [Relates] extends [never]
     ? MethodNotDeclared<"reorderChildren", "relates">
-    : <R extends Extract<Relates, Relation.Relation.Hierarchy>>(
-        entity: Entity.IdParameter<S, Root>,
+    : <R extends Extract<Relates, Relation.Relation.Hierarchy>, const E, const Child = Entity.EntityId<S, Root>>(
+        entity: Entity.IdArg<S, Root, E>,
         relation: R,
-        children: ReadonlyArray<Entity.IdParameter<S, Root>>
+        children: ReadonlyArray<Entity.IdArg<S, Root, Child>>
       ) => void
 }
 

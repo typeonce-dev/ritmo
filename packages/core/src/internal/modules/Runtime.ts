@@ -1896,16 +1896,16 @@ const makeValidatedRuntime = <
   }
 
   const makeLookup = (): LookupApi<S, Root> => {
-    // Ids only: the entity member of `Entity.IdParameter` has no values, it only names the fix.
-    const lookup: LookupApi<S, Root> = {
+    // Ids only: `Entity.IdArg` only narrows compile-time error messages.
+    const lookup = {
     related: relatedTarget,
-    relatedSources(target: Entity.EntityId<S, Root>, relation) {
+    relatedSources(target: Entity.EntityId<S, Root>, relation: Relation.Relation.Any) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
       return Result.success(world.relatedSourceIds(relation, target).map(entityId))
     },
-    ancestors(target: Entity.EntityId<S, Root>, relation) {
+    ancestors(target: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
@@ -1917,7 +1917,7 @@ const makeValidatedRuntime = <
       }
       return Result.success(ancestors)
     },
-    descendants(target: Entity.EntityId<S, Root>, relation, options) {
+    descendants(target: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy, options?: { readonly order?: "breadth" | "depth" }) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
@@ -1953,7 +1953,7 @@ const makeValidatedRuntime = <
       }
       return Result.success(descendants)
     },
-    root(target: Entity.EntityId<S, Root>, relation) {
+    root(target: Entity.EntityId<S, Root>, relation: Relation.Relation.Hierarchy) {
       if (!world.hasRecord(target)) {
         return Result.failure(RelationErrors.missingEntityError(target))
       }
@@ -1966,7 +1966,7 @@ const makeValidatedRuntime = <
       return Result.success(entityId(current))
     }
   }
-    return lookup
+    return lookup as unknown as LookupApi<S, Root>
   }
 
   class QueryHandle<Q extends Query.Query.Any<Root>> {

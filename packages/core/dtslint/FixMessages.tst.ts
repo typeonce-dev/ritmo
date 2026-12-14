@@ -1,4 +1,4 @@
-import { Descriptor, HostClock, Result, Schema } from "@typeonce/ritmo"
+import { Descriptor, Entity, HostClock, Result, Schema } from "@typeonce/ritmo"
 import type { RuntimeServices, ValidateScheduleArray } from "@typeonce/ritmo/Runtime"
 import type { SystemAccessSpec } from "@typeonce/ritmo/System"
 import { describe, expect, it } from "tstyche"
@@ -249,6 +249,138 @@ describe("ids", () => {
         commands.relate(match, ChildOf.relation, match)
         expect(match).type.not.toHaveProperty("id")
         expect(match).type.not.toHaveProperty("data")
+      }
+    })
+  })
+
+  it("name Entity.isHandle(Root) when a plain number is passed where an id or handle is expected", () => {
+    const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
+    const cmds = Game.System.commands(
+      Game.System.inserts(Health),
+      Game.System.relates(ChildOf.relation)
+    )
+    const isEntity = Entity.isHandle(Root)
+    const plain = 42 as number
+    Game.System("Fix/PlainNumberIds", { queries: { positions: Positions }, commands: cmds }, ({ queries, commands, lookup }) => {
+      // @ts-expect-error check a stored number with Entity.isHandle(Root) first
+      queries.positions.get(plain)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      queries.positions.children(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      queries.positions.descendants(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      lookup.related(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      lookup.relatedSources(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      lookup.ancestors(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      lookup.descendants(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      lookup.root(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      commands.insert(plain, [Health, 1])
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      commands.relate(plain, ChildOf.relation, plain)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      commands.unrelate(plain, ChildOf.relation)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      commands.reorderChildren(plain, ChildOf.relation, [])
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      Game.Entity.handle(plain)
+      // @ts-expect-error check a stored number with Entity.isHandle(Root) first
+      Game.Entity.id(plain)
+      const draft = Game.Command.spawn([Position, { x: 0, y: 0 }])
+      // @ts-expect-error check a stored number with Entity.isHandle(Root)
+      Game.Command.relate(draft, ChildOf.relation, plain)
+
+      if (isEntity(plain)) {
+        queries.positions.get(plain)
+        // @ts-expect-error pass an entity id, not a Handle: resolve the handle with queries.x.get(handle) or unwrap it with Game.Entity.id(handle)
+        lookup.related(plain, ChildOf.relation)
+        // @ts-expect-error pass an entity id, not a Handle: resolve the handle with queries.x.get(handle) or unwrap it with Game.Entity.id(handle)
+        commands.relate(plain, ChildOf.relation, Game.Entity.id(plain))
+        const id = Game.Entity.id(plain)
+        queries.positions.children(id, ChildOf.relation)
+        queries.positions.descendants(id, ChildOf.relation)
+        lookup.related(id, ChildOf.relation)
+        lookup.relatedSources(id, ChildOf.relation)
+        lookup.ancestors(id, ChildOf.relation)
+        lookup.descendants(id, ChildOf.relation)
+        lookup.root(id, ChildOf.relation)
+        commands.insert(id, [Health, 1])
+        commands.relate(id, ChildOf.relation, id)
+        commands.unrelate(id, ChildOf.relation)
+        commands.reorderChildren(id, ChildOf.relation, [id])
+        // @ts-expect-error check a stored number with Entity.isHandle(Root)
+        commands.reorderChildren(id, ChildOf.relation, [plain as number])
+        Game.Entity.handle(id)
+        Game.Command.relate(draft, ChildOf.relation, id)
+      }
+    })
+  })
+
+  it("compare entity ids across queries, matches, spawns, and handles of the same game without TS2367", () => {
+    const Positions = Game.Query({ selection: { position: Game.Query.read(Position) } })
+    const Healths = Game.Query({ selection: { health: Game.Query.write(Health) } })
+    const NoPosition = Game.Query({ selection: { health: Game.Query.read(Health) }, without: [Position] })
+    const Cared = Game.Query({
+      selection: { position: Game.Query.read(Position), health: Game.Query.optional(Health) }
+    })
+    const OtherRoot = Schema.defineRoot("Fix/Other")
+    const OtherGame = Schema.bind(Schema.fragment({ components: { Position } }), OtherRoot)
+    const OtherPositions = OtherGame.Query({ selection: { position: OtherGame.Query.read(Position) } })
+
+    const byId = <B extends { readonly count: number; readonly entities: { readonly [i: number]: number } }>(batches: ReadonlyArray<B>) => {
+      const rows: Array<{ readonly batch: B; readonly i: number }> = []
+      for (const batch of batches) for (let i = 0; i < batch.count; i++) rows.push({ batch, i })
+      return rows
+    }
+
+    Game.System("Fix/CompareIds", {
+      queries: { positions: Positions, healths: Healths, noPosition: NoPosition, cared: Cared },
+      commands: Game.System.commands(Game.System.spawns(Position, Health))
+    }, ({ queries, commands }) => {
+      const caredRows = byId(queries.cared.each())
+      const idOf = ({ batch, i }: (typeof caredRows)[number]) => batch.entities[i]!
+      for (const { batch, i } of byId(queries.healths.each())) {
+        const entity = batch.entities[i]!
+        caredRows.filter((row) => idOf(row) !== entity)
+      }
+      for (const pb of queries.positions.each()) {
+        const pe = pb.entities[0]!
+        for (const hb of queries.healths.each()) {
+          void (pe === hb.entities[0]!)
+        }
+        for (const nb of queries.noPosition.each()) {
+          void (pe === nb.entities[0]!)
+        }
+        const s1 = commands.spawn(Game.Command.spawn([Position, { x: 0, y: 0 }]))
+        const s2 = commands.spawn(Game.Command.spawn([Health, 10]))
+        void (s1 === s2)
+        void (s1 === pe)
+        const handlePlain = Game.Entity.handle(pe)
+        const handlePos = Game.Entity.handle(pe, Position)
+        const handleHealth = Game.Entity.handle(pe, Health)
+        void (handlePlain === handlePos)
+        void (handlePos === handleHealth)
+        // @ts-expect-error have no overlap
+        void (pe === handlePos)
+        OtherGame.System("Fix/CompareOther", { queries: { other: OtherPositions } }, ({ queries: oq }) => {
+          for (const ob of oq.other.each()) {
+            const oe = ob.entities[0]!
+            // @ts-expect-error have no overlap
+            void (pe === oe)
+            // @ts-expect-error have no overlap
+            void (handlePos === OtherGame.Entity.handle(oe, Position))
+          }
+        })
+      }
+      const m1 = queries.positions.single()
+      const m2 = queries.healths.single()
+      if (m1.ok && m2.ok) {
+        void (m1.value === m2.value)
+        for (const hb of queries.healths.each()) void (m1.value === hb.entities[0]!)
       }
     })
   })
