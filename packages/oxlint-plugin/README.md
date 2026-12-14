@@ -86,7 +86,7 @@ const started = performance.now()
 | [`no-locale-in-simulation`](#ritmono-locale-in-simulation) | simulation | `a.localeCompare(b)`, `label.toLocaleLowerCase()`, `coins.toLocaleString()`, `Intl.*` | a number the world holds or the strings themselves to order, `toLowerCase()`, and words chosen in view code |
 | [`no-module-state-in-simulation`](#ritmono-module-state-in-simulation) | simulation | mutating module-level or closed-over variables inside `Game.System` / `Game.Inspector` | components, resources, `local`, or reading `Checkpoint.rewindable`'s `.current` fresh each run |
 | [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `write`, `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
-| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` batches, or a `Game.Inspector` |
+| [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `queries.x.rows()` inside a `Game.System` | `queries.x.each()` (or `queries.x.eachById(...)` when entity id order matters), or a `Game.Inspector` |
 | [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
 | [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
@@ -355,7 +355,7 @@ pos[i] = next
 
 ### `ritmo/no-rows-in-system`
 
-`queries.x.rows()` allocates a plain row object for every matching entity on each call. Inside a per-tick `Game.System`, that creates garbage every frame; `each()` yields packed columnar batches with zero per-entity allocation.
+`queries.x.rows()` allocates a plain row object for every matching entity on each call. Inside a per-tick `Game.System`, that creates garbage every frame; `each()` yields packed columnar batches with zero per-entity allocation, and `eachById((batch, i) => ...)` visits the same batches in ascending entity id order when visit order across archetypes matters.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts

@@ -957,14 +957,24 @@ export type QueryHandle<S extends Schema.Any, Q extends Query.Any> =
 
 /**
  * What every query handle has: contiguous columnar batch iteration (`each()`),
- * total match count (`count()`), optional single match (`singleOptional()`),
- * and detached plain rows (`rows()`).
+ * ascending-id visit (`eachById(...)`), total match count (`count()`), optional
+ * single match (`singleOptional()`), and detached plain rows (`rows()`).
  */
 export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
   /**
-   * Returns the query's matching entities as contiguous columnar batches, in
-   * strictly ascending entity id order, with any `added` / `changed` filters
-   * applied.
+   * Returns the query's matching entities as contiguous columnar batches, one
+   * per matching archetype chunk (or one per matching archetype for filtered
+   * or relation queries), with any `added` / `changed` filters applied.
+   *
+   * **Order:** within each batch, `entities[i]` is in strictly ascending entity
+   * id order. Across archetypes, batches are ordered deterministically by
+   * canonical component-name key (independent of registration order, spawn
+   * history, or JS engine), **not** merged by entity id: an entity with an
+   * extra component (such as an optional tag) arrives in a different batch from
+   * one without it, so entities `1` and `3` can be visited before `2` and `4`.
+   * Use {@link eachById} whenever a system's outcome depends on visiting
+   * entities in ascending entity id order across archetypes (shared budgets,
+   * `Random` draws, spawns, tie-breaking, or floating-point accumulation).
    *
    * Iterate `for (let i = 0; i < count; i++)` over each batch: `entities[i]`
    * is the entity's proven id, and each selected component exposes its
@@ -1004,6 +1014,48 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    * ```
    */
   each(): ReadonlyArray<QueryBatch<S, Q>>
+  /**
+   * Visits every matching entity in strictly ascending entity id order across
+   * all matching archetypes, with any `added` / `changed` filters applied.
+   *
+   * Each call receives the entity's {@link QueryBatch} (the same batch
+   * {@link each} yields, with identical read, write, optional, struct,
+   * relation, and entity-state column semantics), its row `index`
+   * (`0 <= index < batch.count`), and a `stop` callback that ends iteration
+   * immediately when called.
+   *
+   * Merges the already-sorted batches in O(n log k) using reused buffers (zero
+   * per-entity allocation in steady state). Use this instead of {@link each}
+   * whenever a system's outcome depends on entity visit order across archetypes
+   * (shared budgets, `Random` draws, spawns, tie-breaking, or floating-point
+   * accumulation). Use {@link each} when batch order does not affect the
+   * outcome, and {@link rows} when you need detached read-only plain values
+   * that outlive the run.
+   *
+   * @example
+   * ```ts
+   * const Budget = Descriptor.ConstructedResource(z.object({ coins: z.number() }))("Order/Budget")
+   * const House = Descriptor.ConstructedComponent(z.object({ tier: z.number() }))("Order/House")
+   * const Paused = Descriptor.Tag("Order/Paused")
+   * const Game = Schema.bind(Schema.fragment({ components: { House, Paused }, resources: { Budget } }), Schema.defineRoot("Order"))
+   * // ---cut---
+   * const Homes = Game.Query({ selection: { house: Game.Query.write(House), paused: Game.Query.optional(Paused) } })
+   *
+   * Game.System("Order/UpgradeHomes", {
+   *   queries: { homes: Homes },
+   *   resources: { budget: Game.System.writeResource(Budget) }
+   * }, ({ queries, resources }) => {
+   *   queries.homes.eachById((batch, i, stop) => {
+   *     if (batch.paused !== undefined) return
+   *     const { coins } = resources.budget.get()
+   *     if (coins < 10) { stop(); return }
+   *     resources.budget.set({ coins: coins - 10 })
+   *     batch.house[i] = { tier: batch.house[i]!.tier + 1 }
+   *   })
+   * })
+   * ```
+   */
+  eachById(visit: (batch: QueryBatch<S, Q>, index: number, stop: () => void) => void): void
   /** Total number of entities currently matching this query. */
   count(): number
   /**
@@ -1099,9 +1151,11 @@ export interface QueryIteration<S extends Schema.Any, Q extends Query.Any> {
    */
   singleOptional(): Result.Result<QueryMatch<S, Q> | undefined, Query.MultipleEntitiesError>
   /**
-   * Reads every entity of the query into detached plain `{ id, values }` rows,
-   * in the order of {@link each}. Use it for views, inspector outputs, or
-   * tests that keep values past the run.
+   * Reads every entity of the query into detached, read-only plain
+   * `{ id, values }` rows in strictly ascending entity id order across all
+   * matching archetypes. Use it for views, inspector outputs, or tests that
+   * keep values past the run. Inside a per-tick system, use {@link each} (or
+   * {@link eachById} when ascending entity id order matters) instead.
    */
   rows(): ReadonlyArray<QueryRow<S, Q>>
 }
