@@ -29,8 +29,9 @@ import { requirementIndex } from "../requirements.ts"
 import * as Streams from "../streams.ts"
 import * as HostReadersInternal from "../hostReaders.ts"
 import { deepFreeze } from "../freeze.ts"
+import { metaOf } from "../meta.ts"
 import { makeWorld } from "../world.ts"
-import type { WorldHooks, WorldMark, WorldRewind } from "../world.ts"
+import type { ColumnWatch, WorldHooks, WorldMark, WorldRewind } from "../world.ts"
 import type * as Machine from "./Machine.ts"
 import * as Query from "./Query.ts"
 import type { QueryBatch, QueryMatch, QueryRow, ReadonlyValue } from "./Query.ts"
@@ -907,6 +908,11 @@ interface WatchedSystem {
   readonly keepsLocal: boolean
 }
 
+/** One system's `write-past-count` entry on a debug runtime; `run` is the last run counted. */
+type CountedPastCount = { -readonly [Key in keyof Debug.WritePastCount]: Debug.WritePastCount[Key] } & { run: number }
+/** One `non-number-written` entry on a debug runtime. */
+type CountedNonNumber = { -readonly [Key in keyof Debug.NonNumberWrite]: Debug.NonNumberWrite[Key] }
+
 /** The unread rejected raw writes of one system for one component or resource, on a debug runtime. */
 interface UnreadFailures {
   readonly system: string
@@ -1122,7 +1128,192 @@ const makeValidatedRuntime = <
     return unread
   }
 
-  const world = makeWorld(options.schema, streamCapacity, debugEnabled, watchWrite)
+  /**
+   * With `debug`, the two column writes the types let through, counted for the
+   * `write-past-count` and `non-number-written` lints: one entry per system
+   * and component (and, for a non-number, per kind of value and of write),
+   * however long the session is. `watch` is what the world calls. A release
+   * runtime makes none of this, and gives the world no watch.
+   */
+  const makeColumnWrites = () => {
+    const pastCount = new Map<string, CountedPastCount>()
+    const nonNumbers = new Map<string, CountedNonNumber>()
+    /** The run `runSystem` is in, counted from the runtime's first: a run counts once for a component, whatever number of its columns and batches it overran. */
+    let run = 0
+    /**
+     * The non-numbers the running system wrote with `queries.x.write` or
+     * `update`, by key: counted when its run commits, dropped when it fails,
+     * since its writes are rolled back then.
+     */
+    const ofRun = new Map<string, CountedNonNumber>()
+    /**
+     * What the runs of the open phase added to the two counts: a phase that is
+     * undone takes it back, since its runs never happened. Emptied with
+     * `undecidedWrites`, when a run starts outside that phase.
+     */
+    const undecided: Array<{ readonly pastCount: boolean; readonly key: string; readonly by: number }> = []
+    const fieldNameAt = (ordinal: number, field: number): string | undefined =>
+      field < 0 ? undefined : world.structFieldsAt(ordinal)?.[field]
+    /** What a number column stores for a value: a `Float64Array` converts it as `Number(value)` does. */
+    const numberStore = new Float64Array(1)
+    /**
+     * Whether what a number column stores for `value` is known without
+     * running the game's code: `null`, `undefined`, a boolean, and a string
+     * convert the same way every time. An object or an array converts through
+     * its own `valueOf` or `toString`, and a bigint or a symbol makes the
+     * write throw.
+     */
+    const converts = (value: unknown): boolean =>
+      value === null || value === undefined || typeof value === "boolean" || typeof value === "string"
+    /**
+     * The value a save holds for component `ordinal` once `whole` is stored
+     * (its number columns hold numbers), or `unknown` when a number field
+     * holds a value whose conversion is not known.
+     */
+    const unknown = Symbol("unknown")
+    const storedWhole = (ordinal: number, field: number, whole: unknown): unknown => {
+      if (field < 0) {
+        numberStore[0] = whole as number
+        return numberStore[0]
+      }
+      const fields = world.structFieldsAt(ordinal)!
+      const stored: Record<string, unknown> = { ...(whole as Record<string, unknown>) }
+      for (let f = 0; f < fields.length; f++) {
+        if (!world.isColumnF64(ordinal, f)) continue
+        const given = stored[fields[f]!]
+        if (typeof given === "number") continue
+        if (!converts(given)) return unknown
+        numberStore[0] = given as number
+        stored[fields[f]!] = numberStore[0]
+      }
+      return stored
+    }
+    /** Whether a save of the component named `name` refuses `value`: what a devtools Session asks for its `save-breaking-value` warning. */
+    const saveRefuses = (name: string, value: unknown): boolean => {
+      try {
+        const kept = saveRoundTrip("component", name, value)
+        return !kept.ok && (kept.error._tag === "Invalid" || kept.error._tag === "Unencodable")
+      } catch {
+        // A schema that throws decides nothing, there as here.
+        return false
+      }
+    }
+    /**
+     * Counts one non-number given to a number column, unless a devtools
+     * Session warns about that write from the number the column then holds:
+     * one write, one report.
+     * - `non-finite-value`: a NaN that `write` or `update` stored is in the
+     *   run's trace. One that a spawn or insert stored is not: the trace has
+     *   the value the command was given.
+     * - `out-of-range`: a number `write` or `update` stored outside the range
+     *   the field declares. A command's value is checked as given, and a
+     *   value that is no number is in no range.
+     * - `save-breaking-value`: a number the save refuses. For a command, the
+     *   Session asks about the given value first and stops if the save keeps
+     *   it.
+     */
+    const countNonNumber = (
+      counts: Map<string, CountedNonNumber>,
+      system: string,
+      ordinal: number,
+      field: number,
+      value: unknown,
+      whole: unknown,
+      by: CountedNonNumber["by"]
+    ): void => {
+      if (!converts(value)) return
+      numberStore[0] = value as number
+      const stored = numberStore[0]
+      const component = world.nameAt(ordinal)
+      const fieldName = fieldNameAt(ordinal, field)
+      if (Number.isFinite(stored)) {
+        if (by === "write" && fieldName !== undefined) {
+          const range = metaOf(world.descriptorAt(ordinal))[fieldName]?.range
+          if (range !== undefined && (stored < range[0] || stored > range[1])) return
+        }
+        const saved = storedWhole(ordinal, field, whole)
+        if (saved === unknown) return
+        if (saveRefuses(component, saved) && (by === "write" || saveRefuses(component, whole))) return
+      } else if (by === "write") {
+        return
+      }
+      const written = value === null ? "null" : value === undefined ? "undefined" : typeof value === "boolean" ? "boolean" : "string"
+      const key = `${system}/${ordinal}/${field}/${written}/${by}`
+      const counted = counts.get(key)
+      if (counted !== undefined) {
+        counted.count += 1
+        return
+      }
+      counts.set(key, { system, component, field: fieldName, written, stored, by, count: 1 })
+    }
+    const watch: ColumnWatch = {
+      pastCount(ordinal, field, index, rows) {
+        const key = `${runningSystem}/${ordinal}`
+        const counted = pastCount.get(key)
+        if (counted === undefined) {
+          pastCount.set(key, {
+            system: runningSystem,
+            component: world.nameAt(ordinal),
+            field: fieldNameAt(ordinal, field),
+            index,
+            rows,
+            frame: frameCount,
+            runs: 1,
+            run
+          })
+        } else if (counted.run !== run) {
+          counted.runs += 1
+          counted.run = run
+        } else {
+          return
+        }
+        if (phase !== undefined) undecided.push({ pastCount: true, key, by: 1 })
+      },
+      nonNumber(ordinal, field, value, whole, inRun) {
+        if (inRun) countNonNumber(ofRun, runningSystem, ordinal, field, value, whole, "write")
+        else countNonNumber(nonNumbers, commandOrigin, ordinal, field, value, whole, "command")
+      }
+    }
+    return {
+      watch,
+      /** A system's run starts: `outsidePhase` when no phase that could still undo the earlier runs is open. */
+      beginRun(outsidePhase: boolean): void {
+        if (outsidePhase) undecided.length = 0
+        run += 1
+        if (ofRun.size > 0) ofRun.clear()
+      },
+      /** The run is committing: what it wrote past a batch's rows is still beside the copies its transaction made. */
+      commitRun(): void {
+        world.reportWritesPastCount()
+        if (ofRun.size === 0) return
+        for (const [key, made] of ofRun) {
+          const counted = nonNumbers.get(key)
+          if (counted === undefined) nonNumbers.set(key, made)
+          else counted.count += made.count
+          if (phase !== undefined) undecided.push({ pastCount: false, key, by: made.count })
+        }
+        ofRun.clear()
+      },
+      /** The open phase was undone: its runs count nothing. */
+      dropUndecided(): void {
+        for (const { pastCount: past, key, by } of undecided) {
+          if (past) {
+            const counted = pastCount.get(key)
+            if (counted !== undefined && (counted.runs -= by) <= 0) pastCount.delete(key)
+          } else {
+            const counted = nonNumbers.get(key)
+            if (counted !== undefined && (counted.count -= by) <= 0) nonNumbers.delete(key)
+          }
+        }
+        undecided.length = 0
+      },
+      pastCountNow: (): Array<Debug.WritePastCount> => [...pastCount.values()].map(({ run: _run, ...counted }) => counted),
+      nonNumbersNow: (): Array<Debug.NonNumberWrite> => [...nonNumbers.values()].map((counted) => ({ ...counted }))
+    }
+  }
+  const columnWrites = debugEnabled ? makeColumnWrites() : undefined
+
+  const world = makeWorld(options.schema, streamCapacity, debugEnabled, watchWrite, columnWrites?.watch)
   const queries = makeQueryEngine(world)
 
   /**
@@ -1535,6 +1726,27 @@ const makeValidatedRuntime = <
   }
 
   /**
+   * With `debug`, as a spawn or insert is applied: tells the world's column
+   * watch each value the command stores. Of two entries for one component the
+   * last is the one stored.
+   */
+  const watchAppliedValues = (components: ReadonlyArray<Entity.StagedComponent>): void => {
+    const watchValue = world.watchSpawnedValue
+    if (watchValue === undefined) return
+    for (let i = 0; i < components.length; i++) {
+      const descriptor = components[i]![0]
+      let replaced = false
+      for (let later = i + 1; later < components.length; later++) {
+        if (components[later]![0] === descriptor) {
+          replaced = true
+          break
+        }
+      }
+      if (!replaced) watchValue(world.ordinalOf(descriptor), components[i]![1])
+    }
+  }
+
+  /**
    * World adapter used by deferred commands.
    */
   const commandWorld: Command.InternalWorld<S> = {
@@ -1546,7 +1758,10 @@ const makeValidatedRuntime = <
           return false
         }
       }
-      if (debugEnabled) for (let i = 0; i < components.length; i++) noteCommand("spawns", components[i]![0].name)
+      if (debugEnabled) {
+        for (let i = 0; i < components.length; i++) noteCommand("spawns", components[i]![0].name)
+        watchAppliedValues(components)
+      }
       world.spawnEntity(id, components)
       return true
     },
@@ -1590,6 +1805,8 @@ const makeValidatedRuntime = <
       }
       if (debugEnabled) {
         for (let i = 0; i < entries.length; i++) noteCommand("inserts", entries[i]![0].name)
+        // An insert on an entity that is gone stores nothing.
+        if (world.isLive(id)) watchAppliedValues(entries)
       }
       world.insertComponents(id, entries)
     },
@@ -2053,7 +2270,10 @@ const makeValidatedRuntime = <
       } else {
         world.rollbackPhase()
         // The rejected writes of the systems this phase undoes belong to runs that never happened: none stays counted as unread.
-        if (debugEnabled && undecidedWritesPhase === opened) dropUndecidedWrites(0)
+        if (debugEnabled && undecidedWritesPhase === opened) {
+          dropUndecidedWrites(0)
+          columnWrites?.dropUndecided()
+        }
         for (const [slot, [present, value]] of opened.resources) {
           if (present === 0) {
             resourceStore.present[slot] = 0
@@ -2782,10 +3002,12 @@ const makeValidatedRuntime = <
       runningSystem = system.name
       noteConsumed(system, schedule, index)
       // The watched failures of earlier runs are decided, unless this run's phase can still undo them.
-      if (phase === undefined || undecidedWritesPhase !== phase) {
+      const outsidePhase = phase === undefined || undecidedWritesPhase !== phase
+      if (outsidePhase) {
         undecidedWrites.length = 0
         undecidedWritesPhase = phase
       }
+      columnWrites?.beginRun(outsidePhase)
       undecidedWritesOfRun = undecidedWrites.length
       runningRuns = watchedSystems.size === 0 ? undefined : watchedSystems.get(system.name)
       runningKeepsLocal = system.spec.local !== undefined
@@ -2797,6 +3019,7 @@ const makeValidatedRuntime = <
     const thisRun = world.advanceTick()
     const started = tracing ? now() : 0
     beginSystemTransaction()
+    if (columnWrites !== undefined) world.watchTransaction()
     let outcome: Result.Result<unknown, unknown>
     world.beginRun()
     try {
@@ -2822,6 +3045,7 @@ const makeValidatedRuntime = <
       return Result.failure({ kind: "SystemFailure", system: system.name, error: outcome.error })
     }
     const traced = tracing ? traceSystem(system, reader, thisRun, started, "ok", undefined, commands.buffer.tags()) : undefined
+    if (columnWrites !== undefined) columnWrites.commitRun()
     commitSystemTransaction()
     // A completed run: the unread failures of the system's runs before this one are now listed.
     if (runningRuns !== undefined) runningRuns.completed += 1
@@ -4933,6 +5157,8 @@ const makeValidatedRuntime = <
       nextStateReplacements: [...nextStateReplacements.values()],
       staleTargets: [...staleTargets.values()],
       unreadSchemaFailures: unreadSchemaFailuresNow(),
+      writesPastCount: columnWrites?.pastCountNow() ?? [],
+      nonNumberWrites: columnWrites?.nonNumbersNow() ?? [],
       streamLosses: [...streamLosses.values()],
       hasResource: (descriptor) => hasResourceKey(descriptor.key),
       schedules: [...scheduleNames].map(([schedule, name]) => [name, schedule as ExecutableScheduleDefinition<S>] as const),

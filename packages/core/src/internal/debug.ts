@@ -306,6 +306,8 @@ export interface DescribeInput {
   readonly nextStateReplacements: ReadonlyArray<Debug.NextStateReplacement>
   readonly staleTargets: ReadonlyArray<Debug.StaleTarget>
   readonly unreadSchemaFailures: ReadonlyArray<Debug.UnreadSchemaFailure>
+  readonly writesPastCount: ReadonlyArray<Debug.WritePastCount>
+  readonly nonNumberWrites: ReadonlyArray<Debug.NonNumberWrite>
   readonly streamLosses: ReadonlyArray<Debug.StreamLoss>
   readonly hasResource: (descriptor: Descriptor.Any) => boolean
   readonly schedules: ReadonlyArray<readonly [string, AnySchedule]>
@@ -666,6 +668,28 @@ export const describe = (input: DescribeInput): Debug.Description => {
       message: `${failure.system} passed setRaw or updateRaw a value that the schema of ${failure.subject} rejects (${times}), so ${failure.subject} was not written, and nothing has read the failed Result${issue}`
     })
   }
+  for (const past of input.writesPastCount) {
+    const column = past.field === undefined ? past.component : `${past.component}.${past.field}`
+    const rows = past.rows === 1 ? "1 row" : `${past.rows} rows`
+    const runs = past.runs === 1 ? "in one run" : `in ${past.runs} runs`
+    lints.push({
+      severity: "warning",
+      code: "write-past-count",
+      subject: past.system,
+      message: `${past.system} assigned row ${past.index} of a ${column} column in a batch of ${rows} (first in frame ${past.frame}, ${runs}): a batch's rows are 0 to count - 1, so the value is no entity's and nothing reads it`
+    })
+  }
+  for (const write of input.nonNumberWrites) {
+    const target = write.field === undefined ? write.component : `${write.component}.${write.field}`
+    const how = write.by === "write" ? "with queries.x.write or update" : "in a spawn or insert"
+    const times = write.count === 1 ? "once" : `${write.count} times`
+    lints.push({
+      severity: "warning",
+      code: "non-number-written",
+      subject: write.system,
+      message: `${write.system} wrote ${withArticle(write.written)} to ${target} ${how} (${times}): ${target} is stored as numbers, so ${Object.is(write.stored, -0) ? "-0" : String(write.stored)} was stored instead`
+    })
+  }
   for (const loss of input.streamLosses) {
     if (loss.checksLagged) continue
     if (loss.lostRuns > 0) {
@@ -796,6 +820,9 @@ const queuedWithParents = (machine: Machine.StateMachine.Any, nextStates: Readon
   return false
 }
 
+/** A written value's kind as the message names it: `null`, `undefined`, `a boolean`, or `a string`. */
+const withArticle = (kind: string): string => kind === "null" || kind === "undefined" ? kind : `a ${kind}`
+
 /** The fix each lint names, by code. */
 const fixFor = (code: Debug.Lint["code"], subject: string): string => {
   switch (code) {
@@ -823,6 +850,10 @@ const fixFor = (code: Debug.Lint["code"], subject: string): string => {
       return `an id spawn returns is valid only in the run that spawned it; in ${subject}, keep the entity id or a handle and resolve it again in each run with queries.x.get(id or handle) and pass the entity it returns`
     case "schema-failure-unread":
       return `read ok of the Result that setRaw or updateRaw returns in ${subject}, and handle the failure: const written = queries.x.setRaw(...); if (!written.ok) return written fails the system with the schema's issues, or skip the input or write a fallback value there. Only a read of ok or error counts: "error" in written does not. A Result the system reads in its next run is kept in its local state`
+    case "write-past-count":
+      return `in ${subject}, loop \`for (let i = 0; i < count; i++)\` with the count of the batch the column came from: a column has no length to loop over (its storage is longer than the batch), and one batch's count is not another's. To write one entity, use its row in the batch (entities[i] is that entity), or queries.x.write(match, slot, value)`
+    case "non-number-written":
+      return `write a number in ${subject}. A schema whose type names null, undefined, or a boolean that the schema itself refuses (z.number().nullable().refine(...)) is stored as numbers: type the schema as what it accepts (z.number()), or let it accept the value (z.number().nullable()), which gives it a column that stores it`
     case "next-state-replaced":
       return "decide between the values in one system, or check whether a next state is already queued (nextMachines.x.getPending()) before setting another"
     case "command-permission-unused":

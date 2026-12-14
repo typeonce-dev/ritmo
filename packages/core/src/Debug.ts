@@ -453,6 +453,12 @@ export interface ScheduleDescription {
  * - `schema-failure-unread`: a `setRaw` or `updateRaw` was given a value the
  *   schema rejects, so nothing was written, and nothing has read the
  *   `Result`; {@link UnreadSchemaFailure} says when one is listed.
+ * - `write-past-count`: a system assigned a row of a batch column at or past
+ *   the batch's `count`, which is no entity's value; {@link WritePastCount}
+ *   says which writes are seen.
+ * - `non-number-written`: a system wrote a value that is not a number
+ *   (`null`, `undefined`, a boolean, a string) to a component stored as
+ *   numbers, which stored a number in its place; {@link NonNumberWrite} says which writes are seen.
  * - `stream-loss-unread`: a stream reader that never checks `lagged()` and
  *   lost entries (`info` when it only reads under `pauseWhile`).
  * - `service-lint`: a finding a provided service reports through
@@ -484,6 +490,8 @@ export interface Lint {
     | "next-state-replaced"
     | "stale-target"
     | "schema-failure-unread"
+    | "write-past-count"
+    | "non-number-written"
     | "stream-loss-unread"
     | "scope-trigger-never-applied"
     | "service-consumed-twice"
@@ -804,6 +812,127 @@ export interface UnreadSchemaFailure {
    */
   readonly issue: string | undefined
   /** How many Results are listed. */
+  readonly count: number
+}
+
+/**
+ * Rows at or past a batch's `count` that one system assigned in a write
+ * column of one component: the `write-past-count` lint. A batch
+ * (`queries.x.each()`) holds rows `0` to `count - 1`. Its columns are the
+ * storage itself, which is longer, so `column[count] = value` compiles,
+ * throws nothing, and writes no entity's value: a save, a checksum, and
+ * every query miss it, and an entity spawned into that row later overwrites
+ * it.
+ *
+ * Counted on a debug runtime only, when the run that made the write commits,
+ * from the copy a run keeps of each column it writes. A run that failed or
+ * threw is rolled back and counts nothing, and neither does a transition
+ * phase that was undone. Seen:
+ * - a row from `count` to the end of the storage of a number column that
+ *   holds another value than before the run;
+ * - a row past the end of an array column (a component that is not stored
+ *   as numbers), in a batch that is the storage or a copy of some of its
+ *   rows: the array is longer when the run commits than when the run took
+ *   it.
+ *
+ * Not seen, so a clean report does not prove there is none:
+ * - an index at or past the end of a number column's storage, which the
+ *   typed array drops: with `count` rows in storage for `count` (16, 32,
+ *   ... 4096 rows), `column[count]` is one;
+ * - any row past `count` of a number column in a batch of a query with an
+ *   `added`, `changed`, or `anyOf` filter or a relation, when the batch is
+ *   a copy: the copy has exactly `count` rows and drops the write;
+ * - a row assigned the value it already held;
+ * - a row of an array column that an earlier write past `count` left the
+ *   array long enough to hold;
+ * - a write through a column kept from an earlier run, unless the run took
+ *   that column from its query again before the write
+ *   (`ritmo/no-kept-query-values` finds a kept column in the source);
+ * - a negative or fractional index;
+ * - an index passed to an entity state column's `set`, `setRaw`,
+ *   `transition`, or `update`, which throw for one outside the rows instead;
+ * - an assignment by index into an entity state column, which its type
+ *   refuses, in a run where none of those four wrote the column first.
+ *
+ * A debug frame pays for the check, a release frame does not: when a run
+ * commits, each number column it wrote through a batch has its rows from
+ * `count` to the end of the storage (at most 4,095 in a chunk) compared with
+ * the run's copy.
+ *
+ * The fix is to loop `for (let i = 0; i < count; i++)` with the `count` of
+ * the batch the column came from. The lint rule
+ * `ritmo/no-row-index-past-count` finds the loops it can read in the source.
+ */
+export interface WritePastCount {
+  readonly system: string
+  /** The component whose column was written. */
+  readonly component: string
+  /** The field of a struct component whose column it was, in the first run counted; `undefined` for a component with one column. */
+  readonly field: string | undefined
+  /** The lowest row index written past the rows, in the first run counted. */
+  readonly index: number
+  /** How many rows that batch had: its `count`. */
+  readonly rows: number
+  /** The frame of the first run counted. */
+  readonly frame: number
+  /** How many runs of the system were seen writing past `count` in this component. */
+  readonly runs: number
+}
+
+/**
+ * Values that are not numbers which one system wrote to a component stored
+ * as numbers: the `non-number-written` lint. A component whose schema takes
+ * numbers and refuses `null`, `undefined`, `true`, and `false` is stored in
+ * a `Float64Array`, which converts what it is given: `null` is stored as
+ * `0`, `true` as `1`, `undefined` as `NaN`, `"12"` as `12`. The type allows the write when
+ * the schema's type names a value the schema itself refuses
+ * (`z.number().nullable().refine(...)`), or through a cast.
+ *
+ * Counted on a debug runtime only, one entry per system, component, kind of
+ * value, and way of writing:
+ * - `by: "write"`: `queries.x.write` and `update`, counted when the run
+ *   commits (a run that failed or threw is rolled back and counts nothing,
+ *   and neither does a transition phase that was undone);
+ * - `by: "command"`: a spawn or an insert, counted when the command is
+ *   applied.
+ *
+ * One write has one report, so a write that a devtools `Session` warns
+ * about, from the number the column then holds, is not counted here:
+ * - a `write` or `update` that stored `NaN` or an infinite number
+ *   (`undefined`, a string that is no number): `non-finite-value`. A spawn
+ *   or insert that stored one is counted, since the session checks a
+ *   command's value as it was given;
+ * - a `write` or `update` that stored a number outside the `range` the field
+ *   declares: `out-of-range`;
+ * - a number the component's save refuses (`debug.saveRoundTrip`), such as
+ *   the `1` of `true` under a maximum of `0.5`: `save-breaking-value`,
+ *   which the session lists while the place still holds it at the end of a
+ *   tick. Without a session, nothing reports these three.
+ *
+ * Not seen: an assignment to a batch column (`column[i] = null as never`),
+ * which goes straight into the typed array; and an object or an array, which
+ * a number column converts by calling its `valueOf` or `toString`, so what
+ * it stored is not known without running that code again. A value `setRaw`
+ * or `updateRaw` is given goes through the schema, which refuses it. A
+ * bigint or a symbol makes the write throw a `TypeError`, on a release
+ * runtime too.
+ *
+ * The fix is to write a number, and to type the schema as what it accepts:
+ * a schema that does accept `null` gets a column that stores it.
+ */
+export interface NonNumberWrite {
+  readonly system: string
+  /** The component that is stored as numbers. */
+  readonly component: string
+  /** The number field of a struct component the value was for; `undefined` for a component that is one number. */
+  readonly field: string | undefined
+  /** What was written. */
+  readonly written: "null" | "undefined" | "boolean" | "string"
+  /** The number stored for the first value counted. */
+  readonly stored: number
+  /** `"write"` for `queries.x.write` and `update`, `"command"` for a spawn or an insert. */
+  readonly by: "write" | "command"
+  /** How many values were written this way. */
   readonly count: number
 }
 

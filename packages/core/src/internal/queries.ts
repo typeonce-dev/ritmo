@@ -31,7 +31,7 @@ import * as Cells from "./cells.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { Construction } from "./schema.ts"
 import { constructionOf } from "./schema.ts"
-import type { Archetype, Chunk, StagedWrite, World } from "./world.ts"
+import type { Archetype, Chunk, ColumnWatch, StagedWrite, World } from "./world.ts"
 import { COMP_SCALAR, COMP_STRUCT, COMP_TAG, REPR_F64, TAG_COLUMN } from "./world.ts"
 
 type AnyQuery = Query.Query.Any<any>
@@ -685,12 +685,13 @@ export const makeQueryEngine = (world: World) => {
                   colIdx,
                   ser,
                   ctor,
-                  esPlan
+                  esPlan,
+                  ch.len
                 )
               }
             })
           } else if (plan.kind === COMP_SCALAR) {
-            const saveCol = world.isColumnF64(ord) ? world.saveF64Column : world.saveChunkColumn
+            const saveCol = world.isColumnF64(ord) ? world.saveF64Column : world.saveGenericColumn
             if (direct && slotIdx === 0) {
               Object.defineProperty(proto, slotName, {
                 enumerable: true,
@@ -731,7 +732,7 @@ export const makeQueryEngine = (world: World) => {
             const sProto: Record<string, unknown> = {}
             for (let f = 0; f < fields.length; f++) {
               const fieldOffset = f
-              const saveCol = world.isColumnF64(ord, f) ? world.saveF64Column : world.saveChunkColumn
+              const saveCol = world.isColumnF64(ord, f) ? world.saveF64Column : world.saveGenericColumn
               Object.defineProperty(sProto, fields[f]!, {
                 enumerable: true,
                 get: direct
@@ -913,7 +914,7 @@ export const makeQueryEngine = (world: World) => {
         world.writeChunkValueInTx(ch, row, this.ordinal, after)
       } else {
         const colIdx = this.colIdx
-        if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveChunkColumn(ch, colIdx)
+        if (tx.active && ch.colSavedIn[colIdx] !== tx.id) world.saveGenericColumn(ch, colIdx)
         // A debug runtime freezes a value as it enters the world, as `writeChunkValueInTx` does for the rows above.
         if (world.freezesValues) deepFreeze(after)
         ;(ch.cols[colIdx] as Array<unknown>)[row] = after
@@ -981,6 +982,25 @@ export const makeQueryEngine = (world: World) => {
       const value = this.batch._srcChunks[i]!.cols[this.colIdx]![this.batch._srcRows[i]!]
       ;(this.buf as Array<unknown>)[i] = value
       ;(this.orig as Array<unknown>)[i] = value
+    }
+
+    reportPastCount(watch: ColumnWatch): void {
+      const buf = this.buf
+      // An array copy is made with the batch's rows and no flush touches a row past them, so one that is longer
+      // was assigned there by the system. The copy lives for this transaction only, and is asked once. A
+      // `Float64Array` copy is exactly as long as the batch and drops an index past its end: it is never longer.
+      const rows = this.batch._ids.length
+      const end = buf.length
+      if (end <= rows) return
+      let written = 0
+      let first = -1
+      for (let i = rows; i < end; i++) {
+        if (i in buf) {
+          if (written === 0) first = i
+          written += 1
+        }
+      }
+      if (written > 0) watch.pastCount(this.ordinal, this.batch._arch.colFieldIdx[this.colIdx]!, first, rows, written)
     }
   }
 
@@ -1185,7 +1205,7 @@ export const makeQueryEngine = (world: World) => {
               if (inv.serial !== this._serial && !world.isRunActive(this._serial)) Cells.staleRun(compName)
               const startCol = this._arch.compStartCol[ord]!
               const buf = writePhysicalCol(this, bufIdx, startCol, ord, COMP_SCALAR) as Array<unknown>
-              return Cells.bindStagedEntityStateColumn(buf, world, this._serial, ctor, esPlan)
+              return Cells.bindStagedEntityStateColumn(buf, world, this._serial, ctor, esPlan, this._ids.length)
             }
           })
         } else if (plan.kind === COMP_SCALAR) {
