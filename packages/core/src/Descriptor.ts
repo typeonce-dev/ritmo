@@ -261,7 +261,7 @@ export interface TransientDescriptor<
  * Marks a component that is never edited in place: `Game.Query.write(...)`
  * rejects it, and the only way to change its value is to replace it with
  * `commands.insert(...)` (applied at `applyDeferred()`, seen by
- * `Game.Query.changed(...)`).
+ * `Query.changed(...)`).
  */
 export interface Immutable {
   readonly immutable: true
@@ -1066,11 +1066,15 @@ export const EntityState = <
   options?: {
     readonly transitions: CheckedTransitions<States, Transitions>
   }
-): Named<Name, EntityStateDescriptor<Name, States, Transitions>> => ({
-  ...makeConstructedDescriptor("component", name, stateCodec(states)),
-  states,
-  transitions: options?.transitions
-}) as never
+): Named<Name, EntityStateDescriptor<Name, States, Transitions>> => {
+  const descriptor = {
+    ...makeConstructedDescriptor("component", name, stateCodec(states)),
+    states,
+    transitions: options?.transitions
+  }
+  Object.defineProperty(descriptor, entityStateAttachSymbol, { value: entityStateRuntime, enumerable: false })
+  return descriptor as never
+}
 
 /** Whether a descriptor was built with {@link EntityState}. */
 export const isEntityState = (
@@ -1248,7 +1252,8 @@ import {
   tagSchema
 } from "./internal/schema.ts"
 import { withMeta } from "./internal/meta.ts"
-import { eventAttachSymbol } from "./internal/featureSymbols.ts"
+import { entityStateAttachSymbol, eventAttachSymbol } from "./internal/featureSymbols.ts"
+import { entityStateRuntime } from "./internal/queryEntityState.ts"
 import { attachRuntimeEvents } from "./internal/runtimeEvents.ts"
 import { makePair } from "./internal/relations.ts"
 import { stateCodec } from "./internal/states.ts"

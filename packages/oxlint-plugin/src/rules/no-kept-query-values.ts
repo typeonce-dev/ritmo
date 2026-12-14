@@ -72,7 +72,7 @@ const inside = (node: ESTree.Node, outer: ESTree.Node): boolean => node.range[0]
  * when a later run reads a column from it, or gives the chunk as it is by
  * then; a column throws nothing, and reads and writes whatever is stored in
  * those rows by then. Keep entity ids (`entities[i]`) or handles, individual
- * values (`col[i]`), or detached plain values from `queries.x.rows()`.
+ * values (`col[i]`), or detached plain values from `Query.rows(queries.x)`.
  */
 export default defineRule({
   meta: {
@@ -83,9 +83,9 @@ export default defineRule({
     },
     messages: {
       batch:
-        "`{{name}}` is a batch from `queries.x.each()`, kept past the run: it is a view of one storage chunk for that run, so a later run that reads a column from it gets an error (`used after the run that handed it out`) or the chunk as it is by then, holding other entities or none. Keep entity ids (`entities[i]`) or handles (`Game.Entity.handle(...)`) and resolve with `queries.x.get(...)`, or keep plain values from `queries.x.rows()`.",
+        "`{{name}}` is a batch from `queries.x.each()`, kept past the run: it is a view of one storage chunk for that run, so a later run that reads a column from it gets an error (`used after the run that handed it out`) or the chunk as it is by then, holding other entities or none. Keep entity ids (`entities[i]`) or handles (`Game.Entity.handle(...)`) and resolve with `queries.x.get(...)`, or keep plain values from `Query.rows(queries.x)`.",
       column:
-        "`{{name}}` is a column from `queries.x.each()`, kept past the run: it is the chunk's own storage, so a later run reads and writes through it whatever is stored in those rows by then (another entity's values, or a removed entity's old ones), and nothing throws. Read `queries.x.each()` again in each run, keep individual values (`col[i]`), or keep plain values from `queries.x.rows()`."
+        "`{{name}}` is a column from `queries.x.each()`, kept past the run: it is the chunk's own storage, so a later run reads and writes through it whatever is stored in those rows by then (another entity's values, or a removed entity's old ones), and nothing throws. Read `queries.x.each()` again in each run, keep individual values (`col[i]`), or keep plain values from `Query.rows(queries.x)`."
     },
     schema: []
   },

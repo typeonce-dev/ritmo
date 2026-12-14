@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -186,7 +186,7 @@ describe("session.step", () => {
   it("checks invariants mid-frame only when asked, and at the end of the frame in finish()", () => {
     const Healthy = Invariant.fromInspector(Game.Inspector("full health", {
       queries: { hurt: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
-    }, ({ queries }) => queries.hurt.rows().some((row) => row.values.health < 3) ? "hurt" : undefined))
+    }, ({ queries }) => Query.rows(queries.hurt).some((row) => row.values.health < 3) ? "hurt" : undefined))
     const runtime = makeRuntime()
     const session = Session.make(runtime, { hostClock, schedules: { setup, update }, invariants: [Healthy] })
     session.run("setup")

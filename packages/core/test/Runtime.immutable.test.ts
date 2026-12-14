@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Query } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Immutable/Position")
 const Kind = Descriptor.TransientComponent<"wall" | "pickup">()("Immutable/Kind", { immutable: true })
@@ -26,9 +26,9 @@ describe("immutable components", () => {
   it("is replaced by insert, which changed(...) sees", () => {
     const seen: Array<Array<string>> = []
     const Watch = Game.System("Immutable/Watch", {
-      queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind) }, filters: [Game.Query.changed(Kind)] }) }
+      queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind) }, filters: [Query.changed(Kind)] }) }
     }, ({ queries }) => {
-      seen.push(queries.kinds.rows().map((row) => row.values.kind))
+      seen.push(Query.rows(queries.kinds).map((row) => row.values.kind))
     })
     const Upgrade = Game.System("Immutable/Upgrade", {
       queries: { kinds: Game.Query({ selection: { kind: Game.Query.read(Kind), position: Game.Query.read(Position) } }) },

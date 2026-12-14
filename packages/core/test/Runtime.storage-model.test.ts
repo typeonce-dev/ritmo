@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import { number as finiteNumber, struct } from "./codecs.ts"
 
@@ -183,13 +183,13 @@ const ReadHighShared = Game.Query({ selection: { h: Game.Query.read(High) }, wit
 const Everyone = Game.Query({ selection: { x: Game.Query.optional(Cell) } })
 const Holders = Game.Query({ selection: { x: Game.Query.read(Cell) } })
 
-const ChangedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] })
-const ChangedCellPeer = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] })
-const ChangedWide = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Game.Query.changed(WideVec)] })
-const ChangedWidePeer = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Game.Query.changed(WideVec)] })
-const ChangedOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) }, filters: [Game.Query.changed(OptRec)] })
-const ChangedPlainC = Game.Query({ selection: { v: Game.Query.read(PlainConstructed) }, filters: [Game.Query.changed(PlainConstructed)] })
-const AddedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.added(Cell)] })
+const ChangedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Query.changed(Cell)] })
+const ChangedCellPeer = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Query.changed(Cell)] })
+const ChangedWide = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Query.changed(WideVec)] })
+const ChangedWidePeer = Game.Query({ selection: { v: Game.Query.read(WideVec) }, filters: [Query.changed(WideVec)] })
+const ChangedOptRec = Game.Query({ selection: { v: Game.Query.read(OptRec) }, filters: [Query.changed(OptRec)] })
+const ChangedPlainC = Game.Query({ selection: { v: Game.Query.read(PlainConstructed) }, filters: [Query.changed(PlainConstructed)] })
+const AddedCell = Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Query.added(Cell)] })
 
 const access = {
   queries: {
@@ -1434,7 +1434,7 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
       }
     })
     const ReadHigh = BigGame.Inspector("Over32/Read", { queries: { q: QReadHigh } }, ({ queries }) =>
-      queries.q.rows().map((row) => [row.id, row.values.lo, row.values.hi]))
+      Query.rows(queries.q).map((row) => [row.id, row.values.lo, row.values.hi]))
 
     const sched = BigGame.Schedule(Bump)
     const checkpoints = Checkpoint.make(runtime)
@@ -1500,10 +1500,10 @@ describe("differential storage fuzz (debug vs release vs unified model)", () => 
     let seenA: ReadonlyArray<number> = []
     let seenB: ReadonlyArray<number> = []
     const ReadA = Game.System("Cache/ReadA", {
-      queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] }) }
+      queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Query.changed(Cell)] }) }
     }, ({ queries }) => { seenA = collectIds(queries.q.each()) })
     const ReadB = Game.System("Cache/ReadB", {
-      queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Game.Query.changed(Cell)] }) }
+      queries: { q: Game.Query({ selection: { x: Game.Query.read(Cell) }, filters: [Query.changed(Cell)] }) }
     }, ({ queries }) => { seenB = collectIds(queries.q.each()) })
     const step = Game.Schedule(WriteEven, ReadA, ReadB)
     runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))

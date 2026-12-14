@@ -5,7 +5,7 @@
 // - Panic: a Burning villager runs for the fountain.
 // - Douse: Burning at the fountain is removed, and Wet inserted.
 // Hiss hears each removal of Burning once, for the page's output.
-import { Command, Descriptor, Events, Inspector, Ops, Random, Schema, System } from "@typeonce/ritmo"
+import { Command, Descriptor, Events, Inspector, Ops, Random, Schema, System, Query } from "@typeonce/ritmo"
 
 export const Position = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Position")
 export const Velocity = Descriptor.TransientComponent<{ x: number; y: number }>()("Fire/Velocity")
@@ -109,7 +109,7 @@ const Spread = Game.System(
     commands: Command.allow(Command.inserts(Burning))
   },
   ({ queries, resources, commands }) => {
-    const fires = queries.burning.rows().map((row) => row.values.position)
+    const fires = Query.rows(queries.burning).map((row) => row.values.position)
     let caught = 0
     for (const { count, entities, position } of queries.dry.each()) {
       for (let i = 0; i < count; i++) {
@@ -195,7 +195,7 @@ export const ReadVillage = Game.Inspector(
     resources: { fired: Game.System.readResource(Fired), heard: Game.System.readResource(Heard) }
   },
   ({ queries, resources }) => ({
-    villagers: queries.villagers.rows().map(({ values }) => ({
+    villagers: Query.rows(queries.villagers).map(({ values }) => ({
       id: values.villager.id,
       ...values.position,
       burning: values.burning !== undefined,

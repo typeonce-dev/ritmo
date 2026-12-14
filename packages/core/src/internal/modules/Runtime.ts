@@ -12,15 +12,15 @@ import type { CommandRuntimeAttachFn, CommandVerbTable, FastCommandQueue, Runtim
 import { sameValue } from "../equal.ts"
 import { constructionOf } from "../schema.ts"
 import type { ExtraFields } from "../exact.ts"
-import { makeQueryEngine } from "../queries.ts"
+import { makeQueryEngine, type QueryHandleInternals } from "../queries.ts"
 import type * as HostReadersInternal from "../hostReaders.ts"
 import { allocateEntity as world_allocateEntity, isRunActive as world_isRunActive, makeWorld } from "../world.ts"
 import { advanceFrame as world_advanceFrame, advanceTick as world_advanceTick, beginTransaction as world_beginTransaction, commitTransaction as world_commitTransaction, endRun as world_endRun, enterStep as world_enterStep, exitStep as world_exitStep, ordinalOf as world_ordinalOf, rollbackTransaction as world_rollbackTransaction } from "../world.ts"
 import type * as Machine from "./Machine.ts"
 import type * as Query from "./Query.ts"
-import type { QueryBatch, QueryMatch, QueryRow, ReadonlyValue } from "./Query.ts"
+import type { QueryBatch, QueryMatch, ReadonlyValue } from "./Query.ts"
 import type * as Relation from "./Relation.ts"
-import { commandAttachSymbol, commandVerbSymbol, conditionAttachSymbol, eventAttachSymbol, lifecycleAttachSymbol, transitionEventAttachSymbol } from "../featureSymbols.ts"
+import { commandAttachSymbol, commandVerbSymbol, conditionAttachSymbol, eventAttachSymbol, lifecycleAttachSymbol, queryHandleInternalsSymbol, transitionEventAttachSymbol } from "../featureSymbols.ts"
 import type { CompiledCondition, ConditionAttachFn, RuntimeConditions } from "../runtimeConditions.ts"
 import type { EventAttachFn, RuntimeEvents } from "../runtimeEvents.ts"
 import type { MachineAttachFn, RuntimeMachinesController, TransitionEventAttachFn } from "../runtimeMachines.ts"
@@ -990,8 +990,8 @@ const makeValidatedRuntime = <
       return this.bound.singleOptional(this.reader.since, this.reader.reverts) as unknown as Result.Result<QueryMatch<Q> | undefined, Query.Query.MultipleEntitiesError>
     }
 
-    rows(): Array<QueryRow<Q>> {
-      return queries.rows(this.query, this.reader.since, this.reader.reverts) as unknown as Array<QueryRow<Q>>
+    get [queryHandleInternalsSymbol](): QueryHandleInternals {
+      return { engine: queries, query: this.query, reader: this.reader }
     }
   }
 

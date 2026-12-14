@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type { StandardSchema } from "@typeonce/ritmo/Descriptor"
 
 type V = { readonly x: number; readonly y: number; readonly vx?: number }
@@ -8,7 +8,7 @@ const Root = Schema.defineRoot("Repro")
 const Game = Schema.bind(Schema.fragment({ components: { Vec } }), Root)
 const Write = Game.Query({ selection: { v: Game.Query.write(Vec) } })
 const Read = Game.Query({ selection: { v: Game.Query.read(Vec) } })
-const Changed = Game.Query({ selection: { v: Game.Query.read(Vec) }, filters: [Game.Query.changed(Vec)] })
+const Changed = Game.Query({ selection: { v: Game.Query.read(Vec) }, filters: [Query.changed(Vec)] })
 
 const run = (debug: boolean, next: (current: V) => V) => {
   const runtime = Game.Runtime.make({
@@ -28,7 +28,7 @@ const run = (debug: boolean, next: (current: V) => V) => {
     changed = queries.q.count()
   })
   const Values = Game.Inspector("Repro/Values", { queries: { q: Read } }, ({ queries }) =>
-    queries.q.rows().map((row) => ({ ...row.values.v }))
+    Query.rows(queries.q).map((row) => ({ ...row.values.v }))
   )
   runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred()))
   runtime.tick(Game.Schedule(Watch))
@@ -65,7 +65,7 @@ const stored = (debug: boolean) => {
     ...(debug ? { debug: Debug.enable({ hostClock: HostClock.test() }) } : {})
   }).value
   const Write = Stored.Query({ selection: { label: Stored.Query.write(Label), zero: Stored.Query.write(Zero) } })
-  const Changed = Stored.Query({ selection: { zero: Stored.Query.write(Zero) }, filters: [Stored.Query.changed(Zero)] })
+  const Changed = Stored.Query({ selection: { zero: Stored.Query.write(Zero) }, filters: [Query.changed(Zero)] })
   const Spawn = Stored.System("Repro/SpawnStored", { commands: Command.allow(Command.spawns(Label, Zero)) }, ({ commands }) => {
     for (let i = 0; i < 4; i++) commands.spawn(Stored.Command.spawn([Label, `#${i}`], [Zero, { n: 1 }]))
   })
@@ -91,7 +91,7 @@ const stored = (debug: boolean) => {
     }
   })
   const Values = Stored.Inspector("Repro/Stored", { queries: { q: Stored.Query({ selection: { label: Stored.Query.read(Label), zero: Stored.Query.read(Zero) } }) } }, ({ queries }) =>
-    queries.q.rows().map((row) => ({ label: row.values.label, n: row.values.zero.n }))
+    Query.rows(queries.q).map((row) => ({ label: row.values.label, n: row.values.zero.n }))
   )
   runtime.tick(Stored.Schedule(Spawn, Stored.Schedule.applyDeferred()))
   runtime.tick(Stored.Schedule(Negate))

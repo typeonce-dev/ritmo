@@ -16,7 +16,7 @@
  * each such limit is marked `Limit:` where it is applied.
  */
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 
@@ -52,9 +52,9 @@ const written = {
   pos: Game.Query.write(Pos)
 }
 const filters = {
-  changed: Game.Query.changed(Poison),
-  added: Game.Query.added(Poison),
-  anyOf: Game.Query.anyOf(Game.Query.changed(Poison), Game.Query.changed(Venom))
+  changed: Query.changed(Poison),
+  added: Query.added(Poison),
+  anyOf: Query.anyOf(Query.changed(Poison), Query.changed(Venom))
 }
 type Filter = keyof typeof filters
 const filterNames = Object.keys(filters) as ReadonlyArray<Filter>
@@ -494,7 +494,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
             return
           }
           case "rows":
-            observe(tickIndex, at, step, queries.all.rows().map((row) => `${ids.indexOf(row.id)}:${numberOf(row.values, step.field)}`).sort().join(" "))
+            observe(tickIndex, at, step, Query.rows(queries.all).map((row) => `${ids.indexOf(row.id)}:${numberOf(row.values, step.field)}`).sort().join(" "))
             return
           default:
             observe(tickIndex, at, step, run(step))
@@ -539,7 +539,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
             return
           }
           case "rows":
-            observe(tickIndex, at, step, queries.all.rows().map((row) => `${ids.indexOf(row.id)}:${numberOf(row.values, step.field)}`).sort().join(" "))
+            observe(tickIndex, at, step, Query.rows(queries.all).map((row) => `${ids.indexOf(row.id)}:${numberOf(row.values, step.field)}`).sort().join(" "))
             return
           default:
             observe(tickIndex, at, step, run(step))
@@ -551,7 +551,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
   // What a later system sees as changed, per component.
   const watch = (name: string, descriptor: typeof Hp | typeof Armor | typeof Note | typeof Pos) =>
     Game.System(`Twin/Watch${name}`, {
-      queries: { changed: Game.Query({ selection: { poison: Game.Query.read(Poison) }, filters: [Game.Query.changed(descriptor)] }) }
+      queries: { changed: Game.Query({ selection: { poison: Game.Query.read(Poison) }, filters: [Query.changed(descriptor)] }) }
     }, ({ queries }) => {
       const units: Array<number> = []
       for (const batch of queries.changed.each()) {
@@ -561,7 +561,7 @@ const runSide = (runtimeKind: RuntimeKind, program: Program, staged: boolean) =>
     })
 
   const Read = Game.Inspector("Twin/Read", { queries: { all: AllRead } }, ({ queries }) =>
-    queries.all.rows().map((row) => `${ids.indexOf(row.id)}: ${JSON.stringify(row.values)}`))
+    Query.rows(queries.all).map((row) => `${ids.indexOf(row.id)}: ${JSON.stringify(row.values)}`))
 
   const frame = Game.Schedule(
     Shuffle,

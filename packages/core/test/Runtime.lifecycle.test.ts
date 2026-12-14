@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Condition, Descriptor, Machine, Result, Schema, System } from "@typeonce/ritmo"
+import { Command, Condition, Descriptor, Machine, Result, Schema, System, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Position = Descriptor.TransientComponent<{ x: number }>()("Lifecycle/Position")
@@ -12,8 +12,8 @@ type Id = Entity.EntityId<typeof Root>
 
 const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services() }).value
 
-const Added = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.added(Position)] })
-const Changed = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] })
+const Added = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.added(Position)] })
+const Changed = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] })
 const Positions = Game.Query({ selection: { position: Game.Query.write(Position) } })
 
 /**
@@ -23,8 +23,8 @@ const observer = (name: string) => {
   const runs: Array<{ added: Array<number>; changed: Array<number> }> = []
   const system = Game.System(name, { queries: { added: Added, changed: Changed } }, ({ queries }) => {
     runs.push({
-      added: queries.added.rows().map((row) => row.values.position.x),
-      changed: queries.changed.rows().map((row) => row.values.position.x)
+      added: Query.rows(queries.added).map((row) => row.values.position.x),
+      changed: Query.rows(queries.changed).map((row) => row.values.position.x)
     })
   })
   return { system, runs }
@@ -113,7 +113,7 @@ describe("Runtime change detection", () => {
       for (const { count, position } of queries.positions.each()) {
         for (let i = 0; i < count; i++) position[i] = { x: position[i]!.x + 1 }
       }
-      seen.push(queries.changed.rows().map((row) => row.values.position.x))
+      seen.push(Query.rows(queries.changed).map((row) => row.values.position.x))
     })
     const reader = observer("Lifecycle/MoverReader")
     const runtime = makeRuntime()

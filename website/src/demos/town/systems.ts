@@ -1,6 +1,6 @@
 // The town's rules. Each system declares exactly what it reads and writes;
 // the schedule (schedules.ts) decides when each runs.
-import { Clock, Command } from "@typeonce/ritmo"
+import { Clock, Command, Query } from "@typeonce/ritmo"
 import type { WritableColumn } from "@typeonce/ritmo/Query"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -139,10 +139,10 @@ export const JoinPlayers = Game.System(
         }
       }
       if (input[seat].event !== "joined") continue
-      const solids = queries.solids.rows()
+      const solids = Query.rows(queries.solids)
       const free = (cell: Cell) => isOpenGround(cell) &&
         !solids.some(({ values }) => occupies({ tile: values.tile, stride: values.stride }, cell))
-      const other = queries.players.rows().find(({ values }) => values.seat !== seat)?.values
+      const other = Query.rows(queries.players).find(({ values }) => values.seat !== seat)?.values
       const near = other === undefined ? playerStart.cell : other.tile
       const cell = [near, ...directions.map((direction) => cellInFront(near, direction))].find(free)
       if (cell === undefined) continue
@@ -270,7 +270,7 @@ export const WalkPlayer = Game.System(
     if (resources.time.get().dt === 0) return
     const input = resources.input.get()
     const playerBatches = queries.players.each()
-    const blockers = queries.blockers.rows()
+    const blockers = Query.rows(queries.blockers)
     const players: Array<{ batch: (typeof playerBatches)[number]; index: number; id: number }> = []
     for (const batch of playerBatches) {
       for (let index = 0; index < batch.count; index++) {
@@ -345,7 +345,7 @@ export const PaceVillagers = Game.System(
     if (resources.time.get().dt === 0) return
     const random = Random.draw(resources.rng)
     const rest = PACE_REST.steps
-    const blockers = queries.blockers.rows()
+    const blockers = Query.rows(queries.blockers)
     for (const batch of queries.walkers.each()) {
       for (let i = 0; i < batch.count; i++) {
         if (advanceStride(batch, i)) continue
@@ -434,7 +434,7 @@ export const StartTalk = Game.System(
         players.push({ batch, index, id: batch.entities[index]! })
       }
     }
-    const talkables = queries.talkables.rows()
+    const talkables = Query.rows(queries.talkables)
     for (const player of players) {
       const { batch, index } = player
       const seat = batch.seat[index]!

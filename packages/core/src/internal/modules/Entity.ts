@@ -277,7 +277,7 @@ export type HandleArg<Root, Intent extends Descriptor<"component", string, any>,
 /**
  * Anything that identifies one current-runtime entity: an `EntityId`
  * (including `EntityRef` / `QueryMatch` from a query), or a `{ id }` row from
- * `queries.x.rows()`.
+ * `Query.rows(queries.x)`.
  */
 export type HandleTarget<Root = unknown> =
   | EntityId<Root>

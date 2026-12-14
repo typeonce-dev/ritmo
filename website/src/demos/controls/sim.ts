@@ -4,7 +4,7 @@
 // never keys. The browser host (game.ts) and the determinism fingerprint
 // (fingerprint.ts) build this same world.
 import type { HostClock } from "@typeonce/ritmo"
-import { Clock, Command, Condition, Debug, Descriptor, Machine, Schema } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Debug, Descriptor, Machine, Schema, Query } from "@typeonce/ritmo"
 import { Controls, Gamepad, InputCapture, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { Schema as S } from "effect"
@@ -206,7 +206,7 @@ export const ReadLab = Game.Inspector("Controls/ReadLab", {
   resources: { input: Game.System.readResource(Input), dashes: Game.System.readResource(Dashes) },
   machines: { mode: Game.System.machine(Mode) }
 }, ({ queries, resources, machines }): Lab => {
-  const found = queries.ball.rows()[0]
+  const found = Query.rows(queries.ball)[0]
   return {
     ball: found?.id ?? null,
     position: found === undefined ? { x: 0, y: 0 } : found.values.position,

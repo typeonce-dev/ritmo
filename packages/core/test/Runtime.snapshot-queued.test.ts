@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Descriptor, Inspector, Machine, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Machine, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -32,7 +32,7 @@ const Read = Game.Inspector("Queued/Read", {
   queries: { all: Game.Query({ selection: { hp: Game.Query.read(Hp) } }) },
   machines: { flow: Game.System.machine(Flow), round: Game.System.machine(Round) }
 }, ({ queries, machines }) => ({
-  entities: queries.all.rows().map((row) => row.id),
+  entities: Query.rows(queries.all).map((row) => row.id),
   flow: machines.flow.get(),
   round: machines.round.get()._tag
 }))

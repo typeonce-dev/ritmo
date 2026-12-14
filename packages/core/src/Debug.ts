@@ -650,7 +650,7 @@ export interface StreamStatus {
   readonly heldBy: string | undefined
 }
 
-/** A component changed in place by a system's write query slot: written to a different value (see `Game.Query.changed`). */
+/** A component changed in place by a system's write query slot: written to a different value (see `Query.changed`). */
 export interface ComponentWrite {
   readonly entity: number
   readonly component: string

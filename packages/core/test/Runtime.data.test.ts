@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { QueryBatch, QueryEntity, QueryMatch } from "@typeonce/ritmo/Query"
-import { Checkpoint, Command, Descriptor, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Command, Descriptor, Inspector, Machine, Result, Schema, Query } from "@typeonce/ritmo"
 
 const Health = Descriptor.TransientComponent(0)("Data/Health")
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Data/Position")
@@ -25,7 +25,7 @@ const seed = Game.Schedule(
 )
 const Everyone = Game.Inspector("Data/Everyone", {
   queries: { all: Game.Query({ selection: { health: Game.Query.read(Health) } }) }
-}, ({ queries }) => queries.all.rows().map((row) => row.values.health))
+}, ({ queries }) => Query.rows(queries.all).map((row) => row.values.health))
 const seeded = Array.from({ length: 600 }, (_, i) => i)
 
 const nthEntity = <Q extends typeof Healths | typeof Positions | typeof Mixes>(
@@ -45,7 +45,7 @@ describe("column batch updates", () => {
     queries: { all: Game.Query({ selection: {
       h: Game.Query.read(Health), p: Game.Query.read(Position), m: Game.Query.read(Mixed)
     } }) }
-  }, ({ queries }) => queries.all.rows().map((row) => row.values))
+  }, ({ queries }) => Query.rows(queries.all).map((row) => row.values))
 
   it("keeps scaled updates visible to borrowed match cells and repeatable through rewind", () => {
     const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
@@ -197,7 +197,7 @@ describe("column batch updates", () => {
   it("uses each reader's filtered matches and only publishes net changes", () => {
     const runtime = make()
     runtime.tick(seed)
-    const changed = Game.Query({ selection: { h: Game.Query.write(Health) }, filters: [Game.Query.changed(Health)] })
+    const changed = Game.Query({ selection: { h: Game.Query.write(Health) }, filters: [Query.changed(Health)] })
     const counts: number[] = []
     const Watch = Game.System("Data/Watch", { queries: { changed } }, ({ queries }) => {
       let count = 0
@@ -269,7 +269,7 @@ describe("a query's batches and matches", () => {
     const Check = Game.Inspector("Data/Check", {
       queries: { p: Game.Query({ selection: { position: Game.Query.read(Position), mixed: Game.Query.read(Mixed) } }) }
     }, ({ queries }) => {
-      const row = queries.p.rows()[7]!
+      const row = Query.rows(queries.p)[7]!
       return [row.values.position, row.values.mixed]
     })
     expect(Inspector.run(runtime, Check)).toEqual([{ x: 7, y: 0 }, 7])
@@ -280,7 +280,7 @@ describe("a query's batches and matches", () => {
     runtime.tick(seed)
     const counts: Array<number> = []
     const Reader = Game.System("Data/Changed", {
-      queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
+      queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.changed(Health)] }) }
     }, ({ queries }) => { counts.push(queries.changed.count()) })
     runtime.tick(Game.Schedule(Reader))
     counts.length = 0
@@ -397,7 +397,7 @@ describe("a query's batches and matches", () => {
     const Restored = Game.Inspector("Data/Restored", {
       queries: { h: Game.Query({ selection: { health: Game.Query.read(Health), position: Game.Query.read(Position) } }) }
     }, ({ queries }) => {
-      const rows = queries.h.rows()
+      const rows = Query.rows(queries.h)
       return [rows.length, rows[100]!.values.health, rows[599]!.values.position]
     })
     expect(Inspector.run(runtime, Restored)).toEqual([600, 100, { x: 599, y: 0 }])
@@ -425,7 +425,7 @@ describe("a query's batches and matches", () => {
     expect(Inspector.run(runtime, Everyone)).toEqual(expected)
     const Places = Game.Inspector("Data/Places", {
       queries: { p: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
-    }, ({ queries }) => queries.p.rows().map((row) => row.values.position.x))
+    }, ({ queries }) => Query.rows(queries.p).map((row) => row.values.position.x))
     expect(Inspector.run(runtime, Places)).toEqual(expected)
   })
 
@@ -445,8 +445,8 @@ describe("a query's batches and matches", () => {
     expect(Inspector.run(runtime, Everyone)).toEqual(seeded)
     const counts: Array<ReadonlyArray<number>> = []
     const Reader = Game.System("Data/ChaseChanged", {
-      queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
-    }, ({ queries }) => { counts.push(queries.changed.rows().map((row) => row.values.health)) })
+      queries: { changed: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.changed(Health)] }) }
+    }, ({ queries }) => { counts.push(Query.rows(queries.changed).map((row) => row.values.health)) })
     runtime.tick(Game.Schedule(Reader))
     counts.length = 0
     const Chase = Game.System("Data/ChaseOk", { queries: { h: Healths } }, ({ queries }) => {
@@ -501,8 +501,8 @@ describe("a query's batches and matches", () => {
     const Reads = Game.Query({ selection: { mixed: Game.Query.read(Mixed) } })
     const Optional = Game.Query({ selection: { mixed: Game.Query.optional(Mixed) } })
     const Read = Game.Inspector("Data/ReadLast", { queries: { r: Reads, o: Optional } }, ({ queries }) => [
-      queries.r.rows().at(-1)!.values.mixed,
-      queries.o.rows().at(-1)!.values.mixed
+      Query.rows(queries.r).at(-1)!.values.mixed,
+      Query.rows(queries.o).at(-1)!.values.mixed
     ])
     const WriteObject = Game.System("Data/PhaseA", { queries: { m: Mixes } }, ({ queries }) => {
       const last = queries.m.each().at(-1)!

@@ -67,7 +67,7 @@ export const codec = <T extends S.Top & { readonly DecodingServices: never; read
 }
 // @filename: schema.ts
 // ---cut---
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Query, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
@@ -104,7 +104,7 @@ that. The runtime, the devtools, and the schedule checks all read the same
 spec.
 
 ```ts twoslash title="damage.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Query, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -157,7 +157,7 @@ same way, with a reader of its own: `Events.reader(runtime, Hit).take()` hands o
 what the ticks since its previous take published.
 
 ```ts twoslash title="queries.ts"
-import { Descriptor, Schema } from "@typeonce/ritmo"
+import { Descriptor, Query, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -178,7 +178,7 @@ const Wounded = Game.Query({
 
   // Only enemies, and only when their health changed since this system last ran
   with: [Enemy],
-  filters: [Game.Query.changed(Health)] // [!code highlight]
+  filters: [Query.changed(Health)] // [!code highlight]
 })
 ```
 

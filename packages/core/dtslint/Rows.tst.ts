@@ -1,4 +1,4 @@
-import { Command, Descriptor, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Schema, Query } from "@typeonce/ritmo"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { QueryRow, QueryValues } from "@typeonce/ritmo/Query"
 import { describe, expect, it } from "tstyche"
@@ -22,7 +22,7 @@ const Units = Game.Query({
 describe("queries.x.rows()", () => {
   it("holds each entity's id and the values its slots read", () => {
     Game.System("Rows/Values", { queries: { units: Units } }, ({ queries }) => {
-      const rows = queries.units.rows()
+      const rows = Query.rows(queries.units)
       expect(rows).type.toBe<ReadonlyArray<QueryRow<typeof Units>>>()
       const row = rows[0]!
       expect(row.id).type.toBe<EntityId<typeof Root>>()
@@ -52,7 +52,7 @@ describe("queries.x.rows()", () => {
 
   it("values are read-only and only the selection's slots exist", () => {
     Game.System("Rows/ReadOnly", { queries: { units: Units } }, ({ queries }) => {
-      const row = queries.units.rows()[0]!
+      const row = Query.rows(queries.units)[0]!
       // @ts-expect-error Cannot assign to 'health' because it is a read-only property
       row.values.health = 1
       // @ts-expect-error Cannot assign to 'x' because it is a read-only property
@@ -67,7 +67,7 @@ describe("queries.x.rows()", () => {
       queries: { units: Units },
       commands: Command.allow(Command.despawns(Health))
     }, ({ queries, commands }) => {
-      const row = queries.units.rows()[0]!
+      const row = Query.rows(queries.units)[0]!
       // @ts-expect-error not a raw id: pass entities[i] from each() or the match from get(id) / single()
       commands.despawn(row.id)
       expect(queries.units.get).type.toBeCallableWith(row.id)
@@ -75,9 +75,18 @@ describe("queries.x.rows()", () => {
   })
 
   it("a query with filters has rows too", () => {
-    const Moved = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] })
+    const Moved = Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] })
     Game.System("Rows/Filtered", { queries: { moved: Moved } }, ({ queries }) => {
-      expect(queries.moved.rows()[0]!.values.position).type.toBe<{ readonly x: number; readonly y: number }>()
+      expect(Query.rows(queries.moved)[0]!.values.position).type.toBe<{ readonly x: number; readonly y: number }>()
+    })
+  })
+
+  it("rejects non-query values and removed .rows() method on query handles", () => {
+    // @ts-expect-error Argument of type '{}' is not assignable to parameter of type 'QueryIteration<
+    Query.rows({})
+    Game.System("Rows/NoMethod", { queries: { units: Units } }, ({ queries }) => {
+      // @ts-expect-error Property 'rows' does not exist on type 'QueryHandle<
+      queries.units.rows()
     })
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Descriptor, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
 
@@ -16,7 +16,7 @@ const Game = Schema.bind(Schema.fragment({ components: { Contact, Mode } }), Roo
 const Contacts = Game.Query({ selection: { contact: Game.Query.write(Contact) } })
 const ReadContacts = Game.Inspector("State/ReadContacts", {
   queries: { contacts: Game.Query({ selection: { contact: Game.Query.read(Contact) } }) }
-}, ({ queries }) => queries.contacts.rows().map((row) => row.values.contact))
+}, ({ queries }) => Query.rows(queries.contacts).map((row) => row.values.contact))
 
 const makeRuntime = () => {
   const runtime = Game.Runtime.make({ services: Game.Runtime.services() }).value
@@ -110,7 +110,7 @@ describe("Descriptor.EntityState", () => {
     })
     const ReadModes = Game.Inspector("State/ReadModes", {
       queries: { modes: Game.Query({ selection: { mode: Game.Query.read(Mode) } }) }
-    }, ({ queries }) => queries.modes.rows().map((row) => row.values.mode))
+    }, ({ queries }) => Query.rows(queries.modes).map((row) => row.values.mode))
     runtime.tick(Game.Schedule(Jump))
     expect(Inspector.run(runtime, ReadModes)).toEqual([{ _tag: "b", n: 1 }])
   })
@@ -134,7 +134,7 @@ describe("Descriptor.EntityState", () => {
     })
     const Watch = Game.System("State/Watch", {
       queries: {
-        changed: Game.Query({ selection: { contact: Game.Query.read(Contact) }, filters: [Game.Query.changed(Contact)] })
+        changed: Game.Query({ selection: { contact: Game.Query.read(Contact) }, filters: [Query.changed(Contact)] })
       }
     }, ({ queries }) => {
       changed.push(queries.changed.count())

@@ -1,4 +1,4 @@
-import { Condition, Descriptor, Machine, Schema, System } from "@typeonce/ritmo"
+import { Condition, Descriptor, Machine, Schema, System, Query } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 
@@ -71,11 +71,11 @@ describe("Game.Condition.check", () => {
     }, () => true)
     Condition.check(Game, "changedQuery", {
       // @ts-expect-error a check owns no cursor and cannot use added/changed query filters: use a stateless query here, and filter on changes in the gated system
-      queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] }) }
+      queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.changed(Health)] }) }
     }, () => true)
     Condition.check(Game, "addedQuery", {
       // @ts-expect-error a check owns no cursor and cannot use added/changed query filters: use a stateless query here, and filter on changes in the gated system
-      queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.added(Health)] }) }
+      queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.added(Health)] }) }
     }, () => true)
   })
 

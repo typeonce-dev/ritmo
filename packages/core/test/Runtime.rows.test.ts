@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Query } from "@typeonce/ritmo"
 
 const Position = Descriptor.TransientComponent<{ readonly x: number; readonly y: number }>()("Rows/Position")
 const Health = Descriptor.TransientComponent(0)("Rows/Health")
@@ -30,7 +30,7 @@ const Units = Game.Query({
   selection: { position: Game.Query.read(Position), health: Game.Query.read(Health), shield: Game.Query.optional(Shield) },
   with: [Enemy]
 })
-const UnitRows = Game.Inspector("Rows/Units", { queries: { units: Units } }, ({ queries }) => queries.units.rows())
+const UnitRows = Game.Inspector("Rows/Units", { queries: { units: Units } }, ({ queries }) => Query.rows(queries.units))
 
 describe("queries.x.rows()", () => {
   it("reads every entity of the query into plain values, in ascending entity id order", () => {
@@ -77,9 +77,9 @@ describe("queries.x.rows()", () => {
     runtime.tick(seed)
     const seen: Array<ReadonlyArray<number>> = []
     const Moved = Game.System("Rows/Moved", {
-      queries: { moved: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] }) }
+      queries: { moved: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] }) }
     }, ({ queries }) => {
-      seen.push(queries.moved.rows().map((row) => row.values.position.x))
+      seen.push(Query.rows(queries.moved).map((row) => row.values.position.x))
     })
     const MoveTen = Game.System("Rows/MoveTen", { queries: { all: Game.Query({ selection: { position: Game.Query.write(Position) } }) } }, ({ queries }) => {
       for (const batch of queries.all.each()) {

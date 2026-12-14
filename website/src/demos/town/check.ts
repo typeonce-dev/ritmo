@@ -9,7 +9,7 @@
  * arrows, seated at setup: it appears at frame 0, whose input is idle, so
  * the scripted play starts at frame 2.
  */
-import { HostClock, Inspector } from "@typeonce/ritmo"
+import { HostClock, Inspector, Query } from "@typeonce/ritmo"
 import { Keyboard } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -72,7 +72,7 @@ const ReadWalker = Game.Inspector("Town/ReadWalker", {
 
 const ReadVillagerFacing = Game.Inspector("Town/ReadVillagerFacing", {
   queries: { villagers: Game.Query({ selection: { look: Game.Query.read(Look), facing: Game.Query.read(Facing) }, with: [Villager] }) }
-}, ({ queries }) => Object.fromEntries(queries.villagers.rows().map(({ values }) => [values.look.character, values.facing])))
+}, ({ queries }) => Object.fromEntries(Query.rows(queries.villagers).map(({ values }) => [values.look.character, values.facing])))
 
 // Kit paces on its own clock. The run is deterministic (fixed steps, a
 // seeded Rng), so a first run with the same keys finds when Kit next rests
@@ -228,7 +228,7 @@ if (!duo.ok) throw new Error("The two-player town could not start.")
 const together = Invariant.fromInspector(Game.Inspector("both players fit on one screen", {
   queries: { tiles: Game.Query({ selection: { tile: Game.Query.read(Tile) }, with: [Player] }) }
 }, ({ queries }) => {
-  const [first, second] = queries.tiles.rows().map((row) => row.values.tile)
+  const [first, second] = Query.rows(queries.tiles).map((row) => row.values.tile)
   if (first === undefined || second === undefined) return undefined
   return Math.abs(first.col - second.col) > 13 || Math.abs(first.row - second.row) > 8
     ? `players ${JSON.stringify(first)} and ${JSON.stringify(second)} do not fit on one screen`

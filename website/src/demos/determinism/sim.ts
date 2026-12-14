@@ -3,7 +3,7 @@
 // so the smallest difference grows. The exact pair draws every gust from a
 // seeded `Random` kept in the world and turns angles with `Ops`; it stays the
 // same bit for bit. The drifting pair splits at its first gust.
-import { Command, Descriptor, Inspector, Ops, Random, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Inspector, Ops, Random, Schema, Query } from "@typeonce/ritmo"
 
 export const BOX = 400
 export const BALLS = 22
@@ -154,7 +154,7 @@ export const drifting = Game.Schedule(Count, UnseededGust, Bounce)
 const ReadBalls = Game.Inspector(
   "Drift/Read",
   { queries: { balls: Game.Query({ selection: { position: Game.Query.read(Position) } }) } },
-  ({ queries }) => queries.balls.rows().map((row) => row.values.position)
+  ({ queries }) => Query.rows(queries.balls).map((row) => row.values.position)
 )
 
 /** FNV-1a over the bits of every position, as 8 hex digits. */

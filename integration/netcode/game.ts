@@ -14,7 +14,7 @@
  * the tick being run, filled by a `Netcode` session (confirmed input, or a
  * guess) or, for the reference runtime, by the test.
  */
-import { Clock, Command, Condition, Descriptor, Entity, EntityScope, Machine, Ops, Random, Schema, System } from "@typeonce/ritmo"
+import { Clock, Command, Condition, Descriptor, Entity, EntityScope, Machine, Ops, Random, Schema, System, Query } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { Netcode } from "@typeonce/ritmo-netcode"
 
@@ -149,7 +149,7 @@ const Fire = Game.System("Netcode/Fire", {
 
 /** New shots get their range here, the tick after they appear: through `added`, so it relies on read positions. */
 const Arm = Game.System("Netcode/Arm", {
-  queries: { fresh: Game.Query({ selection: { shot: Game.Query.write(Shot) }, filters: [Game.Query.added(Shot)] }) }
+  queries: { fresh: Game.Query({ selection: { shot: Game.Query.write(Shot) }, filters: [Query.added(Shot)] }) }
 }, ({ queries }) => {
   for (const { count, shot } of queries.fresh.each()) {
     for (let i = 0; i < count; i++) shot[i] = { ...shot[i]!, life: 50 }
@@ -267,7 +267,7 @@ const Draw = Game.System("Netcode/Draw", {
   queries: {
     sync: Game.Query({
       selection: { position: Game.Query.read(Position), shot: Game.Query.read(Shot) },
-      filters: [Game.Query.anyOf(Game.Query.added(Shot), Game.Query.changed(Position))]
+      filters: [Query.anyOf(Query.added(Shot), Query.changed(Position))]
     })
   }
 }, ({ services, removed, queries }) => {

@@ -3,7 +3,7 @@
 // The latency rises in steps over one loop; each peer keeps a log of which
 // ticks it ran on a guess and which a rollback ran again. The page draws this;
 // `node --import tsx sim.ts` (from website/) prints it.
-import { HostClock, Random } from "@typeonce/ritmo"
+import { HostClock, Query, Random } from "@typeonce/ritmo"
 import { MemoryNetworkLink, Netcode } from "@typeonce/ritmo-netcode"
 import { Game, idle, makeRuntime, Player, playerInput, Position, setup, simulate, step } from "@typeonce/ritmo-integration-netcode/game.ts"
 import type { PlayerInput } from "@typeonce/ritmo-integration-netcode/game.ts"
@@ -24,7 +24,7 @@ const stepMS = step.dt * 1000
 
 const ReadPlayers = Game.Inspector("Netcode/ReadPlayers", {
   queries: { players: Game.Query({ selection: { position: Game.Query.read(Position), player: Game.Query.read(Player) } }) }
-}, ({ queries }) => queries.players.rows().map(({ values }) => ({ seat: values.player.seat, ...values.position })))
+}, ({ queries }) => Query.rows(queries.players).map(({ values }) => ({ seat: values.player.seat, ...values.position })))
 
 /** What one peer did to one tick: when a rollback last ran it again (frame), and how often. */
 export interface TickLog {

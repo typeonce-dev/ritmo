@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Condition, Debug, Descriptor, Events, HostClock, Machine, Result, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, Events, HostClock, Machine, Result, Schema, Query } from "@typeonce/ritmo"
 import { Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 import * as Codecs from "../../core/test/codecs.ts"
 
@@ -54,7 +54,7 @@ const Play = Game.System("Dev/Play", { nextMachines: { flow: Game.System.nextSta
 const NearOrigin = Invariant.fromInspector(Game.Inspector("near origin", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
 }, ({ queries }) => {
-  const far = queries.movers.rows().map((row) => row.values.position.x).find((x) => x > 2)
+  const far = Query.rows(queries.movers).map((row) => row.values.position.x).find((x) => x > 2)
   return far === undefined ? undefined : `x=${far}`
 }))
 
@@ -228,7 +228,7 @@ describe("Format.system change reads", () => {
       queries: {
         moved: Game.Query({
           selection: { position: Game.Query.read(Position) },
-          filters: [Game.Query.anyOf(Game.Query.changed(Position), Game.Query.added(Health))]
+          filters: [Query.anyOf(Query.changed(Position), Query.added(Health))]
         })
       },
       resources: { score: Game.System.changedResource(Score) }

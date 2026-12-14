@@ -1,4 +1,4 @@
-import { Command, Descriptor, Result, Schema } from "@typeonce/ritmo"
+import { Command, Descriptor, Result, Schema, Query } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type { EntityId } from "@typeonce/ritmo/Entity"
 import type { QueryBatch, QueryEntity, ReadonlyColumn } from "@typeonce/ritmo/Query"
@@ -83,7 +83,7 @@ describe("queries.x.eachById()", () => {
         health: Game.Query.write(Health),
         target: Game.Query.optionalRelation(Follows)
       },
-      filters: [Game.Query.changed(Health)]
+      filters: [Query.changed(Health)]
     })
     Game.System("EachById/Filtered", { queries: { filtered: Filtered } }, ({ queries }) => {
       queries.filtered.eachById((batch, i) => {

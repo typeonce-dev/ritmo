@@ -4,9 +4,8 @@
  */
 import * as Result from "../Result.ts"
 import type { Construction } from "./schema.ts"
-import { emptyStates } from "./states.ts"
-import type { Chunk, World } from "./world.ts"
-import { chunkOf, getRow, isRunActive, nameAt, refreshStagedRow, saveGenericColumn, writeChunkValueInTx } from "./world.ts"
+import type { World } from "./world.ts"
+import { chunkOf, getRow, nameAt, writeChunkValueInTx } from "./world.ts"
 
 const rawAsyncFailure = Object.freeze(Result.failure({
   _tag: "SchemaIssues",
@@ -88,28 +87,10 @@ const withConstructor = <T>(
   })
 }
 
-/** What an entity state write slot needs: its name, and the shared value of each data-less state. */
-export interface EntityStatePlan {
-  readonly component: string
-  readonly empty: ReadonlyMap<string, { readonly _tag: string }>
-}
-
-export const entityStatePlan = (component: string, states: Parameters<typeof emptyStates>[0]): EntityStatePlan => ({
-  component,
-  empty: emptyStates(states)
-})
-
-export type EntityStateMismatch = {
-  readonly _tag: "EntityStateMismatch"
-  readonly component: string
-  readonly expected: string
-  readonly actual: string
-}
-
 /** A batch used in a later run than the one that handed it out. */
 export const staleRun = (name: string): never => {
   throw new Error(
-    `The data of ${name} was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from queries.x.rows()`
+    `The data of ${name} was used after the run that handed it out: read queries.x.each() or queries.x.get(id) again in each run, or keep plain values from Query.rows(queries.x)`
   )
 }
 
@@ -117,7 +98,7 @@ export const staleRun = (name: string): never => {
 export const staleMatch = (name: string): never => {
   throw new Error(
     `The data of ${name} was used after the run that handed it out, or with a match of another query: `
-    + "resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
+    + "resolve the entity with this query's get(id) in each run, or keep plain values from Query.rows(queries.x)"
   )
 }
 
@@ -150,206 +131,8 @@ export const validateAndWriteRaw = (
   }
   if (outcome.issues !== undefined) return failedComponentWrite(world, ordinal, Result.failure({ _tag: "SchemaIssues", issues: outcome.issues }))
   writeChunkValueInTx(world, chunk, getRow(world, id), ordinal, outcome.value)
-  if (world.stagedWrites.length > 0) refreshStagedRow(world, ordinal, id)
+  if (world.stagedWrites.length > 0) world.refreshStaged?.(world, ordinal, id)
   return moved
-}
-
-/** An index passed to an entity state batch column that is none of the batch's rows. */
-export const outsideRows = (name: string, index: number, rows: number): never => {
-  throw new Error(
-    `Index ${String(index)} is not a row of the ${name} column of this batch, which has ${rows} ${rows === 1 ? "row" : "rows"} (0 to ${rows - 1}): `
-    + "loop `for (let i = 0; i < count; i++)` with the `count` of the batch that holds the column, and pass that i"
-  )
-}
-
-interface EntityStateMeta {
-  readonly world: World
-  readonly chunk: Chunk | undefined
-  readonly colIdx: number
-  serial: number
-  /** The rows of the batch the column was last handed out with: its `count`. The array can be longer (a direct column whose row past `count` was assigned by index). */
-  rows: number
-  readonly validateFn: Construction["codec"]["~standard"]["validate"]
-  readonly plan: EntityStatePlan
-}
-
-/** {@link failedComponentWrite} for an entity state column: its component's name is read for a watcher only. */
-const failedStateWrite = (world: World, meta: EntityStateMeta, failure: Result.Failure<unknown>): Result.Failure<unknown> => {
-  const watch = world.failedWrite
-  return watch === undefined ? failure : watch(meta.plan.component, failure)
-}
-
-/** The watched failure of an entity state `setRaw` the schema rejected, in a debug runtime. */
-const watchedStateIssues = (watch: WatchFailure, meta: EntityStateMeta, issues: unknown): Result.Failure<unknown> =>
-  watch(meta.plan.component, Result.failure({ _tag: "SchemaIssues", issues }))
-
-interface EntityStateArray extends Array<unknown> {
-  _es: EntityStateMeta
-}
-
-class EntityStateColumn extends Array<unknown> {
-  declare _es: EntityStateMeta
-
-  get(index: number): unknown {
-    const m = this._es
-    if (m.world.invocation.serial !== m.serial && !isRunActive(m.world, m.serial)) staleRun(m.plan.component)
-    // No test of the index here, unlike the methods that write: a second cold call in this method made a loop of
-    // `get` up to three times slower on Node 24, and a read outside the rows changes nothing (it gives `undefined`,
-    // as `column[index]` does).
-    return this[index]
-  }
-
-  set(index: number, value: unknown): void {
-    const m = this._es
-    const w = m.world
-    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
-    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
-    if (m.chunk !== undefined) {
-      const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
-    }
-    if (w.freezeValue !== undefined) w.freezeValue(value)
-    this[index] = value
-  }
-
-  setRaw(index: number, raw: unknown): Result.Result<void, unknown> {
-    const m = this._es
-    const w = m.world
-    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
-    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
-    const outcome = m.validateFn(raw)
-    if (outcome instanceof Promise) {
-      outcome.catch(() => {})
-      return failedStateWrite(w, m, rawAsyncFailure)
-    }
-    if (outcome.issues !== undefined) {
-      // A release runtime makes the failure here and nowhere else, as it did before there was a watcher: made
-      // first and then handed on, it was allocated even when the caller only tested `ok` (about 5 ns a call).
-      const watch = w.failedWrite
-      return watch === undefined
-        ? Result.failure({ _tag: "SchemaIssues", issues: outcome.issues })
-        : watchedStateIssues(watch, m, outcome.issues)
-    }
-    if (m.chunk !== undefined) {
-      const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
-    }
-    if (w.freezeValue !== undefined) w.freezeValue(outcome.value)
-    this[index] = outcome.value
-    return moved
-  }
-
-  transition(index: number, move: { readonly from: string; readonly to: string; readonly data?: object }): Result.Result<void, EntityStateMismatch> {
-    const m = this._es
-    const w = m.world
-    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
-    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
-    const current = this[index] as { readonly _tag: string }
-    if (current._tag !== move.from) {
-      return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: move.from, actual: current._tag })
-    }
-    const next = move.data === undefined ? m.plan.empty.get(move.to) ?? { _tag: move.to } : { _tag: move.to, ...move.data }
-    if (m.chunk !== undefined) {
-      const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
-    }
-    if (w.freezeValue !== undefined) w.freezeValue(next)
-    this[index] = next
-    return moved
-  }
-
-  update(index: number, change: { readonly state: string; readonly data: (current: object) => object }): Result.Result<void, EntityStateMismatch> {
-    const m = this._es
-    const w = m.world
-    if (w.invocation.serial !== m.serial && !isRunActive(w, m.serial)) staleRun(m.plan.component)
-    if ((index >>> 0) !== index || index >= m.rows) outsideRows(m.plan.component, index, m.rows)
-    const current = this[index] as { readonly _tag: string }
-    if (current._tag !== change.state) {
-      return Result.failure({ _tag: "EntityStateMismatch", component: m.plan.component, expected: change.state, actual: current._tag })
-    }
-    const next = { _tag: change.state, ...change.data(current) }
-    if (m.chunk !== undefined) {
-      const tx = w.transactionState
-      if (tx.active && m.chunk.colSavedIn[m.colIdx] !== tx.id) saveGenericColumn(w, m.chunk, m.colIdx)
-    }
-    if (w.freezeValue !== undefined) w.freezeValue(next)
-    this[index] = next
-    return moved
-  }
-}
-
-/**
- * Binds `EntityStateColumn` prototype and non-enumerable metadata onto a live chunk column array
- * (zero Proxy traps, native V8 FAST_ELEMENTS indexing + monomorphic methods).
- */
-export const bindDirectEntityStateColumn = (
-  col: Array<unknown>,
-  world: World,
-  chunk: Chunk,
-  colIdx: number,
-  serial: number,
-  constructor: Construction,
-  plan: EntityStatePlan,
-  rows: number
-): unknown => {
-  const es = col as EntityStateArray
-  if (es._es === undefined) {
-    Object.setPrototypeOf(col, EntityStateColumn.prototype)
-    Object.defineProperty(col, "_es", {
-      value: {
-        world,
-        chunk,
-        colIdx,
-        serial,
-        rows,
-        validateFn: constructor.codec["~standard"].validate,
-        plan
-      },
-      writable: true,
-      configurable: true,
-      enumerable: false
-    })
-  } else {
-    es._es.serial = serial
-    es._es.rows = rows
-  }
-  return col
-}
-
-/**
- * Binds `EntityStateColumn` onto a staged batch buffer (zero Proxy traps). Its methods assign into the buffer like
- * an index assignment does: the buffer is already registered as a staged write for the rest of the transaction.
- */
-export const bindStagedEntityStateColumn = (
-  buf: Array<unknown>,
-  world: World,
-  serial: number,
-  constructor: Construction,
-  plan: EntityStatePlan,
-  rows: number
-): unknown => {
-  const es = buf as EntityStateArray
-  if (es._es === undefined) {
-    Object.setPrototypeOf(buf, EntityStateColumn.prototype)
-    Object.defineProperty(buf, "_es", {
-      value: {
-        world,
-        chunk: undefined,
-        colIdx: -1,
-        serial,
-        rows,
-        validateFn: constructor.codec["~standard"].validate,
-        plan
-      },
-      writable: true,
-      configurable: true,
-      enumerable: false
-    })
-  } else {
-    es._es.serial = serial
-    es._es.rows = rows
-  }
-  return buf
 }
 
 /**

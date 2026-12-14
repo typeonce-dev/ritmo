@@ -765,18 +765,6 @@ export namespace Schema {
       write: <D extends ComponentDescriptor<S>>(descriptor: D & QueryModule.Writable<D>) => QueryModule.WriteAccess<D>
       /** A read-only slot that does not constrain matching: it reads `undefined` when the entity lacks the component. To match only holders, use `with: [X]`. */
       optional: <D extends ComponentDescriptor<S>>(descriptor: D) => QueryModule.OptionalReadAccess<D>
-      /** A `filters` entry: entities whose component was added since this system's previous run. */
-      added: <D extends ComponentDescriptor<S>>(descriptor: D) => QueryModule.AddedFilter<D>
-      /** A `filters` entry: entities whose component was added, or changed to a different value, since this system's previous run. */
-      changed: <D extends ComponentDescriptor<S>>(descriptor: D) => QueryModule.ChangedFilter<D>
-      /** A `filters` entry passing when at least one of its `added` / `changed` filters does (filters listed side by side must all pass). */
-      anyOf: <
-        const Filters extends readonly [
-          QueryModule.LifecycleFilter<ComponentDescriptor<S>>,
-          QueryModule.LifecycleFilter<ComponentDescriptor<S>>,
-          ...ReadonlyArray<QueryModule.LifecycleFilter<ComponentDescriptor<S>>>
-        ]
-      >(...filters: Filters) => QueryModule.AnyOfFilter<Filters[number]["descriptor"]>
       /** The entity's target in the relation; matches only entities that have one. See `Relation.read`. */
       readRelation: <R extends RelationDescriptor<S>>(descriptor: R) => Relation.RelationReadAccess<R, Root>
       /** Like `readRelation`, but entities without a target still match: their slot is `undefined`. */

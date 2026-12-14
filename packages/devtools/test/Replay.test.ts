@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { Clock, Command, Debug, Descriptor, Events, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Clock, Command, Debug, Descriptor, Events, HostClock, Inspector, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import * as Codecs from "../../core/test/codecs.ts"
 import type * as Schedule from "@typeonce/ritmo/Schedule"
 import { Invariant, Replay } from "@typeonce/ritmo-devtools"
@@ -37,7 +37,7 @@ const update = Game.Schedule(Move)
 
 const FarAway = Invariant.fromInspector(Game.Inspector("far away", {
   queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
-}, ({ queries }) => queries.movers.rows().some((row) => row.values.position.x > 20) ? "x above 20" : undefined))
+}, ({ queries }) => Query.rows(queries.movers).some((row) => row.values.position.x > 20) ? "x above 20" : undefined))
 
 /** A live game whose input is a scripted list of dx values, one per tick. */
 const live = (dxs: ReadonlyArray<number>) => {
@@ -103,7 +103,7 @@ describe("Replay", () => {
     for (let step = 0; step < 2; step++) runtime.tick(update)
     const Labels = Game.Inspector("labels", {
       queries: { movers: Game.Query({ selection: { position: Game.Query.read(Position) } }) }
-    }, ({ queries }) => new Map(queries.movers.rows().map((row) => [row.id, "mover"] as const)))
+    }, ({ queries }) => new Map(Query.rows(queries.movers).map((row) => [row.id, "mover"] as const)))
     const opened = Replay.session(make, recorder.save("labels"), { labels: Labels })
     if (!opened.ok) throw new Error(JSON.stringify(opened.error))
     opened.value.play()

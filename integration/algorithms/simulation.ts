@@ -10,7 +10,7 @@
  * - Shots sweep against the walls and the chasers, so a fast shot hits the
  *   first thing on its path instead of skipping past it.
  */
-import { Command, Random, type Result } from "@typeonce/ritmo"
+import { Command, Random, type Result, Query } from "@typeonce/ritmo"
 import { Collide2, FlowField, Vec2 } from "@typeonce/ritmo-math"
 import { Body, Chaser, Frame, Game, Hits, Player, Position, Rng, Shot, Walls } from "./schema.ts"
 import * as SpatialGrid from "./spatialGrid.ts"
@@ -168,8 +168,8 @@ export const ReadWorld = Game.Inspector("Algorithms/ReadWorld", {
   },
   resources: { hits: Game.System.readResource(Hits), rng: Game.System.readResource(Rng) }
 }, ({ queries, resources }) => ({
-  chasers: queries.chasers.rows().map((row) => row.values.position),
-  player: queries.player.rows()[0]!.values.position,
+  chasers: Query.rows(queries.chasers).map((row) => row.values.position),
+  player: Query.rows(queries.player)[0]!.values.position,
   hits: resources.hits.get(),
   rng: resources.rng.get()
 }))

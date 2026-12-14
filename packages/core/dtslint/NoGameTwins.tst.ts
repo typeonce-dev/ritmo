@@ -74,7 +74,7 @@ describe("public core modules export no value that Game.* also exposes", () => {
     void Command.entryRaw
     // @ts-expect-error Property 'relate' does not exist
     void Command.relate
-    // Query: Game.* holds these.
+    // Query: Game.* holds selection/query builders; opt-in filters (added/changed/anyOf) and rows live on Query.*.
     // @ts-expect-error Property 'Query' does not exist
     void Query.Query
     // @ts-expect-error Property 'read' does not exist
@@ -83,12 +83,6 @@ describe("public core modules export no value that Game.* also exposes", () => {
     void Query.write
     // @ts-expect-error Property 'optional' does not exist
     void Query.optional
-    // @ts-expect-error Property 'added' does not exist
-    void Query.added
-    // @ts-expect-error Property 'changed' does not exist
-    void Query.changed
-    // @ts-expect-error Property 'anyOf' does not exist
-    void Query.anyOf
     // Relation: Game.* holds these.
     // @ts-expect-error Property 'read' does not exist
     void Relation.read

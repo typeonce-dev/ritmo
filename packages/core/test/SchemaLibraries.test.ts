@@ -6,7 +6,7 @@
  * written by hand as the reverse schema with Valibot and ArkType.
  */
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Schema, Snapshot } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import { type } from "arktype"
 import { Schema as S } from "effect"
 import * as v from "valibot"
@@ -167,7 +167,7 @@ describe("a schema that is a function, as every ArkType type is", () => {
     commands.spawn(Functions.Command.spawn([Speed, 4], [Label, { x: 2, name: "two" }], [Door, { _tag: "open" }]))
   })
   const Look = Functions.Inspector("Functions/Look", { queries: { things: Things }, machines: { lap: Functions.System.machine(Lap) } }, ({ queries, machines }) => ({
-    rows: queries.things.rows().map((row) => row.values),
+    rows: Query.rows(queries.things).map((row) => row.values),
     lap: machines.lap.get()
   }))
   const makeFunctions = (lap: number) => {

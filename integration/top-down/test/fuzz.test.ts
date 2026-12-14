@@ -1,3 +1,4 @@
+import { Query } from "@typeonce/ritmo"
 import { Fuzz, Invariant, Replay } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "vitest"
 
@@ -10,7 +11,7 @@ import type { InputStateValue } from "../types.ts"
 
 /** A planted rule the game does not keep: the player never walks left of where it starts. */
 const NeverLeftOfStart = Invariant.fromInspector(Game.Inspector("never left of start", { queries: { player: PlayerPositionQuery } }, ({ queries }) => {
-  const [player] = queries.player.rows()
+  const [player] = Query.rows(queries.player)
   const position = player?.values.position
   return position === undefined || position.x >= 640 ? undefined : `player at x ${position.x}`
 }))

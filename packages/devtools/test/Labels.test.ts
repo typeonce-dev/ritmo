@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Schema, Query } from "@typeonce/ritmo"
 import type { Snapshot } from "@typeonce/ritmo"
 import { Desync, Determinism, Format, Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -47,13 +47,13 @@ const Labels = Game.Inspector("labels", {
     slimes: Game.Query({ selection: { slime: Game.Query.read(Slime) } })
   }
 }, ({ queries }) => new Map([
-  ...queries.players.rows().map((row) => [row.id, row.values.health < 2 ? "player:hurt" : "player"] as const),
-  ...queries.slimes.rows().map((row) => [row.id, "enemy:slime"] as const)
+  ...Query.rows(queries.players).map((row) => [row.id, row.values.health < 2 ? "player:hurt" : "player"] as const),
+  ...Query.rows(queries.slimes).map((row) => [row.id, "enemy:slime"] as const)
 ]))
 
 const PlayerAlive = Invariant.fromInspector(Game.Inspector("player alive", {
   queries: { players: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) }
-}, ({ queries }) => queries.players.rows().map((row) => row.values.health <= 0 ? `e${row.id} has ${row.values.health} health` : undefined).find((message) => message !== undefined)))
+}, ({ queries }) => Query.rows(queries.players).map((row) => row.values.health <= 0 ? `e${row.id} has ${row.values.health} health` : undefined).find((message) => message !== undefined)))
 
 const setup = Game.Schedule(Spawn, Game.Schedule.applyDeferred())
 const update = Game.Schedule(Move, Hurt, Squash, Game.Schedule.applyDeferred())

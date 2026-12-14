@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 
 const Health = Descriptor.TransientComponent(0)("Pages/Health")
@@ -12,7 +12,7 @@ type Id = Entity.EntityId<typeof Root>
 const makeRuntime = () => Game.Runtime.make({ services: Game.Runtime.services() }).value
 
 const Healths = Game.Query({ selection: { health: Game.Query.write(Health) } })
-const Changed = Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Game.Query.changed(Health)] })
+const Changed = Game.Query({ selection: { health: Game.Query.read(Health) }, filters: [Query.changed(Health)] })
 
 const spawner = (count: number, ids: Array<Id> = []) =>
   Game.System("Pages/Spawn", { commands: Command.allow(Command.spawns(Health)) }, ({ commands }) => {
@@ -113,8 +113,8 @@ describe("component storage in pages", () => {
       })
       const Watch = LocalGame.System("Pages/WatchPosition", {
         queries: {
-          changedPos: LocalGame.Query({ selection: { position: LocalGame.Query.read(Position) }, filters: [LocalGame.Query.changed(Position)] }),
-          changedLabel: LocalGame.Query({ selection: { label: LocalGame.Query.read(Label) }, filters: [LocalGame.Query.changed(Label)] })
+          changedPos: LocalGame.Query({ selection: { position: LocalGame.Query.read(Position) }, filters: [Query.changed(Position)] }),
+          changedLabel: LocalGame.Query({ selection: { label: LocalGame.Query.read(Label) }, filters: [Query.changed(Label)] })
         }
       }, ({ queries }) => {
         seenPos.push(queries.changedPos.count())
@@ -215,7 +215,7 @@ describe("data and entities from an earlier run", () => {
     runtime.tick(Game.Schedule(Aim))
     expect(outcomes).toEqual([
       "0",
-      "The data of Pages/Health was used after the run that handed it out, or with a match of another query: resolve the entity with this query's get(id) in each run, or keep plain values from queries.x.rows()"
+      "The data of Pages/Health was used after the run that handed it out, or with a match of another query: resolve the entity with this query's get(id) in each run, or keep plain values from Query.rows(queries.x)"
     ])
   })
 

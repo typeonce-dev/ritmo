@@ -8,7 +8,7 @@
  * Scores are normalized by the `calibration` case in `harness.ts` (see
  * `scripts/bench.ts`).
  */
-import { Checkpoint, Clock, Command, Descriptor, Events, Machine, Schema, Snapshot, System } from "@typeonce/ritmo"
+import { Checkpoint, Clock, Command, Descriptor, Events, Machine, Schema, Snapshot, System, Query } from "@typeonce/ritmo"
 import * as Codecs from "../test/codecs.ts"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type { ScheduleEntry } from "@typeonce/ritmo/Schedule"
@@ -236,7 +236,7 @@ const rows: BenchCase = {
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
       let total = 0
-      for (const row of queries.movers.rows()) total += row.values.position.x + (row.values.velocity?.x ?? 0)
+      for (const row of Query.rows(queries.movers)) total += row.values.position.x + (row.values.velocity?.x ?? 0)
       resources.sum.set(total)
     })
     const schedule = Game.Schedule(Rows)
@@ -477,7 +477,7 @@ const changedFilter: BenchCase = {
       queries: {
         changed: Game.Query({
           selection: { position: Game.Query.read(Position) },
-          filters: [Game.Query.changed(Position)]
+          filters: [Query.changed(Position)]
         })
       },
       resources: { sum: Game.System.writeResource(Sum) }
@@ -520,7 +520,7 @@ const changedWriteLookup: BenchCase = {
       queries: {
         hurt: Game.Query({
           selection: { health: Game.Query.read(Health), position: Game.Query.write(Position), velocity: Game.Query.write(Velocity) },
-          filters: [Game.Query.changed(Health)]
+          filters: [Query.changed(Health)]
         }),
         movers: ReadMovers
       }
@@ -567,7 +567,7 @@ const changedWriteRepeatEach: BenchCase = {
     // It writes numbers only: a case that makes an object per row can settle on two speeds (see `v8Flags`).
     const Settle = Game.System("Bench/Settle", {
       queries: {
-        hurt: Game.Query({ selection: { health: Game.Query.write(Health) }, filters: [Game.Query.changed(Health)] })
+        hurt: Game.Query({ selection: { health: Game.Query.write(Health) }, filters: [Query.changed(Health)] })
       },
       resources: { sum: Game.System.writeResource(Sum) }
     }, ({ queries, resources }) => {
@@ -915,7 +915,7 @@ const frame: BenchCase = {
       Game.System(`Frame/Read${index}`, {
         queries: {
           statics: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Static] }),
-          changed: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Game.Query.changed(Position)] })
+          changed: Game.Query({ selection: { position: Game.Query.read(Position) }, filters: [Query.changed(Position)] })
         },
         resources: { sum: Game.System.writeResource(Sum) }
       }, ({ queries, resources }) => {

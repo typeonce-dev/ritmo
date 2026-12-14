@@ -1,4 +1,4 @@
-import { Checkpoint, Descriptor, Inspector, Machine, Random, Result, Schema } from "@typeonce/ritmo"
+import { Checkpoint, Descriptor, Inspector, Machine, Random, Result, Schema, Query } from "@typeonce/ritmo"
 import type { Runtime, RuntimeServices } from "@typeonce/ritmo/Runtime"
 import { describe, expect, it } from "tstyche"
 import { z } from "zod"
@@ -99,7 +99,7 @@ describe("Cluster 4 compile-time guardrails", () => {
     const Score = Descriptor.TransientResource<number>()("GuardrailTypes/Score")
     const WithRes = Schema.bind(Schema.fragment({ components: { Pos }, resources: { Score } }), Schema.defineRoot("GuardrailInspector"))
     const All = WithRes.Query({ selection: { pos: WithRes.Query.read(Pos) } })
-    expect(WithRes.Inspector("GuardrailTypes/OkRows", { queries: { all: All } }, ({ queries }) => queries.all.rows())).type.not.toRaiseError()
+    expect(WithRes.Inspector("GuardrailTypes/OkRows", { queries: { all: All } }, ({ queries }) => Query.rows(queries.all))).type.not.toRaiseError()
     expect(WithRes.Inspector("GuardrailTypes/OkIds", { queries: { all: All } }, ({ queries }) => {
       const ids: Array<number> = []
       for (const { count, entities } of queries.all.each()) {
@@ -112,13 +112,13 @@ describe("Cluster 4 compile-time guardrails", () => {
     WithRes.Inspector(
       "GuardrailTypes/BadBatchArray",
       { queries: { all: All } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
       ({ queries }) => queries.all.each()
     )
     WithRes.Inspector(
       "GuardrailTypes/BadCell",
       { resources: { score: WithRes.System.readResource(Score) } },
-      // @ts-expect-error return plain data (such as entity ids or queries.x.rows()) from Game.Inspector, never live query batches, matches, or cells
+      // @ts-expect-error return plain data (such as entity ids or Query.rows(queries.x)) from Game.Inspector, never live query batches, matches, or cells
       ({ resources }) => resources.score
     )
   })

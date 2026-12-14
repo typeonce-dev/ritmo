@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot } from "@typeonce/ritmo"
+import { Checkpoint, Command, Debug, Descriptor, HostClock, Inspector, Result, Schema, Snapshot, Query } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import * as Codecs from "./codecs.ts"
 import { worldOf } from "./saved.ts"
@@ -83,9 +83,9 @@ const written = {
 
 /** Each hands out a staged batch for the rows named in `stagedUnits`. */
 const sources = {
-  changed: Game.Query({ selection: written, filters: [Game.Query.changed(Poison)] }),
-  added: Game.Query({ selection: written, filters: [Game.Query.added(Poison)] }),
-  anyOf: Game.Query({ selection: written, filters: [Game.Query.anyOf(Game.Query.changed(Poison), Game.Query.changed(Venom))] }),
+  changed: Game.Query({ selection: written, filters: [Query.changed(Poison)] }),
+  added: Game.Query({ selection: written, filters: [Query.added(Poison)] }),
+  anyOf: Game.Query({ selection: written, filters: [Query.anyOf(Query.changed(Poison), Query.changed(Venom))] }),
   "relation slot": Game.Query({ selection: { ...written, owner: Game.Query.readRelation(Owner) } }),
   withRelations: Game.Query({ selection: written, withRelations: [Owner] })
 }
@@ -222,7 +222,7 @@ const makeCase = (runtimeKind: RuntimeKind, source: Source, kind: Kind, call: Ca
           queries.units.count()
           return undefined
         case "rows": {
-          const row = queries.units.rows().find((candidate) => candidate.id === entity)
+          const row = Query.rows(queries.units).find((candidate) => candidate.id === entity)
           return row === undefined ? [] : numbersOf(kind, row.values)
         }
         case "each on the same query":
@@ -294,8 +294,8 @@ const makeCase = (runtimeKind: RuntimeKind, source: Source, kind: Kind, call: Ca
   })
 
   const Read = Game.Inspector("Staged/Read", { queries: { units: Units, marks: MarksRead } }, ({ queries }) => ({
-    units: queries.units.rows(),
-    marks: queries.marks.rows()
+    units: Query.rows(queries.units),
+    marks: Query.rows(queries.marks)
   }))
 
   return { runtime, ids, matched, stale, Seed, Stir, Apply, Read }
@@ -364,7 +364,7 @@ const makeDosed = (runtimeKind: RuntimeKind, units: number, { every = 3, archety
       })
     }
   }, ({ queries }) => {
-    const rows = queries.units.rows()
+    const rows = Query.rows(queries.units)
     return ids.map((id) => rows.find((row) => row.id === id)!.values)
   })
   const setup = Game.Schedule(Seed, Game.Schedule.applyDeferred())
@@ -373,7 +373,7 @@ const makeDosed = (runtimeKind: RuntimeKind, units: number, { every = 3, archety
 
 const Poisoned = Game.Query({
   selection: { poison: Game.Query.read(Poison), hp: Game.Query.write(Hp), pos: Game.Query.write(Pos), note: Game.Query.write(Note) },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 const UnitHp = Game.Query({ selection: { hp: Game.Query.write(Hp) } })
 
@@ -437,7 +437,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
 
   it("copies a column of another staged batch from the values assigned so far, not from when the batch was made", () => {
     const { runtime, dosed, ids, Dose, Read, setup } = makeDosed(runtimeKind, units)
-    const Peek = Game.Query({ selection: { hp: Game.Query.read(Hp), pos: Game.Query.read(Pos) }, filters: [Game.Query.changed(Poison)] })
+    const Peek = Game.Query({ selection: { hp: Game.Query.read(Hp), pos: Game.Query.read(Pos) }, filters: [Query.changed(Poison)] })
     const mismatched: Array<string> = []
     let ran = 0
     const Apply = Game.System("Staged/ApplyPeek", { queries: { poisoned: Poisoned, peek: Peek } }, ({ queries }) => {
@@ -471,9 +471,9 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
   it.each(kinds.filter((kind) => kind !== "constructed number"))("shows a later changed reader exactly the rows assigned after a call (%s column)", (kind) => {
     const { runtime, ids, Dose, setup } = makeDosed(runtimeKind, units)
     const changedOf = {
-      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Hp)] }),
-      object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Note)] }),
-      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Pos)] })
+      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Hp)] }),
+      object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Note)] }),
+      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Pos)] })
     }
     // Of the dosed units (0, 3, 6, 9, ...) only the odd ones are assigned, and only after the call.
     const assigned = Array.from({ length: units }, (_, unit) => unit).filter((unit) => unit % 6 === 3)
@@ -511,7 +511,7 @@ describe.each(cases)("staged writes and the rest of a run ($runtimeKind runtime,
 
   it("keeps the methods of a held EntityState column working after a call", () => {
     const { runtime, dosed, ids, Dose, Read, setup } = makeDosed(runtimeKind, units)
-    const Modes = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Game.Query.changed(Poison)] })
+    const Modes = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Query.changed(Poison)] })
     let ran = 0
     const Apply = Game.System("Staged/ApplyModes", { queries: { modes: Modes, units: UnitHp } }, ({ queries }) => {
       ran += 1
@@ -604,7 +604,7 @@ const PoisonedAll = Game.Query({
     pos: Game.Query.write(Pos),
     mode: Game.Query.write(Mode)
   },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 
 const rewrites = ["write", "update", "setRaw", "updateRaw", "write of a struct", "write of an object", "transition"] as const
@@ -910,11 +910,11 @@ const cellOf = (kind: SlotKind, value: number): unknown =>
   kind === "object" ? { hits: value } : kind === "entity state" ? { _tag: "Charging", charge: value } : value
 
 const changedOfSlot = {
-  "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Hp)] }),
-  "constructed number": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Armor)] }),
-  object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Note)] }),
-  "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Pos)] }),
-  "entity state": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Mode)] })
+  "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Hp)] }),
+  "constructed number": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Armor)] }),
+  object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Note)] }),
+  "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Pos)] }),
+  "entity state": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Mode)] })
 }
 
 describe.each(cases)("a write column kept from before a later each() on its query ($runtimeKind runtime, $units units)", ({ runtimeKind, units }) => {
@@ -1083,7 +1083,7 @@ describe.each(cases)("a write column kept from before a later each() on its quer
 
 const PoisonedRead = Game.Query({
   selection: { poison: Game.Query.read(Poison), hp: Game.Query.read(Hp) },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 
 describe.each(runtimes.flatMap((runtimeKind) => ([1, 2] as const).map((archetypes) => ({ runtimeKind, archetypes }))))(
@@ -1199,7 +1199,7 @@ describe.each(runtimes)("each() called again on a query with a relation slot (%s
       }
     })
     const Read = Game.Inspector("Staged/ReadOwned", { queries: { units: Units } }, ({ queries }) => {
-      const rows = queries.units.rows()
+      const rows = Query.rows(queries.units)
       return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
     })
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Apply)).ok).toBe(true)
@@ -1211,10 +1211,10 @@ describe.each(runtimes)("each() called again on a query with a relation slot (%s
 // --- The rows a run matches ---
 
 describe.each(runtimes)("the rows a staged query matches during one run (%s runtime)", (runtimeKind) => {
-  const ModeChanged = Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.changed(Mode)] })
+  const ModeChanged = Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Query.changed(Mode)] })
   const matchers = {
-    "changed": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.changed(Poison)] }),
-    "anyOf": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Game.Query.anyOf(Game.Query.changed(Poison), Game.Query.changed(Venom))] }),
+    "changed": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Query.changed(Poison)] }),
+    "anyOf": Game.Query({ selection: { hp: Game.Query.write(Hp) }, filters: [Query.anyOf(Query.changed(Poison), Query.changed(Venom))] }),
     "changed entity state": ModeChanged
   }
   const matcherNames = Object.keys(matchers) as ReadonlyArray<keyof typeof matchers>
@@ -1280,7 +1280,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
     expect(matches[0]!.counts.every((count) => count === first.length)).toBe(true)
     // Each of the eight calls raised every matched unit once.
     const hp = Inspector.run(runtime, Game.Inspector("Staged/ReadStable", { queries: { all: Units } }, ({ queries }) => {
-      const rows = queries.all.rows()
+      const rows = Query.rows(queries.all)
       return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
     }))
     expect(hp).toEqual(ids.map((_, unit) => first.includes(unit) ? 108 : 100))
@@ -1324,7 +1324,7 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
       look()
     })
     const Read = Game.Inspector("Staged/ReadQueued", { queries: { units: Units } }, ({ queries }) => {
-      const rows = queries.units.rows()
+      const rows = Query.rows(queries.units)
       return ids.map((id) => rows.find((row) => row.id === id)!.values.hp)
     })
     expect(runtime.tick(Game.Schedule(Seed, Game.Schedule.applyDeferred(), Apply, Game.Schedule.applyDeferred())).ok).toBe(true)
@@ -1394,11 +1394,11 @@ describe.each(runtimes)("the rows a staged query matches during one run (%s runt
 
 const PoisonedHp = Game.Query({
   selection: { poison: Game.Query.read(Poison), hp: Game.Query.read(Hp) },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 const PoisonedHpWritten = Game.Query({
   selection: { poison: Game.Query.read(Poison), hp: Game.Query.write(Hp) },
-  filters: [Game.Query.changed(Poison)]
+  filters: [Query.changed(Poison)]
 })
 
 describe.each(runtimes)("the rows a staged query matches after a tick run between two each() calls (%s runtime)", (runtimeKind) => {
@@ -1554,9 +1554,9 @@ describe.each(runtimes.flatMap((runtimeKind) => nanKinds.map((kind) => ({ runtim
     // 100 units, one in five dosed: 20 staged rows, more than a staged column writes one row at a time.
     const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, 100, { every: 5, archetypes: 1 })
     const changedOf = {
-      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Hp)] }),
-      "constructed number": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Armor)] }),
-      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Pos)] })
+      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Hp)] }),
+      "constructed number": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Armor)] }),
+      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Pos)] })
     }
     const numberOf = (values: { readonly hp: number; readonly armor: number; readonly pos: { readonly y: number } }): number =>
       kind === "numeric transient" ? values.hp : kind === "constructed number" ? values.armor : values.pos.y
@@ -1690,7 +1690,7 @@ describe("object values assigned to a staged column", () => {
 describe.each(cases)("set and setRaw of a held EntityState column ($runtimeKind runtime, $units units)", ({ runtimeKind, units }) => {
   it("land before and after other query calls, and setRaw says whether the value was valid", () => {
     const { runtime, ids, dosed, Dose, Read, setup } = makeDosed(runtimeKind, units)
-    const Modes = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Game.Query.changed(Poison)] })
+    const Modes = Game.Query({ selection: { mode: Game.Query.write(Mode) }, filters: [Query.changed(Poison)] })
     const ModesRead = Game.Query({ selection: { mode: Game.Query.read(Mode) } })
     const wrong: Array<string> = []
     let ran = 0
@@ -1749,9 +1749,9 @@ describe.each(thresholds)("$rows staged rows of a $kind column, mixed with write
       kind === "numeric transient" ? values.hp : kind === "object" ? values.note.hits : values.pos.x
     const start = kind === "numeric transient" ? 100 : 0
     const changedOf = {
-      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Hp)] }),
-      object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Note)] }),
-      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Game.Query.changed(Pos)] })
+      "numeric transient": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Hp)] }),
+      object: Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Note)] }),
+      "struct fields": Game.Query({ selection: { hp: Game.Query.read(Hp) }, filters: [Query.changed(Pos)] })
     }
     let ran = 0
     const Apply = Game.System("Staged/ApplyThreshold", { queries: { poisoned: Poisoned, all: Everything } }, ({ queries }) => {
@@ -1825,7 +1825,7 @@ describe.each(thresholds)("$rows staged rows of a $kind column, mixed with write
 // --- Checkpoints and snapshots around a tick with held staged columns ---
 
 describe.each(cases)("a tick with held staged columns and lookups ($runtimeKind runtime, $units units)", ({ runtimeKind, units }) => {
-  const PoisonedRead = Game.Query({ selection: { poison: Game.Query.read(Poison) }, filters: [Game.Query.changed(Poison)] })
+  const PoisonedRead = Game.Query({ selection: { poison: Game.Query.read(Poison) }, filters: [Query.changed(Poison)] })
 
   /** `staged` writes through columns held from the batch; the twin makes the same writes per entity through another query. */
   const makeSide = (staged: boolean) => {

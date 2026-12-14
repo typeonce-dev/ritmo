@@ -1,7 +1,7 @@
 // What the town looks like: the tile map, one render system per kind of
 // entity, the camera, and the dialogue box. Render code only reads the
 // world; the simulation (schema.ts, systems.ts) names no renderer.
-import { Descriptor } from "@typeonce/ritmo"
+import { Descriptor, Query } from "@typeonce/ritmo"
 import { RenderSync } from "@typeonce/ritmo-render"
 import type { NodeRegistry } from "@typeonce/ritmo-render"
 import { Container, Graphics, NineSliceSprite, Rectangle, Sprite, Text, Texture } from "pixi.js"
@@ -155,7 +155,7 @@ const FollowPlayers = Game.System(
     services: { camera: Game.System.service(Camera) }
   },
   ({ queries, services }) => {
-    const positions = queries.players.rows().map((row) => row.values.position)
+    const positions = Query.rows(queries.players).map((row) => row.values.position)
     const points = positions.length > 0 ? positions : [cellPosition(playerStart.cell)]
     const x = points.reduce((sum, point) => sum + point.x, 0) / points.length
     const y = points.reduce((sum, point) => sum + point.y, 0) / points.length

@@ -1,4 +1,4 @@
-import { HostClock, Inspector } from "@typeonce/ritmo"
+import { HostClock, Inspector, Query } from "@typeonce/ritmo"
 import { Gamepad, Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { Session } from "@typeonce/ritmo-devtools"
 import { describe, expect, it } from "vitest"
@@ -22,7 +22,7 @@ const start = (timeline: Keyboard.Timeline<typeof inputBindings>, pad: Gamepad.T
 }
 
 const PlayerPosition = Game.Inspector("Test/PlayerPosition", { queries: { player: PlayerPositionQuery } }, ({ queries }) =>
-  queries.player.rows().map((row) => row.values.position))
+  Query.rows(queries.player).map((row) => row.values.position))
 
 const LastUsed = Game.Inspector("Test/LastUsed", { resources: { input: Game.System.readResource(InputState) } }, ({ resources }) =>
   resources.input.get().lastUsed)

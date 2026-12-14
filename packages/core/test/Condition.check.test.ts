@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Command, Condition, Debug, Descriptor, HostClock, Inspector, Machine, Schema } from "@typeonce/ritmo"
+import { Command, Condition, Debug, Descriptor, HostClock, Inspector, Machine, Schema, Query } from "@typeonce/ritmo"
 import * as Runtime from "@typeonce/ritmo/internal/modules/Runtime"
 
 const hostClock = HostClock.test()
@@ -100,7 +100,7 @@ describe("Condition.check", () => {
     })
     const Read = Game.System("Check/Read", {
       events: { ping: Game.System.readEvent(Ping) },
-      queries: { added: Game.Query({ selection: { enemy: Game.Query.read(Enemy) }, filters: [Game.Query.added(Enemy)] }) }
+      queries: { added: Game.Query({ selection: { enemy: Game.Query.read(Enemy) }, filters: [Query.added(Enemy)] }) }
     }, ({ events, queries }) => {
       seenEvents.push(events.ping.all())
       seenAdded.push(queries.added.count())

@@ -209,7 +209,7 @@ An inspector declares reads like a system, and `Inspector.run` returns
 what it computes. Tests, UIs, and saves read the world this way.
 
 ```ts twoslash title="main.ts"
-import { Clock, Descriptor, Inspector, Schema } from "@typeonce/ritmo"
+import { Clock, Descriptor, Inspector, Query, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)
@@ -234,7 +234,7 @@ const Positions = Game.Inspector(
     }
   },
   ({ queries }) =>
-    queries.all.rows().map((row) => row.values.position)
+    Query.rows(queries.all).map((row) => row.values.position)
 )
 
 // After the sixty ticks above

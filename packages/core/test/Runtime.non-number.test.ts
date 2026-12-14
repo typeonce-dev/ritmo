@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema } from "@typeonce/ritmo"
+import { Command, Debug, Descriptor, HostClock, Inspector, Machine, Result, Schema, Query } from "@typeonce/ritmo"
 
 /** Typed `number | null`, and refuses `null`: a `Float64Array` column. */
 const Maybe = Descriptor.ConstructedComponent(z.number().nullable().refine((value) => value !== null && Number.isFinite(value)))("NonNumber/Maybe")
@@ -60,7 +60,7 @@ const lintsOf = (runtime: DebugRuntime) => runtime.debug.describe().lints.filter
 const messages = (runtime: DebugRuntime): Array<string> => lintsOf(runtime).map((lint) => lint.message)
 
 const Rows = Game.Inspector("NonNumber/Rows", { queries: { units: Game.Query({ selection: { maybe: Game.Query.read(Maybe), gear: Game.Query.read(Gear), nullable: Game.Query.read(Nullable) } }) } }, ({ queries }) =>
-  queries.units.rows().map((row) => row.values))
+  Query.rows(queries.units).map((row) => row.values))
 const maybes = (runtime: ReturnType<typeof make>): Array<unknown> => Inspector.run(runtime, Rows).map((values) => values.maybe)
 
 /** A system that writes `value` to the first unit's `Maybe` with `queries.x.write`. */
