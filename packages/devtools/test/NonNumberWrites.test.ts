@@ -27,8 +27,8 @@ const Gear = Descriptor.ConstructedComponent({ armor: z.number(), name: z.string
 const Charm = Descriptor.ConstructedComponent({ luck: z.number().max(0.5), name: z.string() })("NonNumberTools/Charm")
 
 /**
- * Takes the numbers up to 0.5 and the string "12", which its type does not say: a save keeps a "12" a command was given,
- * so the session stops there, and the 12 the column holds is the lint's to report.
+ * Takes the numbers up to 0.5 and the string "12", which its type does not say: the column stores 12,
+ * which the save refuses, so the session reports `save-breaking-value` for writes and commands alike.
  */
 const oddSchema: StandardSchema<number, number> = {
   "~standard": {
@@ -80,9 +80,7 @@ const reporterOf = (target: Target, way: Way, value: unknown): Reporter => {
   if (!Number.isFinite(stored)) return inRun ? "non-finite-value" : "non-number-written"
   // The range is checked on what a write stored, and on what a command was given.
   if (inRun && target === "gear.armor" && (stored < 1 || stored > 100)) return "out-of-range"
-  if ((target === "low" || target === "charm.luck") && stored > 0.5) return "save-breaking-value"
-  // The session asks the save about a command's value as given, and the save keeps the "12".
-  if (target === "odd" && stored > 0.5 && (inRun || value !== "12")) return "save-breaking-value"
+  if ((target === "low" || target === "charm.luck" || target === "odd") && stored > 0.5) return "save-breaking-value"
   return "non-number-written"
 }
 
