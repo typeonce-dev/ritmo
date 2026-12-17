@@ -1,5 +1,535 @@
 # @typeonce/ritmo
 
+## 0.30.0
+
+### Minor Changes
+
+- b39d680: **Breaking: Opt-in `Debug.enable`, standalone `Snapshot` functions, and standalone `Checkpoint.make` for tree-shaking.**
+  
+  Debug introspection, save/restore/checksum, and checkpoint/rewind are now opt-in capabilities imported by games that use them, so release builds that do not import them ship none of their code (about 82 KB minified / 25 KB gzip smaller in Vite production builds) with no runtime performance loss:
+  
+  1. **`Debug.enable({ hostClock })` replaces plain `debug: { hostClock }`** (this replaces 0.7.0's `debug: { hostClock }` fix). Wrap the debug option in `Debug.enable(...)` so debug machinery is imported only when enabled (and dropped in dead `import.meta.env.DEV` branches):
+  
+     ```diff
+     - import { HostClock } from "@typeonce/ritmo"
+     + import { Debug, HostClock } from "@typeonce/ritmo"
+  
+       const runtime = Game.Runtime.make({
+         services,
+     -   debug: import.meta.env.DEV ? { hostClock: BrowserHostClock.make(window) } : undefined
+     +   debug: import.meta.env.DEV ? Debug.enable({ hostClock: BrowserHostClock.make(window) }) : undefined
+       }).value
+     ```
+  
+  2. **`Snapshot.save(runtime)`, `Snapshot.restore(runtime, data)`, and `Snapshot.checksum(runtime)` replace `runtime.snapshot()`, `runtime.restore(data)`, and `runtime.checksum()`:**
+  
+     ```diff
+     + import { Snapshot } from "@typeonce/ritmo"
+  
+     - const saved = runtime.snapshot()
+     - const loaded = runtime.restore(data)
+     - const sum = runtime.checksum()
+     + const saved = Snapshot.save(runtime)
+     + const loaded = Snapshot.restore(runtime, data)
+     + const sum = Snapshot.checksum(runtime)
+     ```
+  
+  3. **`Checkpoint.make(runtime, { window })` replaces `checkpoints` in `Game.Runtime.make`, `runtime.checkpoint(schedule)`, and `runtime.rewind(checkpoint)`:**
+  
+     ```diff
+     + import { Checkpoint } from "@typeonce/ritmo"
+  
+     - const runtime = Game.Runtime.make({ services, checkpoints: 16 }).value
+     - const mark = runtime.checkpoint(simulate)
+     - const rewound = runtime.rewind(mark)
+     + const runtime = Game.Runtime.make({ services }).value
+     + const checkpoints = Checkpoint.make(runtime, { window: 16 })
+     + const mark = checkpoints.take(simulate)
+     + const rewound = checkpoints.rewind(mark)
+     ```
+- 8a7704e: **Breaking: Opt-in standalone modules for state machines, conditions, scopes, commands, lifecycle streams, host events, and inspector execution.**
+  
+  `World` and `Runtime` are split into a minimal core plus self-attaching feature modules so games bundle only the features they import, keeping runtime speed and allocations unchanged:
+  
+  1. **State machines and transition schedules move to `Machine`:** `Machine.make(Game, ...)`, `Machine.readTransitionEvent(M)`, `Machine.transitions(...)`, `Machine.onEnter(Game, ...)`, `Machine.onExit(Game, ...)`, and `Machine.onTransition(Game, ...)` replace `Game.StateMachine`, `Game.System.readTransitionEvent`, and `Game.Schedule.transitions`/`onEnter`/`onExit`/`onTransition`.
+  
+     ```diff
+     + import { Machine } from "@typeonce/ritmo"
+     - const Flow = Game.StateMachine("Game/Flow", { Menu: {}, Playing: {} })
+     - const Enter = Game.Schedule.onEnter(Flow, "Playing", [Start])
+     - const bundle = Game.Schedule.transitions(Enter)
+     + const Flow = Machine.make(Game, "Game/Flow", { Menu: {}, Playing: {} })
+     + const Enter = Machine.onEnter(Game, Flow, "Playing", [Start])
+     + const bundle = Machine.transitions(Enter)
+     ```
+  
+  2. **Run conditions move to `Condition`:** `Condition.inState`, `Condition.stateChanged`, `Condition.not`, `Condition.and`, `Condition.or`, and `Condition.check(Game, ...)` replace `Game.Condition.*`.
+  
+     ```diff
+     + import { Condition } from "@typeonce/ritmo"
+     - const playing = Game.Condition.inState(Flow, "Playing")
+     - const ready = Game.Condition.check("ready", { resources: { s: Game.System.readResource(Score) } }, ({ resources }) => resources.s.get() > 0)
+     + const playing = Condition.inState(Flow, "Playing")
+     + const ready = Condition.check(Game, "ready", { resources: { s: Game.System.readResource(Score) } }, ({ resources }) => resources.s.get() > 0)
+     ```
+  
+  3. **Entity scopes move to `EntityScope.make(Game, ...)`** (replaces `Game.EntityScope(...)`):
+  
+     ```diff
+     + import { EntityScope } from "@typeonce/ritmo"
+     - const Level = Game.EntityScope("Game/Level")
+     + const Level = EntityScope.make(Game, "Game/Level")
+     ```
+  
+  4. **Command permissions move to `Command`:** `Command.allow(...)`, `Command.spawns(...)`, `Command.despawns(...)`, `Command.inserts(...)`, `Command.removes(...)`, `Command.despawnsScope(...)`, and `Command.relates(...)` replace `Game.System.commands(...)` and `Game.System.spawns`/`despawns`/`inserts`/`removes`/`despawnsScope`/`relates`.
+  
+     ```diff
+     + import { Command } from "@typeonce/ritmo"
+     - commands: Game.System.commands(Game.System.spawns(Position), Game.System.despawns(Enemy))
+     + commands: Command.allow(Command.spawns(Position), Command.despawns(Enemy))
+     ```
+  
+  5. **Lifecycle reads move to `System`:** `System.readRemoved(Comp)` and `System.readDespawned()` replace `Game.System.readRemoved(Comp)` and `Game.System.readDespawned()`.
+  
+     ```diff
+     + import { System } from "@typeonce/ritmo"
+     - removed: { pos: Game.System.readRemoved(Position) },
+     - despawned: { gone: Game.System.readDespawned() }
+     + removed: { pos: System.readRemoved(Position) },
+     + despawned: { gone: System.readDespawned() }
+     ```
+  
+  6. **Host event send/reader move to `Events`:** `Events.send(runtime, Event, value)` and `Events.reader(runtime, Event)` replace `runtime.send(Event, value)` and `runtime.events(Event)`.
+  
+     ```diff
+     + import { Events } from "@typeonce/ritmo"
+     - runtime.send(Ping, 1)
+     - const reader = runtime.events(Ping)
+     + Events.send(runtime, Ping, 1)
+     + const reader = Events.reader(runtime, Ping)
+     ```
+  
+  7. **Inspector execution moves to `Inspector.run(runtime, inspector)`** (replaces `runtime.inspect(inspector)`):
+  
+     ```diff
+     + import { Inspector } from "@typeonce/ritmo"
+     - const total = runtime.inspect(ReadScore)
+     + const total = Inspector.run(runtime, ReadScore)
+     ```
+- 723d24a: **Breaking: Opt-in standalone `Query` module for change filters (`Query.added`, `Query.changed`, `Query.anyOf`) and detached row materialization (`Query.rows`).**
+  
+  The query engine is split into a minimal direct archetype batch core plus three self-attaching optional modules (`internal/queryEntityState.ts`, `internal/queryFiltered.ts`, `internal/queryRows.ts`) so games pay zero bundle bytes for filtered/staged queries, `EntityState` column binding, or row materialization unless they import them, while keeping runtime speed and allocations unchanged:
+  
+  1. **Change filters move to `Query`:** `Query.added`, `Query.changed`, and `Query.anyOf` replace `Game.Query.added`, `Game.Query.changed`, and `Game.Query.anyOf`. `Game.Query(...)` still validates that every filter's component belongs to the bound schema.
+  
+     ```diff
+     + import { Query } from "@typeonce/ritmo"
+       const Moved = Game.Query({
+         selection: { position: Game.Query.read(Position) },
+     -   filters: [Game.Query.changed(Position)]
+     +   filters: [Query.changed(Position)]
+       })
+     ```
+  
+  2. **Detached plain rows move to `Query.rows(handle)`:** replaces `queries.x.rows()` on query handles (superseding the `queries.x.rows()` fix in earlier entries).
+  
+     ```diff
+     + import { Query } from "@typeonce/ritmo"
+       const ReadPositions = Game.Inspector("Game/ReadPositions", {
+         queries: { movers: Movers }
+     - }, ({ queries }) => queries.movers.rows())
+     + }, ({ queries }) => Query.rows(queries.movers))
+     ```
+  
+  3. **`EntityState` query column binding self-attaches via `Descriptor.EntityState`:** no API change; games without `Descriptor.EntityState` no longer bundle entity-state query columns.
+- 409f36f: **Breaking: Chunked Ordered SoA Archetype Engine & one canonical columnar batch API.**
+  
+  The world now stores entities in chunked, ordered Structure-of-Arrays (SoA) archetypes (`CHUNK_CAP = 4096`) with O(1) pointer-swap checkpoint/rewind, lazy row directories, and flat command buffers. Query iteration, single-entity lookup, and numeric/struct component declarations now expose one canonical, zero-allocation API:
+  
+  1. **`queries.x.data` is removed; `queries.x.each()` yields contiguous columnar batches (`QueryBatch`)** instead of per-entity records (this replaces 0.17's `data.x.get(entity)` / `data.x.set(entity, v)` and `data.x.setRaw(entity, raw)` fixes, as well as the experimental `queries.x.transform(...)` API):
+  
+     ```diff
+     - const { position, velocity } = queries.movers.data
+     - for (const entity of queries.movers.each()) {
+     -   const p = position.get(entity)
+     -   const v = velocity.get(entity)
+     -   position.set(entity, { x: p.x + v.x, y: p.y + v.y })
+     - }
+     + for (const { count, entities, position, velocity } of queries.movers.each()) {
+     +   for (let i = 0; i < count; i++) {
+     +     const p = position[i]!
+     +     const v = velocity[i]!
+     +     position[i] = { x: p.x + v.x, y: p.y + v.y }
+     +   }
+     + }
+     ```
+  
+     For `Descriptor.EntityState` write slots in a batch, call `slot.transition(i, ...)`, `slot.update(i, ...)`, `slot.set(i, ...)`, or `slot.setRaw(i, raw)`. For constructed components, call `queries.x.setRaw(entities[i]!, "slot", raw)`.
+  
+  2. **`entity.id` and `match.id` are gone — the entity / match is the id itself.** Both `batch.entities[i]!` (`QueryEntity`) and the value returned by `queries.x.get(id)`, `single()`, `singleOptional()`, `children(...)`, and `descendants(...)` (`QueryMatch`) are the numeric `EntityId` at runtime (zero allocations) and pass directly to `commands`, `lookup`, `queries.x.get(...)`, `Game.Entity.handle(...)`, `Map`/`Set` keys, and `===`:
+  
+     ```diff
+     - for (const entity of queries.movers.each()) {
+     -   seen.add(entity.id)
+     -   commands.relate(entity.id, ChildOf, parent.id)
+     - }
+     + for (const { count, entities } of queries.movers.each()) {
+     +   for (let i = 0; i < count; i++) {
+     +     const entity = entities[i]!
+     +     seen.add(entity)
+     +     commands.relate(entity, ChildOf, parent)
+     +   }
+     + }
+     ```
+  
+     ```diff
+     - const found = queries.movers.get(target)
+     - if (found.ok) seen.add(found.value.id)
+     + const found = queries.movers.get(target)
+     + if (found.ok) seen.add(found.value)
+     ```
+  
+     Access single-entity slots directly on the query handle using the returned `QueryMatch`:
+     - `queries.x.read(match, "slot")`
+     - `queries.x.write(match, "slot", value)`
+     - `queries.x.update(match, "slot", fnOrChange)`
+     - `queries.x.transition(match, "slot", move)`
+     - `queries.x.setRaw(match, "slot", raw)` / `queries.x.updateRaw(match, "slot", fn)`
+  
+  3. **Optional component slots in a batch:** every entity in a batch shares the same set of components (archetype), so an optional component column (`Game.Query.optional(Comp)`) is `undefined` for the whole batch when that archetype lacks the component, and a full column when it has it. Check the column once per batch (or use `slot?.[i]` inside the loop):
+  
+     ```diff
+     - for (const entity of queries.units.each()) {
+     -   const burning = queries.units.data.burning.get(entity)
+     -   if (burning !== undefined) burn(burning)
+     - }
+     + for (const { count, burning } of queries.units.each()) {
+     +   if (burning === undefined) continue
+     +   for (let i = 0; i < count; i++) burn(burning[i]!)
+     + }
+     ```
+  
+     (Optional relation slots — `optionalRelation` / `optionalRelated` — always expose a column whose per-row entry `col[i]` is `undefined` when that entity has no relation.)
+  
+  4. **Presence checks (`data.x.has(match)`):** on a resolved `QueryMatch`, check `queries.x.read(match, "x") !== undefined`; inside `each()`, check the optional column on the batch (`batch.burning !== undefined`):
+  
+     ```diff
+     - const found = queries.units.get(id)
+     - if (found.ok && queries.units.data.burning.has(found.value)) { ... }
+     + const found = queries.units.get(id)
+     + if (found.ok && queries.units.read(found.value, "burning") !== undefined) { ... }
+     ```
+  
+  5. **`each().length` now counts batches, not entities — use `queries.x.count()`.** `each()` returns one batch per set of components (archetype), split every 4096 entities, so `each().length` still compiles as a `number` but returns the batch count:
+  
+     ```diff
+     - const total = queries.enemies.each().length
+     + const total = queries.enemies.count()
+     ```
+  
+     (For batch iteration order, see [`.changeset/query-order.md`](./query-order.md).)
+  
+  6. **Plain number ids need `Entity.isHandle(Root)`:** ids stored as plain numbers (for example, in a game's grid or lookup table) are rejected by `queries.x.get`, `lookup.*`, `commands.insert`/`relate`/`unrelate`/`reorderChildren`, `Game.Entity.handle`, `Game.Entity.id`, and `Game.Command.relate` with a compile error naming `Entity.isHandle(Root)`. Narrow them with `Entity.isHandle(Root)` (or `Entity.isHandle(Root, Component)`) first:
+  
+     ```diff
+     - const found = queries.trees.get(gridOwner)
+     + const isEntity = Entity.isHandle(Root)
+     + if (isEntity(gridOwner)) {
+     +   const found = queries.trees.get(gridOwner)
+     + }
+     ```
+  
+     For APIs that take an `EntityId` rather than a `Handle` (such as `lookup.related` or `commands.relate`), pass the match from `queries.x.get(handle)` or unwrap with `Game.Entity.id(handle)`.
+  
+  7. **SoA struct components & typed numeric transients:**
+     - Struct components (`Descriptor.ConstructedComponent({ x: z.number(), y: z.number() })("Name")` and `Descriptor.TransientComponent({ x: 0, y: 0 })("Name")`) store each field in its own packed `Float64Array` / array column and expose `{ x, y }` column views inside `each()` batches.
+     - Numeric transient components require passing `0` (`Descriptor.TransientComponent(0)("Name")`) instead of `Descriptor.TransientComponent<number>()("Name")` so Ritmo stores them in packed `Float64Array` columns automatically.
+     - Selection slot names `count` and `entities` are reserved on `Game.Query({ selection })`.
+  
+  8. **Root-scoped entity and query types (shorter errors) and cross-query id comparisons:**
+     - **Breaking:** entity, query, relation-slot, and lifecycle-view types no longer take the whole schema `S` as a type parameter — they carry only `Root` (or `Q`, which already carries its `Root`, plus the relation/hierarchy union where needed). This removes `SchemaDefinition<...>` from query, lookup, and entity errors without duplicating the type surface (this replaces 0.14's `EntityId<typeof Game.schema, typeof Root>` and 0.16's `QueryRow<GameSchema, typeof Q>` fixes):
+  
+       ```diff
+       - type Id = Entity.EntityId<typeof Game.schema, typeof Root>
+       - type Batch = Query.QueryBatch<typeof Game.schema, typeof Units>
+       - type Row = Query.QueryRow<typeof Game.schema, typeof Units>
+       - type Match = Query.QueryMatch<typeof Game.schema, typeof Units>
+       - type Handle = System.QueryIteration<typeof Game.schema, typeof Units>
+       + type Id = Entity.EntityId<typeof Root>
+       + type Batch = Query.QueryBatch<typeof Units>
+       + type Row = Query.QueryRow<typeof Units>
+       + type Match = Query.QueryMatch<typeof Units>
+       + type Handle = System.QueryIteration<typeof Units>
+       ```
+  
+       The same applies to `Entity.EntityRef<Root, ...>`, `Entity.EntityDraft<P, Root, Relates>`, `Command.SpawnedId<Root, Components>`, `Query.QueryEntity<Q>`, `System.QueryHandle<Q, Hierarchies>`, `System.QueryLookups<Q, Hierarchies>`, `System.LookupApi<Root, Relations>`, `System.RemovedReadView<Root>`, `System.DespawnedReadView<Root>`, `System.RelationFailureReadView<R, Root>`, `System.DroppedRelationReadView<R, Root>`, `Relation.RelationReadAccess<R, Root>` (and its optional/related siblings), `Relation.Relation.MutationFailure<R, Root>`, and `Relation.Relation.Dropped<R, Root>`.
+     - Comparing entity ids across different queries, matches, spawns, or handles of the same game (`a === b` / `a !== b`) compiles without TS2367, while still rejecting comparisons between an `EntityId` and a `Handle` or across different game roots.
+- be80b05: **Breaking: five holes in the columnar batch API are closed at compile time.** Each was code that compiled and then read or wrote the wrong data. This extends the columnar batch API of this release; none of the fixes it gave change.
+  
+  1. **A column has no `length`, and is not iterable.** A column is the chunk's storage, which is longer than the batch, so `column.length` counted dead rows (16 for a batch of 3, 4096 for a tag) and `Array.from(entities)` copied them. `length` is removed from `Query.ReadonlyColumn`, `Query.WritableColumn`, and `Query.EntityStateBatchSlot`: the batch's `count` is the only length.
+  
+     ```diff
+     - for (let i = 0; i < position.x.length; i++) position.x[i]! += 1
+     + for (let i = 0; i < count; i++) position.x[i]! += 1
+     ```
+  
+     ```diff
+     - const ids = Array.from(entities)
+     + const ids: Array<number> = []
+     + for (let i = 0; i < count; i++) ids.push(entities[i]!)
+     ```
+  
+     For plain values that outlive the run, `queries.x.rows()` is unchanged.
+  
+  2. **A read-only column does not fit `Query.WritableColumn`.** A column of a `Game.Query.read(...)` slot, `entities`, and an entity state slot were all assignable to `WritableColumn`, and a write through one skipped change tracking, rollback, and the transition graph. The error reads `this column is read-only: write a component through the column of a Game.Query.write(...) slot, and move an entity state with transition(...) or setRaw(...)`.
+  
+     ```diff
+     - const Movers = Game.Query({ selection: { velocity: Game.Query.read(Velocity) } })
+     + const Movers = Game.Query({ selection: { velocity: Game.Query.write(Velocity) } })
+       // a helper typed (column: Query.WritableColumn<number>, count: number) => void
+       damp(velocity.x, count)
+     ```
+  
+     A helper that only reads types its parameter `Query.ReadonlyColumn<T>`, which takes read columns, write columns, and plain arrays. Plain arrays and typed arrays still fit both column types, so a helper is unit-tested without a cast.
+  
+     `Game.Inspector` now also rejects a column, alone or inside the data it returns (`each()[0]!.position.x`, `entities`, `each().map((batch) => ({ xs: batch.position.x }))`): copy the values into an array in a loop to `count`, or return `queries.x.rows()`.
+  
+  3. **A match is accepted only by the query that handed it out.** A match of a query selecting more was accepted by `read`, `write`, `update`, `transition`, and `updateRaw` of a query selecting less, and then threw at runtime. It no longer compiles, and the error reads `this match came from another query: resolve the entity through this query first, with queries.x.get(match), and pass the match that returns`.
+  
+     ```diff
+       const wide = queries.wide.single()
+       if (!wide.ok) return
+     - queries.narrow.write(wide.value, "position", { x: 0, y: 0 })
+     + const narrow = queries.narrow.get(wide.value)
+     + if (narrow.ok) queries.narrow.write(narrow.value, "position", { x: 0, y: 0 })
+     ```
+  
+     The same call with `entities[i]`, with a match that can be `undefined`, and `queries.x.setRaw(...)` with an entity the query does not prove, were already errors: each now names its fix too. The runtime error for a match used in a later run now also names a match of another query.
+  
+  4. **A struct's number field is typed `number` alone.** `Descriptor.TransientComponent({ hp: 0 as number | undefined })` compiled, stored `hp` in a `Float64Array` column, and read `undefined` back as `NaN` (and `null` as `0`). A field default whose type takes a number and something else (`number | undefined`, `number | null`, `number | string`, `unknown`) no longer compiles, whichever of its values is the default. Fields of other types (`string | undefined`, `object | null`, `boolean | undefined`) are unchanged.
+  
+     ```diff
+     - const Aim = Descriptor.TransientComponent({ target: 0 as number | undefined })("Game/Aim")
+     + const Aim = Descriptor.TransientComponent({ target: -1 })("Game/Aim") // -1 means absent
+     ```
+  
+     or, to keep `undefined`, declare the component with a type argument, which stores one object per entity:
+  
+     ```diff
+     - const Aim = Descriptor.TransientComponent({ target: 0 as number | undefined })("Game/Aim")
+     + const Aim = Descriptor.TransientComponent<{ readonly target: number | undefined }>()("Game/Aim")
+     ```
+  
+  5. **`Game.Query.write(...)` rejects a `Descriptor.Tag`.** A tag has no data, and every runtime shares one column of `{}` for all tags, so a write to it showed up in other runtimes. It is now an argument error, and a throw for a descriptor with an erased type, as for an `immutable` component.
+  
+     ```diff
+     - Game.Query({ selection: { player: Game.Query.write(Player) } })
+     + Game.Query({ selection: { player: Game.Query.read(Player) } })
+     ```
+  
+     or list the tag in `with` when the system only needs entities that have it.
+  
+  Not breaking: `Descriptor.TransientComponent` called with a name, or with a value that is neither `0` nor an object of field defaults, now names the fix on every TypeScript version, TypeScript 7 included, which prints only the last overload's error.
+- e37bb90: **A debug runtime reports two column writes the types let through, and an index outside the rows of an entity state column is a named defect.** A batch (`queries.x.each()`) holds rows `0` to `count - 1`, and a row is a number, so nothing in the types knows `count`. The two lints exist only on a runtime made with `debug: { hostClock }`; a release runtime makes nothing for them.
+  
+  - **A lint for a row at or past `count` assigned in a batch column: `write-past-count` (`warning`).** A batch column is the storage itself, which is longer than the batch, so `for (let i = 0; i <= count; i++) hp[i] = ...` compiled, threw nothing, and wrote a value that is no entity's: a save, a checksum, and every query missed it, and an entity spawned into that row later overwrote it. A debug runtime now finds the row when the run that assigned it commits, from the copy a run keeps of each column it writes, and `describe()` lists one lint per system and component, with the first row, the batch's rows, the frame, and how many runs did it:
+  
+    ```
+    Game/Heal assigned row 3 of a Game/Health column in a batch of 3 rows (first in frame 12, in 40 runs): a batch's rows are 0 to count - 1, so the value is no entity's and nothing reads it
+    ```
+  
+    The fix is the loop every batch is read with:
+  
+    ```ts
+    for (const { count, hp } of queries.units.each()) {
+      for (let i = 0; i < count; i++) hp[i] = hp[i]! + 1
+    }
+    ```
+  
+    A run that failed or threw is rolled back and counts nothing, and neither does a transition phase that was undone. A system is never listed for a row it did not assign: an array column that an earlier run left longer than its rows is compared with the length it had when this run took it.
+  
+    A debug frame pays for it, a release frame does not. When a run commits, each number column it wrote through a batch has its spare rows (from `count` to the end of the storage, at most 4,095 in a chunk) compared with the run's copy, at about 1 ns a row (Apple M1, Node 22 and 24). So the cost follows the spare rows, not the units: a chunk that has just grown to hold its 2,049th or 4,097th unit has the most (2,047 and 4,095), and a full one has none. What share of a debug frame that is depends on how much the systems do for each row. Two frames of six systems, four of which write four number columns of every unit, measured against `main` on Node 22: one whose systems do more per row went from 137 to 174 µs with 2,049 units and from 336 to 383 µs with 5,000; one whose systems do little went from 43 to 78 µs with 2,049 units, from 90 to 161 µs with 4,097, and from 104 to 157 µs with 5,000. A devtools `Session` frame over the same worlds moved by under 3%, and the same frame on a release runtime by about 1%, both inside the noise of the measurement.
+  
+    Not every such write can be seen, so a clean report does not prove there is none. Not seen: an index at or past the end of a number column's storage, which the typed array drops (with 16, 32, ... 4096 rows in a chunk, the storage has exactly `count` rows, and `column[count]` is one); any row past `count` of a number column in a batch that is a copy (a query with an `added`, `changed`, or `anyOf` filter or a relation, unless the batch is a whole chunk), which has exactly `count` rows; a row assigned the value it already held; a row of an array column that an earlier write past `count` left the array long enough to hold; a write through a column kept from an earlier run, unless the run took that column from its query again before the write; and a negative or fractional index. `Debug.WritePastCount` has the list. The oxlint rule `ritmo/no-row-index-past-count` still finds the loops it can read in the source, before the game runs.
+  
+  - **A lint for a value that is not a number, written to a component stored as numbers: `non-number-written` (`warning`).** A component whose schema takes numbers and refuses `null`, `undefined`, `true`, and `false` is stored in a `Float64Array`, which converts what it is given: `null` to `0`, `true` to `1`, `"12"` to `12`, `undefined` to `NaN`. The type allows such a write when the schema's type names a value the schema itself refuses (`z.number().nullable().refine((value) => value !== null && value >= 0)` is typed `number | null`), or through a cast. A debug runtime now counts `null`, `undefined`, a boolean, or a string given to such a component with `queries.x.write`, `update`, a spawn, or an insert, and `describe()` lists one lint per system, component, kind of value, and way of writing:
+  
+    ```
+    Game/ClearCooldown wrote null to Game/Cooldown with queries.x.write or update (3 times): Game/Cooldown is stored as numbers, so 0 was stored instead
+    ```
+  
+    The fix is to write a number, and to type the schema as what it accepts: `z.number()` when `null` is not a value, `z.number().nullable()` when it is, which gives the component a column that stores `null`.
+  
+    One write has one report. A devtools `Session` already warns about some of these writes from the number the column then holds, and the lint leaves those to it: a `write` or `update` that stored `NaN` or an infinite number (`non-finite-value`), one that stored a number outside the field's declared `range` (`out-of-range`), and a number the component's save refuses (`save-breaking-value`). Without a session, nothing reports those three. A spawn or insert that stored `NaN` is counted here: the session checks a command's value as it was given.
+  
+    Not seen: an assignment to a batch column (`column[i] = null as never`), which goes straight into the typed array; and an object or an array, which a number column converts by calling its `valueOf` or `toString`. A write counted in a run that then failed is dropped with the run. `Debug.NonNumberWrite` has the rule.
+  
+  - **An index outside the rows passed to a write of an entity state column throws, on every runtime.** `mode.set(i)`, `setRaw`, `transition`, and `update` on a batch's entity state column take the row as a number. With `i` equal to `count`, `set` and `setRaw` grew the column with a state that is no entity's, and `transition` and `update` threw `TypeError: Cannot read properties of undefined (reading '_tag')`; with `-1` or `0.5`, `set` added a property of that name to the column. Each now throws a defect that names the component, the index, and the rows:
+  
+    ```
+    Index 3 is not a row of the Game/Mode column of this batch, which has 3 rows (0 to 2): loop `for (let i = 0; i < count; i++)` with the `count` of the batch that holds the column, and pass that i
+    ```
+  
+    This one is not debug-only: the check is two comparisons on a call that already validates or looks up a state. The bench's entity state case, `entity-state/update-transition-10k`, does not move with it: against `main`, the best of six alternating processes is 0.1% faster on Node 22 and 1.2% faster on Node 24, which is noise, and it allocates the same bytes. A column kept from an earlier run still throws the stale-run defect first.
+  
+    `mode.get(i)` is as it was: outside the rows it gives `undefined`, like `mode[i]`. The same check there made a loop of `get` up to three times slower on Node 24, and a read changes nothing.
+  
+  **Breaking** for code that lists every `Debug.Lint["code"]` (an exhaustive `switch`, or a `Record` keyed by the code): add the two new codes.
+  
+  ```diff
+    const label: Record<Debug.Lint["code"], string> = {
+      "schema-failure-unread": "rejected raw write nobody read",
+  +   "write-past-count": "row past count assigned",
+  +   "non-number-written": "non-number written to a number column",
+      // ...
+    }
+  ```
+- 76772a5: **A debug runtime reports a rejected `setRaw` or `updateRaw` nobody read, and answers whether a stored value survives a save.** Both exist only on a runtime made with `debug: { hostClock }`; a release runtime runs the write functions it ran before, and a debug runtime now runs the same ones.
+  
+  - **A lint for a rejected raw write whose `Result` nothing read: `schema-failure-unread` (`warning`).** `queries.x.setRaw` and `updateRaw`, `slot.setRaw(i, ...)` on a batch's entity state slot, and a constructed resource's `setRaw` and `updateRaw` return a `Result`, and a value the schema rejects writes nothing. A call written as a statement compiled and lost the write silently. A debug runtime now counts the failures whose `ok` (or `error`) nothing has read, and `describe()` lists them: one lint per system and component or resource, with a count, what was not written, and the first issue of one of the listed Results (left out when the runtime remembers the issue of none of them: it keeps the issue of at most three per system and subject). The fix is to read `ok` and handle the failure:
+  
+    ```ts
+    const written = queries.player.setRaw(player, "position", loaded)
+    if (!written.ok) return written // fails the system with the schema's issues
+    ```
+  
+    An unread Result is listed when either is true:
+  
+    - the system that made it has completed a later run (one that returned without failing);
+    - that system declares no `local` state, and a later tick has ended.
+  
+    So a system that keeps a Result in `local` and reads it in its next run is not listed, however many ticks pass between its runs. A system that declares `local`, runs once, and drops a failed Result is not listed either: it never completes a later run. A read at any time takes a Result off the list (collected over several ticks and asserted by a test, or read after a `describe()` that listed it). A system run that failed or threw is rolled back and counts nothing, and so is a transition phase that was undone; `restore` and `rewind` forget the Results handed out before them. `Debug.UnreadSchemaFailure` says what the lint counts.
+  
+    The failure a debug runtime returns reads as the plain one: `toEqual`, `JSON.stringify`, a spread, `structuredClone`, `Object.entries`, and Node's `console.log` and `util.inspect` see `{ ok: false, error }` in debug and release, and each counts as a read. So does `Result.all`: it returns the first failure as before, and now reads `ok` of the Results after it too, so none of the Results it was given is listed. Only a read of `ok` or `error` counts: `"error" in result` and `Object.hasOwn(result, "error")` read neither, so a Result looked at only that way is listed. `console.dir(result)` and `inspect(result, { customInspect: false })` print the two as getters and read neither. A failed Result stored in a resource or sent as an event counts as read: a debug runtime freezes what it stores, which reads it.
+  
+    A failed `transition` or `update` of an entity state has no lint and returns the same plain failure in debug and release: a call that names a state the entity is not in does nothing, which is how "move it if it is in this state" is written.
+  
+  - **`runtime.debug.saveRoundTrip(kind, name, value)`** answers whether a value stored in a constructed component or resource would load back from a save, with the round trip `snapshot()` and `restore()` do: the schema's `"~encode"` when it has one, then its validation. It fails with `Debug.SaveRoundTripError`: `Invalid` (the save would be written and `restore` would reject it), `Unencodable` (`snapshot()` would fail), `NotSaved` (a transient or unknown name), or `AsyncSchema`. A typed write (`column[i] = v`, `write`, `update`, a spawn) stores what the type allows and never runs the schema, so `{ hp: -3 }` in a schema with a minimum of 0 is stored, saved, and rejected on load. A schema that transforms without a `"~encode"` stores an output its own validation rejects, even through `setRaw`: give it a `"~encode"`. A devtools `Session` calls this for the values a run leaves behind and warns `save-breaking-value`.
+  
+  **Breaking** for code that lists every `Debug.Lint["code"]` (an exhaustive `switch`, or a `Record` keyed by the code): add the new code.
+  
+  ```diff
+    const label: Record<Debug.Lint["code"], string> = {
+      "stale-target": "stale target",
+  +   "schema-failure-unread": "rejected raw write nobody read",
+      // ...
+    }
+  ```
+- 409f36f: **Breaking** for code that explicitly types a spawning schedule as infallible.
+  A system declaring `Game.System.spawns(...)` now carries
+  `System.EntityIdExhausted` in its failure union, including through nested
+  schedules. This extends the failure inference introduced in 0.23. The
+  system body and its command calls stay the same.
+  
+  **Fix** by removing an explicit `Result.Result<void, never>` annotation
+  from the tick result. Check `result.ok` before advancing the game and
+  handle `result.error.error._tag === "EntityIdExhausted"` for a spawning
+  system with no other failure. The failing system's reservations, writes
+  and deferred commands roll back.
+- e0bbee9: **A schema that is a function works as a component's single schema and as a state's data.** Every ArkType type is a function, and Ritmo told a schema from a record of fields, and a state with data from a state without, by asking for an object.
+  
+  - `Descriptor.ConstructedComponent(type("number"))("Game/Speed")` threw at its declaration (`Cannot read properties of null (reading '~encode')`). It now declares the component.
+  - In `Descriptor.EntityState("Game/Door", { open: {}, locked: type({ key: "number" }) })` the state `locked` was taken for one without data wherever its schema is asked: a save held `{ "_tag": "locked" }` with no `key`, and `setRaw`, `entryRaw`, and `restore` accepted any data for it and stored none. A typed spawn or `transition` kept the `key` in the world, so the loss showed only after a load. The data is now validated and saved.
+  - A `Game.StateMachine` state with an ArkType type as its data lost the data everywhere, also in `machines.x.get()`. It now keeps it.
+  
+  An ArkType type as a field of a component, and as a resource's schema, already worked.
+  
+  **Breaking** for a game that has saves made with an ArkType type as a state's data. Its save schema now describes that data, so the fingerprint `debug.describe().saveSchema` prints is another, and a save made before holds no data for those states: `restore` refuses it (`key must be a number (was missing)`).
+  
+  **Fix**: the data was never saved, so a migration chooses it. Add a `Snapshot.migration` that gives each such state its data in an old save, and pin the new fingerprint in `Snapshot.migrations(...)`:
+  
+  ```ts
+  Snapshot.migration(2, (save) => ({
+    ...save,
+    entities: save.entities.map((entity) => {
+      const door = entity.components["Game/Door"] as { readonly _tag: string } | undefined
+      return door?._tag === "locked" ? { ...entity, components: { ...entity.components, "Game/Door": { _tag: "locked", key: 0 } } } : entity
+    })
+  }))
+  ```
+  
+  <!-- breaking-check: skip the break is in saved data and at runtime: the declarations compiled before and compile now -->
+- 6d8874e: **Breaking: a component schema that takes a number takes no string, object, or array, and does not decode to `any`.** Ritmo stores a schema of numbers in a `Float64Array` column, which holds only numbers, and picks the column by asking the schema: one that decodes `0` and refuses `""`, `{}`, `null`, `undefined`, and `true` got it. A schema that also takes a name of two characters or more refuses every one of those. So `Descriptor.ConstructedComponent(z.union([z.int(), z.string().min(2)]))` compiled, got a `Float64Array`, and read `"ab"` back as `NaN` (saved as `null`) and `"12"` as `12`, on every path: spawn, insert, `write`, `update`, `setRaw`, `entryRaw`, and a batch column.
+  
+  Nothing at runtime can find the string, object, or array such a schema takes, so the type is the check. As the single schema or as a field schema, these no longer compile:
+  
+  - **A value that is a number and a string, a bigint, an object, or an array.** Stored wrongly until now: a union whose other member refuses `""` and `{}` (`z.union([z.int(), z.string().min(2)])`, `z.union([z.number(), z.object({ hp: z.number() })])`, `z.union([z.number(), z.array(z.number())])`), and literals or an enum that mix `0` with strings (`z.union([z.literal(0), z.literal("none")])`). Stored exactly until now, and rejected because nothing can tell a schema of their type from those: `z.union([z.number(), z.string()])`, `z.union([z.literal(1), z.literal(2), z.literal("none")])`, and `z.json()`.
+  - **A value typed `any`.** `z.any().refine(check)` with a check that takes an integer or a name was stored wrongly, like the union above. `z.any()` alone was stored exactly.
+  
+  Schemas of other types (`string | undefined`, `boolean | null`, an object with optional fields, an empty object) are unchanged, and so are resources and the data of an entity state, which are not columns. `Descriptor.TransientComponent` field defaults keep the rule of this release's entry "A struct's number field is typed `number` alone", which also rejects `number | null` and `number | undefined`: a default is one value, with no schema to ask. None of that entry's fixes change.
+  
+  For a number or something else, pass one object schema, which stores one object per entity:
+  
+  ```diff
+  - const Owner = Descriptor.ConstructedComponent(z.union([z.int(), z.string().min(2)]))("Game/Owner")
+  + const Owner = Descriptor.ConstructedComponent(z.object({ owner: z.union([z.int(), z.string().min(2)]) }))("Game/Owner")
+  ```
+  
+  ```diff
+  - const Save = Descriptor.ConstructedComponent({ data: z.json(), at: z.number() })("Game/Save")
+  + const Save = Descriptor.ConstructedComponent(z.object({ data: z.json(), at: z.number() }))("Game/Save")
+  ```
+  
+  For a number with a string that means "none", use `null`:
+  
+  ```diff
+  - const Health = Descriptor.ConstructedComponent({ hp: z.union([z.int(), z.literal("none")]) })("Game/Health")
+  + const Health = Descriptor.ConstructedComponent({ hp: z.int().nullable() })("Game/Health")
+  ```
+  
+  For `any`, give the schema the type of what it saves, refined by the same check:
+  
+  ```diff
+  - const Level = Descriptor.ConstructedComponent(z.any().refine(isLevel))("Game/Level")
+  + const Level = Descriptor.ConstructedComponent(z.int().min(0).refine(isLevel))("Game/Level")
+  ```
+  
+  Not breaking, fixed with it:
+  
+  - **A number schema that also takes `null`, `undefined`, `true`, or `false` is stored as it is written.** These are all the values of their types, so Ritmo now tries each of the four, as saved input and through the schema's `"~encode"`, and gives the schema an array column when it takes any of them (a promise counts as taking it). `z.number().nullable()`, `.optional()`, `.nullish()`, and `z.union([z.number(), z.boolean()])` compile as before, as the single schema and as a field. Two were stored wrongly: `z.union([z.number(), z.literal(false)])` got a `Float64Array`, where `false` read back `0`, and so did a codec that decodes a saved `-1` to `null`, where `null` read back `0`. A number codec whose `"~encode"` checks nothing takes the four as well, so it gets an array column, stored exactly and slower to loop over: make `"~encode"` refuse what is not a number to keep the `Float64Array`.
+  - **A schema that takes a number and decodes it to something else is stored as it decodes.** A codec from a saved number to a string, a `Date`, or an object got a `Float64Array` column, because it takes numbers: the value a system wrote read back `NaN`, and the save failed with `UnencodableComponent`. Ritmo now also looks at what the schema decodes `0` to.
+  - **A staged batch keeps `-0` written over `0`, and `0` over `-0`.** A batch of a query with an `added`, `changed`, or `anyOf` filter, or a relation, writes back only the rows that changed, and compared them with `!==`, to which `-0` is `0`: the write was dropped. The write is now stored; it is still no change to a `changed` filter.
+  - **`Descriptor.ConstructedComponent` names the fix for its argument on every TypeScript version.** TypeScript 7 prints only the last overload's error, so a schema that decodes to `unknown`, a schema that transforms with no `"~encode"`, and a name passed in the first call all printed a mismatch with a record of schemas. Each now prints its fix.
+  
+  One limit remains, as before: a schema whose type names `null`, `undefined`, or a boolean that the schema itself refuses (`z.number().nullable().refine((value) => Number.isFinite(value))`, `z.custom<number | null>(isNumber)`) gets the `Float64Array` column, and a system's write of that value is stored as a number (`null` as `0`, `undefined` as `NaN`). Such a component could not load a save that holds the value either. Type the schema as what it takes.
+- 4397842: **Breaking: `queries.x.each()` groups batches by archetype instead of global ascending entity id order; use `queries.x.eachById(...)` when order across archetypes matters.**
+  
+  In 0.29.0, `queries.x.each()` visited every matching entity in ascending entity id order across the whole query. With chunked archetype storage, `each()` yields one batch per matching archetype chunk (or one per matching archetype for filtered/relation queries), ordered across archetypes by canonical component-name key and in ascending entity id order only **within** each batch. Entities with a different set of components (for example, an optional tag or extra component) arrive in separate batches, so entities `1` and `3` can be visited before `2` and `4`.
+  
+  Systems whose outcome does not depend on entity order across archetypes stay on `each()` for the fastest contiguous loop. Systems whose outcome **does** depend on visit order across archetypes (spending a shared budget or treasury, drawing from `Random`, spawning entities, tie-breaking, or floating-point accumulation) migrate to `queries.x.eachById((batch, i, stop) => ...)`, which performs an O(n log k) k-way merge over the already-sorted batches using reused buffers (zero per-entity allocation in steady state) and gives the exact same `QueryBatch` read, write, optional, struct, relation, and entity-state column semantics as `each()`:
+  
+  ```diff
+  - for (const { count, entities, house, paused } of queries.homes.each()) {
+  -   for (let i = 0; i < count; i++) {
+  -     if (paused !== undefined) continue
+  -     // spends shared treasury or draws from Random
+  -     house[i] = stepHouse(house[i]!)
+  -   }
+  - }
+  + queries.homes.eachById((batch, i) => {
+  +   if (batch.paused !== undefined) return
+  +   // visits every home in ascending entity id order across archetypes
+  +   batch.house[i] = stepHouse(batch.house[i]!)
+  + })
+  ```
+  
+  Pass the optional third `stop` callback (`(batch, i, stop) => { if (done) { stop(); return } ... }`) to stop early. `queries.x.rows()` continues to return detached, read-only plain `{ id, values }` rows in strictly ascending global entity id order (its JSDoc now states this explicitly).
+  
+  <!-- breaking-check: skip the break is runtime iteration order across archetypes: queries.x.each() calls still compile -->
+
+### Patch Changes
+
+- afa6ce2: The package description on npm now says Ritmo is the fastest agent-first, type-safe ECS runtime for TypeScript. The [comparison page](https://ritmo.typeonce.dev/docs/comparison/#performance) has the numbers against bitECS, Koota, and Miniplex.
+- 2ff6778: Fix `Replay.recorder` attached after the recorded schedule already ran: systems captured their services on their first run, so they kept calling the unwrapped `snapshot()` sources, the recorder saved no input, and the replay fed the game nothing. Systems now read their services from the runtime on every access.
+- cc178f3: Writes to a column kept from a filtered or relation query's batch are no longer lost. `each()` hands out copies of the rows it matched when the query has a relation slot, and when a `changed`, `added` or `anyOf` filter, or a relation filter such as `withRelations`, leaves an archetype with matching rows that are not exactly one whole chunk: some rows of a chunk, or rows in more than one chunk (an archetype of over 4,096 entities, even when every row matches). A write column taken out of such a batch once (`const { health } = batch`, or `const { x, y } = batch.pos`) stopped being saved after the system's next query call (`get`, `read`, `write`, `update`, `single`, `singleOptional`, `count`, `rows`, or another `each()`): every later `health[i] = ...` in that run was dropped, with no error, while `batch.health[i] = ...` kept working. Every write is now saved in both forms. A value read through another query's `read`, `update` or `rows()`, or from a batch that a later `each()` returns, is the one just written, and a value written through another query's `write`, `update`, `transition`, `setRaw` or `updateRaw` is the one the kept column then reads. A system can call `each()` on such a query any number of times in a run: a write column kept from an earlier call still saves its writes, and a call does not cost more for the calls made before it. No code change is needed, with one exception: a query with a write slot returns the same batches at every `each()` of a run, so a system that kept a batch or a write column from an earlier call as a record of older values must copy the values out instead. The write columns of those batches are the same arrays at every call, and a read column taken from such a batch after a later call is a new copy of the current values.
+  
+  One limit stays, now in the JSDoc of `each()`: two batches that hold the same entity may not share writes. A column taken from a batch before another batch's column wrote the same component of the same entity can still read the older value, and when both are written in one run either write can be the one kept. In one run, write a component of an entity through one batch. A read column of such a batch does not follow `queries.x.write(...)` or `update(...)` either: after one, call `each()` again or read the value with `queries.x.read(...)`. A column kept from before a later `each()` on the same query may still show the older values: take the columns again from the batches that call returns.
+  
+  An entity that several systems changed in one frame is in a `changed`, `added` or `anyOf` query once. When those systems did not write in ascending entity id order, `each()` and `rows()` could hold the entity in two rows and `count()` could count it twice, so a system handled it twice in that run (a write to it through the batch could then replace a newer value). A system that relied on the second row runs once per entity now.
+  
+  A system that writes many rows of such a batch is also faster: saving 2,000 rows of two columns took about 12 ms per tick and now takes about 0.25 ms.
+- 5e42d50: Fix two `Game.System` JSDoc examples that counted entities with `queries.enemies.each().length`, which is the number of batches (1 for three enemies stored together). They now call `queries.enemies.count()`.
+
 ## 0.29.0
 
 ### Minor Changes

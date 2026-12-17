@@ -1,5 +1,94 @@
 # @typeonce/ritmo-devtools
 
+## 0.30.0
+
+### Minor Changes
+
+- b39d680: Updated `Replay.recorder`, `Replay.session`, `Session`, and `Fuzz` to use `Snapshot.save`, `Snapshot.restore`, and `Snapshot.checksum` from `@typeonce/ritmo`. `Replay.Recordable` and `Replay.Target` no longer require `snapshot`, `checksum`, or `restore` methods on the runtime.
+- 9312add: **A `Session` warns when a run leaves a value the save cannot load back: `save-breaking-value`.** A typed write (`column[i] = v`, `queries.x.write`, `update`, a resource's `set`, a spawn or insert) stores what the type allows and never runs the schema, so a schema's own rules (a minimum, an integer, a refinement, a codec's `"~encode"`) are checked only when the game is saved and loaded. `{ hp: -3 }` in a schema with a minimum of 0 was stored, saved by `runtime.snapshot()`, and rejected by `runtime.restore()` with `InvalidComponent`, long after the write.
+  
+  On each write to a constructed component or resource, the session records only the last writer (system and frame) for that saved place — keeping the cheap per-write scan for NaN and infinite numbers (`non-finite-value`) and declared ranges (`out-of-range`) — and runs the full save round trip (`runtime.debug.saveRoundTrip`) once per dirty saved place when results are read: at the end of `session.run()` (including `Fuzz.run`, `Replay.session().play()`, and `step().finish()`), on `session.report()`, and on `session.close()`. Already-checked immutable values (the same frozen object reference, or a primitive already validated for that schema) are skipped. It warns only for a value that is still stored then: a value corrected later in the run, an entity despawned in the run, a removed component, and a failed system's writes report nothing, and a correction that a transition phase rolled back restores the earlier writer and its warning. A stored `Map`, `Set`, `Date`, or typed array can change in place, so it is never cached as immutable and the schema is asked about what it holds when checked; one that a system breaks in place, with no write since the last check, is not reported. While commands are still queued when checked, `snapshot()` refuses the world (`QueuedCommands`) and the next `applyDeferred()` can still despawn the entity, so the dirty places wait for the first check without any. A value with a NaN or an infinite number has its `non-finite-value` warning, and gets this one too only when the schema also has an issue about something else in it, which the message then names. Transient components and resources are not saved and are never checked, and a schema that validates asynchronously or throws reports nothing. One warning per system and component or resource, with a count; the message names the entity, the value, the schema's first issue, which of `snapshot()` or `restore()` fails, the frame of the write, and the fix: write a value the schema accepts, or, when `setRaw` wrote the value, give the transforming schema a `"~encode"`.
+  
+  Because validation runs once per dirty saved place at the end of a run rather than on every write, its cost grows with the dirty places rather than ticks × saved size (and the session's check for NaN and infinite numbers allocates nothing for a number, an array of numbers, or an object of numbers). Measured on Node 24 against the earlier per-write check on `twin-lines` (a puzzle game that writes its full board and undo history to one Effect-schema resource on every tick with input, fuzzed over 1,500–3,000 frames per run), alternating three runs each: `test/fuzz.test.ts` dropped from 31.6–54.9 s (median 41.4 s) to 11.9–15.6 s (median 12.8 s, ~3.2× faster), `test/lessons.test.ts` dropped from 8.0–25.9 s (median 19.9 s) to 2.9–4.5 s (median 3.4 s), and the full test suite dropped from 55.1 s to 12.9 s (~4.3× faster).
+  
+  The report's lints also carry core's new code, `schema-failure-unread` (warning): a rejected `setRaw` or `updateRaw` whose `Result` nothing has read. `ritmo-devtools lint` and `Lint.run` fail on the warning, as on any other, when the lint target runs the ticks that make it: neither ticks the game itself.
+  
+  **Breaking** for code that lists every `Session.Warning["code"]` (an exhaustive `switch`, or a `Record` keyed by the code): add the new code.
+  
+  ```diff
+    const label: Record<Session.Warning["code"], string> = {
+      "out-of-range": "out of range",
+  +   "save-breaking-value": "the save would not load it",
+      // ...
+    }
+  ```
+
+### Patch Changes
+
+- 8a7704e: Use `Inspector.run(runtime, ...)` and `Events.send(runtime, ...)` internally in `Session`, `Replay`, and `Determinism` so `Target` and `Recordable` accept wave-2 runtimes without `runtime.inspect` or `runtime.send`.
+- e37bb90: **The report's lints carry core's two new codes: `write-past-count` and `non-number-written` (both `warning`).** A session's `run` counts them in `lintWarnings`, `report()` prints them, and `ritmo-devtools lint` and `Lint.run` fail on them, as on any other warning, when the lint target runs the ticks that make them: neither ticks the game itself.
+  
+  `write-past-count` is a row of a batch column assigned at or past the batch's `count`. `non-number-written` is `null`, `undefined`, a boolean, or a string given to a component stored as numbers. The session's own warnings are unchanged, and one write still has one report: a non-number write that a session warning already names from the number the column then holds (a NaN that `write` or `update` stored, a number outside the declared range, a number the save refuses) is not counted by the lint. The README's "Report warnings" section has both codes and names the three warnings.
+- 409f36f: Migrate internal query iteration to `@typeonce/ritmo`'s chunked SoA columnar batch API and hoist steady-state `RenderSync` iteration for lower frame time and allocations.
+  
+  When upgrading games that use `Invariant.fromInspector`, `Session.make({ labels })`, or `RenderSync.system` alongside `@typeonce/ritmo`, update your game-side inspectors and components for the columnar batch API:
+  
+  - **`queries.x.data` and `each()` in inspectors / invariants** (or use `queries.x.rows()` for detached plain `{ id, values }` entries):
+  
+    ```diff
+    - const health = queries.player.each().map((entity) => queries.player.data.health.get(entity))
+    + const bad: Array<number> = []
+    + for (const { count, health } of queries.player.each()) {
+    +   for (let i = 0; i < count; i++) if (health[i]! < 0) bad.push(health[i]!)
+    + }
+    ```
+  
+  - **`entity.id` / `match.id` in label inspectors** (`entities[i]!` and `match` are the entity id itself):
+  
+    ```diff
+    - new Map(queries.players.each().map((entity) => [entity.id, "player"] as const))
+    + new Map(queries.players.rows().map((row) => [row.id, "player"] as const))
+    ```
+  
+  - **Optional component columns and presence checks (`data.x.has(match)`):** an optional component column is `undefined` for the whole batch when absent (`if (batch.burning !== undefined)`); on a resolved match from `get`/`single`, use `queries.x.read(match, "burning") !== undefined`.
+  
+  - **`each().length` in invariants and inspectors** now counts batches (one per set of components, split every 4096 entities):
+  
+    ```diff
+    - const total = queries.buildings.each().length
+    + const total = queries.buildings.count()
+    ```
+  
+  - **Plain number ids** stored in game data need `Entity.isHandle(Root)` before passing them to `queries.x.get(handle)` (or `Game.Entity.id(handle)` for `lookup.*` / `commands.*`).
+  
+  - **Numeric transient components** (such as animation frame counters in `RenderSync`) pass `0`:
+  
+    ```diff
+    - const Frame = Descriptor.TransientComponent<number>()("Game/Frame")
+    + const Frame = Descriptor.TransientComponent(0)("Game/Frame")
+    ```
+- 2ff6778: Fix `Replay.recorder` attached after the recorded schedule already ran: systems captured their services on their first run, so they kept calling the unwrapped `snapshot()` sources, the recorder saved no input, and the replay fed the game nothing. Systems now read their services from the runtime on every access.
+- Updated dependencies [b39d680]
+- Updated dependencies [b39d680]
+- Updated dependencies [8a7704e]
+- Updated dependencies [8a7704e]
+- Updated dependencies [723d24a]
+- Updated dependencies [409f36f]
+- Updated dependencies [be80b05]
+- Updated dependencies [e37bb90]
+- Updated dependencies [76772a5]
+- Updated dependencies [409f36f]
+- Updated dependencies [afa6ce2]
+- Updated dependencies [e0bbee9]
+- Updated dependencies [6d8874e]
+- Updated dependencies [409f36f]
+- Updated dependencies [4397842]
+- Updated dependencies [2ff6778]
+- Updated dependencies [cc178f3]
+- Updated dependencies [5e42d50]
+  - @typeonce/ritmo-netcode@0.30.0
+  - @typeonce/ritmo@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes
