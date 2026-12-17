@@ -45,7 +45,9 @@ Hover any name for its type.
 
 Components belong to entities, resources to the whole world, and events are
 messages between systems. Each has a unique name and a type. `Schema.bind`
-turns them into `Game`, and every other API comes from `Game`.
+turns them into `Game` (for queries, systems, schedules, and runtimes), while
+optional features (`Command`, `Query`, `Machine`, `Condition`, `Events`,
+`Inspector`, `Snapshot`, `Checkpoint`) are imported only when a game uses them.
 
 Every component and resource also says whether a save keeps it. Game state
 is constructed from a schema, from the library your game already uses, and
@@ -67,7 +69,7 @@ export const codec = <T extends S.Top & { readonly DecodingServices: never; read
 }
 // @filename: schema.ts
 // ---cut---
-import { Descriptor, Query, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 import { codec } from "./codec"
 
@@ -104,7 +106,7 @@ that. The runtime, the devtools, and the schedule checks all read the same
 spec.
 
 ```ts twoslash title="damage.ts"
-import { Descriptor, Query, Schema } from "@typeonce/ritmo"
+import { Descriptor, Schema } from "@typeonce/ritmo"
 import { Schema as S } from "effect"
 const codec = <T extends S.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: T) => {
   const json = S.toCodecJson(schema)

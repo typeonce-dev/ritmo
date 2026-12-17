@@ -27,8 +27,10 @@ installs the checks too.
 ## Describe the world
 
 A component is data an entity carries. A resource is one value for the
-whole world, here the clock. `Schema.bind` turns them into `Game`, and every
-other API comes from `Game`.
+whole world, here the clock. `Schema.bind` turns them into `Game` (for
+queries, systems, schedules, and runtimes), while optional features
+(`Command`, `Query`, `Machine`, `Events`, `Inspector`, `Snapshot`,
+`Checkpoint`) are imported only when a game uses them.
 
 Game state gets a schema from your schema library (Effect here, through the
 one `codec` helper the [concepts](/docs/concepts/#validating-and-saving-values)

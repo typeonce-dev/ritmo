@@ -47,16 +47,16 @@ Effect), which validates it on load; what is rebuilt or belongs to the host
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 import { z } from "zod"
 
-const vec = z.object({ x: z.number(), y: z.number() })
+const vec = { x: z.number(), y: z.number() }
 
 // Define the world once: components, resources, and the fixed step.
 const step = Clock.hz(60)
 const Time = Clock.resource("Example/Time", step)
-// Saved, and validated by its schema when a save is loaded.
+// Saved, and validated by its schema when a save is loaded (each field stored in a packed Float64Array).
 const Position = Descriptor.ConstructedComponent(vec)("Example/Position")
 const Velocity = Descriptor.ConstructedComponent(vec)("Example/Velocity")
 // Not saved: the renderer's frame is set again after a load.
-const Frame = Descriptor.TransientComponent<number>()("Example/Frame")
+const Frame = Descriptor.TransientComponent(0)("Example/Frame")
 
 const Root = Schema.defineRoot("Example")
 // Bind the schema to its game-facing APIs.
@@ -89,14 +89,11 @@ const Move = Game.System(
   },
   ({ queries, resources }) => {
     const { dt } = resources.time.get()
-    const { data } = queries.moving
-    for (const entity of queries.moving.each()) {
-      const position = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
-      data.position.set(entity, {
-        x: position.x + velocity.x * dt,
-        y: position.y + velocity.y * dt
-      })
+    for (const { count, position, velocity } of queries.moving.each()) {
+      for (let i = 0; i < count; i++) {
+        position.x[i]! += velocity.x[i]! * dt
+        position.y[i]! += velocity.y[i]! * dt
+      }
     }
   }
 )
@@ -203,9 +200,12 @@ Prix are by Typeonce Games, and all of them are on
 - Each system sees what was published since its own previous run, exactly
   once.
 - A failing system rolls back its writes, and the tick returns the failure.
-- Queries visit only entities with their rarest required component and cache
-  their entities. On a pull request that changes measured code, CI runs the
-  benchmarks against the base commit and fails when a case allocates over 10%
-  more, or a `critical` case runs slower than its limit (25% by default).
+- Queries iterate chunked Structure-of-Arrays (SoA) archetypes directly with
+  zero per-entity allocation, and optional features (`Debug`, `Snapshot`,
+  `Checkpoint`, `Machine`, `Condition`, `EntityScope`, `Command`, `Events`,
+  `Inspector`, `Query`) tree-shake out when unused. On a pull request that
+  changes measured code, CI runs the benchmarks against the base commit and
+  fails when a case allocates over 10% more, or a `critical` case runs slower
+  than its limit (25% by default).
 
 <sub>[Brand assets and palette](./brand/README.md)</sub>
