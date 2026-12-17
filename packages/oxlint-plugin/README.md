@@ -88,14 +88,14 @@ const started = performance.now()
 | [`no-mutate-after-write`](#ritmono-mutate-after-write) | simulation | mutating a local object/array after passing it to `write`, `set`, `setRaw`, `emit`, or spawn/insert commands | build a new value instead of mutating a value handed to the world |
 | [`no-rows-in-system`](#ritmono-rows-in-system) | simulation | `Query.rows(queries.x)` inside a `Game.System` | `queries.x.each()` (or `queries.x.eachById(...)` when entity id order matters), or a `Game.Inspector` |
 | [`check-stream-lagged`](#ritmocheck-stream-lagged) | simulation | `removed.x.all()` or `despawned.x.all()` without checking `.lagged()` | check `.lagged()` and rebuild mirrored state from queries |
-| [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick/restore/rewind/snapshot/checksum` or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
+| [`handle-runtime-result`](#ritmohandle-runtime-result) | everywhere | a dropped or unchecked `runtime.tick/tryTick`, `Snapshot.save/restore/checksum`, `checkpoints.rewind`, or `session.advance/drop/render/snapshot/checksum` result | check `.ok` |
 | [`prefix-descriptor-and-system-names`](#ritmoprefix-descriptor-and-system-names) | everywhere | `"Position"`, `Game.System("Move", ...)` | `"Game/Position"` |
 | [`no-duplicate-name`](#ritmono-duplicate-name) | everywhere | declaring two `Machine.make` or `EntityScope.make` values with the same literal name in one scope | give each state machine and entity scope a unique name |
 | [`no-state-spread`](#ritmono-state-spread) | everywhere | `{ ...ground, _tag: "air", vy }` | `batch.state.transition(i, { from, to, data })`, `nextMachines.x.transition({ from, to, data })`, or the new state's fields written out |
 | [`no-kept-query-values`](#ritmono-kept-query-values) | everywhere | `local.batch = queries.x.each()[0]`, `local.col = batch.position` | `batch.entities[i]!` and `queries.x.get(id)`, or plain values from `Query.rows(queries.x)` |
 | [`no-batch-count-as-entity-count`](#ritmono-batch-count-as-entity-count) | everywhere | `queries.x.each().length` read as how many entities match | `queries.x.count()`, or `count` added up over the batches |
 | [`no-row-index-past-count`](#ritmono-row-index-past-count) | everywhere | `for (let i = 0; i <= count; i++) hp[i]`, `for (let i = count; i >= 0; i--) hp[i]`, one batch's column at a row of another | `i < count`, `i = count - 1`, and each batch's columns in the loop over its own `count` |
-| [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/send/snapshot/restore/...` inside a system or its helper | call runtime methods between ticks in host code |
+| [`no-runtime-call-in-system`](#ritmono-runtime-call-in-system) | everywhere | calling `runtime.tick/tryTick`, `Snapshot.*`, `Events.*`, `Inspector.run`, or `checkpoints.*` inside a system or its helper | call runtime methods between ticks in host code |
 | [`no-object-values-on-input-snapshot`](#ritmono-object-values-on-input-snapshot) | everywhere | `Object.values(snapshot)` / `Object.keys` / `Object.entries` on an input snapshot | `snapshot.actions` or `snapshot.used` |
 | [`use-keyboard-for-game-keys`](#ritmouse-keyboard-for-game-keys) | everywhere | `window.addEventListener("keydown", (e) => { ...; e.preventDefault() })` | `Keyboard.actions(window, bindings)` and its `pressed` edges, or a listener on the UI element |
 
@@ -135,7 +135,7 @@ const crit = random.next() < 0.1
 const kind = random.pick(kinds)
 ```
 
-Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, also destructured (`const { random } = Math`). For an id, the world already has one: use the entity's id (`entity.id`, kept as `Game.Entity.handle(...)`) or a counter in a resource. An id that must be unique across devices or runs (an account item, a save slot) is made in host code, where `crypto.randomUUID()` is fine, and passed in with `Events.send(runtime, ...)`.
+Catches `Math.random()`, `crypto.getRandomValues()`, and `crypto.randomUUID()`, also destructured (`const { random } = Math`). For an id, the world already has one: use the entity's id (`entities[i]!`, kept as `Game.Entity.handle(...)`) or a counter in a resource. An id that must be unique across devices or runs (an account item, a save slot) is made in host code, where `crypto.randomUUID()` is fine, and passed in with `Events.send(runtime, ...)`.
 
 ### `ritmo/use-ops-for-math`
 
@@ -584,22 +584,22 @@ Not reported:
 
 ### `ritmo/no-runtime-call-in-system`
 
-Calling runtime methods (`tick`, `tryTick`, `send`, `snapshot`, `checksum`, `restore`, `checkpoint`, `rewind`, `inspect`, `events`) while a schedule is running throws at runtime.
+Calling runtime or host operations (`runtime.tick`, `runtime.tryTick`, `Snapshot.save/restore/checksum`, `Events.send/reader`, `Inspector.run`, `checkpoints.take/rewind`) while a schedule is running throws at runtime.
 
 <!-- example-check: skip oxlint before/after illustration -->
 ```ts
 const Bad = Game.System("Game/Bad", {}, () => {
-  runtime.snapshot()                                 // reported
+  Snapshot.save(runtime)                             // reported
 })
 
 // instead: call runtime methods between ticks in host code
 const ran = runtime.tick(update)
 if (ran.ok) {
-  const saved = runtime.snapshot()
+  const saved = Snapshot.save(runtime)
 }
 ```
 
-Catches calls to those methods on a runtime receiver (named `*runtime` or `.value` of `Runtime.make(...)`) directly inside a `Game.System` / `Game.Inspector` or inside a same-file function called by one.
+Catches calls to those functions or methods on a runtime receiver (named `*runtime` or `.value` of `Runtime.make(...)`) directly inside a `Game.System` / `Game.Inspector` or inside a same-file function called by one.
 
 ### `ritmo/no-object-values-on-input-snapshot`
 
