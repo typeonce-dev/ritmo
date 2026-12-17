@@ -1,5 +1,26 @@
 # @typeonce/ritmo-math
 
+## 0.30.0
+
+### Patch Changes
+
+- Updated dependencies [b39d680]
+- Updated dependencies [8a7704e]
+- Updated dependencies [723d24a]
+- Updated dependencies [409f36f]
+- Updated dependencies [be80b05]
+- Updated dependencies [e37bb90]
+- Updated dependencies [76772a5]
+- Updated dependencies [409f36f]
+- Updated dependencies [afa6ce2]
+- Updated dependencies [e0bbee9]
+- Updated dependencies [6d8874e]
+- Updated dependencies [4397842]
+- Updated dependencies [2ff6778]
+- Updated dependencies [cc178f3]
+- Updated dependencies [5e42d50]
+  - @typeonce/ritmo@0.30.0
+
 ## 0.29.0
 
 ### Patch Changes
